@@ -51,6 +51,8 @@ Sept sons nouveaux, réglables dans Paramètres > Sons comme les autres : porte 
 
 Pour jouer à plusieurs, le quartier de six maisons est devenu un village :
 
+![Une rue du village](etape3/village.jpg)
+
 - **54 maisons** sur six rangées, toutes fouillables, avec leur butin (216 objets au départ).
 - **Trois rues parallèles** et deux rues de traverse ; le point de départ est au milieu de la rue principale, comme avant.
 - **13 zombies** : celui d'origine près du départ, les autres dans les rues extérieures, les traverses et les arrière-cours.
