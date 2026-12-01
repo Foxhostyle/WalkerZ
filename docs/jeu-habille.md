@@ -33,6 +33,13 @@ Les morts ont les orbites creusées et cernées, les yeux voilés, les joues ren
 
 ![Visages de près : quatre morts, quatre vivants](jeu/perso-visages.jpg)
 
+Les visages bougent :
+
+- **Les morts** ne clignent pas et fixent. Leur mâchoire pend et remue au repos, s'ouvre davantage quand ils chassent, s'ouvre en grand quand le bras se lève et claque quand le coup tombe.
+- **Les vivants** clignent des yeux, leur regard se déplace par à-coups, ils serrent les yeux quand ils encaissent un coup et ouvrent la bouche dans l'effort ou en courant.
+
+![Mort au repos puis qui attaque ; vivant au repos puis qui encaisse](jeu/perso-visages-animes.jpg)
+
 Pour comparer les apparences, lancer la scène `scenes/vitrine_perso.tscn` avec les options `-- --perso=zombie --vue=rang --rang=6` (ou `--perso=survivant` ; `--tour=180` pour les voir de dos, `--vue=portrait` pour les visages).
 
 | | |
@@ -70,7 +77,8 @@ Presque rien, et c'est voulu : murs, portes, meubles, voitures et butin sont aux
 
 ## Défauts connus
 
-- Les visages sont figés : pas de clignement, pas d'expression, la bouche ne bouge pas.
+- Les visages n'ont pas d'expression au-delà de la mâchoire, des paupières et du regard : pas de sourcils qui se froncent, pas de lèvres qui se retroussent.
+- Dans le jeu, le zombie ne tourne pas encore les yeux vers sa proie, et les yeux d'un autre joueur regardent toujours droit devant.
 - Les nouvelles matières des personnages n'ont été vues qu'en rendu logiciel : leur coût sur une vraie carte graphique n'est pas mesuré. Fabriquer un personnage prend environ 60 millièmes de seconde (mesuré ici), au moment où il apparaît : avec une dizaine de zombies, cela allonge le chargement de moins d'une seconde.
 - La course du zombie est frénétique (quatre à cinq pas par seconde), et il fait une fente basse pendant deux dixièmes de seconde quand il démarre d'un coup.
 - Un autre joueur sans arme garde les mains jointes comme s'il tenait une batte ; son coup de poing réutilise le geste de batte.

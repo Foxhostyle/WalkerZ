@@ -12,9 +12,9 @@ extends RefCounted
 ## Les os n'ont pas de parent : chacun reçoit directement sa pose dans le repère du squelette.
 
 enum { BASSIN, VENTRE, POITRINE, COU, TETE, BRAS_G, BRAS_D, AVANT_G, AVANT_D, MAIN_G, MAIN_D,
-		CUISSE_G, CUISSE_D, TIBIA_G, TIBIA_D, PIED_G, PIED_D, BATTE }
+		CUISSE_G, CUISSE_D, TIBIA_G, TIBIA_D, PIED_G, PIED_D, BATTE, MACHOIRE }
 const NOMS := ["bassin", "ventre", "poitrine", "cou", "tete", "bras_g", "bras_d", "avant_g", "avant_d",
-		"main_g", "main_d", "cuisse_g", "cuisse_d", "tibia_g", "tibia_d", "pied_g", "pied_d", "batte"]
+		"main_g", "main_d", "cuisse_g", "cuisse_d", "tibia_g", "tibia_d", "pied_g", "pied_d", "batte", "machoire"]
 const COTES := 14
 
 ## Matières (lues par le programme d'affichage plus bas).
@@ -27,6 +27,8 @@ shader_type spatial;
 render_mode cull_disabled;
 // 0 : vivant ; 1 : mort (peau marbrée, veines sombres, vêtements usés).
 uniform float mort = 0.0;
+// Le visage qui bouge, propre à chaque personnage : x = paupières fermées (0 à 1), z et w = direction du regard.
+instance uniform vec4 visage = vec4(0.0);
 varying vec3 rp;              // position du point sur le corps au repos : le motif suit le corps
 varying flat float matiere;
 varying vec2 oc;              // x : lumière qui arrive (1 = dégagé) ; y : salissure
@@ -117,17 +119,19 @@ void fragment(){
 			// Oeil : une fente en amande, le globe derrière.
 			vec2 e = vec2(ax - 0.031, q.y - 0.013);
 			float ex = e.x / 0.0135;
-			float haut = mix(0.0052, 0.0044, mort) * (1.0 - ex * ex);
-			float bas = -0.0036 * (1.0 - ex * ex);
+			float amande = max(1.0 - ex * ex, 0.0);
+			float bas = -0.0036 * amande;
+			float haut0 = mix(0.0052, 0.0044, mort) * amande;
+			float haut = mix(haut0, bas, visage.x);   // la paupière descend
 			float dedans = min(haut - e.y, e.y - bas);
 			float oeil = smoothstep(0.0, 0.0006, dedans) * f;
 			float cerne = exp(-pow(e.x / 0.02, 2.0) - pow((e.y + 0.003) / 0.012, 2.0)) * f;
 			col = mix(col, col * mix(vec3(0.82, 0.7, 0.7), vec3(0.42, 0.3, 0.34), mort), cerne * 0.85);
-			h -= 0.0007 * exp(-pow((e.y - haut - 0.0045) / 0.0013, 2.0)) * step(abs(ex), 1.3) * f;
-			h -= 0.0005 * exp(-pow((e.y - bas + 0.0065) / 0.0022, 2.0)) * step(abs(ex), 1.2) * f;
-			float cils = smoothstep(0.0013, 0.0, -dedans) * step(abs(ex), 1.08) * (e.y > 0.0 ? 1.0 : 0.45);
+			h -= 0.0007 * exp(-pow((e.y - haut0 - 0.0045) / 0.0013, 2.0)) * smoothstep(1.35, 1.0, abs(ex)) * f;
+			h -= 0.0005 * exp(-pow((e.y - bas + 0.0065) / 0.0022, 2.0)) * smoothstep(1.3, 0.9, abs(ex)) * f;
+			float cils = smoothstep(0.0013, 0.0, abs(dedans)) * smoothstep(1.05, 0.95, abs(ex)) * (e.y > bas + 0.001 ? 1.0 : 0.45);
 			col *= 1.0 - 0.7 * cils * f * (1.0 - oeil);
-			float r = length(e - vec2(-0.0004, 0.0007));
+			float r = length(e - vec2(-0.0004 + 0.0034 * visage.z * sign(q.x), 0.0007 + 0.002 * visage.w));
 			vec3 blanc = mix(vec3(0.4, 0.36, 0.33), vec3(0.17, 0.165, 0.125), mort);
 			blanc = mix(blanc, blanc * vec3(1.0, 0.55, 0.5), 0.5 * smoothstep(0.45, 0.7, vn(vec3(q * 900.0, 2.0))) * mort);
 			blanc *= 1.0 - 0.55 * smoothstep(0.004, 0.0135, abs(e.x));
@@ -153,7 +157,7 @@ void fragment(){
 			// Lèvres, et entre elles la bouche : fermée chez le vivant, entrouverte sur les dents chez le mort.
 			float xm = q.x / 0.024;
 			float lv = clamp(1.0 - xm * xm, 0.0, 1.0);
-			float my = q.y + 0.0588 + 0.0025 * xm * xm * mort;   // les coins tombent chez le mort
+			float my = q.y + 0.0588;
 			float l_haut = 0.0052 * lv * (1.0 - 0.3 * exp(-pow(q.x / 0.004, 2.0)));
 			float l_bas = -0.0068 * lv;
 			float levre = smoothstep(0.0, 0.0012, min(l_haut - my, my - l_bas)) * step(abs(xm), 1.0) * f;
@@ -161,12 +165,19 @@ void fragment(){
 			c_levre *= 1.0 - 0.25 * net * smoothstep(0.55, 0.8, vn(vec3(q.x * 1500.0, q.y * 150.0, 5.0)));
 			col = mix(col, c_levre, levre * 0.9);
 			h += 0.0005 * levre;
-			float fente = mix(0.0006 * lv, 0.0036 * clamp(1.0 - pow(q.x / 0.016, 2.0), 0.0, 1.0), mort);
-			float ouvert = (1.0 - smoothstep(fente * 0.5, fente, abs(my + 0.0008 * mort))) * step(0.00005, fente) * f;
+			// Au-dessus de la ligne de la bouche : rien chez le vivant, les dents du haut chez le mort.
+			// Dessous : une bande de sommets que la mâchoire étire en s'ouvrant. Presque invisible bouche fermée.
+			float cm = my + 0.0008 * mort;
+			float e_bas = mix(0.0012, 0.0036, mort);
+			float fente = mix(0.0005 * lv, 0.0036 * clamp(1.0 - pow(q.x / 0.016, 2.0), 0.0, 1.0), mort);
+			float o_haut = (1.0 - smoothstep(fente * 0.6, fente, cm)) * step(0.00005, fente) * step(0.0, cm);
+			float o_bas = step(cm, 0.0) * smoothstep(-e_bas, -e_bas * 0.9, cm) * smoothstep(0.031, 0.023, ax);
+			float ouvert = max(o_haut, o_bas) * f;
 			vec3 c_bouche = vec3(0.012, 0.006, 0.006);
-			float dent = smoothstep(-0.0002, 0.0008, my + 0.0008) * mort;
+			float dent = max(smoothstep(-0.0002, 0.0008, cm) * mort, smoothstep(-e_bas * 0.66, -e_bas * 0.8, cm) * smoothstep(0.022, 0.016, ax));
 			float entre = smoothstep(0.08, 0.2, abs(fract(q.x / 0.0042 + 0.5) - 0.5));
-			c_bouche = mix(c_bouche, vec3(0.3, 0.27, 0.19) * (0.5 + 0.5 * entre) * (0.6 + 0.6 * vn(vec3(q * 600.0, 9.0))), dent * 0.9);
+			vec3 c_dent = mix(vec3(0.45, 0.42, 0.34), vec3(0.3, 0.27, 0.19), mort);
+			c_bouche = mix(c_bouche, c_dent * (0.5 + 0.5 * entre) * (0.6 + 0.6 * vn(vec3(q * 600.0, 9.0))), dent * 0.9);
 			col = mix(col, c_bouche, ouvert);
 			h -= 0.0012 * ouvert;
 			rough = mix(rough, 0.4, ouvert * dent);
@@ -474,6 +485,8 @@ func _poses_de_repos() -> void:
 		repos[TIBIA_G + k] = Transform3D(bj, hanche + Vector3.DOWN * m["cuisse"])
 		repos[PIED_G + k] = Transform3D(Basis.IDENTITY, Vector3(hanche.x, m["cheville"], 0))
 	repos[BATTE] = Transform3D(Basis.IDENTITY, Vector3(0.5, 0.6, -0.5))
+	# La mâchoire pivote juste devant l'oreille.
+	repos[MACHOIRE] = Transform3D(Basis.IDENTITY, repos[TETE].origin + Vector3(0, 0.07, 0.002) * float(m["s"]))
 
 
 static func dir_bras(cote: float) -> Vector3:
@@ -1097,6 +1110,28 @@ func _forme_tete(d: Vector3) -> Vector3:
 	return p * _ts
 
 
+## Hauteur de la ligne de la bouche sur le visage type, et épaisseur de la bande qui s'étire dessous.
+## Mêmes valeurs que dans le programme d'affichage.
+func _bouche_y() -> float:
+	return -0.0596 if _mort else -0.0588
+
+
+func _bouche_e() -> float:
+	return 0.0036 if _mort else 0.0012
+
+
+## Part de la mâchoire dans chaque sommet de la tête : tout ce qui est sous la ligne de la bouche,
+## d'un coup entre les lèvres, progressivement sur les joues. À appeler juste après _forme_tete.
+func _poids_tete(d: Vector3) -> Dictionary:
+	var y0 := _bouche_y()
+	var y1 := lerpf(y0 - _bouche_e(), -0.088, smoothstep(0.016, 0.036, absf(_fq.x)))
+	var w := clampf((_fq.y - y0) / (y1 - y0), 0.0, 1.0)
+	w = w * w * (3.0 - 2.0 * w) * smoothstep(0.35, -0.15, d.z)
+	if w < 0.002:
+		return {TETE: 1.0}
+	return {TETE: 1.0 - w, MACHOIRE: w}
+
+
 func _couleur_tete(d: Vector3, _p: Vector3) -> Color:
 	var fx := _fq.x
 	var fy := _fq.y
@@ -1213,7 +1248,8 @@ func _tete() -> void:
 	# Le visage : maillage serré devant, lâche derrière.
 	_mat = VISAGE
 	_q2 = Vector2(clampf(_c_cheveux.get_luminance() * 1.6, 0.03, 0.6), _vis["age"])
-	_globe(centre, 56, 64, _forme_tete, os, _couleur_tete, Callable(), 0.5)
+	_globe(centre, 56, 64, _forme_tete, _poids_tete, _couleur_tete, Callable(), 0.5,
+			[_bouche_y() / 0.114, (_bouche_y() - _bouche_e()) / 0.114])
 	_q1 = [0.0, 0.0, 1.0, 0.0]
 	# Oreilles.
 	_mat = PEAU
@@ -1460,24 +1496,39 @@ func _bouchon(a: Dictionary, ext: Vector3) -> void:
 ## Surface fermée sculptée par une fonction : "forme" reçoit une direction (depuis le centre) et
 ## rend un point ; "teinte" reçoit la direction et le point. "garder" permet de n'en tracer
 ## qu'une partie (calotte de cheveux, bonnet). "serre" resserre les sommets vers le visage (-Z).
-func _globe(centre: Vector3, nlat: int, nlon: int, forme: Callable, poids: Dictionary, teinte: Callable,
-		garder := Callable(), serre := 0.0) -> void:
+func _globe(centre: Vector3, nlat: int, nlon: int, forme: Callable, poids: Variant, teinte: Callable,
+		garder := Callable(), serre := 0.0, rangs := []) -> void:
 	var debut := _v.size()
 	var ok := PackedByteArray()
+	# Latitudes des rangs de sommets. "rangs" force certains rangs à une hauteur exacte
+	# (la ligne de la bouche), en déplaçant les plus proches.
+	var lat := []
 	for j in nlat + 1:
-		var a := PI * float(j) / nlat
+		lat.append(PI * float(j) / nlat)
+	var voulus := []
+	for dy: float in rangs:
+		voulus.append(acos(clampf(-dy, -1.0, 1.0)))
+	voulus.sort()
+	var dernier := 0
+	for a_v: float in voulus:
+		var j_v := clampi(roundi(a_v / PI * nlat), dernier + 1, nlat - 1)
+		lat[j_v] = a_v
+		dernier = j_v
+	for j in nlat + 1:
+		var a: float = lat[j]
 		for k in nlon:
 			var u := TAU * float(k) / nlon
 			var ph := u - serre * sin(u - 1.5 * PI)
 			var d := Vector3(sin(a) * cos(ph), -cos(a), sin(a) * sin(ph))
 			if garder.is_valid() and not garder.call(d):
 				# Hors de la partie tracée : un sommet de remplissage, qu'aucun triangle n'utilise.
-				_sommet(centre, poids, Color.BLACK)
+				_sommet(centre, {TETE: 1.0}, Color.BLACK)
 				ok.append(0)
 				continue
 			var p: Vector3 = forme.call(d)
+			var pd: Dictionary = poids.call(d) if poids is Callable else poids
 			var col: Color = teinte.call(d, p)
-			_sommet(centre + p, poids, col)
+			_sommet(centre + p, pd, col)
 			ok.append(1)
 	for j in nlat:
 		for k in nlon:

@@ -172,6 +172,8 @@ func _ready() -> void:
 	_os.resize(M.NOMS.size())
 	_pieds[0].cote = -1.0
 	_pieds[1].cote = 1.0
+	_hasard_visage.seed = hash([type, graine, 31])
+	_clin_attente = _hasard_visage.randf_range(0.5, 4.0)
 	if type == "zombie":
 		_lente = "erre"
 		_rapide = "chasse"
@@ -924,6 +926,7 @@ func _maj_corps(dt: float) -> void:
 	_os[M.POITRINE] = Transform3D(b_poit, poitrine)
 	_os[M.COU] = Transform3D(b_cou, cou)
 	_os[M.TETE] = Transform3D(b_tete, tete_p)
+	_maj_visage(dt, b_tete, tete_p)
 
 	# Jambes : cinématique inverse à deux os, du bassin vers la cheville.
 	for k in 2:
@@ -997,6 +1000,71 @@ func _ik(a: Vector3, c: Vector3, l1: float, l2: float, pole: Vector3) -> Vector3
 	if perp.length() < 0.0001:
 		perp = dir.cross(Vector3.RIGHT)
 	return a + dir * x + perp.normalized() * h
+
+
+# --- Visage ---
+
+var _r_machoire := Ressort.new()
+var _clin_attente := 1.0    # temps avant le prochain clignement
+var _clin := 0.0            # temps restant du clignement en cours
+var _yeux := Vector2.ZERO   # direction du regard, de -1 à 1 (droite, haut)
+var _yeux_cible := Vector2.ZERO
+var _yeux_attente := 0.0
+var _hasard_visage := RandomNumberGenerator.new()
+var _visage_ecrit := Vector4(-1.0, 0.0, 0.0, 0.0)
+
+
+## La mâchoire, les paupières et le regard. Le mort ne cligne pas et fixe ; sa mâchoire pend,
+## s'ouvre quand il chasse et claque quand il frappe. Le vivant cligne, regarde autour de lui,
+## serre les yeux sous le coup et ouvre la bouche dans l'effort.
+func _maj_visage(dt: float, b_tete: Basis, tete_p: Vector3) -> void:
+	var zombie := type == "zombie"
+	var repos_m := 0.0
+	if zombie:
+		var chasse := clampf((_vitesse - 0.42) / 1.4, 0.0, 1.0)
+		repos_m = 0.07 + 0.05 * _bruit(_t * 0.8, 9.0) + 0.15 * chasse * (0.7 + 0.3 * _bruit(_t * 2.3, 10.0))
+		if _chute:
+			repos_m = 0.3
+	else:
+		repos_m = 0.05 * clampf((_vitesse - 2.0) / 2.0, 0.0, 1.0) * (1.0 + _bruit(_t * 3.0, 9.0))   # souffle court
+		if _chute:
+			repos_m = 0.15
+	var ouverture := clampf(_r_machoire.pas(_piste("machoire", Vector3(repos_m, 0, 0)).x, 5.0, 0.6, dt), 0.0, 0.45)
+	var pivot: Vector3 = _fab.repos[M.MACHOIRE].origin - _fab.repos[M.TETE].origin
+	_os[M.MACHOIRE] = Transform3D(b_tete * Basis(Vector3.RIGHT, -ouverture), tete_p + b_tete * pivot)
+
+	var ferme := 0.0
+	if zombie:
+		if _chute:
+			ferme = 0.35 * smoothstep(0.5, 1.6, _ta)
+	else:
+		_clin_attente -= dt
+		if _clin_attente <= 0.0:
+			_clin = 0.16
+			_clin_attente = _hasard_visage.randf_range(1.6, 6.0)
+		if _clin > 0.0:
+			_clin = maxf(0.0, _clin - dt)
+			ferme = sin(PI * (1.0 - _clin / 0.16))
+		ferme = maxf(ferme, _piste("yeux").x)
+		if _chute:
+			ferme = maxf(ferme, 0.8 * smoothstep(0.3, 1.3, _ta))
+
+	# Le regard précède la tête : les yeux vont d'un coup vers ce qui les attire.
+	_yeux_attente -= dt
+	if _regarde:
+		var vers := (b_tete.inverse() * (_regard - (tete_p + b_tete * Vector3(0, 0.09, 0)))).normalized()
+		_yeux_cible = Vector2(clampf(vers.x * 1.6, -1.0, 1.0), clampf(vers.y * 1.6, -1.0, 1.0))
+	elif _yeux_attente <= 0.0:
+		_yeux_attente = _hasard_visage.randf_range(2.0, 6.0) if zombie else _hasard_visage.randf_range(0.4, 2.4)
+		var large := 0.25 if zombie else 0.65
+		_yeux_cible = Vector2(_hasard_visage.randf_range(-large, large), _hasard_visage.randf_range(-0.3, 0.2) * large * 2.0)
+		if _action != "" and not zombie:
+			_yeux_cible = Vector2.ZERO
+	_yeux = _yeux.lerp(_yeux_cible, minf(1.0, (2.0 if zombie else 22.0) * dt))
+	var v := Vector4(ferme, ouverture, _yeux.x, _yeux.y)
+	if not v.is_equal_approx(_visage_ecrit):
+		_visage_ecrit = v
+		_fab.corps.set_instance_shader_parameter("visage", v)
 
 
 # --- Bras ---
@@ -1239,6 +1307,8 @@ func _definir_action(nom: String) -> Dictionary:
 			"poitrine_rot": [[0.0, z], [0.32, Vector3(-0.85, -0.02, 0.05)], [0.42, Vector3(-0.7, 0.05, 0.0)], [0.5, Vector3(0.35, 0.16, -0.05)], [0.62, Vector3(0.95, 0.14, -0.08)], [0.85, Vector3(1.0, 0.1, -0.05)], [1.15, Vector3(0.3, 0.03, 0.0)], [1.45, z]],
 			"tete_rot": [[0.0, z], [0.3, Vector3(0.0, 0.05, 0.0)], [0.6, Vector3(0.1, 0.1, 0.0)], [1.45, z]],
 			"batte_k": [[0.0, null], [0.32, Vector3(0.2, 0.06, -0.14)], [0.42, Vector3(0.2, 0.04, -0.18)], [0.5, Vector3(0.04, -0.04, -0.4)], [0.62, Vector3(-0.16, 0.0, -0.3)], [0.85, Vector3(-0.2, 0.04, -0.2)], [1.15, Vector3(-0.04, -0.14, -0.24)], [1.45, null]],
+			"machoire": [[0.0, null], [0.3, Vector3(0.02, 0, 0)], [0.46, Vector3(0.2, 0, 0)], [0.7, Vector3(0.12, 0, 0)], [1.1, Vector3(0.03, 0, 0)], [1.45, null]],
+			"yeux": [[0.0, z], [0.42, z], [0.5, Vector3(0.45, 0, 0)], [0.75, Vector3(0.2, 0, 0)], [1.0, z]],
 			"batte_d": [[0.0, null], [0.32, Vector3(0.25, 0.8, 0.55)], [0.42, Vector3(0.6, 0.5, 0.62)], [0.5, Vector3(0.3, 0.12, -0.95)], [0.62, Vector3(-0.85, 0.2, -0.3)], [0.85, Vector3(-0.7, 0.45, 0.55)], [1.15, Vector3(-0.1, 0.9, 0.2)], [1.45, null]],
 		}, "evts": [[0.2, "pied", 0, Vector2(-0.03, 0.3), 0.22], [0.5, "impact"], [0.95, "pied", 0, Vector2.ZERO, 0.3]]}
 	if nom == "frappe":
@@ -1250,6 +1320,8 @@ func _definir_action(nom: String) -> Dictionary:
 			"tete_rot": [[0.0, z], [0.35, Vector3(0.0, -0.3, 0.0)], [0.55, Vector3(0.0, 0.1, 0.0)], [1.5, z]],
 			"main_d": [[0.0, null], [0.35, Vector3(0.36, 0.34, 0.02)], [0.52, Vector3(0.0, 0.1, -0.58)], [0.72, Vector3(-0.26, -0.28, -0.3)], [1.1, Vector3(0.05, -0.3, -0.2)], [1.5, null]],
 			"avance": [[0.0, z], [0.3, z], [0.56, Vector3(0.22, 0, 0)], [1.5, Vector3(0.22, 0, 0)]],
+			# La gueule s'ouvre en grand pendant que le bras se lève, et claque quand le coup tombe.
+			"machoire": [[0.0, null], [0.2, Vector3(0.3, 0, 0)], [0.42, Vector3(0.42, 0, 0)], [0.55, Vector3(0.03, 0, 0)], [0.8, Vector3(0.22, 0, 0)], [1.5, null]],
 		}, "evts": [[0.3, "pied", 1, Vector2(0.0, 0.2), 0.2], [0.52, "impact"], [0.9, "pied", 1, Vector2.ZERO, 0.3]]}
 	if nom == "encaisse":
 		return {"duree": 1.25 if type == "zombie" else 1.0, "pistes": {
@@ -1257,6 +1329,8 @@ func _definir_action(nom: String) -> Dictionary:
 			"pousse": [[0.0, z], [0.12, Vector3(0.16, 0, 0)], [0.45, Vector3(0.36, 0, 0)], [0.7, Vector3(0.4, 0, 0)], [1.25, Vector3(0.4, 0, 0)]],
 			"bassin_pos": [[0.0, z], [0.2, Vector3(0, -0.06, 0)], [0.6, Vector3(0, -0.03, 0)], [1.0, z]],
 			"tete_rot": [[0.0, z], [0.12, Vector3(0.0, -0.25, 0.0)], [0.5, Vector3(0.0, 0.1, 0.0)], [1.0, z]],
+			"machoire": [[0.0, null], [0.08, Vector3(0.3, 0, 0)], [0.35, Vector3(0.2, 0, 0)], [0.9, null]],
+			"yeux": [[0.0, z], [0.07, Vector3(1.0, 0, 0)], [0.32, Vector3(1.0, 0, 0)], [0.6, z]],
 		}, "evts": []}
 	if nom == "chute":
 		# Le coup fait partir le haut du corps, les genoux cèdent, le bassin tombe en arrière,
