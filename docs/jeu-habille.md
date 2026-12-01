@@ -6,6 +6,8 @@
 |---|---|
 | ![La rue du prototype](vitrine/avant-rue.jpg) | ![La rue du jeu](jeu/rue.jpg) |
 
+**En vidéo** : [`jeu/partie.mp4`](jeu/partie.mp4), 46 secondes d'une partie jouée automatiquement (entrer dans la maison, prendre la batte, tuer le zombie, puis la rue de jour et de nuit). Elle a été calculée image par image : elle montre le rendu, pas la fluidité réelle.
+
 ## Ce qui a changé à l'écran
 
 - **Lumière et atmosphère** : ciel, brume, soleil bas, trois lumières (crépuscule, jour gris, nuit).
