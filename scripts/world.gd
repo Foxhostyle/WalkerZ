@@ -46,6 +46,8 @@ func _ready() -> void:
 func _exit_tree() -> void:
 	if Net.world == self:
 		Net.world = null
+	for ev: String in Sons.BOUCLES:
+		Sons.boucle(ev, 0.0)
 
 
 func _process(delta: float) -> void:

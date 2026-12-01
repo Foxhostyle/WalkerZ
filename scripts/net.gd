@@ -203,6 +203,11 @@ func send_zombie_state(zombie_id: int, pos: Vector3, yaw: float, mode: String) -
 	_zombie_state.rpc(zombie_id, pos, yaw, mode)
 
 
+## Un son que tout le monde doit entendre, à un endroit du monde (toux, cri, objet ramassé).
+func broadcast_sound(event: String, pos: Vector3) -> void:
+	_sound.rpc(event, pos)
+
+
 func send_zombie_event(zombie_id: int, kind: String) -> void:
 	_zombie_event.rpc(zombie_id, kind)
 
@@ -379,6 +384,11 @@ func _body(corps: Dictionary, hp: int) -> void:
 	body_changed.emit()
 	if hp != previous:
 		health_changed.emit(previous)
+
+
+@rpc("authority", "call_local", "unreliable")
+func _sound(event: String, pos: Vector3) -> void:
+	Sons.jouer(event, pos)
 
 
 @rpc("authority", "call_local", "reliable")

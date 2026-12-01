@@ -13,6 +13,7 @@ const MAX_HP := 100
 const ZOMBIE_HP := 100
 const AUTOSAVE_SECONDS := 10.0
 const ATTACK_NOISE := 10.0  # distance à laquelle un coup s'entend
+const COUGH_NOISE := 9.0    # distance à laquelle une toux s'entend
 
 var save_file := "user://monde.sav"
 var next_id := 0
@@ -48,6 +49,14 @@ func _live(dt: float) -> void:
 		var bilan: Dictionary = Corps.vivre(pdata["corps"], dt, effort)
 		for texte: String in bilan["messages"]:
 			Net.notify(peer, texte)
+		# Malade, on tousse : tout le monde l'entend, les zombies aussi.
+		var corps: Dictionary = pdata["corps"]
+		if (float(corps["infection"]) > 0.15 or float(corps["fievre"]) > 0.2) and Net.states.has(peer) and _rng.randf() < dt / 25.0:
+			var ou: Vector3 = Net.states[peer]["pos"]
+			Net.broadcast_sound("toux", ou + Vector3(0, 1.5, 0))
+			if Net.world != null:
+				for zombie in Net.world.zombie_nodes():
+					zombie.hear(ou, COUGH_NOISE)
 		var degats: int = bilan["degats"]
 		if degats != 0:
 			pdata["hp"] = clampi(int(pdata["hp"]) - degats, 0, MAX_HP)
@@ -181,6 +190,7 @@ func pickup(peer: int, item_id: int) -> void:
 		entry.merge(spot, true)
 	items.erase(item_id)
 	inv.append(entry)
+	Net.broadcast_sound("objet", item_pos)
 	Net.broadcast_item_removed(item_id)
 	_changed(peer, pdata)
 	Net.notify_all("%s a pris : %s" % [Net.players[peer]["name"], Items.nom(type)])
@@ -231,6 +241,9 @@ func use_item(peer: int, uid: int) -> void:
 		Net.notify(peer, resultat["texte"])
 	if not resultat["ok"]:
 		return  # l'objet ne servirait à rien : on le garde
+	if Net.states.has(peer):
+		var bouche: Vector3 = Net.states[peer]["pos"] + Vector3(0, 1.4, 0)
+		Net.broadcast_sound("boire" if effet[0] == "boire" else "soin", bouche)
 	inv.erase(it)
 	_changed(peer, pdata)
 
@@ -309,6 +322,8 @@ func damage_player(peer: int, amount: int, by_zombie := false) -> void:
 		return
 	if by_zombie:
 		Net.notify(peer, Corps.coup_de_zombie(pdata["corps"], _rng))
+	if Net.states.has(peer):
+		Net.broadcast_sound("douleur", Net.states[peer]["pos"] + Vector3(0, 1.5, 0))
 	_changed(peer, pdata)
 
 
@@ -333,6 +348,8 @@ func fall(peer: int, speed: float) -> void:
 ## Le joueur meurt : tout ce qu'il portait tombe au sol autour de lui.
 func _kill(peer: int, pdata: Dictionary, cause := "") -> void:
 	pdata["hp"] = 0
+	if Net.states.has(peer):
+		Net.broadcast_sound("mort", Net.states[peer]["pos"] + Vector3(0, 1.2, 0))
 	var inv: Array = pdata["items"]
 	for i in inv.size():
 		var it: Dictionary = inv[i]

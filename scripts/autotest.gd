@@ -158,6 +158,11 @@ func _combat() -> void:
 		swings += 1
 		await _wait(0.85)
 	print("TEST combat : %d coups, sante restante %d" % [swings, Net.health])
+	_check("sons du combat : coups dans le vide (%d), coups qui portent (%d), zombie qui encaisse (%d) et qui meurt (%d)" % [
+		Sons.compte["coup_vide"], Sons.compte["coup_porte"], Sons.compte["zombie_mal"], Sons.compte["zombie_mort"]],
+		Sons.compte["coup_vide"] >= swings - 1 and Sons.compte["coup_porte"] > 0 and Sons.compte["zombie_mal"] > 0 and Sons.compte["zombie_mort"] == 1)
+	_check("sons : objets ramasses (%d), cri de douleur (%d)" % [Sons.compte["objet"], Sons.compte["douleur"]],
+		Sons.compte["objet"] >= 4 and (Net.health == 100 or Sons.compte["douleur"] > 0))
 	_check("zombie tue a la batte", Net.zombies[0]["mode"] == "dead")
 	_check("joueur encore en vie", Net.health > 0)
 
@@ -618,6 +623,8 @@ func _survie() -> void:
 	Input.action_release("courir")
 	Input.action_release("avancer")
 	_check("la course entame le souffle (%.0f)" % apres_course, apres_course < 90.0 and vitesse_course > 5.0)
+	var pas_course: int = Sons.compte["pas_route"]
+	_check("la course s'entend : %d pas sur la route" % pas_course, pas_course >= 10)
 	await _wait(3.0)
 	_check("le repos rend le souffle (%.0f)" % moi.breath, moi.breath > apres_course + 10.0)
 
@@ -670,6 +677,14 @@ func _survie() -> void:
 	Net.request_use(int(_item("eau")["uid"]))
 	await _wait(0.3)
 	_check("boire rend de l'eau (%.0f -> %.0f)" % [eau_avant, Net.body["eau"]], Net.body["eau"] > eau_avant + 30.0 and _item("eau").is_empty())
+	_check("boire s'entend", Sons.compte["boire"] == 1)
+	var muets: Array[String] = []
+	for e: Array in Sons.EVENEMENTS:
+		for v: String in Sons.variantes(e[0]):
+			if v != "aucun" and Sons._charger(e[0], v).is_empty():
+				muets.append("%s/%s" % [e[0], v])
+	_check("toutes les variantes de sons se chargent %s" % str(muets), muets.is_empty())
+	_check("chaque son a au moins une variante en plus de 'aucun'", Sons.EVENEMENTS.all(func(e: Array) -> bool: return Sons.variantes(e[0]).size() >= 2))
 
 	# Plaies : un coup de zombie ouvre une plaie qui saigne ; on nettoie, on bande.
 	Net.server.damage_player(Net.my_id(), 10, true)

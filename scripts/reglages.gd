@@ -20,6 +20,7 @@ var compteur := false
 var echelle := 1.0
 
 var _fond: ColorRect
+var _fond_sons: ColorRect   # la fenêtre des sons
 var _fps: Label
 var _choix_qualite: OptionButton
 var _choix_distance: OptionButton
@@ -44,7 +45,8 @@ func _ready() -> void:
 		compteur = true
 		_fps.visible = true
 		_case_fps.set_pressed_no_signal(true)
-		_fond.visible = true
+		_fond.visible = not OS.get_cmdline_user_args().has("--sons")
+		_fond_sons.visible = not _fond.visible
 
 
 func _lire() -> void:
@@ -132,10 +134,17 @@ func _construire() -> void:
 	aide.modulate.a = 0.65
 	aide.add_theme_font_size_override("font_size", 13)
 	boite.add_child(aide)
+	var sons := Button.new()
+	sons.text = "Sons : choisir et régler chaque son…"
+	sons.pressed.connect(func() -> void:
+		_fond.visible = false
+		_fond_sons.visible = true)
+	boite.add_child(sons)
 	var fermer := Button.new()
 	fermer.text = "Fermer"
 	fermer.pressed.connect(fermer_menu)
 	boite.add_child(fermer)
+	_construire_sons()
 
 	_montrer_choix()
 	_choix_qualite.item_selected.connect(func(i: int) -> void:
@@ -155,6 +164,119 @@ func _construire() -> void:
 		compteur = coche
 		_valider())
 	_fond.visible = false
+
+
+## La fenêtre des sons : pour chaque son du jeu, la variante, le volume, et un bouton pour
+## l'écouter. Tout s'applique tout de suite : on choisit, on ferme, on entend en jeu.
+func _construire_sons() -> void:
+	_fond_sons = ColorRect.new()
+	_fond_sons.color = Color(0, 0, 0, 0.6)
+	_fond_sons.mouse_filter = Control.MOUSE_FILTER_STOP
+	add_child(_fond_sons)
+	_fond_sons.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var centre := CenterContainer.new()
+	_fond_sons.add_child(centre)
+	centre.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var cadre := PanelContainer.new()
+	centre.add_child(cadre)
+	var marge := MarginContainer.new()
+	for cote in ["left", "right", "top", "bottom"]:
+		marge.add_theme_constant_override("margin_" + cote, 18)
+	cadre.add_child(marge)
+	var boite := VBoxContainer.new()
+	boite.add_theme_constant_override("separation", 8)
+	marge.add_child(boite)
+	var titre := Label.new()
+	titre.text = "SONS"
+	titre.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	titre.add_theme_font_size_override("font_size", 24)
+	boite.add_child(titre)
+
+	var ligne_generale := HBoxContainer.new()
+	boite.add_child(ligne_generale)
+	var lg := Label.new()
+	lg.text = "Volume général"
+	lg.custom_minimum_size.x = 250
+	ligne_generale.add_child(lg)
+	var general := _curseur(Sons.general)
+	general.custom_minimum_size.x = 420
+	general.value_changed.connect(func(v: float) -> void: Sons.regler_general(v))
+	ligne_generale.add_child(general)
+
+	var defilement := ScrollContainer.new()
+	defilement.custom_minimum_size = Vector2(860, 430)
+	defilement.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	boite.add_child(defilement)
+	var lignes := VBoxContainer.new()
+	lignes.add_theme_constant_override("separation", 4)
+	lignes.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	defilement.add_child(lignes)
+	for e: Array in Sons.EVENEMENTS:
+		var ev: String = e[0]
+		var ligne := HBoxContainer.new()
+		ligne.add_theme_constant_override("separation", 8)
+		lignes.add_child(ligne)
+		var nom := Label.new()
+		nom.text = e[1]
+		nom.custom_minimum_size.x = 250
+		ligne.add_child(nom)
+		var choix := OptionButton.new()
+		choix.custom_minimum_size.x = 210
+		var noms: Array = Sons.variantes(ev)
+		for v: String in noms:
+			choix.add_item(_nom_variante(v))
+		choix.selected = maxi(noms.find(Sons.choix(ev)), 0)
+		choix.item_selected.connect(func(i: int) -> void:
+			Sons.choisir(ev, noms[i])
+			Sons.ecouter(ev))
+		ligne.add_child(choix)
+		var vol := _curseur(Sons.volume(ev))
+		vol.custom_minimum_size.x = 200
+		vol.value_changed.connect(func(v: float) -> void: Sons.regler_volume(ev, v))
+		ligne.add_child(vol)
+		var ecouter := Button.new()
+		ecouter.text = "Écouter"
+		ecouter.pressed.connect(func() -> void: Sons.ecouter(ev))
+		ligne.add_child(ecouter)
+
+	var aide := Label.new()
+	aide.text = "Choisir une variante la fait entendre. Les réglages s'appliquent tout de suite en jeu et sont gardés."
+	aide.modulate.a = 0.65
+	aide.add_theme_font_size_override("font_size", 13)
+	boite.add_child(aide)
+	var bas := HBoxContainer.new()
+	bas.alignment = BoxContainer.ALIGNMENT_CENTER
+	bas.add_theme_constant_override("separation", 12)
+	boite.add_child(bas)
+	var retour := Button.new()
+	retour.text = "Retour aux paramètres"
+	retour.pressed.connect(func() -> void:
+		_fond_sons.visible = false
+		_fond.visible = true)
+	bas.add_child(retour)
+	var fermer := Button.new()
+	fermer.text = "Fermer et jouer"
+	fermer.pressed.connect(fermer_menu)
+	bas.add_child(fermer)
+	_fond_sons.visible = false
+
+
+func _curseur(valeur: float) -> HSlider:
+	var c := HSlider.new()
+	c.min_value = 0.0
+	c.max_value = 1.5
+	c.step = 0.05
+	c.value = valeur
+	c.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	return c
+
+
+func _nom_variante(v: String) -> String:
+	if v == "synthese":
+		return "Fabriqué par le code"
+	if v == "aucun":
+		return "Aucun son"
+	return v.replace("_", " ").capitalize()
 
 
 func _liste(boite: VBoxContainer, nom: String) -> OptionButton:
@@ -226,12 +348,13 @@ func ouvrir() -> void:
 
 func fermer_menu() -> void:
 	_fond.visible = false
+	_fond_sons.visible = false
 	if Net.world != null:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
 func ouvert() -> bool:
-	return _fond.visible
+	return _fond.visible or _fond_sons.visible
 
 
 func _unhandled_key_input(event: InputEvent) -> void:

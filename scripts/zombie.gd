@@ -50,6 +50,12 @@ var _walk_time := 0.0
 const Personnage := preload("res://scripts/vitrine/personnage.gd")
 var _perso: Node3D
 
+# Sons (tout le monde)
+var _rale := randf_range(2.0, 9.0)   # secondes avant le prochain râle
+var _foulee := 0.0                    # distance parcourue depuis le dernier pas entendu
+var _avant := Vector3.ZERO
+var _mode_avant := "idle"
+
 
 func _ready() -> void:
 	_host = Net.server != null
@@ -281,18 +287,47 @@ func _process(delta: float) -> void:
 			global_position = global_position.lerp(target, minf(1.0, 15.0 * delta))
 		rotation.y = lerp_angle(rotation.y, state["yaw"], minf(1.0, 15.0 * delta))
 	_animate(delta)
+	_bruits(delta)
+
+
+## Ce qu'on entend d'un zombie : ses râles, son cri quand il repère quelqu'un, ses pas.
+func _bruits(delta: float) -> void:
+	if mode == "dead":
+		return
+	var chasse := mode == "chase" or mode == "attack"
+	if chasse and (_mode_avant == "idle" or _mode_avant == "walk"):
+		Sons.jouer("zombie_alerte", global_position + EYE)
+		_rale = randf_range(2.0, 4.0)
+	_mode_avant = mode
+	_rale -= delta
+	if _rale <= 0.0:
+		_rale = randf_range(2.5, 5.0) if chasse else randf_range(6.0, 14.0)
+		Sons.jouer("zombie_repos", global_position + EYE)
+	var fait := _flat(global_position - _avant).length()
+	_avant = global_position
+	if fait < 1.0:   # un saut de position n'est pas un pas
+		_foulee += fait
+	if _foulee >= (1.0 if chasse else 0.6):
+		_foulee = 0.0
+		Sons.jouer(Sons.pas_ici(global_position), global_position, -3.0 if chasse else -9.0)
 
 
 ## Réaction visuelle à un événement annoncé par l'hôte.
 func play_event(kind: String) -> void:
+	var bouche := global_position + EYE
 	match kind:
 		"attack":
+			Sons.jouer("zombie_coup", bouche)
 			# Le coup du personnage touche à 0,52 s : on part un peu plus loin pour tomber sur ATTACK_WINDUP.
 			_perso.jouer("frappe", 0.52 - ATTACK_WINDUP)
 		"hit":
+			Sons.jouer("coup_porte", global_position + CHEST)
+			Sons.jouer("zombie_mal", bouche)
 			_perso.direction_coup = Vector3.ZERO
 			_perso.jouer("encaisse")
 		"die":
+			Sons.jouer("coup_porte", global_position + CHEST)
+			Sons.jouer("zombie_mort", bouche)
 			mode = "dead"
 			collision_layer = 0  # on peut enjamber le corps
 			_perso.direction_coup = Vector3.ZERO

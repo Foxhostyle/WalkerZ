@@ -42,6 +42,7 @@ var breath := 100.0        # souffle : la course et les coups le dépensent
 var winded := false        # à bout de souffle : plus de course tant qu'on n'a pas récupéré
 var crouched := false
 var _fall_speed := 0.0
+var _stride := 0.0          # distance parcourue depuis le dernier pas entendu
 var _next_attack := 0.0
 var _swing: Tween
 var _gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity")
@@ -152,6 +153,7 @@ func set_dead(dead: bool) -> void:
 
 ## Geste d'attaque (coup de batte ou coup de poing).
 func play_attack() -> void:
+	Sons.jouer("coup_vide", null if is_local else global_position + Vector3(0, 1.3, 0))
 	if not is_local:
 		# L'annonce arrive au moment de l'impact : on prend le geste juste avant qu'il fouette.
 		_model.jouer("frappe", 0.42)
@@ -176,6 +178,8 @@ func apply_state(state: Dictionary, delta: float) -> void:
 		global_position = global_position.lerp(target, minf(1.0, 15.0 * delta))
 	rotation.y = lerp_angle(rotation.y, state["yaw"], minf(1.0, 15.0 * delta))
 	_head.rotation.x = state["pitch"]
+	if not _dead:
+		_footsteps(delta, float(state["speed"]), bool(state.get("crouched", false)))
 	_model.suivre(global_position, rotation.y)
 	var pitch: float = state["pitch"]
 	var devant := -global_transform.basis.z
@@ -268,7 +272,11 @@ func _physics_process(delta: float) -> void:
 	if not _dead:
 		_head.position.y = lerpf(_head.position.y, CROUCH_EYE if crouched else EYE_HEIGHT, minf(1.0, 10.0 * delta))
 
-	Net.send_state(global_position, rotation.y, _head.rotation.x, Vector2(velocity.x, velocity.z).length(), crouched)
+	var ground_speed := Vector2(velocity.x, velocity.z).length()
+	Net.send_state(global_position, rotation.y, _head.rotation.x, ground_speed, crouched)
+	if is_on_floor() and not _dead:
+		_footsteps(delta, ground_speed, crouched)
+	_body_sounds()
 
 	var item_id := -1
 	if not _dead and not _inventory_open():
@@ -277,6 +285,37 @@ func _physics_process(delta: float) -> void:
 		hud.show_prompt(item_id)
 	if item_id >= 0 and Input.is_action_just_pressed("interagir"):
 		Net.request_pickup(item_id)
+
+
+## Les pas : un par foulée, plus forts en courant, presque muets accroupi. Ce sont les mêmes
+## seuils que l'ouïe des zombies : ce qu'on entend de soi, ils l'entendent aussi.
+func _footsteps(delta: float, speed: float, low: bool) -> void:
+	if speed < 0.3:
+		_stride = 0.5
+		return
+	_stride += speed * delta
+	var running := speed > 4.5
+	if _stride < (1.05 if running else 0.72):
+		return
+	_stride = 0.0
+	var gain := -18.0 if low else (0.0 if running else -6.0)
+	Sons.jouer(Sons.pas_ici(global_position), null if is_local else global_position, gain)
+
+
+## Ce que le joueur entend de son propre corps, et le vent autour de lui.
+func _body_sounds() -> void:
+	var bleeding := 0.0
+	if not Net.body.is_empty():
+		for p: Dictionary in Net.body["plaies"]:
+			if not p["bandee"]:
+				bleeding += float(p["saigne"])
+	if _dead:
+		Sons.boucle("souffle", 0.0)
+		Sons.boucle("coeur", 0.0)
+	else:
+		Sons.boucle("souffle", clampf(1.0 - breath / 55.0, 0.0, 1.0))
+		Sons.boucle("coeur", maxf(clampf(bleeding / 6.0, 0.0, 1.0), clampf((50.0 - Net.health) / 40.0, 0.0, 1.0)))
+	Sons.boucle("vent", 0.35 if Sons.a_l_interieur(global_position) else 1.0)
 
 
 func _inventory_open() -> bool:
