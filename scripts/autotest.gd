@@ -9,6 +9,7 @@ extends Node
 ##   vitrine-*    : met en scène une capture d'écran (avec --screenshot)
 ##   survie       : le corps (hôte seul) : souffle, accroupi, soif, plaies, soins, maladie, mort de soif
 ##   lieux        : portes et fenêtres (hôte seul) : fermer, verrouiller, forcer, casser, enjamber, barricader, zombie qui défonce
+##   cerveau      : le combat (hôte seul) : seule la tête tue, le corps fait tomber, la lame plantée
 ##   film         : joue une petite partie à la place du joueur, pour l'enregistrer en vidéo
 
 const Grid := preload("res://scripts/grid.gd")
@@ -49,6 +50,8 @@ func _ready() -> void:
 			await _survie()
 		"lieux":
 			await _lieux()
+		"cerveau":
+			await _cerveau()
 		_:
 			_check("scenario connu", false)
 	print("TEST termine : %d echec(s)" % _failed)
@@ -1033,3 +1036,75 @@ func _objets(recus: Array[String]) -> void:
 	_check("apres trois jours, le robinet ne coule plus", recus.has("Le robinet crache un peu d'air. Plus une goutte.") and Net.body["eau"] < 41.0)
 	moi.global_position = Vector3(-150.0, 0.2, 150.0)
 	await _wait(0.3)
+
+
+# --- Cerveau : un zombie ne meurt que par la tête (hôte seul) ---
+
+func _cerveau() -> void:
+	const Items := preload("res://scripts/items.gd")
+	if Net.server == null:
+		_check("scenario reserve a l'hote", false)
+		return
+	var moi := _me()
+	var zombie: Node3D = Net.world._zombies[0]
+	var fiche: Dictionary = Net.server.zombies[0]
+	_check("la plupart des zombies sont lents, un sur cinq est vif", zombie.chase_speed > 4.0 and Net.world._zombies[1].chase_speed < 2.0 and Net.world._zombies[5].chase_speed > 4.0)
+	_check("batte ramassee", await _take("batte"))
+	# Un coup : on se place devant le zombie, on vise à la hauteur voulue, on frappe.
+	var coup := func(pente: float) -> void:
+		Net.server.player_data(Net.my_name)["hp"] = 100
+		Net.server.player_data(Net.my_name)["corps"]["plaies"].clear()
+		var z: Vector3 = zombie.global_position
+		moi.global_position = z + Vector3(-1.3, 0.1, 0.0)
+		moi.rotation.y = -PI / 2.0
+		moi._head.rotation.x = pente
+		await _wait(0.25)
+		Net.request_attack()
+		await _wait(0.85)
+
+	# Au corps : le crâne n'a rien, mais le zombie finit par tomber.
+	var coups_corps := 0
+	while not zombie.is_down() and coups_corps < 6:
+		await coup.call(-0.45)
+		coups_corps += 1
+	_check("les coups au corps n'entament pas le crane (%d)" % fiche["hp"], int(fiche["hp"]) == 100)
+	_check("au corps, il finit par tomber (%d coups de batte)" % coups_corps, zombie.is_down() and coups_corps >= 2 and coups_corps <= 4)
+	_check("il n'est pas mort pour autant", not zombie.is_dead())
+	# À terre : chaque coup compte pour la tête, et davantage.
+	await coup.call(-0.9)
+	_check("a terre, un coup de batte enfonce le crane (%d)" % fiche["hp"], int(fiche["hp"]) == 49 and zombie._perso.tete_stade == 1)
+	var attente := 0
+	while zombie.is_down() and attente < 30:
+		await _wait(0.2)
+		attente += 1
+	_check("il se releve", not zombie.is_down() and not zombie.is_dead())
+	# Debout, en visant la tête : le coup porte au crâne.
+	await coup.call(0.0)
+	_check("vise a la tete, le coup porte au crane (%d), les degats se voient" % fiche["hp"], int(fiche["hp"]) == 15 and zombie._perso.tete_stade == 2)
+	moi.global_position = zombie.global_position + Vector3(-1.1, 0.1, 0.0)
+	moi._head.rotation.x = 0.05
+	await _shot("crane")
+	# En visant les jambes : rien au crâne.
+	await coup.call(-0.75)
+	_check("vise aux jambes, le crane ne bouge pas", int(fiche["hp"]) == 15)
+
+	# Le couteau : planté dans le crâne d'un zombie à terre, il tue d'un coup.
+	fiche["hp"] = 100
+	zombie._perso.tete_stade = 0
+	var id_couteau: int = Net.server.next_id
+	Net.server._add_world_item(id_couteau, "couteau", moi.global_position + Vector3(0.3, 0.1, 0))
+	Net.server.next_id += 1
+	Net.request_pickup(id_couteau)
+	await _wait(0.3)
+	var place: Dictionary = Grid.find_spot(Net.inventory, "batte")
+	Net.request_move(int(_item("batte")["uid"]), "sac", place["x"], place["y"], place["rot"])
+	await _wait(0.2)
+	Net.request_move(int(_item("couteau")["uid"]), "main", 0, 0, false)
+	await _wait(0.3)
+	_check("couteau en main", Net.players[Net.my_id()]["weapon"] == "couteau")
+	zombie._down = 3.0
+	zombie.mode = "down"
+	var morts_avant: int = Sons.compte["zombie_mort"]
+	await coup.call(-0.9)
+	_check("une lame plantee dans le crane tue d'un coup, sans un cri", zombie.is_dead() and Net.zombies[0]["mode"] == "dead" and Sons.compte["zombie_mort"] == morts_avant)
+	_check("le couteau n'a qu'un petit coup contre un crane (%d) quand il ne se plante pas" % Items.TYPES["couteau"]["arme"]["tete"], int(Items.TYPES["couteau"]["arme"]["tete"]) < 34)

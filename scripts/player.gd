@@ -135,6 +135,10 @@ func set_weapon(type: String) -> void:
 		_hand.rotation_degrees = BAT_REST
 		var visual := Items.make_mesh(type)
 		visual.position.y = 0.28  # tenue par le bas du manche
+		if type != "batte":
+			# Les autres outils sont modelés couchés : on les redresse, tenus par un bout.
+			visual.rotation.x = -PI / 2.0
+			visual.position.y = float(Items.TYPES[type]["taille"].z) / 2.0
 		_hand.add_child(visual)
 
 
@@ -171,6 +175,13 @@ func play_attack() -> void:
 	if _weapon == "":
 		_swing.tween_property(_hand, "position", _hand_rest + Vector3(-0.08, 0.06, -0.35), 0.1)
 		_swing.tween_property(_hand, "position", _hand_rest, 0.25)
+	elif _weapon == "couteau":
+		# On plante : la lame part droit devant, puis revient.
+		_swing.tween_property(_hand, "rotation_degrees", Vector3(-98, 0, 0), 0.07)
+		_swing.parallel().tween_property(_hand, "position", _hand_rest + Vector3(-0.2, 0.28, -0.3), 0.09)
+		_swing.tween_interval(0.08)
+		_swing.tween_property(_hand, "rotation_degrees", BAT_REST, 0.25)
+		_swing.parallel().tween_property(_hand, "position", _hand_rest, 0.25)
 	else:
 		_swing.tween_property(_hand, "rotation_degrees", BAT_STRIKE, 0.13)
 		_swing.tween_property(_hand, "rotation_degrees", BAT_REST, 0.35)

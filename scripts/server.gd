@@ -18,6 +18,10 @@ const PICKUP_RANGE := 4.0
 const MAX_HP := 100
 const ZOMBIE_HP := 100
 const AUTOSAVE_SECONDS := 10.0
+const HEAD_LOW := 1.38        # un coup qui arrive entre ces deux hauteurs touche la tête
+const HEAD_HIGH := 1.95
+const HEAD_WIDTH := 0.34      # ... s'il ne passe pas à côté
+const LEGS_HIGH := 0.75
 const ATTACK_NOISE := 10.0  # distance à laquelle un coup s'entend
 const COUGH_NOISE := 9.0    # distance à laquelle une toux s'entend
 
@@ -604,8 +608,14 @@ func attack(peer: int) -> void:
 	var state: Dictionary = Net.states[peer]
 	var feet: Vector3 = state["pos"]
 	var yaw: float = state["yaw"]
-	var eye := feet + Vector3(0, 1.6, 0)
+	var pitch: float = state["pitch"]
+	var eye := feet + Vector3(0, 1.0 if state.get("crouched", false) else 1.6, 0)
 	var forward := Vector3(-sin(yaw), 0, -cos(yaw))
+	# Le coup part là où l'on regarde : il touche le zombie le plus proche de l'axe du regard,
+	# et l'endroit visé (tête, corps, jambes) décide de ce qu'il fait.
+	var touche: Node = null
+	var ecart_min := 0.6
+	var avance := 0.0
 	for zombie in Net.world.zombie_nodes():
 		if zombie.is_dead():
 			continue
@@ -615,11 +625,28 @@ func attack(peer: int) -> void:
 		var dist := to.length()
 		if dist > float(weapon["portee"]):
 			continue
-		if dist > 0.3 and forward.dot(to / dist) < 0.5:
+		var le_long := to.dot(forward)
+		if le_long < 0.0 and dist > 0.4:
+			continue
+		var ecart := (to - forward * le_long).length()
+		if ecart >= ecart_min:
 			continue
 		if not Net.world.line_clear(eye, zombie.global_position + Vector3(0, 1.2, 0)):
 			continue
-		zombie.hurt(int(weapon["degats"]), feet, float(weapon["recul"]), peer)
+		touche = zombie
+		ecart_min = ecart
+		avance = maxf(le_long, 0.3)
+	if touche == null:
+		return
+	var hauteur: float = eye.y + tan(pitch) * avance - float(touche.global_position.y)
+	var zone := "corps"
+	if touche.is_down():
+		zone = "tete"   # à terre, il n'y a plus qu'à achever
+	elif hauteur >= HEAD_LOW and hauteur <= HEAD_HIGH and ecart_min <= HEAD_WIDTH:
+		zone = "tete"
+	elif hauteur < LEGS_HIGH:
+		zone = "jambes"
+	touche.hurt(weapon, zone, feet, peer)
 
 
 ## "by_zombie" : le coup laisse une plaie (morsure ou entaille) en plus des dégâts.

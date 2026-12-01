@@ -66,6 +66,14 @@ func _ready() -> void:
 	add_child(_flash)
 	_flash.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
+	# Un point à peine visible au centre : où part le coup. C'est la seule aide permanente.
+	var point := ColorRect.new()
+	point.color = Color(1, 1, 1, 0.38)
+	point.size = Vector2(3, 3)
+	add_child(point)
+	point.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	point.position -= Vector2(1.5, 1.5)
+
 	var cross := _label("+", Control.PRESET_CENTER)
 	cross.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_aides.append(cross)

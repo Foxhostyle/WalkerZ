@@ -75,6 +75,9 @@ Invoke-Game @('--host', '--new', '--name=Hote', '--save=user://test6.sav', '--te
 "=== 8. Hote seul : portes et fenetres ==="
 Invoke-Game @('--host', '--new', '--name=Hote', '--save=user://test7.sav', '--test=lieux')
 
+"=== 9. Hote seul : le combat, seule la tete tue ==="
+Invoke-Game @('--host', '--new', '--name=Hote', '--save=user://test8.sav', '--test=cerveau')
+
 Remove-Item "$env:APPDATA\Godot\app_userdata\Walker Z\test*.sav" -ErrorAction SilentlyContinue
 "=== Total des echecs : $total ==="
 exit $total

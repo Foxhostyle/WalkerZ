@@ -35,6 +35,8 @@ var mort := false
 ## avec suivre() ; le personnage en déduit sa vitesse, son pas et la pose de ses pieds.
 var pilote := false
 var batte_visible := true
+## Dégâts visibles à la tête : 0 intacte, 1 entamée, 2 enfoncée, 3 défoncée.
+var tete_stade := 0
 
 # Démarches : deux par personnage, mélangées selon la vitesse.
 # pose_* : phase où le pied se pose ; vol_* : part du cycle passée en l'air ; biais_* : décalage
@@ -1148,6 +1150,10 @@ func _ecrire() -> void:
 		_sq.set_bone_pose_rotation(k, loc.basis.orthonormalized().get_rotation_quaternion())
 	if type == "survivant":
 		_sq.set_bone_pose_scale(M.BATTE, Vector3.ONE if batte_visible else Vector3.ONE * 0.001)
+	if _tete_faite != tete_stade:
+		_maj_tete()
+	if tete_stade >= 3:
+		_sq.set_bone_pose_scale(_sq.find_bone("tete"), Vector3(1.12, 0.74, 1.06))
 
 
 # --- Actions ---
@@ -1269,3 +1275,54 @@ func _definir_action(nom: String) -> Dictionary:
 			"c_torsion": [[0.0, z], [0.3, Vector3(0.05, 0.2, 0.3)], [0.9, Vector3(0.2, 0.35, 0.3)], [1.3, Vector3(0.3, 0.3, 0.55)], [1.7, Vector3(0.3, 0.28, 0.75)], [2.6, Vector3(0.3, 0.28, 0.75)]],
 		}, "evts": []}
 	return {}
+
+
+# --- Dégâts à la tête ---
+
+var _tete_faite := 0
+var _plaies_tete: Node3D
+
+
+## Montre le crâne qui s'abîme : une plaie sombre qui grandit, du sang qui coule sur le visage,
+## puis la boîte crânienne qui s'affaisse. Les pièces suivent l'os de la tête.
+func _maj_tete() -> void:
+	_tete_faite = tete_stade
+	if _sq == null:
+		return
+	if _plaies_tete == null:
+		var attache := BoneAttachment3D.new()
+		attache.bone_name = "tete"
+		_sq.add_child(attache)
+		_plaies_tete = Node3D.new()
+		attache.add_child(_plaies_tete)
+		var sang := StandardMaterial3D.new()
+		sang.albedo_color = Color(0.2, 0.015, 0.012)
+		sang.roughness = 0.35
+		var chair := StandardMaterial3D.new()
+		chair.albedo_color = Color(0.32, 0.06, 0.05)
+		chair.roughness = 0.7
+		# [stade minimal, centre, taille, matière] dans le repère de la tête (crâne vers +y, visage vers -z).
+		var pieces := [
+			[1, Vector3(0.045, 0.15, -0.02), Vector3(0.11, 0.05, 0.11), chair],
+			[1, Vector3(0.07, 0.09, -0.085), Vector3(0.03, 0.11, 0.02), sang],
+			[2, Vector3(-0.01, 0.155, 0.0), Vector3(0.17, 0.06, 0.16), chair],
+			[2, Vector3(0.0, 0.06, -0.098), Vector3(0.1, 0.16, 0.02), sang],
+			[2, Vector3(-0.085, 0.08, 0.0), Vector3(0.02, 0.13, 0.09), sang],
+			[3, Vector3(0.0, 0.13, 0.0), Vector3(0.2, 0.09, 0.2), sang],
+			[3, Vector3(0.03, 0.0, -0.1), Vector3(0.13, 0.09, 0.03), chair],
+		]
+		for p: Array in pieces:
+			var bille := SphereMesh.new()
+			bille.radius = 0.5
+			bille.height = 1.0
+			bille.radial_segments = 10
+			bille.rings = 5
+			bille.material = p[3]
+			var mi := MeshInstance3D.new()
+			mi.mesh = bille
+			mi.position = p[1]
+			mi.scale = p[2]
+			mi.set_meta("stade", p[0])
+			_plaies_tete.add_child(mi)
+	for mi in _plaies_tete.get_children():
+		(mi as Node3D).visible = tete_stade >= int(mi.get_meta("stade"))

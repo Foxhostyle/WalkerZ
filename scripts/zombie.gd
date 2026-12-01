@@ -3,7 +3,10 @@ extends CharacterBody3D
 ## Chez les autres joueurs, il se contente de suivre ce que l'hôte envoie.
 
 const WALK_SPEED := 0.9       # quand il erre
-const CHASE_SPEED := 4.2      # plus rapide qu'un joueur qui marche, moins qu'un joueur qui court
+const FAST_SPEED := 4.2       # un zombie vif : plus rapide qu'un joueur qui marche, moins qu'un joueur qui court
+const SLOW_SPEED := 1.7       # un zombie ordinaire : on le distance en marchant
+const BALANCE := 55.0         # coups au corps encaissés avant de tomber
+const DOWN_TIME := 3.5        # secondes passées à terre
 const SIGHT_RANGE := 20.0
 const SIGHT_DOT := 0.26       # champ de vision d'environ 150 degrés
 const CLOSE_RANGE := 2.5      # à cette distance, il vous remarque même de dos
@@ -47,6 +50,9 @@ var _knock := Vector3.ZERO
 var _wait := 2.0
 var _walk_time := 0.0
 var _perceives := false     # il voit ou entend quelqu'un en ce moment
+var _balance := 0.0          # ce qu'il a encaissé au corps depuis sa dernière chute
+var _down := 0.0             # temps restant à terre
+var chase_speed := FAST_SPEED
 var _bang := 0.0             # temps avant le prochain coup dans une porte
 
 # Animation (tout le monde) : le corps et la démarche viennent de scripts/vitrine/personnage.gd.
@@ -66,6 +72,9 @@ func _ready() -> void:
 	_data = Net.zombies[zombie_id]
 	mode = _data["mode"]
 	_build_body()
+	# La plupart sont lents ; un sur cinq est vif.
+	chase_speed = FAST_SPEED if zombie_id % 5 == 0 else SLOW_SPEED
+	_perso.tete_stade = head_stage(int(_data.get("hp", 100)))
 	collision_layer = 8  # couche "zombies" : bloque les joueurs
 	collision_mask = 1   # bloqué par le décor uniquement
 	if mode == "dead":
@@ -87,7 +96,14 @@ func _physics_process(delta: float) -> void:
 	_cooldown = maxf(0.0, _cooldown - delta)
 	_repath -= delta
 	var move := Vector3.ZERO
-	if _stagger > 0.0:
+	if _down > 0.0:
+		# À terre : il ne bouge pas, ne frappe pas, puis se relève.
+		_down -= delta
+		_balance = maxf(0.0, _balance - 10.0 * delta)
+		if _down <= 0.0:
+			mode = "chase"
+			Net.send_zombie_event(zombie_id, "rise")
+	elif _stagger > 0.0:
 		# Sonné par un coup : il recule et ne fait rien d'autre.
 		_stagger -= delta
 		move = _knock
@@ -197,7 +213,7 @@ func _chase(delta: float) -> Vector3:
 		_memory = minf(_memory, 1.5)
 		return Vector3.ZERO
 	_face(dir, delta)
-	return dir * CHASE_SPEED
+	return dir * chase_speed
 
 
 func _wander(delta: float) -> Vector3:
@@ -231,27 +247,63 @@ func _strike() -> void:
 
 
 ## Il reçoit un coup (appelé par l'hôte).
-func hurt(damage: int, from: Vector3, stagger: float, by_peer: int) -> void:
+## Il reçoit un coup (appelé par l'hôte). Un zombie ne meurt que par le cerveau :
+##   à la tête, une arme contondante entame le crâne jusqu'à ce qu'il cède ; une lame plantée
+##   tue d'un coup, sauf s'il est en train de frapper (elle ripe et ne fait qu'entailler) ;
+##   au corps et aux jambes, les coups le repoussent et finissent par le faire tomber.
+func hurt(arme: Dictionary, zone: String, from: Vector3, by_peer: int) -> void:
 	if mode == "dead":
 		return
-	_data["hp"] = int(_data["hp"]) - damage
 	_target = by_peer
 	_goal = from
 	_memory = MEMORY
-	if int(_data["hp"]) <= 0:
-		mode = "dead"
-		_data["mode"] = "dead"
-		_data["pos"] = global_position
-		Net.send_zombie_state(zombie_id, global_position, rotation.y, mode)
-		Net.send_zombie_event(zombie_id, "die")
-		Net.server.zombie_killed(by_peer)
-		return
-	Net.send_zombie_event(zombie_id, "hit")
-	if stagger > 0.0:
-		_stagger = stagger
+	if zone == "tete":
+		var plante: bool = arme.get("pointe", false) and (mode != "attack" or _down > 0.0)
+		var degats := float(arme["tete"]) * (1.5 if _down > 0.0 else 1.0)
+		_data["hp"] = 0 if plante else int(_data["hp"]) - int(degats)
+		if int(_data["hp"]) <= 0:
+			mode = "dead"
+			_data["mode"] = "dead"
+			_data["pos"] = global_position
+			Net.send_zombie_state(zombie_id, global_position, rotation.y, mode)
+			Net.send_zombie_event(zombie_id, "stab" if plante else "die")
+			Net.server.zombie_killed(by_peer)
+			return
+		Net.send_zombie_event(zombie_id, "head%d" % head_stage(int(_data["hp"])))
+	else:
+		# Au corps : pas de mort, mais il perd l'équilibre. Aux jambes, plus vite encore.
+		_balance += float(arme["degats"]) * (1.7 if zone == "jambes" else 1.0)
+		if _balance >= BALANCE and _down <= 0.0:
+			_balance = 0.0
+			_down = DOWN_TIME
+			_windup = 0.0
+			_stagger = 0.0
+			mode = "down"
+			Net.send_zombie_event(zombie_id, "fall")
+			return
+		Net.send_zombie_event(zombie_id, "hit")
+	var recul: float = arme["recul"]
+	if recul > 0.0 and _down <= 0.0:
+		_stagger = recul
 		_windup = 0.0
 		mode = "stagger"
 		_knock = _flat(global_position - from).normalized() * 2.0
+
+
+## Vrai s'il est à terre (vivant) : on peut l'achever.
+func is_down() -> bool:
+	return _down > 0.0 and mode != "dead"
+
+
+## Stade des dégâts visibles à la tête, selon ce qu'il reste du crâne.
+static func head_stage(crane: int) -> int:
+	if crane <= 0:
+		return 3
+	if crane <= 34:
+		return 2
+	if crane <= 67:
+		return 1
+	return 0
 
 
 func _target_alive() -> bool:
@@ -340,6 +392,26 @@ func play_event(kind: String) -> void:
 			Sons.jouer("zombie_coup", bouche)
 			# Le coup du personnage touche à 0,52 s : on part un peu plus loin pour tomber sur ATTACK_WINDUP.
 			_perso.jouer("frappe", 0.52 - ATTACK_WINDUP)
+		"fall":
+			Sons.jouer("coup_porte", global_position + CHEST)
+			_perso.direction_coup = Vector3.ZERO
+			_perso.jouer("chute")
+		"rise":
+			_perso.relever(global_position, rotation.y)
+		"head1", "head2", "head3":
+			_perso.tete_stade = int(kind.right(1))
+			Sons.jouer("coup_porte", global_position + EYE)
+			Sons.jouer("zombie_mal", bouche)
+			_perso.direction_coup = Vector3.ZERO
+			_perso.jouer("encaisse")
+		"stab":
+			# Une lame plantée dans le crâne : il s'effondre sans un cri.
+			_perso.tete_stade = maxi(_perso.tete_stade, 2)
+			Sons.jouer("coup_porte", global_position + EYE)
+			mode = "dead"
+			collision_layer = 0
+			_perso.direction_coup = Vector3.ZERO
+			_perso.jouer("chute")
 		"bang":
 			_perso.jouer("frappe", 0.52 - ATTACK_WINDUP)
 		"hit":
@@ -348,6 +420,7 @@ func play_event(kind: String) -> void:
 			_perso.direction_coup = Vector3.ZERO
 			_perso.jouer("encaisse")
 		"die":
+			_perso.tete_stade = 3
 			Sons.jouer("coup_porte", global_position + CHEST)
 			Sons.jouer("zombie_mort", bouche)
 			mode = "dead"
