@@ -2,7 +2,9 @@ extends Node3D
 ## Banc d'essai des personnages de la vitrine : un trajet réel (départ, arrêt, virage,
 ## changement d'allure), les actions, et l'export des positions d'articulations image par image.
 ## Options (après "--") : --perso=zombie|survivant|duo  --scenario=trajet|ligne|actions|chute|repos
-##   --vue=profil|face|trois|silhouette|large  --csv=CHEMIN  --sol=plat|bosses  --graine=N
+##   --vue=profil|face|trois|silhouette|large|portrait|rang  --csv=CHEMIN  --sol=plat|bosses  --graine=N
+##   --rang=N : N personnages côte à côte, graines successives (pour comparer les apparences)
+##   --tour=ANGLE : tourne les personnages du rang (degrés), pour les voir de dos ou de profil
 
 const Personnage := preload("res://scripts/vitrine/personnage.gd")
 
@@ -27,15 +29,24 @@ func _ready() -> void:
 	_decor(vue)
 
 	var types := ["zombie", "survivant"] if qui == "duo" else [qui]
+	var rang := int(_args.get("rang", "0"))
+	if rang > 0:
+		types = []
+		for k in rang:
+			types.append("zombie" if qui == "zombie" or (qui == "duo" and k % 2 == 0) else "survivant")
 	for k in types.size():
 		var p: Node3D = Personnage.new()
 		p.type = types[k]
-		p.graine = int(_args.get("graine", "0"))
+		p.graine = int(_args.get("graine", "0")) + (k if rang > 0 else 0)
 		if _args.get("sol", "plat") == "bosses":
 			p.sol = _bosses
 		add_child(p)
 		var depart := Vector3(0, 0, -1.6 * k)
-		p.placer(depart, -PI / 2.0)
+		var cap_depart := -PI / 2.0
+		if rang > 0:
+			depart = Vector3((k - (rang - 1) * 0.5) * 0.85, 0, 0)
+			cap_depart = PI + deg_to_rad(float(_args.get("tour", "0")))
+		p.placer(depart, cap_depart)
 		_persos.append(p)
 		_etapes.append(_scenario(scenario, types[k], depart))
 		_attente.append(0.0)
@@ -149,6 +160,15 @@ func _placer_camera() -> void:
 			_cam.fov = float(_args.get("fov", "12"))
 			_cam.position = Vector3(centre.x, 1.6, centre.z + 30)
 			_cam.look_at(centre + Vector3(0, 0.9, 0))
+		"portrait":
+			_cam.fov = 22
+			var haut := float(_args.get("haut", "1.55"))
+			_cam.position = centre + Vector3(0.5, haut + 0.05, float(_args.get("recul", "2.4")))
+			_cam.look_at(centre + Vector3(0, haut, 0))
+		"rang":
+			_cam.fov = 30
+			_cam.position = centre + Vector3(0.0, 1.25, float(_args.get("recul", "5.2")))
+			_cam.look_at(centre + Vector3(0, 0.95, 0))
 		"large":
 			_cam.fov = 40
 			_cam.position = Vector3(centre.x + 1.0, 1.6, centre.z + 7)

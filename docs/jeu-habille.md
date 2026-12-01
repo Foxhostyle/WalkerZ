@@ -15,6 +15,20 @@
 - **La rue** : chaussée mouillée, deux épaves, poteaux et fils, herbe, feuilles mortes, grands arbres, pentes boisées au loin.
 - **Les personnages** : les zombies et les autres joueurs ont un corps animé (marche, course, coup, encaissement, chute) à la place des boîtes et de la capsule.
 
+## Les personnages, de plus près
+
+Les zombies et les survivants ne sont plus des mannequins lisses. Chacun a un visage (arcades, nez, orbites, mâchoire), des oreilles, des cheveux, des mains avec des doigts, et des vêtements qui ont une matière : trame du tissu, plis, usure, boue qui remonte par le bas des jambes, sang séché aux bords déchirés. Aucune image n'est utilisée : tout est calculé.
+
+Chaque personnage est différent selon son numéro : taille, corpulence, teint, coiffure, vêtements (chemise, maillot, pull, veste), manche arrachée, pied nu, blessures. Les survivants portent une capuche, un bonnet ou rien. Toutes les teintes restent ternes ; le rouge ne sert qu'au sang.
+
+| Les morts | Les vivants |
+|---|---|
+| ![Six zombies](jeu/perso-zombies.jpg) | ![Six survivants](jeu/perso-survivants.jpg) |
+
+![Visages de près](jeu/perso-visages.jpg)
+
+Pour comparer les apparences :  (ou ,  pour les voir de dos,  pour les visages).
+
 | | |
 |---|---|
 | ![Les maisons](jeu/maisons.jpg) | ![Un intérieur](jeu/int.jpg) |
@@ -50,7 +64,8 @@ Presque rien, et c'est voulu : murs, portes, meubles, voitures et butin sont aux
 
 ## Défauts connus
 
-- De près, les personnages restent des mannequins : pas de visage, mains en moufles.
+- De très près, les visages restent sommaires : pas de paupières qui bougent, pas d'expression, bouche figée.
+- Les nouvelles matières des personnages n'ont été vues qu'en rendu logiciel : leur coût sur une vraie carte graphique n'est pas mesuré. Fabriquer un personnage prend environ 20 millièmes de seconde, au moment où il apparaît.
 - La course du zombie est frénétique (quatre à cinq pas par seconde), et il fait une fente basse pendant deux dixièmes de seconde quand il démarre d'un coup.
 - Un autre joueur sans arme garde les mains jointes comme s'il tenait une batte ; son coup de poing réutilise le geste de batte.
 - Un joueur déjà mort quand on rejoint la partie rejoue sa chute.
