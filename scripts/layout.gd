@@ -289,8 +289,8 @@ static func ouvertures(index: int) -> Array:
 			out = [
 				_ouv("porte", "facade", 0.8, 0.8 + DOOR_W),
 				_ouv("fenetre", "facade", lf - 2.7, lf - 1.5),
-				_ouv("fenetre", "fond", 1.0, 2.0),
-				_ouv("porte", "fond", lf - 2.6, lf - 2.6 + DOOR_W),
+				_ouv("porte", "fond", 1.0, 1.0 + DOOR_W),
+				_ouv("fenetre", "fond", lf - 2.5, lf - 1.5),
 				_ouv("porte", "cloison", lc / 2.0 - 0.5, lc / 2.0 + 0.5),
 			]
 		"mairie":
@@ -397,14 +397,14 @@ static func meubles(index: int) -> Array:
 			out = [
 				_meuble("table", w / 2.0 - 1.7, d / 2.0 - 1.5, Vector3(1.4, 0.8, 0.8)),
 				_meuble("buffet", w / 2.0 - 1.5, zc + 0.42, Vector3(1.6, 1.0, 0.45), "salon"),
-				_meuble("placard", -w / 2.0 + 1.5, -d / 2.0 + 0.42, Vector3(1.8, 2.0, 0.45), "cuisine"),
+				_meuble("placard", -w / 2.0 + 0.42, -d / 2.0 + 1.3, Vector3(1.8, 2.0, 0.45), "cuisine", PI / 2.0),
 				_meuble("frigo", -w / 2.0 + 0.55, zc - 0.55, Vector3(0.7, 1.8, 0.7), "frigo"),
 			]
 		"mairie":
 			out = [
 				_meuble("table", 2.6, d / 2.0 - 2.2, Vector3(1.8, 0.8, 0.9)),
 				_meuble("armoire", -w / 2.0 + 1.3, zc + 0.42, Vector3(1.6, 2.0, 0.45), "bureau"),
-				_meuble("armoire", w / 2.0 - 1.3, -d / 2.0 + 0.42, Vector3(1.6, 2.0, 0.45), "bureau"),
+				_meuble("armoire", -w / 2.0 + 1.3, -d / 2.0 + 0.42, Vector3(1.6, 2.0, 0.45), "bureau"),
 			]
 		"eglise":
 			for rang in 6:
@@ -415,10 +415,10 @@ static func meubles(index: int) -> Array:
 			var genre: String = b["genre"]
 			var rayon := {"boulangerie": "pain", "cafe": "bar", "pharmacie": "pharmacie", "epicerie": "epicerie"}[genre] as String
 			out = [
-				_meuble("comptoir", -w / 2.0 + 1.9, zc + 1.5, Vector3(2.4, 1.0, 0.6), "bar" if genre == "cafe" else ""),
+				_meuble("comptoir", -w / 2.0 + 1.5, zc + 1.6, Vector3(2.0, 1.0, 0.6), "bar" if genre == "cafe" else ""),
 				_meuble("rayon", -w / 2.0 + 0.45, zc + 3.7, Vector3(1.8, 1.9, 0.45), rayon, PI / 2.0),
-				_meuble("rayon", w / 2.0 - 1.6, zc + 0.42, Vector3(1.8, 1.9, 0.45), rayon),
-				_meuble("placard", w / 2.0 - 1.4, -d / 2.0 + 0.42, Vector3(1.6, 2.0, 0.45), "reserve"),
+				_meuble("rayon", w / 2.0 - 1.0, zc + 0.42, Vector3(1.4, 1.9, 0.45), rayon),
+				_meuble("placard", -w / 2.0 + 1.3, -d / 2.0 + 0.42, Vector3(1.6, 2.0, 0.45), "reserve"),
 			]
 	var repere := repere_bat(index)
 	for k in out.size():

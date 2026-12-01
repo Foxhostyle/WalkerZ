@@ -900,3 +900,74 @@ func _lieux() -> void:
 	Net.request_opening(41, "basculer")
 	await _wait(0.3)
 	_check("une porte defoncee ne se referme plus", Net.openings[41]["ouverte"])
+	await _bourg()
+
+
+## Le bourg : son plan tient debout, les zombies y trouvent leur chemin, les meubles se fouillent.
+func _bourg() -> void:
+	const Layout := preload("res://scripts/layout.gd")
+	var moi := _me()
+	var bats := Layout.batiments()
+	_check("le village compte 21 batiments, dont l'eglise et la mairie", bats.size() == 21 and bats[17]["genre"] == "eglise" and bats[16]["genre"] == "mairie")
+	var bloques: Array[String] = []
+	for o: Dictionary in Layout.toutes_ouvertures():
+		if o["type"] == "porte" and o["mur"] != "cloison":
+			var devant := Layout.centre_ouverture(o) + Layout.dehors(o) * 1.2
+			if not Layout.batiment_ici(devant.x, devant.z, 0.1).is_empty():
+				bloques.append(str(o["id"]))
+	_check("aucune porte ne donne dans un autre batiment %s" % str(bloques), bloques.is_empty())
+	var mal_places := 0
+	for p in Layout.zombie_spawns():
+		if not Layout.batiment_ici(p.x, p.z, 0.4).is_empty():
+			mal_places += 1
+	_check("aucun zombie n'apparait dans un mur", mal_places == 0)
+	_check("13 zombies au depart", Net.zombies.size() == 13)
+
+	# Les zombies trouvent le chemin de la rue jusqu'au fond d'un commerce (portes ouvertes ou non).
+	var boulangerie: Dictionary = bats[7]
+	var fond := Layout.repere_bat(7) * Vector3(0, 0, -float(boulangerie["d"]) / 2.0 + 1.5)
+	var chemin := NavigationServer3D.map_get_path(moi.get_world_3d().navigation_map, Vector3(75, 0, 3), fond, true)
+	_check("un trajet mene de la rue a la reserve de la boulangerie (%d points)" % chemin.size(), chemin.size() >= 3 and Vector2(chemin[chemin.size() - 1].x - fond.x, chemin[chemin.size() - 1].z - fond.z).length() < 1.0)
+
+	# Chaque pièce de chaque bâtiment du bourg est accessible à pied depuis la rue.
+	var inaccessibles: Array[String] = []
+	for b: Dictionary in bats:
+		if b["genre"] == "pavillon":
+			continue
+		var devant: float = Layout.profondeur_devant(b)
+		var points := [Vector3(0, 0, float(b["d"]) / 2.0 - 1.0)]
+		if devant > 0.0:
+			points.append(Vector3(0.2, 0, float(b["d"]) / 2.0 - devant - 1.2))
+		for local: Vector3 in points:
+			var but: Vector3 = Layout.repere_bat(b["index"]) * local
+			var trajet := NavigationServer3D.map_get_path(moi.get_world_3d().navigation_map, Vector3(75, 0, 3), but, true)
+			if trajet.size() < 2 or Vector2(trajet[trajet.size() - 1].x - but.x, trajet[trajet.size() - 1].z - but.z).length() > 1.0:
+				inaccessibles.append("%s %d" % [b["genre"], b["index"]])
+	_check("toutes les pieces du bourg sont accessibles %s" % str(inaccessibles), inaccessibles.is_empty())
+
+	# Fouiller une armoire de la pharmacie : le butin caché apparaît, une seule fois.
+	var meuble := {}
+	for m: Dictionary in Layout.meubles(13):
+		if m["butin"] == "pharmacie":
+			meuble = m
+	_check("la pharmacie a des rayons a fouiller", bats[13]["genre"] == "pharmacie" and not meuble.is_empty())
+	var id := int(meuble["id"])
+	var attendu: int = (Net.server.hidden[id] as Array).size()
+	var repere: Transform3D = meuble["monde"]
+	var devant_meuble := repere * Vector3(0, 0, 1.0)
+	moi.global_position = Vector3(devant_meuble.x, 0.2, devant_meuble.z)
+	await _wait(0.4)
+	var avant := Net.world_items.size()
+	_check("le butin d'un meuble ne se voit pas avant de fouiller (%d objets caches)" % attendu, attendu >= 2 and not Net.containers.get(id, false))
+	Net.request_search(id)
+	await _wait(0.3)
+	_check("fouiller fait apparaitre le butin (%d objets)" % (Net.world_items.size() - avant), Net.containers.get(id, false) and Net.world_items.size() == avant + attendu)
+	var a_portee := 0
+	for item_id in Net.world_items:
+		var p: Vector3 = Net.world_items[item_id]["pos"]
+		if p.distance_to(moi.global_position) < 2.0:
+			a_portee += 1
+	_check("le butin est pose a portee de main (%d)" % a_portee, a_portee >= attendu)
+	Net.request_search(id)
+	await _wait(0.3)
+	_check("un meuble ne se fouille qu'une fois", Net.world_items.size() == avant + attendu)
