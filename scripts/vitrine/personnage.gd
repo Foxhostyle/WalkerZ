@@ -37,6 +37,8 @@ var pilote := false
 var batte_visible := true
 ## Dégâts visibles à la tête : 0 intacte, 1 entamée, 2 enfoncée, 3 défoncée.
 var tete_stade := 0
+var casque := false       # un casque militaire sur la tête
+var champignon := false   # la tête d'un claqueur, couverte d'excroissances pâles
 
 # Démarches : deux par personnage, mélangées selon la vitesse.
 # pose_* : phase où le pied se pose ; vol_* : part du cycle passée en l'air ; biais_* : décalage
@@ -1150,7 +1152,7 @@ func _ecrire() -> void:
 		_sq.set_bone_pose_rotation(k, loc.basis.orthonormalized().get_rotation_quaternion())
 	if type == "survivant":
 		_sq.set_bone_pose_scale(M.BATTE, Vector3.ONE if batte_visible else Vector3.ONE * 0.001)
-	if _tete_faite != tete_stade:
+	if _tete_faite != tete_stade + (10 if casque else 0) + (20 if champignon else 0):
 		_maj_tete()
 	if tete_stade >= 3:
 		_sq.set_bone_pose_scale(_sq.find_bone("tete"), Vector3(1.12, 0.74, 1.06))
@@ -1286,7 +1288,7 @@ var _plaies_tete: Node3D
 ## Montre le crâne qui s'abîme : une plaie sombre qui grandit, du sang qui coule sur le visage,
 ## puis la boîte crânienne qui s'affaisse. Les pièces suivent l'os de la tête.
 func _maj_tete() -> void:
-	_tete_faite = tete_stade
+	_tete_faite = tete_stade + (10 if casque else 0) + (20 if champignon else 0)
 	if _sq == null:
 		return
 	if _plaies_tete == null:
@@ -1311,6 +1313,18 @@ func _maj_tete() -> void:
 			[3, Vector3(0.0, 0.13, 0.0), Vector3(0.2, 0.09, 0.2), sang],
 			[3, Vector3(0.03, 0.0, -0.1), Vector3(0.13, 0.09, 0.03), chair],
 		]
+		var kaki := StandardMaterial3D.new()
+		kaki.albedo_color = Color(0.16, 0.19, 0.12)
+		kaki.roughness = 0.6
+		kaki.metallic = 0.3
+		var pale := StandardMaterial3D.new()
+		pale.albedo_color = Color(0.72, 0.64, 0.46)
+		pale.roughness = 0.9
+		# Stade 10 : le casque. Stade 20 : les excroissances du claqueur, qui lui mangent le visage.
+		pieces.append([10, Vector3(0.0, 0.135, 0.01), Vector3(0.25, 0.2, 0.28), kaki])
+		pieces.append([10, Vector3(0.0, 0.085, 0.0), Vector3(0.27, 0.05, 0.3), kaki])
+		for lobe: Array in [[0.0, 0.16, -0.05, 0.2], [0.07, 0.12, -0.08, 0.15], [-0.08, 0.13, -0.07, 0.16], [0.02, 0.07, -0.1, 0.13], [-0.03, 0.19, 0.03, 0.17], [0.09, 0.17, 0.02, 0.13]]:
+			pieces.append([20, Vector3(lobe[0], lobe[1], lobe[2]), Vector3(lobe[3], lobe[3] * 0.8, lobe[3]), pale])
 		for p: Array in pieces:
 			var bille := SphereMesh.new()
 			bille.radius = 0.5
@@ -1325,4 +1339,10 @@ func _maj_tete() -> void:
 			mi.set_meta("stade", p[0])
 			_plaies_tete.add_child(mi)
 	for mi in _plaies_tete.get_children():
-		(mi as Node3D).visible = tete_stade >= int(mi.get_meta("stade"))
+		var stade := int(mi.get_meta("stade"))
+		if stade == 10:
+			(mi as Node3D).visible = casque
+		elif stade == 20:
+			(mi as Node3D).visible = champignon
+		else:
+			(mi as Node3D).visible = tete_stade >= stade

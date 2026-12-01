@@ -35,6 +35,8 @@ const EVENEMENTS := [
 	["zombie_coup", "Zombie : il frappe", "grogne_a", -5.0],
 	["zombie_mal", "Zombie : il encaisse", "douleur_a", -4.0],
 	["zombie_mort", "Zombie : il meurt", "mort_a", -3.0],
+	["claqueur", "Claqueur : ses claquements", "cliquetis_a", -3.0],
+	["casque", "Coup sur un casque", "metal_a", -3.0],
 	["porte_ouvre", "Porte qui s'ouvre", "porte_a", -8.0],
 	["porte_ferme", "Porte qui se ferme", "porte_a", -6.0],
 	["porte_grince", "Porte qui grince", "court", -4.0],

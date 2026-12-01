@@ -18,6 +18,7 @@ signal opening_moving(opening_id: int, to_open: bool, seconds: float)  # une por
 signal notice(text: String)
 signal player_attacked(peer: int)
 signal zombie_event(zombie_id: int, kind: String)
+signal zombie_added(zombie_id: int)
 signal respawned
 
 const MAX_CLIENTS := 5  # 6 joueurs avec l'hôte
@@ -33,6 +34,7 @@ var health := 100
 var body: Dictionary = {}       # mon corps : soif, faim, sang, plaies (voir corps.gd)
 var states: Dictionary = {}       # id réseau -> {pos, yaw, pitch, speed}
 var zombies: Dictionary = {}      # id de zombie -> {pos, yaw, mode}
+var start_day := 0.0              # pour essayer : jour de jeu auquel faire démarrer le monde (option --jour)
 var age := 0.0                    # âge du monde (s), pour savoir ce qui est avarié
 var containers: Dictionary = {}   # id de meuble -> vrai s'il a déjà été fouillé
 var moving: Dictionary = {}       # id de porte -> heure (ms) de fin de la manœuvre douce en cours
@@ -74,6 +76,9 @@ func host(new_world := false) -> String:
 	add_child(server)
 	if new_world or not server.load_world():
 		server.new_world()
+	if start_day > 0.0 and server.age < start_day * 3600.0:
+		server.age = start_day * 3600.0
+		server.wave = int(start_day) - 1   # la vague du jour arrive tout de suite
 	world_items = server.items
 	zombies = server.zombies
 	openings = server.openings
@@ -254,6 +259,12 @@ func broadcast_container(container_id: int) -> void:
 
 func broadcast_opening(opening_id: int, state: Dictionary) -> void:
 	_opening.rpc(opening_id, state)
+
+
+## Un zombie arrive dans le monde en cours de partie.
+func broadcast_zombie_added(zombie_id: int, data: Dictionary) -> void:
+	_zombie_added.rpc(zombie_id, data)
+	zombie_added.emit(zombie_id)
 
 
 func send_zombie_event(zombie_id: int, kind: String) -> void:
@@ -496,7 +507,18 @@ func _zombie_state(zombie_id: int, pos: Vector3, yaw: float, mode: String) -> vo
 	# Un zombie mort le reste : on ignore un message de position arrivé en retard.
 	if zombies.has(zombie_id) and zombies[zombie_id]["mode"] == "dead":
 		return
-	zombies[zombie_id] = {"pos": pos, "yaw": yaw, "mode": mode}
+	if not zombies.has(zombie_id):
+		return  # pas encore annoncé : son arrivée va suivre
+	var z: Dictionary = zombies[zombie_id]   # on garde ce qu'on sait d'autre (son genre, son crâne)
+	z["pos"] = pos
+	z["yaw"] = yaw
+	z["mode"] = mode
+
+
+@rpc("authority", "call_remote", "reliable")
+func _zombie_added(zombie_id: int, data: Dictionary) -> void:
+	zombies[zombie_id] = data
+	zombie_added.emit(zombie_id)
 
 
 @rpc("authority", "call_local", "reliable")

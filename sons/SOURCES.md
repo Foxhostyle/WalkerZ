@@ -28,6 +28,8 @@ le vent a été coupé à 30 secondes.
 | `porte_cogne/coups_b`, `verre/verre_b`, `planche/bois_a` | 100 CC0 SFX #2 | rubberduck | opengameart.org/content/100-cc0-sfx-2 |
 | `porte_force/bois_qui_casse`, `porte_cogne/coups_c`, `planche/marteau` | 100 CC0 metal and wood SFX | rubberduck | opengameart.org/content/100-cc0-metal-and-wood-sfx |
 | `porte_grince/court` (copie de `porte_ouvre/porte_b`), `porte_grince/long` (copie de `porte_ouvre/porte_c`) | Door Open, Door Close Set ; 100 CC0 SFX | qubodup ; rubberduck | voir plus haut |
+| `claqueur/*` | 80 CC0 creature SFX | rubberduck | opengameart.org/content/80-cc0-creature-sfx |
+| `casque/metal_a` ; `casque/metal_b` | 100 CC0 metal and wood SFX ; 100 CC0 SFX #2 | rubberduck | voir plus haut |
 
 Le fichier `.gdignore` empêche l'éditeur Godot d'importer ce dossier : le jeu lit les fichiers
 directement (voir `scripts/sons.gd`).

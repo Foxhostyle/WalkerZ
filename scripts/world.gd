@@ -48,6 +48,7 @@ func _ready() -> void:
 	Net.players_changed.connect(_sync_players)
 	Net.player_attacked.connect(_on_player_attacked)
 	Net.zombie_event.connect(_on_zombie_event)
+	Net.zombie_added.connect(_spawn_zombie)
 	_sync_players()
 
 
@@ -126,6 +127,8 @@ func _on_player_attacked(peer: int) -> void:
 # --- Zombies ---
 
 func _spawn_zombie(id: int) -> void:
+	if _zombies.has(id):
+		return
 	var z: CharacterBody3D = Zombie.new()
 	z.zombie_id = id
 	z.name = "Zombie%d" % id

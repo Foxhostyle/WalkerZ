@@ -22,6 +22,8 @@ const HEAD_LOW := 1.38        # un coup qui arrive entre ces deux hauteurs touch
 const HEAD_HIGH := 1.95
 const HEAD_WIDTH := 0.34      # ... s'il ne passe pas à côté
 const LEGS_HIGH := 0.75
+const MAX_ZOMBIES := 28       # au-delà, les vagues n'ajoutent plus personne
+const HELMET := 100           # ce qu'un casque encaisse avant de sauter
 const ATTACK_NOISE := 10.0  # distance à laquelle un coup s'entend
 const COUGH_NOISE := 9.0    # distance à laquelle une toux s'entend
 
@@ -32,6 +34,7 @@ var players: Dictionary = {}  # pseudo -> {hp, items, corps} ; corps : voir corp
 var zombies: Dictionary = {}  # id de zombie -> {pos, yaw, hp, mode}
 var openings: Dictionary = {} # id d'ouverture -> état (voir layout.gd, "etat_initial")
 
+var wave := 0                 # dernier jour dont la vague de zombies est arrivée
 var age := 0.0                # âge du monde, en secondes : il fait périmer la nourriture et tarir les robinets
 var searched: Dictionary = {} # id de meuble -> vrai s'il a été fouillé
 var hidden: Dictionary = {}   # id de meuble -> [types d'objets] qu'il contient encore
@@ -56,6 +59,9 @@ func _process(delta: float) -> void:
 		if float(geste["reste"]) <= 0.0:
 			_gestes.erase(door)
 			_door_done(door, geste["cible"], false)
+	if int(age / Items.JOUR) > wave:
+		wave = int(age / Items.JOUR)
+		_arrivals(wave)
 	_pouls += delta
 	if _pouls >= 1.0:
 		_live(_pouls)
@@ -104,7 +110,9 @@ func new_world() -> void:
 		next_id += 1
 	var spawns := Layout.zombie_spawns()
 	for i in spawns.size():
-		zombies[i] = {"pos": spawns[i], "yaw": float(i) * 1.7, "hp": ZOMBIE_HP, "mode": "idle"}
+		# Au premier jour : des rôdeurs, lents, et un vif sur cinq.
+		zombies[i] = {"pos": spawns[i], "yaw": float(i) * 1.7, "hp": ZOMBIE_HP, "mode": "idle", "genre": "vif" if i % 5 == 0 else "rodeur"}
+	wave = 0
 	openings = {}
 	for o: Dictionary in Layout.toutes_ouvertures():
 		openings[int(o["id"])] = Layout.etat_initial(o)
@@ -141,6 +149,7 @@ func load_world() -> bool:
 	zombies = data["zombies"]
 	openings = data["openings"]
 	age = data.get("age", 0.0)
+	wave = data.get("wave", 0)
 	searched = data["searched"]
 	hidden = data["hidden"]
 	for id in zombies:
@@ -158,7 +167,7 @@ func save() -> void:
 	f.store_string(var_to_str({
 		"version": SAVE_VERSION, "next_id": next_id,
 		"items": items, "players": players, "zombies": zombies, "openings": openings,
-		"searched": searched, "hidden": hidden, "age": age,
+		"searched": searched, "hidden": hidden, "age": age, "wave": wave,
 	}))
 
 
@@ -390,6 +399,41 @@ func _ground_spot(peer: int, type: String, offset: Vector3) -> Vector3:
 	if Net.world == null:
 		return feet + offset + Vector3(0, size.y / 2.0, 0)
 	return Net.world.place_on_ground(feet, offset, size.y / 2.0)
+
+
+# --- Les zombies qui arrivent avec le temps ---
+
+## Ajoute un zombie au monde, en cours de partie. Renvoie son id.
+func spawn_zombie(genre: String, pos: Vector3) -> int:
+	var id := 0
+	for existing: int in zombies:
+		id = maxi(id, existing + 1)
+	zombies[id] = {"pos": pos, "yaw": _rng.randf() * TAU, "hp": ZOMBIE_HP, "mode": "idle", "genre": genre}
+	if genre == "casque":
+		zombies[id]["casque"] = HELMET
+	Net.broadcast_zombie_added(id, zombies[id])
+	return id
+
+
+## Chaque nouveau jour amène une vague par les routes. Les claqueurs apparaissent le deuxième
+## jour, les casqués le troisième : l'épidémie a eu le temps de gagner les casernes.
+func _arrivals(day: int) -> void:
+	var alive := 0
+	for id: int in zombies:
+		if zombies[id]["mode"] != "dead":
+			alive += 1
+	var count := mini(3 + day, MAX_ZOMBIES - alive)
+	for i in count:
+		var tirage := _rng.randf()
+		var genre := "rodeur"
+		if day >= 2 and tirage < 0.3:
+			genre = "casque"
+		elif day >= 1 and tirage < 0.5:
+			genre = "claqueur"
+		elif tirage > 0.85:
+			genre = "vif"
+		var porte: Vector3 = Layout.ARRIVEES[_rng.randi() % Layout.ARRIVEES.size()]
+		spawn_zombie(genre, porte + Vector3(_rng.randf_range(-2.0, 2.0), 0, _rng.randf_range(-2.0, 2.0)))
 
 
 # --- Portes et fenêtres ---

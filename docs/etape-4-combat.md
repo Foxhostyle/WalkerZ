@@ -1,6 +1,6 @@
 # Walker Z — étape 4 : les zombies et le combat
 
-*Inspiration : The Walking Dead. Un zombie ne meurt que par le cerveau. L'étape se fait en trois tranches ; la première est faite.*
+*Inspiration : The Walking Dead. Un zombie ne meurt que par le cerveau. L'étape se fait en trois tranches ; les deux premières sont faites.*
 
 ## Tranche 1 : la règle du cerveau (faite)
 
@@ -46,10 +46,53 @@ Le crâne passe par trois états : entamé, enfoncé, défoncé. Une plaie sombr
 - **Les dégâts à la tête sont stylisés** : des formes sombres sur un mannequin, pas du réalisme.
 - **L'équilibrage** (nombre de coups, vitesse des lents, temps à terre) est une première estimation.
 
-## Tranche 2 : les zombies qui arrivent avec le temps (à faire)
+## Tranche 2 : les zombies qui arrivent avec le temps (faite)
 
-- **Le casqué** : les coups à la tête glissent ; il faut le faire tomber et planter sous le casque. Il n'apparaît qu'après quelques jours.
-- **Le claqueur** : presque aveugle, il entend tout et il court. Il ne se tue qu'au couteau, par derrière, accroupi et en silence.
+| Le casqué | Le claqueur |
+|---|---|
+| ![Un zombie casqué](etape4/casque.jpg) | ![Un claqueur](etape4/claqueur.jpg) |
+
+### Les vagues
+
+Le monde n'est plus figé. **Chaque nouveau jour de jeu** (une heure), une vague arrive par les routes et la ruelle : trois zombies le premier jour, un de plus chaque jour, tant qu'il y en a moins de 28 debout.
+
+- **Dès le deuxième jour** : des claqueurs se mêlent aux vagues.
+- **Dès le troisième jour** : des casqués.
+
+Au départ, il n'y a que des rôdeurs et quelques vifs.
+
+### Le casqué
+
+- Lent comme un rôdeur, mais **les coups à la tête glissent** : ils n'enlèvent presque rien au crâne, et le métal sonne.
+- **Le casque encaisse** : au troisième coup de batte (au deuxième de pied-de-biche), il saute. Tête nue, c'est un rôdeur ordinaire.
+- **De face, le couteau ripe.** Mais si on le fait tomber (coups au corps ou aux jambes), la lame passe sous la visière et le tue d'un coup.
+
+### Le claqueur
+
+- **Aveugle.** Immobile, on peut se tenir à quelques mètres sans qu'il réagisse. Il ne vous sent qu'au contact.
+- **Il entend deux fois et demie plus loin** qu'un autre zombie : la course à 30 m, la marche à près de 9 m, un coup à 25 m. Accroupi, on reste silencieux.
+- **Il court** à 5 m/s : un joueur ne le distance qu'en courant, et pas longtemps.
+- **Il frappe fort** : 35 au lieu de 20.
+- **Ni les coups ni une lame de face n'y font rien**, et il ne tombe pas.
+- **Une seule façon de le tuer** : le couteau, planté dans le crâne, **par derrière**. Donc accroupi, en silence, dans son dos.
+- **On l'entend** : il claque sans arrêt, ce qui permet de le repérer avant de le voir. Le son a ses variantes dans la fenêtre des sons, comme celui du coup sur un casque.
+
+### Pour essayer sans attendre trois heures
+
+Double-clique sur **`Jouer-jour-3.bat`** : le monde hébergé démarre au troisième jour, et la vague du jour (avec des claqueurs et des casqués, selon le tirage) arrive tout de suite. Les robinets, eux, ne coulent déjà plus.
+
+### Vérifications
+
+- Les neuf scénarios passent. Le scénario « cerveau » vérifie en plus : la lame ripe sur le casque, la batte glisse, le casque saute au troisième coup, tête nue le coup porte plein, à terre la lame passe ; le claqueur ne remarque pas un joueur immobile à six mètres, ne craint ni la batte ni la lame de face, meurt d'une lame par derrière ; une vague arrive avec le jour.
+- Deux images ont été regardées (ci-dessus).
+
+### Ce qui n'est pas fait dans cette tranche
+
+- **Le claqueur ressemble à un zombie avec une masse pâle sur la tête** : lisible, pas beau.
+- **Je n'ai rien entendu** : le choix du claquement est à faire à l'oreille.
+- **Le casque qui saute ne tombe pas au sol** : il disparaît.
+- **Les vagues arrivent sans prévenir** et toujours par les mêmes cinq endroits.
+- **L'équilibrage** (taille des vagues, proportion de claqueurs, ouïe) est une première estimation.
 
 ## Tranche 3 : le coriace et les armes à feu (à faire)
 

@@ -1051,12 +1051,15 @@ func _cerveau() -> void:
 	_check("la plupart des zombies sont lents, un sur cinq est vif", zombie.chase_speed > 4.0 and Net.world._zombies[1].chase_speed < 2.0 and Net.world._zombies[5].chase_speed > 4.0)
 	_check("batte ramassee", await _take("batte"))
 	# Un coup : on se place devant le zombie, on vise à la hauteur voulue, on frappe.
-	var coup := func(pente: float) -> void:
+	var coup := func(cible: Node3D, pente: float, par_derriere := false) -> void:
 		Net.server.player_data(Net.my_name)["hp"] = 100
 		Net.server.player_data(Net.my_name)["corps"]["plaies"].clear()
-		var z: Vector3 = zombie.global_position
-		moi.global_position = z + Vector3(-1.3, 0.1, 0.0)
-		moi.rotation.y = -PI / 2.0
+		var z: Vector3 = cible.global_position
+		var cote := Vector3(-1.3, 0.1, 0.0)
+		if par_derriere:
+			cote = cible.global_transform.basis.z * 1.2 + Vector3(0, 0.1, 0)
+		moi.global_position = z + cote
+		moi.rotation.y = atan2(cote.x, cote.z)
 		moi._head.rotation.x = pente
 		await _wait(0.25)
 		Net.request_attack()
@@ -1065,13 +1068,13 @@ func _cerveau() -> void:
 	# Au corps : le crâne n'a rien, mais le zombie finit par tomber.
 	var coups_corps := 0
 	while not zombie.is_down() and coups_corps < 6:
-		await coup.call(-0.45)
+		await coup.call(zombie, -0.45)
 		coups_corps += 1
 	_check("les coups au corps n'entament pas le crane (%d)" % fiche["hp"], int(fiche["hp"]) == 100)
 	_check("au corps, il finit par tomber (%d coups de batte)" % coups_corps, zombie.is_down() and coups_corps >= 2 and coups_corps <= 4)
 	_check("il n'est pas mort pour autant", not zombie.is_dead())
 	# À terre : chaque coup compte pour la tête, et davantage.
-	await coup.call(-0.9)
+	await coup.call(zombie, -0.9)
 	_check("a terre, un coup de batte enfonce le crane (%d)" % fiche["hp"], int(fiche["hp"]) == 49 and zombie._perso.tete_stade == 1)
 	var attente := 0
 	while zombie.is_down() and attente < 30:
@@ -1079,13 +1082,13 @@ func _cerveau() -> void:
 		attente += 1
 	_check("il se releve", not zombie.is_down() and not zombie.is_dead())
 	# Debout, en visant la tête : le coup porte au crâne.
-	await coup.call(0.0)
+	await coup.call(zombie, 0.0)
 	_check("vise a la tete, le coup porte au crane (%d), les degats se voient" % fiche["hp"], int(fiche["hp"]) == 15 and zombie._perso.tete_stade == 2)
 	moi.global_position = zombie.global_position + Vector3(-1.1, 0.1, 0.0)
 	moi._head.rotation.x = 0.05
 	await _shot("crane")
 	# En visant les jambes : rien au crâne.
-	await coup.call(-0.75)
+	await coup.call(zombie, -0.75)
 	_check("vise aux jambes, le crane ne bouge pas", int(fiche["hp"]) == 15)
 
 	# Le couteau : planté dans le crâne d'un zombie à terre, il tue d'un coup.
@@ -1105,6 +1108,84 @@ func _cerveau() -> void:
 	zombie._down = 3.0
 	zombie.mode = "down"
 	var morts_avant: int = Sons.compte["zombie_mort"]
-	await coup.call(-0.9)
+	await coup.call(zombie, -0.9)
 	_check("une lame plantee dans le crane tue d'un coup, sans un cri", zombie.is_dead() and Net.zombies[0]["mode"] == "dead" and Sons.compte["zombie_mort"] == morts_avant)
 	_check("le couteau n'a qu'un petit coup contre un crane (%d) quand il ne se plante pas" % Items.TYPES["couteau"]["arme"]["tete"], int(Items.TYPES["couteau"]["arme"]["tete"]) < 34)
+
+	# --- Le casqué : les coups glissent, le casque finit par sauter ; à terre, la lame passe dessous.
+	var prendre := func(arme: String) -> void:
+		var tenue: String = Net.players[Net.my_id()]["weapon"]
+		if tenue != "" and tenue != arme:
+			var libre: Dictionary = Grid.find_spot(Net.inventory, tenue)
+			Net.request_move(int(_item(tenue)["uid"]), "sac", libre["x"], libre["y"], libre["rot"])
+			await _wait(0.2)
+		Net.request_move(int(_item(arme)["uid"]), "main", 0, 0, false)
+		await _wait(0.3)
+	var id_casque: int = Net.server.spawn_zombie("casque", Vector3(-30, 0, 0))
+	await _wait(0.4)
+	var casque: Node3D = Net.world._zombies[id_casque]
+	var fiche_casque: Dictionary = Net.server.zombies[id_casque]
+	_check("un casque arrive en cours de partie, casque sur la tete", casque.genre == "casque" and casque._perso.casque and casque.chase_speed < 2.0)
+	casque.rotation.y = PI / 2.0
+	moi.global_position = casque.global_position + Vector3(-1.9, 0.1, 0.0)
+	moi.rotation.y = -PI / 2.0
+	moi._head.rotation.x = -0.05
+	await _shot("casque")
+	await coup.call(casque, 0.0)
+	_check("la lame ripe sur le casque", not casque.is_dead() and int(fiche_casque["hp"]) == 100)
+	await prendre.call("batte")
+	await coup.call(casque, 0.0)
+	_check("un coup de batte glisse sur le casque (crane %d)" % fiche_casque["hp"], int(fiche_casque["hp"]) == 95 and casque._perso.casque and Sons.compte["casque"] >= 2)
+	await coup.call(casque, 0.0)
+	await coup.call(casque, 0.0)
+	_check("au troisieme coup, le casque saute", not casque._perso.casque and int(fiche_casque["casque"]) <= 0)
+	var avant_nu := int(fiche_casque["hp"])
+	await coup.call(casque, 0.0)
+	_check("tete nue, le coup porte plein (%d -> %d)" % [avant_nu, fiche_casque["hp"]], int(fiche_casque["hp"]) == avant_nu - 34)
+	var id_casque2: int = Net.server.spawn_zombie("casque", Vector3(-36, 0, 6))
+	await _wait(0.4)
+	var casque2: Node3D = Net.world._zombies[id_casque2]
+	await prendre.call("couteau")
+	casque2._down = 3.0
+	casque2.mode = "down"
+	await coup.call(casque2, -0.9)
+	_check("a terre, la lame passe sous le casque", casque2.is_dead())
+
+	# --- Le claqueur : aveugle, l'ouie fine ; seule une lame plantee par derriere le tue.
+	var id_claqueur: int = Net.server.spawn_zombie("claqueur", Vector3(-30, 0, -40))
+	await _wait(0.4)
+	var claqueur: Node3D = Net.world._zombies[id_claqueur]
+	var fiche_claqueur: Dictionary = Net.server.zombies[id_claqueur]
+	_check("le claqueur est rapide et entend loin", claqueur.chase_speed >= 5.0 and claqueur.CLICKER_HEARING >= 2.0 and claqueur._perso.champignon)
+	moi.global_position = claqueur.global_position + Vector3(-6.0, 0.1, 0.0)
+	await _wait(1.0)
+	claqueur.rotation.y = PI / 2.0
+	moi.global_position = claqueur.global_position + Vector3(-1.9, 0.1, 0.0)
+	moi.rotation.y = -PI / 2.0
+	moi._head.rotation.x = -0.05
+	await _shot("claqueur")
+	moi.global_position = claqueur.global_position + Vector3(-6.0, 0.1, 0.0)
+	await _wait(0.5)
+	_check("immobile a six metres, il ne remarque rien", claqueur.mode == "idle" or claqueur.mode == "walk")
+	claqueur.rotation.y = PI / 2.0   # il fait face au joueur
+	await coup.call(claqueur, 0.0)
+	_check("de face, la lame n'y fait rien", not claqueur.is_dead() and int(fiche_claqueur["hp"]) == 100)
+	await prendre.call("batte")
+	claqueur.rotation.y = PI / 2.0
+	await coup.call(claqueur, 0.0)
+	_check("la batte non plus", not claqueur.is_dead() and int(fiche_claqueur["hp"]) == 100)
+	var id_claqueur2: int = Net.server.spawn_zombie("claqueur", Vector3(-70, 0, -40))
+	await _wait(0.4)
+	var claqueur2: Node3D = Net.world._zombies[id_claqueur2]
+	await prendre.call("couteau")
+	await coup.call(claqueur2, 0.0, true)
+	_check("par derriere, la lame plantee le tue", claqueur2.is_dead())
+
+	# --- Les vagues : au troisieme jour, de nouveaux zombies arrivent par les routes.
+	var avant_vague := Net.zombies.size()
+	Net.server.age = 3.02 * Items.JOUR
+	await _wait(1.0)
+	var genres := {}
+	for id: int in Net.server.zombies:
+		genres[Net.server.zombies[id]["genre"]] = true
+	_check("une vague arrive avec le jour (%d -> %d zombies)" % [avant_vague, Net.zombies.size()], Net.zombies.size() >= avant_vague + 4 and Net.world._zombies.size() == Net.zombies.size())

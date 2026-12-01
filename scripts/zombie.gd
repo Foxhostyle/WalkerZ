@@ -5,6 +5,10 @@ extends CharacterBody3D
 const WALK_SPEED := 0.9       # quand il erre
 const FAST_SPEED := 4.2       # un zombie vif : plus rapide qu'un joueur qui marche, moins qu'un joueur qui court
 const SLOW_SPEED := 1.7       # un zombie ordinaire : on le distance en marchant
+const CLICKER_SPEED := 5.0    # un claqueur : presque aussi vite qu'un joueur qui court
+const CLICKER_HEARING := 2.5  # ... et il entend deux fois et demie plus loin
+const CLICKER_DAMAGE := 35
+const TOUCH := 0.9            # à cette distance, même un aveugle vous sent
 const BALANCE := 55.0         # coups au corps encaissés avant de tomber
 const DOWN_TIME := 3.5        # secondes passées à terre
 const SIGHT_RANGE := 20.0
@@ -53,6 +57,7 @@ var _perceives := false     # il voit ou entend quelqu'un en ce moment
 var _balance := 0.0          # ce qu'il a encaissé au corps depuis sa dernière chute
 var _down := 0.0             # temps restant à terre
 var chase_speed := FAST_SPEED
+var genre := "rodeur"
 var _bang := 0.0             # temps avant le prochain coup dans une porte
 
 # Animation (tout le monde) : le corps et la démarche viennent de scripts/vitrine/personnage.gd.
@@ -72,8 +77,12 @@ func _ready() -> void:
 	_data = Net.zombies[zombie_id]
 	mode = _data["mode"]
 	_build_body()
-	# La plupart sont lents ; un sur cinq est vif.
-	chase_speed = FAST_SPEED if zombie_id % 5 == 0 else SLOW_SPEED
+	# Le genre décide de tout : rôdeur (lent), vif, casqué (lent, protégé), claqueur (aveugle,
+	# l'ouïe fine, rapide).
+	genre = _data.get("genre", "vif" if zombie_id % 5 == 0 else "rodeur")
+	chase_speed = {"rodeur": SLOW_SPEED, "vif": FAST_SPEED, "casque": SLOW_SPEED, "claqueur": CLICKER_SPEED}[genre]
+	_perso.casque = genre == "casque" and int(_data.get("casque", 0)) > 0
+	_perso.champignon = genre == "claqueur"
 	_perso.tete_stade = head_stage(int(_data.get("hp", 100)))
 	collision_layer = 8  # couche "zombies" : bloque les joueurs
 	collision_mask = 1   # bloqué par le décor uniquement
@@ -168,8 +177,15 @@ func _perceive() -> void:
 		var to := _flat(player_pos - global_position)
 		var dist := to.length()
 		var speed: float = state["speed"]
-		var heard := (speed > 4.5 and dist <= NOISE_RUN) or (speed > 1.0 and dist <= NOISE_WALK)
+		var ouie := CLICKER_HEARING if genre == "claqueur" else 1.0
+		var heard := (speed > 4.5 and dist <= NOISE_RUN * ouie) or (speed > 1.0 and dist <= NOISE_WALK * ouie)
 		var seen := false
+		if genre == "claqueur":
+			# Aveugle : il n'entend que ce qui bouge, et ne remarque un immobile qu'au contact.
+			if (heard or dist <= TOUCH) and dist < best_dist:
+				best = id
+				best_dist = dist
+			continue
 		# Accroupi, on est plus bas (une voiture suffit à cacher) et on se remarque de moins loin.
 		var crouched: bool = state.get("crouched", false)
 		var sight := SIGHT_RANGE * (CROUCH_SIGHT if crouched else 1.0)
@@ -187,7 +203,7 @@ func _perceive() -> void:
 
 ## Un bruit (un coup, par exemple) l'attire même s'il ne voit personne.
 func hear(pos: Vector3, radius: float) -> void:
-	if mode == "dead" or _flat(pos - global_position).length() > radius:
+	if mode == "dead" or _flat(pos - global_position).length() > radius * (CLICKER_HEARING if genre == "claqueur" else 1.0):
 		return
 	# Tant qu'il voit ou entend sa proie, un bruit ne le détourne pas ; s'il l'a perdue, il y va.
 	if _memory <= 0.0 or not _target_alive() or not _perceives:
@@ -243,7 +259,7 @@ func _strike() -> void:
 		return
 	var target_pos: Vector3 = Net.states[_target]["pos"]
 	if _flat(target_pos - global_position).length() <= ATTACK_REACH and _can_hit(target_pos):
-		Net.server.damage_player(_target, ATTACK_DAMAGE, true)
+		Net.server.damage_player(_target, CLICKER_DAMAGE if genre == "claqueur" else ATTACK_DAMAGE, true)
 
 
 ## Il reçoit un coup (appelé par l'hôte).
@@ -257,17 +273,35 @@ func hurt(arme: Dictionary, zone: String, from: Vector3, by_peer: int) -> void:
 	_target = by_peer
 	_goal = from
 	_memory = MEMORY
+	var de_dos := (-global_transform.basis.z).dot(_flat(from - global_position).normalized()) < -0.3
+	if genre == "claqueur":
+		# Ni les coups ni une lame de face n'y font rien. Une lame plantée par derrière le tue.
+		if zone == "tete" and arme.get("pointe", false) and de_dos:
+			_die("stab", by_peer)
+			return
+		Net.send_zombie_event(zombie_id, "hit")
+		_stagger = 0.15
+		mode = "stagger"
+		_knock = Vector3.ZERO
+		return
+	if genre == "casque" and int(_data.get("casque", 0)) > 0 and zone == "tete":
+		# Le casque : les coups glissent, la lame ne passe que s'il est à terre (sous la visière).
+		if arme.get("pointe", false):
+			if _down > 0.0:
+				_die("stab", by_peer)
+			else:
+				Net.send_zombie_event(zombie_id, "clang")
+			return
+		_data["casque"] = int(_data["casque"]) - int(arme["tete"])
+		_data["hp"] = maxi(1, int(_data["hp"]) - int(float(arme["tete"]) * 0.15))
+		Net.send_zombie_event(zombie_id, "helmet_off" if int(_data["casque"]) <= 0 else "clang")
+		return
 	if zone == "tete":
 		var plante: bool = arme.get("pointe", false) and (mode != "attack" or _down > 0.0)
 		var degats := float(arme["tete"]) * (1.5 if _down > 0.0 else 1.0)
 		_data["hp"] = 0 if plante else int(_data["hp"]) - int(degats)
 		if int(_data["hp"]) <= 0:
-			mode = "dead"
-			_data["mode"] = "dead"
-			_data["pos"] = global_position
-			Net.send_zombie_state(zombie_id, global_position, rotation.y, mode)
-			Net.send_zombie_event(zombie_id, "stab" if plante else "die")
-			Net.server.zombie_killed(by_peer)
+			_die("stab" if plante else "die", by_peer)
 			return
 		Net.send_zombie_event(zombie_id, "head%d" % head_stage(int(_data["hp"])))
 	else:
@@ -288,6 +322,16 @@ func hurt(arme: Dictionary, zone: String, from: Vector3, by_peer: int) -> void:
 		_windup = 0.0
 		mode = "stagger"
 		_knock = _flat(global_position - from).normalized() * 2.0
+
+
+func _die(evenement: String, by_peer: int) -> void:
+	_data["hp"] = 0
+	mode = "dead"
+	_data["mode"] = "dead"
+	_data["pos"] = global_position
+	Net.send_zombie_state(zombie_id, global_position, rotation.y, mode)
+	Net.send_zombie_event(zombie_id, evenement)
+	Net.server.zombie_killed(by_peer)
 
 
 ## Vrai s'il est à terre (vivant) : on peut l'achever.
@@ -373,8 +417,13 @@ func _bruits(delta: float) -> void:
 	_mode_avant = mode
 	_rale -= delta
 	if _rale <= 0.0:
-		_rale = randf_range(2.5, 5.0) if chasse else randf_range(6.0, 14.0)
-		Sons.jouer("zombie_repos", global_position + EYE)
+		if genre == "claqueur":
+			# On l'entend de loin : c'est ce qui permet de le repérer, et de savoir où il regarde.
+			_rale = randf_range(1.2, 2.8)
+			Sons.jouer("claqueur", global_position + EYE)
+		else:
+			_rale = randf_range(2.5, 5.0) if chasse else randf_range(6.0, 14.0)
+			Sons.jouer("zombie_repos", global_position + EYE)
 	var fait := _flat(global_position - _avant).length()
 	_avant = global_position
 	if fait < 1.0:   # un saut de position n'est pas un pas
@@ -412,6 +461,16 @@ func play_event(kind: String) -> void:
 			collision_layer = 0
 			_perso.direction_coup = Vector3.ZERO
 			_perso.jouer("chute")
+		"clang":
+			Sons.jouer("casque", global_position + EYE)
+			_perso.direction_coup = Vector3.ZERO
+			_perso.jouer("encaisse")
+		"helmet_off":
+			# Le casque saute : la tête est à nu.
+			Sons.jouer("casque", global_position + EYE, 3.0)
+			_perso.casque = false
+			_perso.direction_coup = Vector3.ZERO
+			_perso.jouer("encaisse")
 		"bang":
 			_perso.jouer("frappe", 0.52 - ATTACK_WINDUP)
 		"hit":

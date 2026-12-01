@@ -7,6 +7,7 @@ extends Node
 ##   --join=ADRESSE        rejoindre tout de suite
 ##   --name=PSEUDO         pseudo à utiliser
 ##   --save=CHEMIN         fichier de sauvegarde de l'hôte
+##   --jour=N              faire démarrer le monde au jour N (pour voir arriver claqueurs et casqués)
 ##   --port=NUMERO         port réseau (pour tester sans gêner une partie déjà ouverte)
 ##   --test=SCENARIO       lance un scénario de scripts/autotest.gd, puis quitte
 ##   --screenshot=CHEMIN   enregistre une capture d'écran, puis quitte
@@ -187,6 +188,8 @@ func _handle_args() -> void:
 		Net.my_name = args["name"]
 	if args.has("save"):
 		Net.save_file = args["save"]
+	if args.has("jour"):
+		Net.start_day = float(args["jour"])
 	if args.has("port"):
 		Net.port = int(args["port"])
 	if args.has("test"):

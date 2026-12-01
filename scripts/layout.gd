@@ -159,6 +159,10 @@ static func zombie_spawns() -> Array[Vector3]:
 	]
 
 
+## Par où arrivent les zombies en cours de partie : les bouts de route et de ruelle.
+const ARRIVEES := [Vector3(-44, 0, 0), Vector3(170, 0, 1), Vector3(47, 0, -44), Vector3(150, 0, 30), Vector3(70, 0, -70)]
+
+
 static func table_pos(c: Vector3) -> Vector3:
 	return Vector3(c.x - 2.0, 0.4, c.z - street_dir(c) * 2.0)
 
