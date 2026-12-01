@@ -12,7 +12,8 @@ const CROUCH_SPEED := 1.0     # accroupi : assez lent pour ne pas être entendu
 const CROUCH_EYE := 1.0
 const BREATH_SPRINT := 5.5    # souffle dépensé par seconde de course (18 s à vide, sac léger)
 const BREATH_JUMP := 6.0
-const HOLD_TIMES := {"forcer": 4.0, "arracher": 3.0, "barricader": 3.0}  # gestes longs (s)
+const HOLD_TIMES := {"forcer": 4.0, "arracher": 3.0, "barricader": 3.0}
+const SEARCH_TIME := 2.0     # secondes pour fouiller un meuble  # gestes longs (s)
 const LIGHT_LOAD := 8.0       # kilos portés sans gêne
 const HEAVY_LOAD := 30.0      # au-delà, on ne peut pas faire pire
 const JUMP_SPEED := 4.5
@@ -46,6 +47,7 @@ var _fall_speed := 0.0
 var _hold := ""             # geste long en cours sur une ouverture ("forcer", "arracher", "barricader")
 var _hold_id := -1
 var _hold_time := 0.0
+var _search_time := 0.0
 var _vaulting := false     # en train d'enjamber une fenêtre
 var _stride := 0.0          # distance parcourue depuis le dernier pas entendu
 var _next_attack := 0.0
@@ -288,15 +290,34 @@ func _physics_process(delta: float) -> void:
 
 	var item_id := -1
 	var opening_id := -1
+	var container_id := -1
 	if not _dead and not _inventory_open():
 		var looked := _looked()
 		item_id = looked[0]
 		opening_id = looked[1]
+		container_id = looked[2]
 	var action := _opening(opening_id, delta)
+	if container_id >= 0:
+		action = _search(container_id, delta)
+	else:
+		_search_time = 0.0
 	if hud != null:
 		hud.show_prompt(item_id, action)
 	if item_id >= 0 and Input.is_action_just_pressed("interagir"):
 		Net.request_pickup(item_id)
+
+
+## Fouiller le meuble visé : garder E enfoncé. Renvoie le texte à afficher.
+func _search(id: int, delta: float) -> String:
+	if not Input.is_action_pressed("interagir"):
+		_search_time = 0.0
+		return "[E maintenu] Fouiller"
+	_search_time += delta
+	if _search_time >= SEARCH_TIME:
+		_search_time = 0.0
+		Net.request_search(id)
+		return ""
+	return "Tu fouilles… %d %%" % int(100.0 * _search_time / SEARCH_TIME)
 
 
 ## Portes et fenêtres : ce qu'on peut faire sur celle qu'on vise, et le faire.
@@ -447,7 +468,7 @@ func _on_respawned() -> void:
 	_head.rotation.x = 0.0
 
 
-## Ce que le joueur vise à portée de main : [id d'objet ou -1, id d'ouverture ou -1].
+## Ce que le joueur vise à portée de main : [id d'objet, id d'ouverture, id de meuble], -1 si rien.
 func _looked() -> Array:
 	var from := _camera.global_position
 	var to := from - _camera.global_transform.basis.z * REACH
@@ -455,10 +476,12 @@ func _looked() -> Array:
 	query.exclude = [get_rid()]
 	var hit := get_world_3d().direct_space_state.intersect_ray(query)
 	if hit.is_empty():
-		return [-1, -1]
+		return [-1, -1, -1]
 	var collider: Object = hit["collider"]
 	if collider.has_meta("item_id"):
-		return [int(collider.get_meta("item_id")), -1]
+		return [int(collider.get_meta("item_id")), -1, -1]
 	if collider.has_meta("ouverture_id"):
-		return [-1, int(collider.get_meta("ouverture_id"))]
-	return [-1, -1]
+		return [-1, int(collider.get_meta("ouverture_id")), -1]
+	if collider.has_meta("meuble_id"):
+		return [-1, -1, int(collider.get_meta("meuble_id"))]
+	return [-1, -1, -1]

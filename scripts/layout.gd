@@ -16,75 +16,146 @@ const ZOMBIE_SPAWN := Vector3(22, 0, 2)
 const LOOT_TYPES := ["conserve", "eau", "bandage", "piles", "antibiotiques", "allumettes", "desinfectant", "attelle"]
 
 
-# Le village : trois rues parallèles (le long de x), reliées par deux rues de traverse.
-# Les maisons sont alignées par rangées, chacune tournée vers la rue la plus proche.
-const RUES_Z := [-40.0, 0.0, 40.0]
-const RUES_X := [-60.0, 60.0]
-const RANGEES_Z := [10.0, -10.0, 30.0, -30.0, 50.0, -50.0]
-const COLONNE_PAS := 12.0
-const COLONNE_MAX := 48.0
-const VILLAGE := Vector2(72.0, 64.0)   # demi-étendue du village : là où circulent les zombies
-const TERRAIN := 200.0                 # demi-côté du terrain où l'on peut marcher
+# --- Le village ---
+# À l'ouest, la sortie du bourg : six pavillons autour du point de départ. La route file vers
+# l'est et entre dans le bourg : la Grande Rue qui tourne, des maisons mitoyennes à étage,
+# la place avec l'église et la mairie, les commerces, et une ruelle qui revient vers la route.
+
+const TERRAIN := 200.0                               # demi-côté du terrain où l'on peut marcher
+const ZONE := Rect2(-48.0, -78.0, 222.0, 122.0)      # le village (x, z) : sol détaillé, herbe, trajets des zombies
+const PLACE := Rect2(103.0, -19.0, 28.0, 23.0)       # la place de l'église (x, z)
+## Rues : [demi-largeur, points (x, z)...]. La première est la route principale.
+const RUES := [
+	[3.0, Vector2(-200, 0), Vector2(60, 0), Vector2(95, 8), Vector2(143, 8), Vector2(200, -6)],
+	[1.9, Vector2(103, -19), Vector2(92, -40), Vector2(72, -55), Vector2(48, -42), Vector2(30, -3)],
+]
 ## Épaves sur la chaussée : [position au sol, cap, teinte]. Les deux premières sont celles d'origine.
 const EPAVES := [
 	[Vector3(-6, 0, 1.6), 0.03, Color(1.9, 0.5, 0.42)],
 	[Vector3(7, 0, -1.6), PI - 0.05, Color(0.85, 1.0, 1.5)],
-	[Vector3(-33, 0, 41.5), 0.08, Color(1.3, 1.25, 1.1)],
-	[Vector3(20, 0, 38.6), PI + 0.04, Color(0.6, 0.9, 0.7)],
-	[Vector3(41, 0, -41.4), -0.06, Color(1.6, 1.4, 0.6)],
-	[Vector3(-22, 0, -38.5), PI - 0.03, Color(0.7, 0.7, 0.75)],
+	[Vector3(112, 0, 9.4), 0.05, Color(1.3, 1.25, 1.1)],
+	[Vector3(135.5, 0, 6.5), PI + 0.04, Color(0.6, 0.9, 0.7)],
+	[Vector3(126, 0, -2.5), PI / 2.0 + 0.2, Color(1.6, 1.4, 0.6)],
 ]
+const COMMERCES := ["boulangerie", "cafe", "pharmacie", "epicerie"]
+const ENSEIGNES := {"boulangerie": "BOULANGERIE", "cafe": "CAFÉ  -  TABAC", "pharmacie": "PHARMACIE", "epicerie": "ÉPICERIE", "mairie": "MAIRIE"}
 
-static var _centres: Array[Vector3] = []
+static var _bats: Array = []
+static var _grille: Dictionary = {}   # case de 8 m -> bâtiments qui la touchent
 
 
-## Centres des maisons. Les six premières sont le quartier d'origine, autour du point de départ.
-static func house_centers() -> Array[Vector3]:
-	if _centres.is_empty():
+## Les bâtiments : [{index, genre, c, yaw, w, d, niveaux, h}]. "c" : centre au sol ; "yaw" :
+## où regarde la façade (0 : vers +z) ; w, d : largeur de façade et profondeur ; niveaux : 1,
+## ou 2 avec un étage (qu'on ne visite pas encore) ; h : hauteur sous plafond du rez-de-chaussée.
+## genre : pavillon, maison, boulangerie, cafe, pharmacie, epicerie, mairie, eglise.
+static func batiments() -> Array:
+	if _bats.is_empty():
+		# 0 à 5 : les pavillons d'origine, de part et d'autre de la route.
 		for cz: float in [10.0, -10.0]:
 			for cx: float in [-12.0, 0.0, 12.0]:
-				_centres.append(Vector3(cx, 0, cz))
-		for cz: float in RANGEES_Z:
-			var cx := -COLONNE_MAX
-			while cx <= COLONNE_MAX + 0.01:
-				if not (absf(cz) == 10.0 and absf(cx) <= 12.0):
-					_centres.append(Vector3(cx, 0, cz))
-				cx += COLONNE_PAS
-	return _centres
+				_bat("pavillon", Vector3(cx, 0, cz), 0.0 if cz < 0.0 else PI, HOUSE_W, HOUSE_D, 1)
+		# La Grande Rue, côté nord : mitoyennes et commerces, façades au ras du trottoir.
+		var x := 96.0
+		for m: Array in [["maison", 7.0, 8.0], ["boulangerie", 6.0, 9.0], ["maison", 8.0, 8.0], ["cafe", 6.0, 9.0], ["maison", 7.0, 8.0], ["maison", 6.0, 8.0], ["maison", 7.0, 8.0]]:
+			_bat(m[0], Vector3(x + m[1] / 2.0, 0, 12.3 + m[2] / 2.0), PI, m[1], m[2], 2)
+			x += m[1]
+		# Le côté est de la place.
+		var z := 3.0
+		for m: Array in [["pharmacie", 7.0, 9.0], ["epicerie", 8.0, 9.0], ["maison", 7.0, 8.0]]:
+			_bat(m[0], Vector3(131.0 + m[2] / 2.0, 0, z - m[1] / 2.0), -PI / 2.0, m[1], m[2], 2)
+			z -= m[1]
+		_bat("mairie", Vector3(99.0, 0, -8.0), PI / 2.0, 11.0, 8.0, 2)
+		_bat("eglise", Vector3(117.0, 0, -31.5), 0.0, 9.0, 19.0, 1, 6.0)
+		# La ruelle : trois maisons qui suivent ses tournants.
+		_bat("maison", Vector3(90.4, 0, -25.8), 2.053, 7.0, 8.0, 2)
+		_bat("maison", Vector3(79.2, 0, -39.6), 2.498, 7.0, 8.0, 1)
+		_bat("maison", Vector3(83.8, 0, -56.2), -0.6435, 8.0, 8.0, 2)
+		for b: Dictionary in _bats:
+			var r := 0.75 * maxf(b["w"], b["d"])
+			var c: Vector3 = b["c"]
+			for gx in range(floori((c.x - r) / 8.0), floori((c.x + r) / 8.0) + 1):
+				for gz in range(floori((c.z - r) / 8.0), floori((c.z + r) / 8.0) + 1):
+					var cle := Vector2i(gx, gz)
+					if not _grille.has(cle):
+						_grille[cle] = []
+					_grille[cle].append(b)
+	return _bats
 
 
-## Centre de la maison la plus proche d'un point (les maisons sont sur une grille régulière).
-static func maison_proche(x: float, z: float) -> Vector3:
-	var cx := clampf(roundf(x / COLONNE_PAS) * COLONNE_PAS, -COLONNE_MAX, COLONNE_MAX)
-	var cz := 10.0
-	var best := INF
-	for rz: float in RANGEES_Z:
-		if absf(z - rz) < best:
-			best = absf(z - rz)
-			cz = rz
-	return Vector3(cx, 0, cz)
+static func _bat(genre: String, c: Vector3, yaw: float, w: float, d: float, niveaux: int, h := HOUSE_H) -> void:
+	_bats.append({"index": _bats.size(), "genre": genre, "c": c, "yaw": yaw, "w": w, "d": d, "niveaux": niveaux, "h": h})
 
 
-## Direction de la rue vue depuis le centre de la maison (+1 ou -1 sur l'axe z) :
-## la maison regarde la rue la plus proche.
+## Centres des bâtiments. Les six premiers sont les pavillons d'origine.
+static func house_centers() -> Array[Vector3]:
+	var out: Array[Vector3] = []
+	for b: Dictionary in batiments():
+		out.append(b["c"])
+	return out
+
+
+## Le bâtiment qui contient ce point (avec une marge autour des murs), ou {}.
+static func batiment_ici(x: float, z: float, marge := 0.0) -> Dictionary:
+	batiments()
+	var cle := Vector2i(floori(x / 8.0), floori(z / 8.0))
+	if not _grille.has(cle):
+		return {}
+	for b: Dictionary in _grille[cle]:
+		var p := repere_bat(b["index"]).affine_inverse() * Vector3(x, 0, z)
+		if absf(p.x) < float(b["w"]) * 0.5 + marge and absf(p.z) < float(b["d"]) * 0.5 + marge:
+			return b
+	return {}
+
+
+## Distance (en mètres) aux murs du bâtiment le plus proche de ce point, 99 s'il n'y en a pas près.
+static func distance_murs(x: float, z: float) -> float:
+	batiments()
+	var best := 99.0
+	var cle := Vector2i(floori(x / 8.0), floori(z / 8.0))
+	for dx in [-1, 0, 1]:
+		for dz in [-1, 0, 1]:
+			var voisine := cle + Vector2i(dx, dz)
+			if not _grille.has(voisine):
+				continue
+			for b: Dictionary in _grille[voisine]:
+				var p := repere_bat(b["index"]).affine_inverse() * Vector3(x, 0, z)
+				var d := Vector2(maxf(absf(p.x) - float(b["w"]) * 0.5, 0.0), maxf(absf(p.z) - float(b["d"]) * 0.5, 0.0)).length()
+				best = minf(best, d)
+	return best
+
+
+## Écart signé à l'axe de la rue la plus proche, ramené à la largeur de la route principale
+## (une ruelle plus étroite compte comme si elle était aussi large : les mêmes seuils servent).
+static func ecart_rue(x: float, z: float) -> float:
+	var p := Vector2(x, z)
+	var best := 1e9
+	for rue: Array in RUES:
+		var echelle: float = 3.0 / float(rue[0])
+		for i in range(1, rue.size() - 1):
+			var a: Vector2 = rue[i]
+			var b: Vector2 = rue[i + 1]
+			var ab := b - a
+			var t := clampf((p - a).dot(ab) / ab.length_squared(), 0.0, 1.0)
+			var plus_pres := a + ab * t
+			var e := (p - plus_pres).length() * echelle
+			if e < absf(best):
+				best = e if ab.cross(p - a) >= 0.0 else -e
+	return best
+
+
+## Direction de la rue vue depuis le centre d'un pavillon d'origine (+1 ou -1 sur l'axe z).
 static func street_dir(c: Vector3) -> float:
-	var rue := 0.0
-	var best := INF
-	for rz: float in RUES_Z:
-		if absf(c.z - rz) < best:
-			best = absf(c.z - rz)
-			rue = rz
-	return signf(rue - c.z)
+	return -signf(c.z)
 
 
 ## Où se tiennent les zombies à la création du monde. Le premier est celui d'origine, près du
-## point de départ ; les autres sont dans les rues extérieures, les traverses et les arrière-cours.
+## point de départ ; les autres sont dans le bourg.
 static func zombie_spawns() -> Array[Vector3]:
 	return [
 		ZOMBIE_SPAWN,
-		Vector3(-45, 0, 40), Vector3(-12, 0, 41), Vector3(28, 0, 39), Vector3(50, 0, 40),
-		Vector3(-40, 0, -40), Vector3(-5, 0, -39), Vector3(33, 0, -41), Vector3(52, 0, -40),
-		Vector3(60, 0, 18), Vector3(-60, 0, -22), Vector3(-36, 0, 20), Vector3(36, 0, -20),
+		Vector3(75, 0, 3), Vector3(104, 0, 8), Vector3(124, 0, 9), Vector3(150, 0, 7),
+		Vector3(110, 0, -5), Vector3(122, 0, -14), Vector3(117, 0, -20.5), Vector3(128, 0, 1),
+		Vector3(96, 0, -32), Vector3(84, 0, -47), Vector3(62, 0, -50), Vector3(40, 0, -25),
 	]
 
 
@@ -96,12 +167,12 @@ static func shelf_pos(c: Vector3) -> Vector3:
 	return Vector3(c.x + 1.5, 0.9, c.z - street_dir(c) * 3.6)
 
 
-## Butin présent à la création du monde : [{type, pos}].
+## Butin posé en vue à la création du monde, dans les pavillons : [{type, pos}].
+## Dans le bourg, le butin est rangé dans les meubles (voir "meubles").
 static func initial_items() -> Array:
 	var out := []
-	var houses := house_centers()
-	for index in houses.size():
-		var c := houses[index]
+	for index in 6:
+		var c: Vector3 = batiments()[index]["c"]
 		var table := table_pos(c)
 		var shelf := shelf_pos(c)
 		var spots: Array[Vector3] = [
@@ -119,84 +190,152 @@ static func initial_items() -> Array:
 
 
 # --- Murs, portes et fenêtres ---
-# Chaque maison a une porte et cinq fenêtres. Leur place est la même chez tous les joueurs ;
-# leur état (ouverte, verrouillée, vitre cassée, planches) est tenu par l'hôte.
+# La place de chaque ouverture est la même chez tous les joueurs ; son état (ouverte,
+# verrouillée, vitre cassée, planches) est tenu par l'hôte.
 # Un mur a son repère : x le long du mur (u, à partir d'un coin), y vers le haut (v),
-# z vers l'extérieur ; l'origine est au sol, au milieu de l'épaisseur.
+# z vers l'extérieur ; l'origine est au sol, au milieu de l'épaisseur. La "cloison" sépare
+# la pièce de devant de celle du fond.
 
-const MURS := ["facade", "fond", "est", "ouest"]
 const PORTE_PV := 100          # ce qu'une porte encaisse avant de céder
 const PLANCHES_MAX := 3
 
 
-## Repère de la maison : centre au sol, façade (porte) vers +z.
-static func repere_maison(c: Vector3) -> Transform3D:
-	return Transform3D(Basis.IDENTITY if street_dir(c) > 0.0 else Basis(Vector3.UP, PI), c)
+## Repère d'un bâtiment : centre au sol, façade vers +z.
+static func repere_bat(index: int) -> Transform3D:
+	var b: Dictionary = batiments()[index]
+	return Transform3D(Basis(Vector3.UP, b["yaw"]), b["c"])
 
 
-static func longueur_mur(mur: String) -> float:
-	return HOUSE_W + WALL if mur == "facade" or mur == "fond" else HOUSE_D - WALL
+## Position de la cloison (z local) : la pièce de devant fait cette profondeur. 0 : pas de cloison.
+static func profondeur_devant(b: Dictionary) -> float:
+	match b["genre"]:
+		"pavillon", "eglise":
+			return 0.0
+		"maison", "mairie":
+			return 4.4
+	return 5.2
 
 
-static func repere_mur(c: Vector3, mur: String) -> Transform3D:
-	var lf := HOUSE_W + WALL
-	var ls := HOUSE_D - WALL
-	var o := repere_maison(c)
+## Les murs d'un bâtiment, dans l'ordre : façade, fond, est, ouest, puis la cloison s'il y en a une.
+static func murs(index: int) -> Array[String]:
+	var out: Array[String] = ["facade", "fond", "est", "ouest"]
+	if profondeur_devant(batiments()[index]) > 0.0:
+		out.append("cloison")
+	return out
+
+
+static func longueur_mur(index: int, mur: String) -> float:
+	var b: Dictionary = batiments()[index]
+	match mur:
+		"facade", "fond":
+			return float(b["w"]) + WALL
+		"cloison":
+			return float(b["w"]) - WALL
+	return float(b["d"]) - WALL
+
+
+static func repere_mur(index: int, mur: String) -> Transform3D:
+	var b: Dictionary = batiments()[index]
+	var w: float = b["w"]
+	var d: float = b["d"]
+	var lf := w + WALL
+	var ls := d - WALL
+	var o := repere_bat(index)
 	match mur:
 		"facade":
-			return o * Transform3D(Basis.IDENTITY, Vector3(-lf / 2.0, 0, HOUSE_D / 2.0))
+			return o * Transform3D(Basis.IDENTITY, Vector3(-lf / 2.0, 0, d / 2.0))
 		"fond":
-			return o * Transform3D(Basis(Vector3.UP, PI), Vector3(lf / 2.0, 0, -HOUSE_D / 2.0))
+			return o * Transform3D(Basis(Vector3.UP, PI), Vector3(lf / 2.0, 0, -d / 2.0))
 		"est":
-			return o * Transform3D(Basis(Vector3.UP, PI / 2.0), Vector3(HOUSE_W / 2.0, 0, ls / 2.0))
-	return o * Transform3D(Basis(Vector3.UP, -PI / 2.0), Vector3(-HOUSE_W / 2.0, 0, -ls / 2.0))
+			return o * Transform3D(Basis(Vector3.UP, PI / 2.0), Vector3(w / 2.0, 0, ls / 2.0))
+		"cloison":
+			return o * Transform3D(Basis.IDENTITY, Vector3(-(w - WALL) / 2.0, 0, d / 2.0 - profondeur_devant(b)))
+	return o * Transform3D(Basis(Vector3.UP, -PI / 2.0), Vector3(-w / 2.0, 0, -ls / 2.0))
 
 
-## Les ouvertures d'une maison : [{id, type, maison, mur, u0, u1, v0, v1}], rangées par mur
+static func _ouv(type: String, mur: String, u0: float, u1: float, v0 := -1.0, v1 := -1.0) -> Dictionary:
+	if v0 < 0.0:
+		v0 = 0.0 if type == "porte" else 0.95
+	if v1 < 0.0:
+		v1 = DOOR_H if type == "porte" else 2.15
+	return {"type": type, "mur": mur, "u0": u0, "u1": u1, "v0": v0, "v1": v1}
+
+
+## Les ouvertures d'un bâtiment : [{id, type, maison, mur, u0, u1, v0, v1}], rangées par mur
 ## dans le sens des u croissants. type : "porte" ou "fenetre".
 static func ouvertures(index: int) -> Array:
-	var c := house_centers()[index]
-	var lf := HOUSE_W + WALL
-	var ls := HOUSE_D - WALL
-	var etagere := repere_maison(c).affine_inverse() * shelf_pos(c)
-	# La fenêtre du fond évite l'étagère ; celles des côtés varient d'une maison à l'autre.
-	var u_fond := lf / 2.0 + signf(etagere.x) * 2.1 - 0.5
-	var u_est := ls / 2.0 - 0.5 + (float((index * 37 + 11) % 21) / 10.0 - 1.0)
-	var u_ouest := ls / 2.0 - 0.5 + (float((index * 53 + 5) % 21) / 10.0 - 1.0)
-	var out := [
-		{"type": "fenetre", "mur": "facade", "u0": 1.25, "u1": 2.35},
-		{"type": "porte", "mur": "facade", "u0": lf / 2.0 - DOOR_W / 2.0, "u1": lf / 2.0 + DOOR_W / 2.0},
-		{"type": "fenetre", "mur": "facade", "u0": lf - 2.35, "u1": lf - 1.25},
-		{"type": "fenetre", "mur": "fond", "u0": u_fond, "u1": u_fond + 1.0},
-		{"type": "fenetre", "mur": "est", "u0": u_est, "u1": u_est + 1.0},
-		{"type": "fenetre", "mur": "ouest", "u0": u_ouest, "u1": u_ouest + 1.0},
-	]
+	var b: Dictionary = batiments()[index]
+	var lf: float = float(b["w"]) + WALL
+	var ls: float = float(b["d"]) - WALL
+	var lc: float = float(b["w"]) - WALL
+	var out := []
+	match b["genre"]:
+		"pavillon":
+			var c: Vector3 = b["c"]
+			var etagere := repere_bat(index).affine_inverse() * shelf_pos(c)
+			# La fenêtre du fond évite l'étagère ; celles des côtés varient d'une maison à l'autre.
+			var u_fond := lf / 2.0 + signf(etagere.x) * 2.1 - 0.5
+			var u_est := ls / 2.0 - 0.5 + (float((index * 37 + 11) % 21) / 10.0 - 1.0)
+			var u_ouest := ls / 2.0 - 0.5 + (float((index * 53 + 5) % 21) / 10.0 - 1.0)
+			out = [
+				_ouv("fenetre", "facade", 1.25, 2.35),
+				_ouv("porte", "facade", lf / 2.0 - DOOR_W / 2.0, lf / 2.0 + DOOR_W / 2.0),
+				_ouv("fenetre", "facade", lf - 2.35, lf - 1.25),
+				_ouv("fenetre", "fond", u_fond, u_fond + 1.0),
+				_ouv("fenetre", "est", u_est, u_est + 1.0),
+				_ouv("fenetre", "ouest", u_ouest, u_ouest + 1.0),
+			]
+		"maison":
+			out = [
+				_ouv("porte", "facade", 0.8, 0.8 + DOOR_W),
+				_ouv("fenetre", "facade", lf - 2.7, lf - 1.5),
+				_ouv("fenetre", "fond", 1.0, 2.0),
+				_ouv("porte", "fond", lf - 2.6, lf - 2.6 + DOOR_W),
+				_ouv("porte", "cloison", lc / 2.0 - 0.5, lc / 2.0 + 0.5),
+			]
+		"mairie":
+			out = [
+				_ouv("fenetre", "facade", 1.4, 2.6),
+				_ouv("porte", "facade", lf / 2.0 - 0.8, lf / 2.0 + 0.8, 0.0, 2.3),
+				_ouv("fenetre", "facade", lf - 2.6, lf - 1.4),
+				_ouv("fenetre", "fond", 2.0, 3.0),
+				_ouv("porte", "cloison", lc / 2.0 - 0.5, lc / 2.0 + 0.5),
+			]
+		"eglise":
+			out = [
+				_ouv("porte", "facade", lf / 2.0 - 0.9, lf / 2.0 + 0.9, 0.0, 2.6),
+				_ouv("porte", "est", ls - 3.2, ls - 2.2),
+			]
+		_:
+			# Un commerce : une vitrine et une porte sur la rue, une réserve derrière.
+			out = [
+				_ouv("fenetre", "facade", 0.7, lf - 2.3, 0.7, 2.3),
+				_ouv("porte", "facade", lf - 1.9, lf - 1.9 + DOOR_W),
+				_ouv("porte", "fond", 1.0, 1.0 + DOOR_W),
+				_ouv("porte", "cloison", lc / 2.0 - 0.5, lc / 2.0 + 0.5),
+			]
 	for k in out.size():
 		var o: Dictionary = out[k]
 		o["id"] = index * 10 + k
 		o["maison"] = index
-		o["v0"] = 0.0 if o["type"] == "porte" else 0.95
-		o["v1"] = DOOR_H if o["type"] == "porte" else 2.15
 	return out
 
 
 static func toutes_ouvertures() -> Array:
 	var out := []
-	for index in house_centers().size():
+	for index in batiments().size():
 		out.append_array(ouvertures(index))
 	return out
 
 
 ## Milieu d'une ouverture, dans le monde (au milieu de l'épaisseur du mur, à mi-hauteur).
 static func centre_ouverture(o: Dictionary) -> Vector3:
-	var c := house_centers()[int(o["maison"])]
-	return repere_mur(c, o["mur"]) * Vector3((float(o["u0"]) + float(o["u1"])) / 2.0, (float(o["v0"]) + float(o["v1"])) / 2.0, 0.0)
+	return repere_mur(int(o["maison"]), o["mur"]) * Vector3((float(o["u0"]) + float(o["u1"])) / 2.0, (float(o["v0"]) + float(o["v1"])) / 2.0, 0.0)
 
 
-## Direction qui sort de la maison par cette ouverture.
+## Direction qui sort par cette ouverture (pour une cloison : vers la pièce de devant).
 static func dehors(o: Dictionary) -> Vector3:
-	var c := house_centers()[int(o["maison"])]
-	return repere_mur(c, o["mur"]).basis.z
+	return repere_mur(int(o["maison"]), o["mur"]).basis.z
 
 
 ## État d'une ouverture à la création du monde.
@@ -204,17 +343,97 @@ static func dehors(o: Dictionary) -> Vector3:
 ##   fenêtre : {vitre, planches}
 static func etat_initial(o: Dictionary) -> Dictionary:
 	var index := int(o["maison"])
+	var id := int(o["id"])
 	if o["type"] == "porte":
-		# La maison d'en face du point de départ (4) et deux autres sont ouvertes ; une est verrouillée.
 		# "grince" : le caractère de la porte, de 0 (jamais) à 1 (souvent), fixé une fois pour toutes.
-		var grince := float((index * 29 + 7) % 10) / 10.0
+		var grince := float((id * 29 + 7) % 10) / 10.0
 		if index < 6:
+			grince = float((index * 29 + 7) % 10) / 10.0
 			return {"ouverte": index == 1 or index == 4 or index == 5, "verrou": index == 0, "pv": PORTE_PV, "grince": grince}
-		# Ailleurs dans le village : une porte sur trois est ouverte, une sur quatre est verrouillée.
-		var ouverte := index % 3 == 1
-		return {"ouverte": ouverte, "verrou": not ouverte and index % 4 == 0, "pv": PORTE_PV, "grince": grince}
-	var condamnee := (int(o["id"]) * 7) % 10 < 3
+		if o["mur"] == "cloison":
+			return {"ouverte": id % 3 == 0, "verrou": false, "pv": 60, "grince": grince}
+		# Dans le bourg : une porte sur trois est ouverte, une sur quatre est verrouillée.
+		var ouverte := (id * 7 + 3) % 3 == 0
+		return {"ouverte": ouverte, "verrou": not ouverte and (id * 5 + 1) % 4 == 0, "pv": PORTE_PV, "grince": grince}
+	var condamnee := (id * 7) % 10 < 3 and float(o["u1"]) - float(o["u0"]) < 1.5
 	return {"vitre": true, "planches": PLANCHES_MAX if condamnee else 0}
+
+
+# --- Meubles ---
+# Dans le bourg, le butin est rangé : il faut fouiller un meuble pour voir ce qu'il contient.
+
+## Ce qu'on peut trouver dans un meuble, selon ce qu'il est : [objets possibles, minimum, maximum].
+const BUTINS := {
+	"salon": [["piles", "allumettes", "bandage", "planche"], 0, 2],
+	"cuisine": [["conserve", "conserve", "eau", "allumettes"], 1, 3],
+	"frigo": [["eau", "conserve", "eau"], 0, 2],
+	"reserve": [["conserve", "eau", "planche", "piles"], 1, 3],
+	"pain": [["conserve", "conserve", "eau"], 1, 2],
+	"pharmacie": [["bandage", "desinfectant", "antibiotiques", "attelle", "bandage"], 2, 4],
+	"epicerie": [["conserve", "eau", "conserve", "eau", "piles", "allumettes"], 2, 4],
+	"bar": [["eau", "eau", "allumettes", "conserve"], 1, 3],
+	"bureau": [["piles", "allumettes", "bandage"], 0, 2],
+	"sacristie": [["allumettes", "bandage", "eau"], 1, 2],
+}
+
+
+static func _meuble(genre: String, x: float, z: float, taille: Vector3, butin := "", yaw := 0.0) -> Dictionary:
+	return {"genre": genre, "pos": Vector3(x, 0, z), "taille": taille, "butin": butin, "yaw": yaw}
+
+
+## Les meubles d'un bâtiment du bourg : [{id, maison, genre, pos, taille, butin, yaw, monde}].
+## "pos" : pied du meuble, dans le repère du bâtiment ; "taille" : largeur, hauteur, profondeur ;
+## "butin" : ce qu'il peut contenir ("" : rien à fouiller) ; "monde" : son repère dans le monde.
+static func meubles(index: int) -> Array:
+	var b: Dictionary = batiments()[index]
+	var w: float = b["w"]
+	var d: float = b["d"]
+	var zc: float = d / 2.0 - profondeur_devant(b)
+	var out := []
+	match b["genre"]:
+		"pavillon":
+			return out
+		"maison":
+			out = [
+				_meuble("table", w / 2.0 - 1.7, d / 2.0 - 1.5, Vector3(1.4, 0.8, 0.8)),
+				_meuble("buffet", w / 2.0 - 1.5, zc + 0.42, Vector3(1.6, 1.0, 0.45), "salon"),
+				_meuble("placard", -w / 2.0 + 1.5, -d / 2.0 + 0.42, Vector3(1.8, 2.0, 0.45), "cuisine"),
+				_meuble("frigo", -w / 2.0 + 0.55, zc - 0.55, Vector3(0.7, 1.8, 0.7), "frigo"),
+			]
+		"mairie":
+			out = [
+				_meuble("table", 2.6, d / 2.0 - 2.2, Vector3(1.8, 0.8, 0.9)),
+				_meuble("armoire", -w / 2.0 + 1.3, zc + 0.42, Vector3(1.6, 2.0, 0.45), "bureau"),
+				_meuble("armoire", w / 2.0 - 1.3, -d / 2.0 + 0.42, Vector3(1.6, 2.0, 0.45), "bureau"),
+			]
+		"eglise":
+			for rang in 6:
+				for cote: float in [-1.0, 1.0]:
+					out.append(_meuble("banc", cote * 2.3, 4.0 - float(rang) * 1.7, Vector3(3.0, 0.9, 0.5)))
+			out.append(_meuble("armoire", -w / 2.0 + 1.2, -d / 2.0 + 0.45, Vector3(1.6, 2.0, 0.45), "sacristie"))
+		_:
+			var genre: String = b["genre"]
+			var rayon := {"boulangerie": "pain", "cafe": "bar", "pharmacie": "pharmacie", "epicerie": "epicerie"}[genre] as String
+			out = [
+				_meuble("comptoir", -w / 2.0 + 1.9, zc + 1.5, Vector3(2.4, 1.0, 0.6), "bar" if genre == "cafe" else ""),
+				_meuble("rayon", -w / 2.0 + 0.45, zc + 3.7, Vector3(1.8, 1.9, 0.45), rayon, PI / 2.0),
+				_meuble("rayon", w / 2.0 - 1.6, zc + 0.42, Vector3(1.8, 1.9, 0.45), rayon),
+				_meuble("placard", w / 2.0 - 1.4, -d / 2.0 + 0.42, Vector3(1.6, 2.0, 0.45), "reserve"),
+			]
+	var repere := repere_bat(index)
+	for k in out.size():
+		var m: Dictionary = out[k]
+		m["id"] = index * 20 + k
+		m["maison"] = index
+		m["monde"] = repere * Transform3D(Basis(Vector3.UP, m["yaw"]), m["pos"])
+	return out
+
+
+static func tous_meubles() -> Array:
+	var out := []
+	for index in batiments().size():
+		out.append_array(meubles(index))
+	return out
 
 
 static func player_spawn(id: int) -> Vector3:

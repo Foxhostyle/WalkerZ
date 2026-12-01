@@ -16,6 +16,7 @@ var _players: Dictionary = {}     # id réseau -> noeud joueur
 var _zombies: Dictionary = {}     # id de zombie -> noeud zombie
 var _item_nodes: Dictionary = {}  # id d'objet -> noeud
 var _ouvrants: Node3D             # battants et planches : hors des trajets des zombies
+var _meubles: Dictionary = {}     # id de meuble à fouiller -> la zone qu'on vise
 var _ouvertures: Dictionary = {}  # id d'ouverture -> {spec, plein, vise, repere, centre}
 
 
@@ -43,6 +44,7 @@ func _ready() -> void:
 	Net.item_added.connect(_spawn_item)
 	Net.item_removed.connect(_remove_item)
 	Net.opening_changed.connect(_refresh_opening)
+	Net.container_changed.connect(_refresh_container)
 	Net.players_changed.connect(_sync_players)
 	Net.player_attacked.connect(_on_player_attacked)
 	Net.zombie_event.connect(_on_zombie_event)
@@ -186,31 +188,51 @@ func _build_block() -> void:
 	for epave: Array in Layout.EPAVES:
 		var ou: Vector3 = epave[0]
 		_box(Vector3(4.2, 1.4, 1.8), ou + Vector3(0, 0.7, 0))
-	var centres := Layout.house_centers()
-	for index in centres.size():
-		_build_house(index, centres[index])
+	for index in Layout.batiments().size():
+		_build_house(index)
 	for solide: Array in Decor.solides():                  # poteaux et troncs
 		_box(solide[0], solide[1])
 
 
-## Une maison : quatre murs percés d'une porte et de fenêtres, un plafond, une table, une étagère.
-func _build_house(index: int, c: Vector3) -> void:
+## Un bâtiment : ses murs percés de portes et de fenêtres, sa cloison, son plafond, ses meubles.
+func _build_house(index: int) -> void:
+	var b: Dictionary = Layout.batiments()[index]
+	var h: float = b["h"]
+	var c: Vector3 = b["c"]
 	var ouvertures := Layout.ouvertures(index)
-	for mur: String in Layout.MURS:
-		var repere := Layout.repere_mur(c, mur)
+	for mur: String in Layout.murs(index):
+		var repere := Layout.repere_mur(index, mur)
 		var u := 0.0
 		for o: Dictionary in ouvertures:
 			if o["mur"] != mur:
 				continue
-			_pan(repere, u, o["u0"], 0.0, Layout.HOUSE_H)
-			_pan(repere, o["u0"], o["u1"], 0.0, o["v0"])               # allège d'une fenêtre
-			_pan(repere, o["u0"], o["u1"], o["v1"], Layout.HOUSE_H)    # linteau
+			_pan(repere, u, o["u0"], 0.0, h)
+			_pan(repere, o["u0"], o["u1"], 0.0, o["v0"])   # allège d'une fenêtre
+			_pan(repere, o["u0"], o["u1"], o["v1"], h)     # linteau
 			u = o["u1"]
 			_build_opening(repere, o)
-		_pan(repere, u, Layout.longueur_mur(mur), 0.0, Layout.HOUSE_H)
-	_box(Vector3(Layout.HOUSE_W + 0.6, 0.2, Layout.HOUSE_D + 0.6), Vector3(c.x, Layout.HOUSE_H + 0.1, c.z))  # plafond
-	_box(Vector3(1.6, 0.8, 0.8), Layout.table_pos(c))
-	_box(Vector3(2.0, 1.8, 0.4), Layout.shelf_pos(c))
+		_pan(repere, u, Layout.longueur_mur(index, mur), 0.0, h)
+	_box_xf(Vector3(float(b["w"]) + 0.6, 0.2, float(b["d"]) + 0.6), Layout.repere_bat(index) * Transform3D(Basis.IDENTITY, Vector3(0, h + 0.1, 0)), _decor)  # plafond
+	if b["genre"] == "pavillon":
+		_box(Vector3(1.6, 0.8, 0.8), Layout.table_pos(c))
+		_box(Vector3(2.0, 1.8, 0.4), Layout.shelf_pos(c))
+	for m: Dictionary in Layout.meubles(index):
+		var taille: Vector3 = m["taille"]
+		var xf: Transform3D = m["monde"] * Transform3D(Basis.IDENTITY, Vector3(0, taille.y / 2.0, 0))
+		_box_xf(taille, xf, _decor)
+		if m["butin"] != "":
+			# La zone que le joueur vise pour fouiller le meuble.
+			var vise := _box_xf(taille + Vector3(0.1, 0.0, 0.1), xf, _ouvrants)
+			vise.collision_layer = 2
+			vise.set_meta("meuble_id", int(m["id"]))
+			_meubles[int(m["id"])] = vise
+			_refresh_container(int(m["id"]))
+
+
+## Un meuble déjà fouillé ne se vise plus.
+func _refresh_container(id: int) -> void:
+	if _meubles.has(id):
+		(_meubles[id] as StaticBody3D).collision_layer = 0 if Net.containers.get(id, false) else 2
 
 
 ## Un pan de mur plein, dans le repère du mur (u le long, v vers le haut).
@@ -250,7 +272,7 @@ func _refresh_opening(id: int) -> void:
 		plein.collision_layer = 0 if ouverte else 1
 		# Ouverte, on vise le battant rabattu à l'intérieur ; fermée, la porte elle-même.
 		var repere: Transform3D = o["repere"]
-		var haut := Layout.DOOR_H / 2.0
+		var haut := float(spec["v1"]) / 2.0
 		if ouverte:
 			vise.transform = repere * Transform3D(Basis(Vector3.UP, PI / 2.0), Vector3(float(spec["u0"]) + 0.08, haut, -Layout.WALL / 2.0 - 0.6))
 		else:
@@ -308,8 +330,8 @@ func _bake_navigation() -> void:
 	nav.agent_radius = 0.3
 	nav.agent_height = 1.75
 	# Seulement le village, et sous le niveau des toits pour qu'ils ne comptent pas comme un sol.
-	var v := Layout.VILLAGE
-	nav.filter_baking_aabb = AABB(Vector3(-v.x, -1, -v.y), Vector3(v.x * 2.0, 3.4, v.y * 2.0))
+	var zone := Layout.ZONE
+	nav.filter_baking_aabb = AABB(Vector3(zone.position.x, -1, zone.position.y), Vector3(zone.size.x, 3.4, zone.size.y))
 	var debut := Time.get_ticks_msec()
 	var source := NavigationMeshSourceGeometryData3D.new()
 	NavigationServer3D.parse_source_geometry_data(nav, source, _decor)

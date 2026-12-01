@@ -13,6 +13,7 @@ signal inventory_changed
 signal health_changed(previous: int)
 signal body_changed
 signal opening_changed(opening_id: int)
+signal container_changed(container_id: int)
 signal opening_moving(opening_id: int, to_open: bool, seconds: float)  # une porte qu'on manœuvre doucement
 signal notice(text: String)
 signal player_attacked(peer: int)
@@ -32,6 +33,7 @@ var health := 100
 var body: Dictionary = {}       # mon corps : soif, faim, sang, plaies (voir corps.gd)
 var states: Dictionary = {}       # id réseau -> {pos, yaw, pitch, speed}
 var zombies: Dictionary = {}      # id de zombie -> {pos, yaw, mode}
+var containers: Dictionary = {}   # id de meuble -> vrai s'il a déjà été fouillé
 var moving: Dictionary = {}       # id de porte -> heure (ms) de fin de la manœuvre douce en cours
 var openings: Dictionary = {}     # id d'ouverture -> état d'une porte ou d'une fenêtre (voir layout.gd)
 
@@ -74,6 +76,7 @@ func host(new_world := false) -> String:
 	world_items = server.items
 	zombies = server.zombies
 	openings = server.openings
+	containers = server.searched
 	my_name = _clean_name(my_name)
 	_add_player(1, my_name)
 	started.emit()
@@ -105,6 +108,7 @@ func leave() -> void:
 	states = {}
 	zombies = {}
 	openings = {}
+	containers = {}
 
 
 # --- Ce que chaque joueur envoie ---
@@ -168,6 +172,14 @@ func request_opening(opening_id: int, action: String) -> void:
 		_req_opening.rpc_id(1, opening_id, action)
 
 
+## Fouiller un meuble : ce qu'il contient apparaît dessus ou devant.
+func request_search(container_id: int) -> void:
+	if server != null:
+		server.search(1, container_id)
+	else:
+		_req_search.rpc_id(1, container_id)
+
+
 func request_respawn() -> void:
 	if server != null:
 		server.respawn(1)
@@ -225,6 +237,10 @@ func broadcast_sound(event: String, pos: Vector3, gain := 0.0) -> void:
 
 func broadcast_opening_moving(opening_id: int, to_open: bool, seconds: float) -> void:
 	_opening_moving.rpc(opening_id, to_open, seconds)
+
+
+func broadcast_container(container_id: int) -> void:
+	_container.rpc(container_id)
 
 
 func broadcast_opening(opening_id: int, state: Dictionary) -> void:
@@ -302,13 +318,14 @@ func _register(pname: String) -> void:
 	while _name_taken(pname):
 		pname += "'"
 	var pdata := _add_player(id, pname)
-	_welcome.rpc_id(id, players, world_items, zombies, openings, pdata["items"], int(pdata["hp"]))
+	_welcome.rpc_id(id, players, world_items, zombies, openings, containers, pdata["items"], int(pdata["hp"]))
 	send_body(id, pdata["corps"], int(pdata["hp"]))
 	broadcast_players()
 
 
 @rpc("authority", "call_remote", "reliable")
-func _welcome(all_players: Dictionary, items: Dictionary, zombie_states: Dictionary, opening_states: Dictionary, inv: Array, hp: int) -> void:
+func _welcome(all_players: Dictionary, items: Dictionary, zombie_states: Dictionary, opening_states: Dictionary, searched: Dictionary, inv: Array, hp: int) -> void:
+	containers = searched
 	players = all_players
 	world_items = items
 	zombies = zombie_states
@@ -371,6 +388,12 @@ func _req_opening(opening_id: int, action: String) -> void:
 
 
 @rpc("any_peer", "call_remote", "reliable")
+func _req_search(container_id: int) -> void:
+	if server != null:
+		server.search(multiplayer.get_remote_sender_id(), container_id)
+
+
+@rpc("any_peer", "call_remote", "reliable")
 func _req_fall(speed: float) -> void:
 	if server != null:
 		server.fall(multiplayer.get_remote_sender_id(), speed)
@@ -414,6 +437,12 @@ func _body(corps: Dictionary, hp: int) -> void:
 	body_changed.emit()
 	if hp != previous:
 		health_changed.emit(previous)
+
+
+@rpc("authority", "call_local", "reliable")
+func _container(container_id: int) -> void:
+	containers[container_id] = true
+	container_changed.emit(container_id)
 
 
 @rpc("authority", "call_local", "reliable")

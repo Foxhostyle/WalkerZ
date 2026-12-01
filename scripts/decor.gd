@@ -19,7 +19,6 @@ const ROUTE := 3.0          # demi-largeur de la chaussée
 const BORD := Layout.TERRAIN   # demi-côté du terrain où l'on marche
 const POTEAU_Z := 4.6
 const POTEAU_PAS := 24.0
-const PRES := 92.0             # demi-étendue détaillée autour du village (sol fin, herbe fine)
 const NOMS_LUMIERE := {"crepuscule": "crépuscule", "jour": "jour gris", "nuit": "nuit"}
 const NOMS_QUALITE := ["automatique (60 images/s)", "basse", "moyenne", "haute"]
 const IMAGE_MS := 1000.0 / 60.0   # budget d'une image pour tenir 60 images par seconde
@@ -60,44 +59,60 @@ var _reglages: Node          # le menu des paramètres, quand il existe
 
 # --- Ce qui compte pour la partie : les obstacles ajoutés, identiques chez tous ---
 
+## Mobilier de la place : [nom, x, z, taille du volume qu'on ne traverse pas].
+const PLACE_MOBILIER := [
+	["fontaine", 117.0, -7.0, Vector3(3.2, 1.0, 3.2)],
+	["monument", 108.5, -14.0, Vector3(1.5, 3.2, 1.5)],
+	["banc", 112.0, 1.6, Vector3(1.8, 0.9, 0.5)],
+	["banc", 122.0, 1.6, Vector3(1.8, 0.9, 0.5)],
+]
+
 ## Volumes qu'on ne traverse pas, ajoutés par l'habillage : [taille, centre].
 static func solides() -> Array:
 	var out := []
 	for x in _poteaux_x():
-		if absf(x) < BORD - 1.0:
-			out.append([Vector3(0.3, 4.0, 0.3), Vector3(x, 2.0, POTEAU_Z)])
+		out.append([Vector3(0.3, 4.0, 0.3), Vector3(x, 2.0, POTEAU_Z)])
 	for a: Array in arbres():
 		var d: float = a[2] * 0.07
 		out.append([Vector3(d, 4.0, d), Vector3(a[0], 2.0, a[1])])
+	for m: Array in PLACE_MOBILIER:
+		var t: Vector3 = m[3]
+		out.append([t, Vector3(m[1], t.y / 2.0, m[2])])
 	return out
 
 
 static var _liste_arbres: Array = []
 
 
-## Grands arbres : [x, z, hauteur, graine, essence]. Dans les arrière-cours et autour du village.
+## Grands arbres : [x, z, hauteur, graine, essence]. Derrière les pavillons, sur la place
+## (les platanes) et autour du village, jamais sur une rue ni contre un mur.
 static func arbres() -> Array:
 	if _liste_arbres.is_empty():
 		var r := RandomNumberGenerator.new()
 		r.seed = 2024
-		for cote: float in [-1.0, 1.0]:
-			var x := -42.0
-			while x <= 42.1:
-				if r.randf() < 0.6:
-					_liste_arbres.append([x + r.randf_range(-1.5, 1.5), cote * (20.0 + r.randf_range(-2.0, 2.0)), r.randf_range(10.0, 14.5), r.randi() % 1000, "chene" if r.randf() < 0.6 else "frene"])
-				x += 12.0
-		for i in 16:
-			var a := TAU * float(i) / 16.0 + r.randf_range(-0.12, 0.12)
-			var p := Vector2(cos(a) * r.randf_range(82.0, 100.0), sin(a) * r.randf_range(72.0, 86.0))
-			if absf(p.y) > 9.0:
-				_liste_arbres.append([p.x, p.y, r.randf_range(10.0, 14.5), r.randi() % 1000, "chene" if r.randf() < 0.6 else "frene"])
+		for p: Array in [[-18.0, 21.0], [-6.0, 23.0], [8.0, 20.5], [19.0, 22.0], [-17.0, -22.0], [5.0, -21.0], [20.0, -23.0]]:
+			_liste_arbres.append([p[0], p[1], r.randf_range(10.0, 14.5), r.randi() % 1000, "chene" if r.randf() < 0.6 else "frene"])
+		for p: Array in [[106.5, 1.0], [116.5, 1.6], [127.0, 1.0], [127.0, -16.0], [106.0, -5.5]]:
+			_liste_arbres.append([p[0], p[1], r.randf_range(9.0, 11.0), r.randi() % 1000, "frene"])
+		var zone := Layout.ZONE.grow(14.0)
+		var essais := 0
+		while _liste_arbres.size() < 34 and essais < 400:
+			essais += 1
+			var x := r.randf_range(zone.position.x, zone.end.x)
+			var z := r.randf_range(zone.position.y, zone.end.y)
+			if absf(Layout.ecart_rue(x, z)) < 7.0 or Layout.distance_murs(x, z) < 6.0 or Layout.PLACE.grow(3.0).has_point(Vector2(x, z)):
+				continue
+			if Vector2(x, z).length() < 30.0:
+				continue
+			_liste_arbres.append([x, z, r.randf_range(10.0, 14.5), r.randi() % 1000, "chene" if r.randf() < 0.6 else "frene"])
 	return _liste_arbres
 
 
+## Les poteaux bordent la route jusqu'à l'entrée du bourg.
 static func _poteaux_x() -> Array[float]:
 	var out: Array[float] = []
 	var x := -186.0
-	while x < 190.0:
+	while x < 58.0:
 		out.append(x)
 		x += POTEAU_PAS
 	return out
@@ -119,22 +134,13 @@ static func hauteur(x: float, z: float) -> float:
 	return h * smoothstep(0.0, 14.0, dehors)
 
 
-static func _maison_proche(x: float, z: float) -> Vector3:
-	return Layout.maison_proche(x, z)
+## Vrai dans le village : là où le sol est détaillé et où l'herbe est fine.
+static func detaille(x: float, z: float) -> bool:
+	return Layout.ZONE.has_point(Vector2(x, z))
 
 
-## Écart (signé) à l'axe de la rue la plus proche : les trois rues le long de x, les deux traverses.
 static func ecart_rue(x: float, z: float) -> float:
-	var e := z   # la rue principale file jusqu'à l'horizon
-	if absf(x) <= Layout.RUES_X[1] + ROUTE:
-		for rz: float in Layout.RUES_Z:
-			if absf(z - rz) < absf(e):
-				e = z - rz
-	if absf(z) <= Layout.RUES_Z[2] + ROUTE:
-		for rx: float in Layout.RUES_X:
-			if absf(x - rx) < absf(e):
-				e = x - rx
-	return e
+	return Layout.ecart_rue(x, z)
 
 
 ## Masques du sol : r = chaussée, g = terre battue, b = humidité (flaques), a = écart à la rue.
@@ -143,25 +149,23 @@ static func masques(x: float, z: float) -> Color:
 	var ae := absf(e)
 	var route := 1.0 - smoothstep(ROUTE - 0.15, ROUTE + 0.15, ae + Terrain.bruit(x, z, 0.9) * 0.12)
 	var terre := (1.0 - smoothstep(ROUTE + 0.2, ROUTE + 1.5, ae + Terrain.bruit(x, z, 0.5) * 0.35)) * 0.8
-	var c := _maison_proche(x, z)
-	var dx := absf(x - c.x)
-	var dz := absf(z - c.z)
-	# Allée de la rue à la porte, et sol piétiné autour de la maison.
-	var allee := 1.0 - smoothstep(0.6, 1.4, dx + Terrain.bruit(x, z, 0.8) * 0.3)
-	var vers_rue := (z - c.z) * Layout.street_dir(c)
-	if vers_rue < 0.0 or vers_rue > 10.0 - ROUTE:
-		allee = 0.0
-	var mur := Vector2(maxf(dx - Layout.HOUSE_W * 0.5, 0.0), maxf(dz - Layout.HOUSE_D * 0.5, 0.0)).length()
-	var seuil := (1.0 - smoothstep(0.3, 1.3, mur + Terrain.bruit(x, z, 0.7) * 0.3)) * 0.9
-	terre = maxf(maxf(terre, allee), seuil)
+	# Sol piétiné au pied des murs, allée des pavillons, et la place, en terre stabilisée.
+	var seuil := (1.0 - smoothstep(0.3, 1.3, Layout.distance_murs(x, z) + Terrain.bruit(x, z, 0.7) * 0.3)) * 0.9
+	terre = maxf(terre, seuil)
+	if absf(x) < 17.0 and absf(z) < 7.0:
+		var cx := clampf(roundf(x / 12.0) * 12.0, -12.0, 12.0)
+		terre = maxf(terre, 1.0 - smoothstep(0.6, 1.4, absf(x - cx) + Terrain.bruit(x, z, 0.8) * 0.3))
+	var p := Vector2(x, z)
+	var place := Layout.PLACE
+	var hors_place := Vector2(maxf(maxf(place.position.x - p.x, p.x - place.end.x), 0.0), maxf(maxf(place.position.y - p.y, p.y - place.end.y), 0.0)).length()
+	terre = maxf(terre, (1.0 - smoothstep(0.0, 1.6, hors_place + Terrain.bruit(x, z, 0.6) * 0.4)) * 0.85)
 	var creux := smoothstep(0.42, 0.62, -Terrain.bruit(x + 40.0, z, 0.16) * 0.5 - Terrain.bruit(x, z + 9.0, 0.45) * 0.5)
 	var humide := creux * maxf(route * 0.9, terre)
 	return Color(route, terre * (1.0 - route), humide, clampf(e / 8.0 + 0.5, 0.0, 1.0))
 
 
 static func _dans_maison(x: float, z: float, marge: float) -> bool:
-	var c := _maison_proche(x, z)
-	return absf(x - c.x) < Layout.HOUSE_W * 0.5 + marge and absf(z - c.z) < Layout.HOUSE_D * 0.5 + marge
+	return not Layout.batiment_ici(x, z, marge).is_empty()
 
 
 static func _sous_voiture(x: float, z: float) -> bool:
@@ -194,45 +198,53 @@ func _ready() -> void:
 	_camera_de_prise()
 
 
-func _sol() -> void:
-	var coords := PackedFloat32Array()
+## Coordonnées d'un axe du maillage du sol : fines dans le village, de plus en plus larges au loin.
+func _axe(debut: float, fin: float) -> PackedFloat32Array:
+	var dehors := PackedFloat32Array()
 	var pas := 0.8
-	var c := -PRES + 4.0
-	while c <= PRES - 3.999:
-		coords.append(c)
-		c += pas
-	var all := PackedFloat32Array()
-	var outer := PackedFloat32Array()
-	var edge := PRES - 4.0
-	while edge < 620.0:
+	var bord := 0.0
+	while bord < 480.0:
 		pas = minf(pas * 1.22, 16.0)
-		edge += pas
-		outer.append(edge)
-	for k in range(outer.size() - 1, -1, -1):
-		all.append(-outer[k])
-	all.append_array(coords)
-	all.append_array(outer)
-	var n := all.size()
+		bord += pas
+		dehors.append(bord)
+	var out := PackedFloat32Array()
+	for k in range(dehors.size() - 1, -1, -1):
+		out.append(debut - dehors[k])
+	var c := debut
+	while c <= fin + 0.001:
+		out.append(c)
+		c += 0.8
+	for k in dehors.size():
+		out.append(c - 0.8 + dehors[k])
+	return out
+
+
+func _sol() -> void:
+	var zone := Layout.ZONE
+	var xs := _axe(zone.position.x, zone.end.x)
+	var zs := _axe(zone.position.y, zone.end.y)
+	var nx := xs.size()
+	var nz := zs.size()
 	var verts := PackedVector3Array()
 	var norms := PackedVector3Array()
 	var cols := PackedColorArray()
 	var idx := PackedInt32Array()
-	verts.resize(n * n)
-	norms.resize(n * n)
-	cols.resize(n * n)
-	for j in n:
-		for i in n:
-			var x := all[i]
-			var z := all[j]
-			verts[j * n + i] = Vector3(x, hauteur(x, z), z)
+	verts.resize(nx * nz)
+	norms.resize(nx * nz)
+	cols.resize(nx * nz)
+	for j in nz:
+		for i in nx:
+			var x := xs[i]
+			var z := zs[j]
+			verts[j * nx + i] = Vector3(x, hauteur(x, z), z)
 			var d := 0.5
-			norms[j * n + i] = Vector3(hauteur(x - d, z) - hauteur(x + d, z), 2.0 * d, hauteur(x, z - d) - hauteur(x, z + d)).normalized()
-			cols[j * n + i] = masques(x, z) if maxf(absf(x), absf(z)) < PRES else Color(0, 0, 0, 1)
-	for j in n - 1:
-		for i in n - 1:
-			var a := j * n + i
-			idx.append(a); idx.append(a + 1); idx.append(a + n)
-			idx.append(a + 1); idx.append(a + n + 1); idx.append(a + n)
+			norms[j * nx + i] = Vector3(hauteur(x - d, z) - hauteur(x + d, z), 2.0 * d, hauteur(x, z - d) - hauteur(x, z + d)).normalized()
+			cols[j * nx + i] = masques(x, z) if zone.grow(4.0).has_point(Vector2(x, z)) else Color(0, 0, 0, 1)
+	for j in nz - 1:
+		for i in nx - 1:
+			var a := j * nx + i
+			idx.append(a); idx.append(a + 1); idx.append(a + nx)
+			idx.append(a + 1); idx.append(a + nx + 1); idx.append(a + nx)
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = verts
@@ -251,10 +263,11 @@ func _sol() -> void:
 func _maisons() -> void:
 	var g := Geo.new(5)
 	var maison := MaisonJeu.new()
-	var centres := Layout.house_centers()
-	for i in centres.size():
-		maison.construire(g, centres[i], i)
+	for i in Layout.batiments().size():
+		maison.construire(g, i)
 	g.poser(self, "Maisons")
+	_place()
+	_enseignes()
 	for p in maison.lampes:
 		var l := OmniLight3D.new()
 		l.position = p
@@ -272,6 +285,50 @@ func _maisons() -> void:
 		_lampes.append(l)
 
 
+## La place : sa fontaine, son monument aux morts, ses bancs.
+func _place() -> void:
+	var g := Geo.new(77)
+	for m: Array in PLACE_MOBILIER:
+		var c := Vector3(m[1], 0, m[2])
+		match m[0]:
+			"fontaine":
+				# Un bassin rond de pierre, une colonne et sa vasque. L'eau ne coule plus.
+				var n := 16
+				for i in n:
+					var a := TAU * float(i) / float(n)
+					g.boite(Vector3(0.62, 0.75, 0.3), Transform3D(Basis(Vector3.UP, -a), c + Vector3(cos(a + PI / 2.0) * 1.45, 0.375, sin(a + PI / 2.0) * 1.45)), "pierre", Color(1.2, 1.2, 1.15), 0.03)
+				g.cylindre(c + Vector3(0, 0.0, 0), c + Vector3(0, 0.5, 0), 1.35, 16, "verre_sale", Color(0.25, 0.32, 0.3))
+				g.cylindre(c, c + Vector3(0, 1.7, 0), 0.22, 10, "pierre", Color(1.2, 1.2, 1.15))
+				g.cylindre(c + Vector3(0, 1.7, 0), c + Vector3(0, 1.85, 0), 0.6, 12, "pierre", Color(1.1, 1.1, 1.05))
+			"monument":
+				g.boite(Vector3(1.5, 0.35, 1.5), Transform3D(Basis.IDENTITY, c + Vector3(0, 0.175, 0)), "pierre", Color(1.25, 1.25, 1.2), 0.03)
+				g.boite(Vector3(1.0, 0.9, 1.0), Transform3D(Basis.IDENTITY, c + Vector3(0, 0.8, 0)), "beton", Color(1.3, 1.3, 1.25), 0.03)
+				g.tube(PackedVector3Array([c + Vector3(0, 1.25, 0), c + Vector3(0, 3.2, 0)]), PackedFloat32Array([0.42, 0.2]), 4, "beton", Color(1.35, 1.35, 1.3))
+			"banc":
+				g.boite(Vector3(1.8, 0.06, 0.4), Transform3D(Basis.IDENTITY, c + Vector3(0, 0.45, 0.02)), "bois_gris", Color.WHITE, 0.01)
+				g.boite(Vector3(1.8, 0.4, 0.05), Transform3D(Basis(Vector3.RIGHT, -0.15), c + Vector3(0, 0.72, -0.2)), "bois_gris", Color.WHITE, 0.01)
+				for sx: float in [-0.8, 0.8]:
+					g.boite(Vector3(0.06, 0.45, 0.4), Transform3D(Basis.IDENTITY, c + Vector3(sx, 0.225, 0)), "fer", Color.WHITE, 0.006)
+	g.poser(self, "Place")
+
+
+## Les enseignes : le nom des commerces et de la mairie, peint au-dessus de la porte.
+func _enseignes() -> void:
+	for b: Dictionary in Layout.batiments():
+		if not Layout.ENSEIGNES.has(b["genre"]):
+			continue
+		var texte := Label3D.new()
+		texte.text = Layout.ENSEIGNES[b["genre"]]
+		texte.font_size = 64
+		texte.pixel_size = 0.0045
+		texte.modulate = Color(0.9, 0.86, 0.72)
+		texte.outline_size = 0
+		texte.shaded = true
+		texte.transform = Layout.repere_bat(b["index"]) * Transform3D(Basis.IDENTITY, Vector3(0, 2.72, float(b["d"]) / 2.0 + Layout.WALL / 2.0 + 0.065))
+		texte.visibility_range_end = 70.0
+		add_child(texte)
+
+
 ## Ce qui bouge dans les maisons : le battant de chaque porte, les vitres, les planches.
 ## Leur état vient de l'hôte (Net.openings) ; on le suit quand il change.
 func _ouvrants() -> void:
@@ -279,12 +336,11 @@ func _ouvrants() -> void:
 	groupe.name = "Ouvrants"
 	add_child(groupe)
 	var r := RandomNumberGenerator.new()
-	var centres := Layout.house_centers()
-	for index in centres.size():
+	for index in Layout.batiments().size():
 		for o: Dictionary in Layout.ouvertures(index):
 			var id := int(o["id"])
 			r.seed = 500 + id
-			var repere := Layout.repere_mur(centres[index], o["mur"])
+			var repere := Layout.repere_mur(index, o["mur"])
 			var larg: float = o["u1"] - o["u0"]
 			var haut: float = o["v1"] - o["v0"]
 			if o["type"] == "porte":
@@ -564,7 +620,7 @@ func _dalles(nom: String, mesh: Mesh, xfs: Array, cols: Array, cote: float, port
 
 
 func _herbe_possible(x: float, z: float) -> float:
-	if maxf(absf(x), absf(z)) < PRES:
+	if detaille(x, z):
 		var m := masques(x, z)
 		if m.r > 0.25 or m.g > 0.55:
 			return 0.0
@@ -585,11 +641,11 @@ func _herbe() -> void:
 	for nappe in 2:
 		var xfs: Array = []
 		var cols: Array = []
-		var demi := Vector2(Layout.VILLAGE.x + 6.0, Layout.VILLAGE.y + 4.0) if nappe == 0 else Vector2(150.0, 140.0)
+		var zone := Layout.ZONE if nappe == 0 else Layout.ZONE.grow(75.0)
 		var total := 230000 if nappe == 0 else 60000
 		for i in total:
-			var x := r.randf_range(-demi.x, demi.x)
-			var z := r.randf_range(-demi.y, demi.y)
+			var x := r.randf_range(zone.position.x, zone.end.x)
+			var z := r.randf_range(zone.position.y, zone.end.y)
 			var ok := _herbe_possible(x, z)
 			if ok <= 0.0 or r.randf() > ok:
 				continue
@@ -622,12 +678,11 @@ func _feuilles() -> void:
 	for i in 600000:
 		if xfs.size() >= 70000:
 			break
-		var x := r.randf_range(-Layout.VILLAGE.x - 4.0, Layout.VILLAGE.x + 4.0)
-		var z := r.randf_range(-Layout.VILLAGE.y - 2.0, Layout.VILLAGE.y + 2.0)
+		var x := r.randf_range(Layout.ZONE.position.x, Layout.ZONE.end.x)
+		var z := r.randf_range(Layout.ZONE.position.y, Layout.ZONE.end.y)
 		if _dans_maison(x, z, 0.12) or _sous_voiture(x, z):
 			continue
-		var c := _maison_proche(x, z)
-		var mur := Vector2(maxf(absf(x - c.x) - Layout.HOUSE_W * 0.5, 0.0), maxf(absf(z - c.z) - Layout.HOUSE_D * 0.5, 0.0)).length()
+		var mur := Layout.distance_murs(x, z)
 		var d := 0.04 + (1.0 - smoothstep(0.0, 1.2, mur))
 		var e := absf(ecart_rue(x, z))
 		d += 0.55 * (1.0 - smoothstep(0.0, 0.6, absf(e - ROUTE - 0.1)))

@@ -7,11 +7,16 @@ extends RefCounted
 const Geo := preload("res://scripts/vitrine/geo.gd")
 const Layout := preload("res://scripts/layout.gd")
 
-const L := Layout.HOUSE_W
-const P := Layout.HOUSE_D
-const H := Layout.HOUSE_H
 const E := Layout.WALL
-const PENTE := 36.0
+## Teintes d'enduit des maisons du bourg (elles multiplient le crépi de base) et de leurs volets.
+const ENDUITS := [Color(1.25, 1.12, 0.9), Color(1.1, 1.05, 0.98), Color(1.3, 1.05, 0.78), Color(0.98, 0.98, 1.0), Color(1.2, 1.15, 1.0), Color(1.15, 0.95, 0.8)]
+const VOLETS := [Color(0.75, 0.95, 1.3), Color(0.8, 1.15, 0.8), Color(1.5, 0.6, 0.5), Color(1.2, 1.15, 0.95), Color(0.6, 0.7, 0.9), Color(1.0, 0.8, 0.55)]
+
+var L := Layout.HOUSE_W    # largeur de façade
+var P := Layout.HOUSE_D    # profondeur
+var H := Layout.HOUSE_H    # hauteur du rez-de-chaussée
+var HT := Layout.HOUSE_H   # hauteur des murs sous le toit (avec l'étage)
+var PENTE := 36.0
 const DEBORD := 0.55
 
 var lampes: Array[Vector3] = []   # où accrocher la lumière de chaque maison (monde)
@@ -21,27 +26,80 @@ var _o := Transform3D.IDENTITY
 var _rng := RandomNumberGenerator.new()
 var _crepi := Color.WHITE
 var _volets := Color.WHITE
+var _genre := "pavillon"
+var _cloison := false      # on est en train de monter la cloison intérieure
+var _mur_mat := "crepi"
+var _bardage := true
 
 
-func construire(g: Geo, centre: Vector3, graine: int) -> void:
+func construire(g: Geo, index: int) -> void:
+	var b: Dictionary = Layout.batiments()[index]
 	_g = g
-	_rng.seed = 100 + graine * 17
-	var dir := Layout.street_dir(centre)
-	_o = Transform3D(Basis.IDENTITY if dir > 0.0 else Basis(Vector3.UP, PI), centre)
+	_rng.seed = 100 + index * 17
+	_o = Layout.repere_bat(index)
+	_genre = b["genre"]
+	L = b["w"]
+	P = b["d"]
+	H = b["h"]
+	HT = H + (2.8 if int(b["niveaux"]) > 1 else 0.0)
+	_mur_mat = "crepi"
+	_bardage = _genre == "pavillon"
+	PENTE = 36.0 if _genre == "pavillon" else _rng.randf_range(30.0, 38.0)
 	var k := _rng.randf_range(0.82, 1.12)
-	_crepi = Color(k * _rng.randf_range(0.94, 1.06), k, k * _rng.randf_range(0.88, 1.04))
-	var teintes := [Color(0.8, 1.0, 1.0), Color(1.25, 0.75, 0.6), Color(0.75, 0.85, 1.25), Color(1.1, 1.05, 0.8)]
-	_volets = teintes[graine % teintes.size()]
-	var table := _o.affine_inverse() * Layout.table_pos(centre)
-	var etagere := _o.affine_inverse() * Layout.shelf_pos(centre)
-	_murs(graine, centre)
+	if _genre == "pavillon":
+		_crepi = Color(k * _rng.randf_range(0.94, 1.06), k, k * _rng.randf_range(0.88, 1.04))
+		var teintes := [Color(0.8, 1.0, 1.0), Color(1.25, 0.75, 0.6), Color(0.75, 0.85, 1.25), Color(1.1, 1.05, 0.8)]
+		_volets = teintes[index % teintes.size()]
+	else:
+		_crepi = ENDUITS[_rng.randi() % ENDUITS.size()] * _rng.randf_range(0.9, 1.08)
+		_volets = VOLETS[_rng.randi() % VOLETS.size()]
+	if _genre == "eglise":
+		_mur_mat = "pierre"
+		_crepi = Color(1.25, 1.2, 1.1)
+		PENTE = 50.0
+	if _genre == "mairie":
+		_crepi = Color(1.3, 1.25, 1.12)
+		_volets = Color(1.2, 1.2, 1.15)
+	_murs(index)
+	if HT > H:
+		_etage(index)
 	_toit()
-	_cheminee(-signf(etagere.x) * 2.3)
-	_gouttiere(graine % 3 == 1)
 	_sol_et_plafond()
-	_table(Vector3(table.x, 0, table.z))
-	_etagere(Vector3(etagere.x, 0, etagere.z))
-	_lanterne()
+	if _genre == "pavillon":
+		var centre: Vector3 = b["c"]
+		var table := _o.affine_inverse() * Layout.table_pos(centre)
+		var etagere := _o.affine_inverse() * Layout.shelf_pos(centre)
+		_cheminee(-signf(etagere.x) * 2.3)
+		_gouttiere(index % 3 == 1)
+		_table(Vector3(table.x, 0, table.z))
+		_etagere(Vector3(etagere.x, 0, etagere.z))
+		_lanterne(Vector3(0, 2.52, 0))
+		return
+	var devant := Layout.profondeur_devant(b)
+	if _genre == "eglise":
+		_clocher()
+		_lanterne(Vector3(0, 3.2, 2.0))
+		_lanterne(Vector3(0, 3.2, -5.0))
+	else:
+		_cheminee(_rng.randf_range(-L / 2.0 + 1.0, L / 2.0 - 1.0))
+		_gouttiere(_rng.randf() < 0.25)
+		_lanterne(Vector3(0, 2.52, P / 2.0 - devant / 2.0))
+		_lanterne(Vector3(0, 2.52, (-P / 2.0 + P / 2.0 - devant) / 2.0))
+	if Layout.ENSEIGNES.has(_genre):
+		# Le bandeau de l'enseigne, au-dessus de la porte ; le texte est posé par decor.gd.
+		_box(Vector3(minf(L - 1.0, 4.6), 0.55, 0.05), Vector3(0, 2.72, P / 2.0 + E / 2.0 + 0.03), "bois_volet", _volets * 0.55, Basis.IDENTITY, 0.01)
+	if _genre == "pharmacie":
+		for taille: Vector3 in [Vector3(0.6, 0.2, 0.06), Vector3(0.2, 0.6, 0.06)]:
+			_box(taille, Vector3(L / 2.0 - 0.6, 3.9, P / 2.0 + E / 2.0 + 0.35), "croix_verte", Color.WHITE, Basis.IDENTITY, 0.01)
+		_box(Vector3(0.04, 0.04, 0.4), Vector3(L / 2.0 - 0.6, 3.9, P / 2.0 + E / 2.0 + 0.17), "fer", Color.WHITE, Basis.IDENTITY, 0.004)
+	if _genre == "mairie":
+		# Le mât et son drapeau, au-dessus de la porte.
+		var pied := Vector3(0, 3.1, P / 2.0 + E / 2.0 + 0.05)
+		_g.cylindre(_monde(pied), _monde(pied + Vector3(0, 1.3, 1.5)), 0.02, 6, "fer")
+		for k3 in 3:
+			_box(Vector3(0.012, 0.6, 0.3), pied + Vector3(0, 0.95, 1.05 + 0.3 * float(k3)), "tissu", [Color(0.1, 0.15, 0.5), Color(0.85, 0.85, 0.85), Color(0.7, 0.1, 0.1)][k3], Basis(Vector3.RIGHT, -0.72), 0.002)
+	for m: Dictionary in Layout.meubles(index):
+		_meuble(m)
 
 
 func _monde(p: Vector3) -> Vector3:
@@ -56,18 +114,39 @@ func _box(taille: Vector3, pos: Vector3, mat: String, teinte := Color.WHITE, rot
 
 ## Les murs suivent le plan de layout.gd : mêmes ouvertures que les murs qu'on ne traverse pas.
 ## Le battant de la porte, les vitres et les planches bougent : c'est decor.gd qui les pose.
-func _murs(index: int, centre: Vector3) -> void:
+func _murs(index: int) -> void:
 	var toutes := Layout.ouvertures(index)
-	for mur: String in Layout.MURS:
+	for mur: String in Layout.murs(index):
 		var liste := []
 		for o: Dictionary in toutes:
 			if o["mur"] == mur:
 				var baie := o.duplicate()
-				baie["volets"] = _volets_au_sort() if o["type"] == "fenetre" else [0.0, 0.0]
+				baie["volets"] = _volets_au_sort() if o["type"] == "fenetre" and float(o["u1"]) - float(o["u0"]) < 1.5 else [0.0, 0.0]
+				baie["dedans"] = mur == "cloison"
+				baie["dalle"] = mur == "facade"
 				liste.append(baie)
-		_mur(Layout.repere_mur(centre, mur), Layout.longueur_mur(mur), liste)
+		_cloison = mur == "cloison"
+		_mur(Layout.repere_mur(index, mur), Layout.longueur_mur(index, mur), liste, 0.0, H)
+	_cloison = false
 	_pignon(1.0)
 	_pignon(-1.0)
+
+
+## L'étage : on ne le visite pas encore, mais il fait la silhouette d'une maison de bourg.
+## Ses fenêtres ont leur vitre et leurs volets ; rien n'y bouge.
+func _etage(index: int) -> void:
+	for mur: String in ["facade", "fond", "est", "ouest"]:
+		var longueur := Layout.longueur_mur(index, mur)
+		var liste := []
+		if mur == "facade" or mur == "fond":
+			var n := 2 if longueur < 7.5 else 3
+			for i in n:
+				var u := longueur * (float(i) + 0.5) / float(n) - 0.5
+				var volets := _volets_au_sort()
+				if _genre == "mairie" or volets == [0.0, 0.0]:
+					volets = [1.0, 1.0]
+				liste.append({"type": "fenetre", "u0": u, "u1": u + 1.0, "v0": H + 0.85, "v1": H + 2.15, "volets": volets, "vitre_fixe": true})
+		_mur(Layout.repere_mur(index, mur), longueur, liste, H, HT)
 
 
 ## Volets d'une fenêtre : absents, ouverts, ou l'un des deux qui pend.
@@ -81,29 +160,32 @@ func _volets_au_sort() -> Array:
 
 
 ## Un mur le long de l'axe x du repère "w" (extérieur vers +z), percé d'ouvertures.
-func _mur(w: Transform3D, longueur: float, ouvertures: Array) -> void:
+func _mur(w: Transform3D, longueur: float, ouvertures: Array, bas: float, haut: float) -> void:
 	var u := 0.0
 	for o: Dictionary in ouvertures:
-		_pan(w, u, o["u0"], 0.0, H)
-		if o["v0"] > 0.0:
-			_pan(w, o["u0"], o["u1"], 0.0, o["v0"])
-		_pan(w, o["u0"], o["u1"], o["v1"], H)
+		_pan(w, u, o["u0"], bas, haut)
+		if o["v0"] > bas:
+			_pan(w, o["u0"], o["u1"], bas, o["v0"])
+		_pan(w, o["u0"], o["u1"], o["v1"], haut)
 		u = o["u1"]
 		if o["type"] == "porte":
 			_porte(w, o)
 		else:
 			_fenetre(w, o)
-	_pan(w, u, longueur, 0.0, H)
+	_pan(w, u, longueur, bas, haut)
 
 
 func _pan(w: Transform3D, u0: float, u1: float, v0: float, v1: float) -> void:
 	if u1 - u0 < 0.01 or v1 - v0 < 0.01:
 		return
 	var c := Vector3((u0 + u1) / 2.0, (v0 + v1) / 2.0, 0.0)
-	_g.boite(Vector3(u1 - u0, v1 - v0, E - 0.02), w * Transform3D(Basis.IDENTITY, c + Vector3(0, 0, 0.01)), "crepi", _crepi, 0.015)
+	if _cloison:
+		_g.boite(Vector3(u1 - u0, v1 - v0, E - 0.04), w * Transform3D(Basis.IDENTITY, c), "platre", Color.WHITE, 0.004)
+		return
+	_g.boite(Vector3(u1 - u0, v1 - v0, E - 0.02), w * Transform3D(Basis.IDENTITY, c + Vector3(0, 0, 0.01)), _mur_mat, _crepi, 0.015)
 	_g.boite(Vector3(u1 - u0, v1 - v0, 0.02), w * Transform3D(Basis.IDENTITY, c + Vector3(0, 0, -E / 2.0 + 0.01)), "platre", Color.WHITE, 0.003)
 	# Soubassement de pierre, un peu en avant de l'enduit.
-	if v0 < 0.01:
+	if v0 < 0.01 and _mur_mat == "crepi":
 		var hs := minf(0.62, v1)
 		_g.boite(Vector3(u1 - u0 + 0.06, hs, 0.07), w * Transform3D(Basis.IDENTITY, Vector3(c.x, hs / 2.0, E / 2.0 + 0.012)), "pierre", Color.WHITE, 0.02)
 
@@ -128,6 +210,8 @@ func _fenetre(w: Transform3D, o: Dictionary) -> void:
 		_g.boite(Vector3(larg, 0.055, 0.06), w * Transform3D(Basis.IDENTITY, Vector3(cu, cv + side * (haut / 2.0 - 0.027), zf)), "peint", blanc, 0.006)
 	_g.boite(Vector3(0.05, haut - 0.1, 0.05), w * Transform3D(Basis.IDENTITY, Vector3(cu, cv, zf)), "peint", blanc, 0.006)
 	_g.boite(Vector3(larg - 0.1, 0.03, 0.035), w * Transform3D(Basis.IDENTITY, Vector3(cu, cv + haut * 0.17, zf)), "peint", blanc, 0.004)
+	if o.get("vitre_fixe", false):
+		_g.boite(Vector3(larg - 0.1, haut - 0.1, 0.006), w * Transform3D(Basis.IDENTITY, Vector3(cu, cv, zf)), "verre_sale", Color(0.5, 0.55, 0.6), 0.0)
 	# Volets : 1 = ouvert, plaqué contre la façade ; plus bas = entrebâillé ; 0 = pas de volet.
 	var volets: Array = o["volets"]
 	for k in 2:
@@ -167,7 +251,8 @@ func _porte(w: Transform3D, o: Dictionary) -> void:
 	_g.boite(Vector3(larg + 0.55, 0.22, 0.1), w * Transform3D(Basis.IDENTITY, Vector3(cu, haut + 0.11, E / 2.0 - 0.02)), "bois_charpente", Color.WHITE, 0.015)
 	# Seuil et dalle de pierre devant la porte, au ras du sol : on ne bute pas dessus.
 	_g.boite(Vector3(larg, 0.04, E + 0.04), w * Transform3D(Basis.IDENTITY, Vector3(cu, 0.012, 0.0)), "beton", Color(0.9, 0.88, 0.84), 0.008)
-	_g.boite(Vector3(larg + 0.5, 0.05, 0.6), w * Transform3D(Basis(Vector3.UP, 0.03), Vector3(cu, 0.0, E / 2.0 + 0.3)), "beton", Color(0.85, 0.83, 0.8), 0.015)
+	if o.get("dalle", true):
+		_g.boite(Vector3(larg + 0.5, 0.05, 0.6), w * Transform3D(Basis(Vector3.UP, 0.03), Vector3(cu, 0.0, E / 2.0 + 0.3)), "beton", Color(0.85, 0.83, 0.8), 0.015)
 	# Huisserie.
 	for side: float in [-1.0, 1.0]:
 		_g.boite(Vector3(0.05, haut, E + 0.03), w * Transform3D(Basis.IDENTITY, Vector3(cu + side * (larg / 2.0 - 0.025), haut / 2.0, 0.0)), "bois_charpente", Color.WHITE, 0.006)
@@ -179,7 +264,9 @@ func _pignon(cote: float) -> void:
 	var pe := P + E
 	var hf := (pe / 2.0) * tan(deg_to_rad(PENTE))
 	var profil := PackedVector2Array([Vector2(-pe / 2.0, 0), Vector2(pe / 2.0, 0), Vector2(0, hf)])
-	_g.extrusion(profil, E - 0.04, _o * Transform3D(Basis(Vector3.UP, PI / 2.0), Vector3(cote * L / 2.0, H, 0)), "platre")
+	_g.extrusion(profil, E - 0.04, _o * Transform3D(Basis(Vector3.UP, PI / 2.0), Vector3(cote * L / 2.0, HT, 0)), "platre" if _bardage else _mur_mat, Color.WHITE if _bardage else _crepi)
+	if not _bardage:
+		return
 	var lp := 0.15
 	var n := int(pe / lp)
 	for i in n:
@@ -190,9 +277,9 @@ func _pignon(cote: float) -> void:
 			continue
 		var t := Color(1, 1, 1) * (0.75 + _rng.randf() * 0.45)
 		var ecart := (_rng.randf() - 0.5) * 0.012
-		_box(Vector3(0.026, h - bas, lp - 0.008), Vector3(cote * (L / 2.0 + E / 2.0 + 0.016 + ecart), H + (h + bas) / 2.0, z), "bois_gris", t, Basis.IDENTITY, 0.004)
-	_box(Vector3(0.05, 0.14, pe + 0.1), Vector3(cote * (L / 2.0 + E / 2.0 + 0.03), H - 0.14, 0), "bois_charpente", Color.WHITE, Basis.IDENTITY, 0.008)
-	_box(Vector3(0.05, 0.6, 0.5), Vector3(cote * (L / 2.0 + E / 2.0 + 0.035), H + hf * 0.42, 0), "bois_volet", _volets * 0.9, Basis.IDENTITY, 0.006)
+		_box(Vector3(0.026, h - bas, lp - 0.008), Vector3(cote * (L / 2.0 + E / 2.0 + 0.016 + ecart), HT + (h + bas) / 2.0, z), "bois_gris", t, Basis.IDENTITY, 0.004)
+	_box(Vector3(0.05, 0.14, pe + 0.1), Vector3(cote * (L / 2.0 + E / 2.0 + 0.03), HT - 0.14, 0), "bois_charpente", Color.WHITE, Basis.IDENTITY, 0.008)
+	_box(Vector3(0.05, 0.6, 0.5), Vector3(cote * (L / 2.0 + E / 2.0 + 0.035), HT + hf * 0.42, 0), "bois_volet", _volets * 0.9, Basis.IDENTITY, 0.006)
 
 
 # --- Toit ---
@@ -201,7 +288,7 @@ func _toit() -> void:
 	var a := deg_to_rad(PENTE)
 	var pe := P + E
 	var hf := (pe / 2.0) * tan(a)
-	var faite := Vector3(0, H + hf + 0.1, 0)
+	var faite := Vector3(0, HT + hf + 0.1, 0)
 	var dx := L / 2.0 + E / 2.0 + 0.5
 	var rampant := (pe / 2.0 + DEBORD) / cos(a)
 	for cote: float in [1.0, -1.0]:
@@ -238,7 +325,7 @@ func _toit() -> void:
 
 func _cheminee(x: float) -> void:
 	var hf := ((P + E) / 2.0) * tan(deg_to_rad(PENTE))
-	var base := Vector3(x, H + hf - 0.75, -0.55)
+	var base := Vector3(x, HT + hf - 0.75, -0.55)
 	_box(Vector3(0.62, 1.75, 0.62), base + Vector3(0, 0.8, 0), "crepi", _crepi, Basis.IDENTITY, 0.03)
 	_box(Vector3(0.8, 0.09, 0.8), base + Vector3(0, 1.7, 0), "beton", Color(0.8, 0.8, 0.8), Basis.IDENTITY, 0.02)
 	for sx: float in [-1.0, 1.0]:
@@ -249,7 +336,7 @@ func _cheminee(x: float) -> void:
 ## Gouttière de zinc sous l'égout de la façade. "decrochee" : elle pend d'un côté.
 func _gouttiere(decrochee: bool) -> void:
 	var a := deg_to_rad(PENTE)
-	var y := H + 0.1 - (DEBORD + E / 2.0) * tan(a) - 0.05
+	var y := HT + 0.1 - (DEBORD + E / 2.0) * tan(a) - 0.05
 	var z := P / 2.0 + E / 2.0 + DEBORD + 0.07
 	var dx := L / 2.0 + E / 2.0 + 0.45
 	var pts := PackedVector3Array()
@@ -326,9 +413,8 @@ func _etagere(c: Vector3) -> void:
 
 
 ## Lanterne pendue à une solive, au milieu de la pièce.
-func _lanterne() -> void:
-	var p := Vector3(0, 2.52, 0)
-	_g.cylindre(_monde(p + Vector3(0, 0.12, 0)), _monde(Vector3(0, H - 0.1, 0)), 0.006, 4, "fer")
+func _lanterne(p: Vector3) -> void:
+	_g.cylindre(_monde(p + Vector3(0, 0.12, 0)), _monde(Vector3(p.x, H - 0.1, p.z)), 0.006, 4, "fer")
 	_box(Vector3(0.13, 0.02, 0.13), p + Vector3(0, 0.12, 0), "fer", Color.WHITE, Basis.IDENTITY, 0.004)
 	_box(Vector3(0.11, 0.02, 0.11), p + Vector3(0, -0.1, 0), "fer", Color.WHITE, Basis.IDENTITY, 0.004)
 	for sx: float in [-1.0, 1.0]:
@@ -336,3 +422,77 @@ func _lanterne() -> void:
 			_box(Vector3(0.008, 0.22, 0.008), p + Vector3(sx * 0.05, 0.01, sz * 0.05), "fer", Color.WHITE, Basis.IDENTITY, 0.0)
 	_box(Vector3(0.035, 0.07, 0.035), p + Vector3(0, -0.03, 0), "flamme", Color.WHITE, Basis.IDENTITY, 0.012)
 	lampes.append(_monde(p + Vector3(0, -0.2, 0)))
+
+
+# --- Le bourg ---
+
+## Clocher-porche de l'église : une tour de pierre au-dessus de l'entrée, sa flèche d'ardoise,
+## ses abat-sons, sa croix. Et de hautes fenêtres étroites le long de la nef.
+func _clocher() -> void:
+	var cote := 4.4
+	var bas := HT - 0.4
+	var haut := 15.0
+	var c := Vector3(0, 0, P / 2.0 - cote / 2.0 + 0.3)
+	_box(Vector3(cote, haut - bas, cote), c + Vector3(0, (haut + bas) / 2.0, 0), "pierre", _crepi, Basis.IDENTITY, 0.03)
+	_box(Vector3(cote + 0.3, 0.25, cote + 0.3), c + Vector3(0, haut, 0), "pierre", _crepi * 0.9, Basis.IDENTITY, 0.03)
+	var sommet := c + Vector3(0, haut + 5.5, 0)
+	var d := cote / 2.0 + 0.2
+	var coins := [Vector3(-d, haut + 0.12, d), Vector3(d, haut + 0.12, d), Vector3(d, haut + 0.12, -d), Vector3(-d, haut + 0.12, -d)]
+	for i in 4:
+		var a: Vector3 = c + coins[i]
+		var b: Vector3 = c + coins[(i + 1) % 4]
+		var n := (b - a).cross(sommet - a).normalized()
+		if n.dot((a + b) / 2.0 - c) < 0.0:
+			n = -n
+		_g.plaque(PackedVector3Array([_monde(a), _monde(b), _monde(sommet)]), _o.basis * n, "tuiles", Color(0.55, 0.6, 0.7))
+	_g.cylindre(_monde(sommet), _monde(sommet + Vector3(0, 1.4, 0)), 0.03, 6, "fer")
+	_box(Vector3(0.7, 0.06, 0.06), sommet + Vector3(0, 1.0, 0), "fer", Color.WHITE, Basis.IDENTITY, 0.01)
+	# Abat-sons : deux baies sombres par face, sous la flèche.
+	for face in 4:
+		var rot := Basis(Vector3.UP, float(face) * PI / 2.0)
+		for sx: float in [-0.8, 0.8]:
+			_box(Vector3(0.9, 2.2, 0.08), c + rot * Vector3(sx, haut - 2.2, cote / 2.0 + 0.01), "plastique_noir", Color.WHITE, rot, 0.01)
+	# Fenêtres hautes de la nef, de chaque côté.
+	for cote_nef: float in [-1.0, 1.0]:
+		for i in 4:
+			var z := P / 2.0 - 6.0 - float(i) * 3.4
+			for face: float in [1.0, -1.0]:
+				_box(Vector3(0.03, 2.4, 0.8), Vector3(cote_nef * (L / 2.0 + face * (E / 2.0 + 0.01)), 3.6, z), "verre_sale", Color(0.35, 0.4, 0.6), Basis.IDENTITY, 0.005)
+
+
+## Un meuble du bourg, dans le volume exact de celui qu'on ne traverse pas (voir Layout.meubles).
+func _meuble(m: Dictionary) -> void:
+	var t: Vector3 = m["taille"]
+	var xf := _o * Transform3D(Basis(Vector3.UP, m["yaw"]), m["pos"])
+	var bois := Color(1, 1, 1) * _rng.randf_range(0.75, 1.1)
+	match m["genre"]:
+		"table":
+			_g.boite(Vector3(t.x, 0.045, t.z), xf * Transform3D(Basis.IDENTITY, Vector3(0, t.y - 0.0225, 0)), "bois_meuble", bois, 0.008)
+			for sx: float in [-1.0, 1.0]:
+				for sz: float in [-1.0, 1.0]:
+					_g.boite(Vector3(0.07, t.y - 0.045, 0.07), xf * Transform3D(Basis.IDENTITY, Vector3(sx * (t.x / 2.0 - 0.1), (t.y - 0.045) / 2.0, sz * (t.z / 2.0 - 0.09))), "bois_meuble", bois * 0.9, 0.008)
+		"banc":
+			_g.boite(Vector3(t.x, 0.05, t.z - 0.1), xf * Transform3D(Basis.IDENTITY, Vector3(0, 0.45, 0.05)), "bois_meuble", bois, 0.008)
+			_g.boite(Vector3(t.x, t.y - 0.45, 0.05), xf * Transform3D(Basis.IDENTITY, Vector3(0, 0.45 + (t.y - 0.45) / 2.0, -t.z / 2.0 + 0.03)), "bois_meuble", bois * 0.9, 0.008)
+			for sx: float in [-1.0, 0.0, 1.0]:
+				_g.boite(Vector3(0.05, 0.45, t.z - 0.1), xf * Transform3D(Basis.IDENTITY, Vector3(sx * (t.x / 2.0 - 0.05), 0.225, 0.05)), "bois_meuble", bois * 0.85, 0.006)
+		"frigo":
+			_g.boite(t - Vector3(0.02, 0.02, 0.02), xf * Transform3D(Basis.IDENTITY, Vector3(0, t.y / 2.0, 0)), "email", Color(0.78, 0.78, 0.74), 0.03)
+			_g.boite(Vector3(0.03, 0.4, 0.03), xf * Transform3D(Basis.IDENTITY, Vector3(t.x / 2.0 - 0.1, t.y * 0.62, t.z / 2.0 + 0.01)), "fer_blanc", Color(0.7, 0.7, 0.7), 0.008)
+			_g.boite(Vector3(t.x - 0.02, 0.012, 0.02), xf * Transform3D(Basis.IDENTITY, Vector3(0, t.y * 0.36, t.z / 2.0)), "plastique_noir", Color.WHITE, 0.0)
+		"rayon":
+			# Des rayonnages ouverts : on voit les planches, pas ce qu'il y a tout au fond.
+			for sx: float in [-1.0, 1.0]:
+				_g.boite(Vector3(0.04, t.y, t.z), xf * Transform3D(Basis.IDENTITY, Vector3(sx * (t.x / 2.0 - 0.02), t.y / 2.0, 0)), "bois_meuble", bois * 0.85, 0.006)
+			_g.boite(Vector3(t.x - 0.06, t.y - 0.04, 0.014), xf * Transform3D(Basis.IDENTITY, Vector3(0, t.y / 2.0, -t.z / 2.0 + 0.01)), "bois_meuble", bois * 0.6, 0.0)
+			for i in 5:
+				_g.boite(Vector3(t.x - 0.08, 0.03, t.z - 0.03), xf * Transform3D(Basis.IDENTITY, Vector3(0, 0.1 + float(i) * (t.y - 0.14) / 4.0, 0.01)), "bois_meuble", bois, 0.004)
+		"comptoir":
+			_g.boite(Vector3(t.x, t.y - 0.05, t.z - 0.06), xf * Transform3D(Basis.IDENTITY, Vector3(0, (t.y - 0.05) / 2.0, 0)), "bois_meuble", bois * 0.8, 0.01)
+			_g.boite(Vector3(t.x + 0.06, 0.05, t.z + 0.04), xf * Transform3D(Basis.IDENTITY, Vector3(0, t.y - 0.025, 0)), "bois_meuble", bois * 1.1, 0.012)
+		_:
+			# Buffet, placard, armoire : une caisse et ses deux portes.
+			_g.boite(t - Vector3(0.0, 0.0, 0.03), xf * Transform3D(Basis.IDENTITY, Vector3(0, t.y / 2.0, -0.015)), "bois_meuble", bois * 0.85, 0.012)
+			for sx: float in [-1.0, 1.0]:
+				_g.boite(Vector3(t.x / 2.0 - 0.03, t.y - 0.12, 0.03), xf * Transform3D(Basis.IDENTITY, Vector3(sx * t.x / 4.0, t.y / 2.0, t.z / 2.0 - 0.012)), "bois_meuble", bois, 0.008)
+				_g.boite(Vector3(0.02, 0.1, 0.03), xf * Transform3D(Basis.IDENTITY, Vector3(sx * 0.06, t.y * 0.52, t.z / 2.0 + 0.015)), "fer", Color.WHITE, 0.004)

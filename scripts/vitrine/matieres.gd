@@ -343,6 +343,7 @@ const TABLE := {
 	"tissu": [SIMPLE, {"teinte": Color(1, 1, 1), "rugosite": 0.95, "salissure": 0.35, "grain": 0.6}],
 	"beton": [SIMPLE, {"teinte": Color(0.4, 0.39, 0.37), "rugosite": 0.9, "salissure": 0.6, "grain": 1.0}],
 	"fil": [SIMPLE, {"teinte": Color(0.02, 0.02, 0.02), "rugosite": 0.7, "salissure": 0.0}],
+	"croix_verte": [SIMPLE, {"teinte": Color(0.1, 0.9, 0.3), "rugosite": 0.6, "salissure": 0.0, "emission": 3.0}],
 	"flamme": [SIMPLE, {"teinte": Color(1.0, 0.62, 0.22), "rugosite": 1.0, "salissure": 0.0, "emission": 6.0}],
 	"sapin": [SIMPLE, {"teinte": Color(0.045, 0.07, 0.05), "rugosite": 0.9, "salissure": 0.0}],
 	"verre_sale": [SIMPLE, {"teinte": Color(0.3, 0.32, 0.33), "rugosite": 0.12, "salissure": 0.45}],

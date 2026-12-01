@@ -7,7 +7,7 @@ const Grid := preload("res://scripts/grid.gd")
 const Layout := preload("res://scripts/layout.gd")
 const Corps := preload("res://scripts/corps.gd")
 
-const SAVE_VERSION := 3
+const SAVE_VERSION := 4
 const DOOR_SLOW := 1.5        # secondes pour ouvrir ou fermer une porte en douceur
 const DOOR_QUIET := 2.0       # distance à laquelle une porte manœuvrée doucement s'entend
 const DOOR_CREAK := 7.0       # ... si elle grince
@@ -26,6 +26,9 @@ var items: Dictionary = {}    # id d'objet -> {type, pos} : objets posés dans l
 var players: Dictionary = {}  # pseudo -> {hp, items, corps} ; corps : voir corps.gd ; items : [{uid, type, slot, x, y, rot}]
 var zombies: Dictionary = {}  # id de zombie -> {pos, yaw, hp, mode}
 var openings: Dictionary = {} # id d'ouverture -> état (voir layout.gd, "etat_initial")
+
+var searched: Dictionary = {} # id de meuble -> vrai s'il a été fouillé
+var hidden: Dictionary = {}   # id de meuble -> [types d'objets] qu'il contient encore
 
 var _gestes: Dictionary = {}  # id de porte -> {cible, reste} : manœuvres douces en cours
 var _specs: Dictionary = {}   # id d'ouverture -> sa description fixe (mur, cotes)
@@ -97,6 +100,19 @@ func new_world() -> void:
 	openings = {}
 	for o: Dictionary in Layout.toutes_ouvertures():
 		openings[int(o["id"])] = Layout.etat_initial(o)
+	# Le butin du bourg est tiré une fois pour toutes et rangé dans les meubles.
+	searched = {}
+	hidden = {}
+	_rng.randomize()
+	for m: Dictionary in Layout.tous_meubles():
+		if m["butin"] == "":
+			continue
+		var table: Array = Layout.BUTINS[m["butin"]]
+		var possibles: Array = table[0]
+		var contenu := []
+		for i in _rng.randi_range(table[1], table[2]):
+			contenu.append(possibles[_rng.randi() % possibles.size()])
+		hidden[int(m["id"])] = contenu
 	save()
 
 
@@ -116,6 +132,8 @@ func load_world() -> bool:
 	players = data["players"]
 	zombies = data["zombies"]
 	openings = data["openings"]
+	searched = data["searched"]
+	hidden = data["hidden"]
 	for id in zombies:
 		if zombies[id]["mode"] != "dead":
 			zombies[id]["mode"] = "idle"
@@ -131,6 +149,7 @@ func save() -> void:
 	f.store_string(var_to_str({
 		"version": SAVE_VERSION, "next_id": next_id,
 		"items": items, "players": players, "zombies": zombies, "openings": openings,
+		"searched": searched, "hidden": hidden,
 	}))
 
 
@@ -438,6 +457,43 @@ func _door_done(opening_id: int, cible: bool, fort: bool) -> void:
 			Net.broadcast_sound(son, centre, -14.0)
 			_noise(centre, DOOR_QUIET, "")
 	_opening_changed(opening_id)
+
+
+## Fouiller un meuble : son contenu sort, posé dessus s'il est bas, par terre devant sinon.
+func search(peer: int, container_id: int) -> void:
+	var pdata := _alive(peer)
+	if pdata.is_empty() or not hidden.has(container_id) or searched.get(container_id, false) or not Net.states.has(peer):
+		return
+	var meuble := {}
+	for m: Dictionary in Layout.meubles(container_id / 20):
+		if int(m["id"]) == container_id:
+			meuble = m
+	if meuble.is_empty():
+		return
+	var repere: Transform3D = meuble["monde"]
+	var feet: Vector3 = Net.states[peer]["pos"]
+	if Vector2(feet.x - repere.origin.x, feet.z - repere.origin.z).length() > OPENING_RANGE:
+		return
+	searched[container_id] = true
+	var taille: Vector3 = meuble["taille"]
+	var contenu: Array = hidden[container_id]
+	# Le devant du meuble : le côté où se tient celui qui fouille.
+	var devant := 1.0 if (repere.affine_inverse() * feet).z >= 0.0 else -1.0
+	for i in contenu.size():
+		var type: String = contenu[i]
+		var size: Vector3 = Items.TYPES[type]["taille"]
+		var ecart := (float(i) - float(contenu.size() - 1) / 2.0) * minf(0.35, taille.x / float(contenu.size() + 1))
+		var ou := Vector3(ecart, taille.y + size.y / 2.0, 0.0)
+		if taille.y > 1.2:
+			ou = Vector3(ecart, size.y / 2.0, devant * (taille.z / 2.0 + 0.3))
+		_add_world_item(next_id, type, repere * ou)
+		next_id += 1
+	hidden[container_id] = []
+	_noise(repere.origin + Vector3(0, 1.0, 0), 3.0, "objet")
+	if contenu.is_empty():
+		Net.notify(peer, "Il n'y a rien.")
+	Net.broadcast_container(container_id)
+	save()
 
 
 ## Un zombie cogne sur une porte fermée. Elle finit par céder.
