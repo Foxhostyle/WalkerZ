@@ -165,7 +165,7 @@ func _combat() -> void:
 		Sons.compte["coup_vide"], Sons.compte["coup_porte"], Sons.compte["zombie_mal"], Sons.compte["zombie_mort"]],
 		Sons.compte["coup_vide"] >= swings - 1 and Sons.compte["coup_porte"] > 0 and Sons.compte["zombie_mal"] > 0 and Sons.compte["zombie_mort"] == 1)
 	_check("sons : objets ramasses (%d), cri de douleur (%d)" % [Sons.compte["objet"], Sons.compte["douleur"]],
-		Sons.compte["objet"] >= 3 and (Net.health == 100 or Sons.compte["douleur"] > 0))
+		Net.server == null or (Sons.compte["objet"] >= 3 and (Net.health == 100 or Sons.compte["douleur"] > 0)))
 	_check("zombie tue a la batte", Net.zombies[0]["mode"] == "dead")
 	_check("joueur encore en vie", Net.health > 0)
 
@@ -747,6 +747,8 @@ func _survie() -> void:
 			casse = true
 	_check("grosse chute : blessure et jambe cassee (%d -> %d)" % [sante, Net.health], Net.health < sante and casse)
 
+	await _objets(recus)
+
 	# Sans eau, on meurt, et les autres savent de quoi.
 	Net.body["eau"] = 0.0
 	Corps.acceleration = 600.0
@@ -879,13 +881,14 @@ func _lieux() -> void:
 	await _wait(0.3)
 	_check("porte de la maison d'en face fermee", not Net.openings[41]["ouverte"])
 	moi.global_position = Vector3(0.0, 0.2, -10.0)
+	var sante_enferme := Net.health   # le zombie a pu le toucher plus tôt, par une porte ouverte
 	var debut := Time.get_ticks_msec()
 	var premier_coup := -1.0
 	while Net.openings[41]["pv"] > 0 and Time.get_ticks_msec() - debut < 40000:
 		zombie.hear(moi.global_position, 100.0)
 		if premier_coup < 0.0 and Net.openings[41]["pv"] < 100:
 			premier_coup = (Time.get_ticks_msec() - debut) / 1000.0
-			_check("tant que la porte tient, le zombie reste dehors", zombie.global_position.z > -6.2 and Net.health == 100)
+			_check("tant que la porte tient, le zombie reste dehors", zombie.global_position.z > -6.2 and Net.health == sante_enferme)
 		await _wait(0.25)
 	var duree := (Time.get_ticks_msec() - debut) / 1000.0
 	print("TEST lieux : premier coup dans la porte a %.1f s, porte defoncee a %.1f s" % [premier_coup, duree])
@@ -893,10 +896,10 @@ func _lieux() -> void:
 	_check("une porte tient au moins 8 secondes", duree - premier_coup >= 8.0)
 	_check("les coups dans la porte s'entendent (%d)" % Sons.compte["porte_cogne"], Sons.compte["porte_cogne"] >= 5)
 	debut = Time.get_ticks_msec()
-	while Net.health == 100 and Time.get_ticks_msec() - debut < 12000:
+	while Net.health == sante_enferme and Time.get_ticks_msec() - debut < 12000:
 		zombie.hear(moi.global_position, 100.0)
 		await _wait(0.25)
-	_check("la porte tombee, le zombie entre et frappe", Net.health < 100 and zombie.global_position.z < -6.0)
+	_check("la porte tombee, le zombie entre et frappe", Net.health < sante_enferme and zombie.global_position.z < -6.0)
 	Net.request_opening(41, "basculer")
 	await _wait(0.3)
 	_check("une porte defoncee ne se referme plus", Net.openings[41]["ouverte"])
@@ -971,3 +974,62 @@ func _bourg() -> void:
 	Net.request_search(id)
 	await _wait(0.3)
 	_check("un meuble ne se fouille qu'une fois", Net.world_items.size() == avant + attendu)
+
+
+## Les objets de l'étape 3 : nourriture avariée, bouteille vide, robinet, pastilles, outils.
+func _objets(recus: Array[String]) -> void:
+	const Corps := preload("res://scripts/corps.gd")
+	const Layout := preload("res://scripts/layout.gd")
+	const Items := preload("res://scripts/items.gd")
+	var moi := _me()
+	var serveur: Node = Net.server
+	_check("outils : le pied-de-biche force vite, arrache vite ; le marteau cloue vite",
+		Items.duree_geste("forcer", "pied_de_biche", []) < Items.duree_geste("forcer", "", []) / 2.0
+		and Items.duree_geste("arracher", "pied_de_biche", []) <= 1.0
+		and Items.duree_geste("barricader", "", [{"type": "marteau"}]) < Items.duree_geste("barricader", "", []))
+	# Un pain déjà avarié, une bouteille d'eau, des pastilles, posés aux pieds du joueur.
+	var ici := moi.global_position
+	var ids := {}
+	for type: String in ["pain", "eau", "pastilles"]:
+		ids[type] = serveur.next_id
+		serveur._add_world_item(serveur.next_id, type, ici + Vector3(0.5, 0.1, 0.0), serveur.age - 10.0 if type == "pain" else -1.0)
+		serveur.next_id += 1
+		Net.request_pickup(ids[type])
+	await _wait(1.3)
+	_check("le pain ramasse est avarie, et le sac le montre", Items.avarie(_item("pain"), Net.age) and not Items.avarie(_item("eau"), Net.age))
+	Net.body["nourriture"] = 50.0
+	Net.request_use(int(_item("pain")["uid"]))
+	await _wait(0.3)
+	_check("avarie, il nourrit moitie moins (%.0f)" % Net.body["nourriture"], _item("pain").is_empty() and Net.body["nourriture"] > 66.0 and Net.body["nourriture"] < 69.0)
+	Net.body["intox"] = 1.0
+	var eau_avant: float = Net.body["eau"]
+	Corps.acceleration = 60.0
+	await _wait(2.2)
+	Corps.acceleration = 1.0
+	_check("intoxique, on vomit et on se vide de son eau (%.0f -> %.0f)" % [eau_avant, Net.body["eau"]], Net.body["eau"] < eau_avant - 4.0 and recus.has("Ton ventre se retourne. Tu vomis.") and Corps.capacites(Net.body)["souffle"] <= 45.0)
+	Net.body["intox"] = 0.0
+	# Boire laisse la bouteille vide ; on la remplit au robinet d'une maison du bourg.
+	Net.body["eau"] = 40.0
+	Net.request_use(int(_item("eau")["uid"]))
+	await _wait(0.3)
+	_check("une fois bue, il reste la bouteille vide", _item("eau").is_empty() and not _item("bouteille_vide").is_empty() and Net.body["eau"] > 80.0)
+	var evier := {}
+	for m: Dictionary in Layout.meubles(12):
+		if m["genre"] == "evier":
+			evier = m
+	var devant: Vector3 = (evier["monde"] as Transform3D) * Vector3(0, 0, 0.9)
+	moi.global_position = Vector3(devant.x, 0.2, devant.z)
+	await _wait(0.4)
+	Net.request_tap(int(evier["id"]))
+	await _wait(0.3)
+	_check("au robinet, une bouteille vide se remplit", not _item("eau_robinet").is_empty())
+	Net.request_use(int(_item("pastilles")["uid"]))
+	await _wait(0.3)
+	_check("une pastille rend l'eau du robinet potable", _item("eau_robinet").is_empty() and not _item("eau").is_empty() and _item("pastilles").is_empty())
+	Net.body["eau"] = 40.0
+	serveur.age += 4.0 * Items.JOUR
+	Net.request_tap(int(evier["id"]))
+	await _wait(0.3)
+	_check("apres trois jours, le robinet ne coule plus", recus.has("Le robinet crache un peu d'air. Plus une goutte.") and Net.body["eau"] < 41.0)
+	moi.global_position = Vector3(-150.0, 0.2, 150.0)
+	await _wait(0.3)

@@ -220,6 +220,10 @@ func _build_house(index: int) -> void:
 		var taille: Vector3 = m["taille"]
 		var xf: Transform3D = m["monde"] * Transform3D(Basis.IDENTITY, Vector3(0, taille.y / 2.0, 0))
 		_box_xf(taille, xf, _decor)
+		if m["genre"] == "evier":
+			var robinet := _box_xf(taille + Vector3(0.1, 0.3, 0.1), xf, _ouvrants)
+			robinet.collision_layer = 2
+			robinet.set_meta("robinet_id", int(m["id"]))
 		if m["butin"] != "":
 			# La zone que le joueur vise pour fouiller le meuble.
 			var vise := _box_xf(taille + Vector3(0.1, 0.0, 0.1), xf, _ouvrants)

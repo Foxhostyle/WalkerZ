@@ -19,6 +19,7 @@ const FAIM_VIDE := 24000.0    # la réserve de nourriture en 6 h 40
 const MORT_DE_SOIF := 1200.0  # une fois à sec : 20 minutes
 const MORT_DE_FAIM := 3600.0
 const INCUBATION := 3600.0    # de la morsure à la mort, sans soins
+const INTOXICATION := 900.0  # durée d'une intoxication alimentaire
 const CURE := 1200.0          # durée d'effet d'une boîte d'antibiotiques
 const GUERISON := 1800.0      # santé rendue de 0 à 100 quand tout va bien
 const ZONES := ["bras gauche", "bras droit", "jambe gauche", "jambe droite", "torse"]
@@ -44,8 +45,15 @@ static func vivre(c: Dictionary, dt: float, effort: float) -> Dictionary:
 	var cause := ""
 	var fievre: float = c["fievre"]
 
-	# Soif et faim : l'effort et la fièvre font boire davantage.
-	c["eau"] = maxf(0.0, c["eau"] - dt * 100.0 / SOIF_VIDE * (1.0 + 1.5 * effort + fievre))
+	# Intoxication (nourriture avariée, eau souillée) : on vomit, on se vide de son eau.
+	var intox: float = c.get("intox", 0.0)
+	if intox > 0.0:
+		intox = maxf(0.0, intox - dt / INTOXICATION)
+		c["intox"] = intox
+		perte += dt * 0.012
+		cause = "d'une intoxication"
+	# Soif et faim : l'effort, la fièvre et les vomissements font perdre de l'eau.
+	c["eau"] = maxf(0.0, c["eau"] - dt * 100.0 / SOIF_VIDE * (1.0 + 1.5 * effort + fievre + (4.0 if intox > 0.0 else 0.0)))
 	c["nourriture"] = maxf(0.0, c["nourriture"] - dt * 100.0 / FAIM_VIDE * (1.0 + effort))
 
 	# Plaies : saignement, coagulation, infection, cicatrisation.
@@ -129,7 +137,7 @@ static func vivre(c: Dictionary, dt: float, effort: float) -> Dictionary:
 		perte += 1000.0
 		cause = "de sa morsure"
 	# Ce qui remet sur pied : boire, manger, ne plus saigner, ne pas être malade.
-	if perte <= 0.0 and c["eau"] > 40.0 and c["nourriture"] > 40.0 and c["sang"] > 80.0 and fievre < 0.1 and infection < 0.0:
+	if perte <= 0.0 and intox <= 0.0 and c["eau"] > 40.0 and c["nourriture"] > 40.0 and c["sang"] > 80.0 and fievre < 0.1 and infection < 0.0:
 		perte -= dt * 100.0 / GUERISON
 
 	_seuil(c, messages, "soif1", c["eau"] < 50.0, "Tu as soif.")
@@ -140,6 +148,7 @@ static func vivre(c: Dictionary, dt: float, effort: float) -> Dictionary:
 	_seuil(c, messages, "faim3", c["nourriture"] < 8.0, "Tu ne tiendras plus longtemps sans manger.")
 	_seuil(c, messages, "sang1", c["sang"] < 75.0, "Tu te sens faible : tu perds du sang.")
 	_seuil(c, messages, "sang2", c["sang"] < 55.0, "Ta vue se brouille. Tu as perdu beaucoup de sang.")
+	_seuil(c, messages, "intox", intox > 0.0, "Ton ventre se retourne. Tu vomis.")
 	_seuil(c, messages, "fievre1", fievre > 0.2, "Tu as des frissons.")
 	_seuil(c, messages, "fievre2", fievre > 0.5, "La fièvre monte, tu trembles.")
 	_seuil(c, messages, "mal1", infection > 0.15, "Tu tousses. La morsure te lance.")
@@ -293,6 +302,8 @@ static func capacites(c: Dictionary) -> Dictionary:
 	if c["fievre"] > 0.3 or c["infection"] > 0.4:
 		souffle = minf(souffle, 55.0)
 		vitesse = minf(vitesse, 0.9)
+	if c.get("intox", 0.0) > 0.0:
+		souffle = minf(souffle, 45.0)
 	if c["eau"] < 8.0 or c["nourriture"] < 8.0 or c["sang"] < 50.0:
 		course = false
 	return {"vitesse": vitesse, "course": course, "souffle": maxf(souffle, 15.0), "force": force}
@@ -329,6 +340,8 @@ static func ressenti(c: Dictionary) -> Array[String]:
 		out.append("Tu grelottes et tu tousses.")
 	elif c["infection"] > 0.15:
 		out.append("Tu tousses.")
+	if c.get("intox", 0.0) > 0.0:
+		out.append("Nausées, ventre retourné.")
 	if float(c["antibio"]) > 0.0:
 		out.append("Sous antibiotiques.")
 	for p: Dictionary in c["plaies"]:

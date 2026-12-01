@@ -4,6 +4,10 @@ extends RefCounted
 ##   effet : [ce que fait l'objet quand on l'utilise, valeur] (voir corps.gd, "soigner")
 ##   usage : le mot du menu ("Boire", "Manger"...)
 ##   poids : en kilos ; un sac lourd ralentit et essouffle
+##   perime : durée de conservation en jours de jeu (un jour = une heure) ; passé ce délai,
+##            l'objet est avarié et peut rendre malade
+##   risque : chance de tomber malade en le consommant, même frais (l'eau du robinet)
+##   vide  : ce qu'il reste en main après usage (la bouteille vide)
 ##   arme  : dégâts, portée (m), délai entre deux coups (s), recul infligé au zombie (s)
 
 const TYPES := {
@@ -12,7 +16,24 @@ const TYPES := {
 		"effet": ["manger", 40.0], "usage": "Manger"},
 	"eau": {"nom": "Bouteille d'eau", "court": "Eau", "couleur": Color(0.3, 0.6, 0.95),
 		"taille": Vector3(0.12, 0.3, 0.12), "cases": Vector2i(1, 2), "poids": 1.0,
-		"effet": ["boire", 45.0], "usage": "Boire"},
+		"effet": ["boire", 45.0], "usage": "Boire", "vide": "bouteille_vide"},
+	"eau_robinet": {"nom": "Bouteille d'eau du robinet", "court": "Eau rob.", "couleur": Color(0.45, 0.6, 0.7),
+		"taille": Vector3(0.12, 0.3, 0.12), "cases": Vector2i(1, 2), "poids": 1.0,
+		"effet": ["boire", 45.0], "usage": "Boire (eau du robinet)", "vide": "bouteille_vide", "risque": 0.3},
+	"bouteille_vide": {"nom": "Bouteille vide", "court": "Vide", "couleur": Color(0.7, 0.8, 0.85),
+		"taille": Vector3(0.12, 0.3, 0.12), "cases": Vector2i(1, 2), "poids": 0.05},
+	"pastilles": {"nom": "Pastilles de purification", "court": "Pastilles", "couleur": Color(0.85, 0.85, 0.6),
+		"taille": Vector3(0.08, 0.04, 0.06), "cases": Vector2i(1, 1), "poids": 0.02,
+		"effet": ["purifier", 0.0], "usage": "Purifier une bouteille d'eau du robinet"},
+	"pain": {"nom": "Pain", "court": "Pain", "couleur": Color(0.72, 0.52, 0.3),
+		"taille": Vector3(0.35, 0.1, 0.12), "cases": Vector2i(2, 1), "poids": 0.4,
+		"effet": ["manger", 35.0], "usage": "Manger", "perime": 1.5},
+	"fruits": {"nom": "Fruits", "court": "Fruits", "couleur": Color(0.75, 0.3, 0.2),
+		"taille": Vector3(0.14, 0.1, 0.14), "cases": Vector2i(1, 1), "poids": 0.3,
+		"effet": ["manger", 18.0], "usage": "Manger", "perime": 2.5},
+	"biscuits": {"nom": "Biscuits", "court": "Biscuits", "couleur": Color(0.8, 0.65, 0.35),
+		"taille": Vector3(0.16, 0.06, 0.1), "cases": Vector2i(1, 1), "poids": 0.2,
+		"effet": ["manger", 22.0], "usage": "Manger"},
 	"bandage": {"nom": "Bandage", "court": "Bandage", "couleur": Color(0.95, 0.95, 0.9),
 		"taille": Vector3(0.16, 0.1, 0.16), "cases": Vector2i(1, 1), "poids": 0.1,
 		"effet": ["bande", 0.0], "usage": "Bander une plaie"},
@@ -31,6 +52,15 @@ const TYPES := {
 		"effet": ["attelle", 0.0], "usage": "Immobiliser une fracture"},
 	"planche": {"nom": "Planche", "court": "Planche", "couleur": Color(0.5, 0.4, 0.28),
 		"taille": Vector3(0.14, 0.03, 0.9), "cases": Vector2i(1, 3), "poids": 1.5},
+	"pied_de_biche": {"nom": "Pied-de-biche", "court": "Pied-biche", "couleur": Color(0.5, 0.12, 0.1),
+		"taille": Vector3(0.06, 0.06, 0.7), "cases": Vector2i(1, 3), "allonge": true, "poids": 2.0,
+		"arme": {"degats": 30, "portee": 2.0, "delai": 1.1, "recul": 0.35}},
+	"marteau": {"nom": "Marteau", "court": "Marteau", "couleur": Color(0.35, 0.3, 0.25),
+		"taille": Vector3(0.1, 0.05, 0.32), "cases": Vector2i(1, 2), "allonge": true, "poids": 0.8,
+		"arme": {"degats": 18, "portee": 1.7, "delai": 0.8, "recul": 0.2}},
+	"couteau": {"nom": "Couteau de cuisine", "court": "Couteau", "couleur": Color(0.75, 0.76, 0.78),
+		"taille": Vector3(0.04, 0.03, 0.3), "cases": Vector2i(1, 2), "allonge": true, "poids": 0.2,
+		"arme": {"degats": 20, "portee": 1.5, "delai": 0.5, "recul": 0.0}},
 	"batte": {"nom": "Batte de baseball", "court": "Batte", "couleur": Color(0.72, 0.55, 0.32),
 		"taille": Vector3(0.09, 0.09, 0.85), "cases": Vector2i(1, 4), "allonge": true, "poids": 0.9,
 		"arme": {"degats": 25, "portee": 2.2, "delai": 0.9, "recul": 0.3}},
@@ -55,6 +85,32 @@ static func arme(type: String) -> Dictionary:
 	if is_weapon(type):
 		return TYPES[type]["arme"]
 	return POINGS
+
+
+const JOUR := 3600.0   # un jour de jeu, en secondes réelles
+
+
+## Durée d'un geste long sur une porte ou une fenêtre, selon les outils qu'on a.
+##   forcer une porte : 4 s, 1,5 s avec un pied-de-biche en main
+##   arracher une planche : 3 s, 1 s avec un pied-de-biche en main
+##   clouer une planche : 3 s, 1,5 s avec un marteau dans le sac ou en main
+static func duree_geste(geste: String, en_main: String, inventaire: Array) -> float:
+	match geste:
+		"forcer":
+			return 1.5 if en_main == "pied_de_biche" else 4.0
+		"arracher":
+			return 1.0 if en_main == "pied_de_biche" else 3.0
+		"barricader":
+			for it in inventaire:
+				if it["type"] == "marteau":
+					return 1.5
+			return 3.0
+	return 0.0
+
+
+## Vrai si cet objet (avec son état) est avarié à cet âge du monde.
+static func avarie(it: Dictionary, age: float) -> bool:
+	return it.has("etat") and TYPES[it["type"]].has("perime") and age > float(it["etat"])
 
 
 ## Poids total d'un inventaire, en kilos.

@@ -8,6 +8,7 @@ const Layout := preload("res://scripts/layout.gd")
 const Corps := preload("res://scripts/corps.gd")
 
 const SAVE_VERSION := 4
+const WATER_DAYS := 3.0       # jours de jeu pendant lesquels l'eau coule encore au robinet
 const DOOR_SLOW := 1.5        # secondes pour ouvrir ou fermer une porte en douceur
 const DOOR_QUIET := 2.0       # distance à laquelle une porte manœuvrée doucement s'entend
 const DOOR_CREAK := 7.0       # ... si elle grince
@@ -27,6 +28,7 @@ var players: Dictionary = {}  # pseudo -> {hp, items, corps} ; corps : voir corp
 var zombies: Dictionary = {}  # id de zombie -> {pos, yaw, hp, mode}
 var openings: Dictionary = {} # id d'ouverture -> état (voir layout.gd, "etat_initial")
 
+var age := 0.0                # âge du monde, en secondes : il fait périmer la nourriture et tarir les robinets
 var searched: Dictionary = {} # id de meuble -> vrai s'il a été fouillé
 var hidden: Dictionary = {}   # id de meuble -> [types d'objets] qu'il contient encore
 
@@ -40,6 +42,7 @@ var _rng := RandomNumberGenerator.new()
 
 
 func _process(delta: float) -> void:
+	age += delta * Corps.acceleration
 	_autosave += delta
 	if _autosave >= AUTOSAVE_SECONDS:
 		save()
@@ -81,13 +84,14 @@ func _live(dt: float) -> void:
 		if int(pdata["hp"]) <= 0:
 			_kill(peer, pdata, bilan["cause"])
 		else:
-			Net.send_body(peer, pdata["corps"], int(pdata["hp"]))
+			Net.send_body(peer, pdata["corps"], int(pdata["hp"]), age)
 
 
 # --- Monde et sauvegarde ---
 
 func new_world() -> void:
 	next_id = 0
+	age = 0.0
 	items = {}
 	players = {}
 	zombies = {}
@@ -132,6 +136,7 @@ func load_world() -> bool:
 	players = data["players"]
 	zombies = data["zombies"]
 	openings = data["openings"]
+	age = data.get("age", 0.0)
 	searched = data["searched"]
 	hidden = data["hidden"]
 	for id in zombies:
@@ -149,7 +154,7 @@ func save() -> void:
 	f.store_string(var_to_str({
 		"version": SAVE_VERSION, "next_id": next_id,
 		"items": items, "players": players, "zombies": zombies, "openings": openings,
-		"searched": searched, "hidden": hidden,
+		"searched": searched, "hidden": hidden, "age": age,
 	}))
 
 
@@ -202,7 +207,7 @@ func _changed(peer: int, pdata: Dictionary) -> void:
 		info["dead"] = dead
 		Net.broadcast_players()
 	Net.send_inventory(peer, pdata["items"], int(pdata["hp"]))
-	Net.send_body(peer, pdata["corps"], int(pdata["hp"]))
+	Net.send_body(peer, pdata["corps"], int(pdata["hp"]), age)
 	save()
 
 
@@ -220,6 +225,8 @@ func pickup(peer: int, item_id: int) -> void:
 	var type: String = def["type"]
 	var inv: Array = pdata["items"]
 	var entry := {"uid": item_id, "type": type, "slot": "sac", "x": 0, "y": 0, "rot": false}
+	if def.has("etat"):
+		entry["etat"] = def["etat"]
 	if Items.is_weapon(type) and weapon_of(pdata) == "":
 		entry["slot"] = "main"  # une arme va directement en main si la main est libre
 	else:
@@ -276,7 +283,19 @@ func use_item(peer: int, uid: int) -> void:
 	if not info.has("effet"):
 		return
 	var effet: Array = info["effet"]
-	var resultat: Dictionary = Corps.soigner(pdata["corps"], effet[0], effet[1])
+	if effet[0] == "purifier":
+		# Une pastille rend buvable une bouteille remplie au robinet.
+		for other in inv:
+			if other["type"] == "eau_robinet":
+				other["type"] = "eau"
+				inv.erase(it)
+				Net.notify(peer, "L'eau est purifiée.")
+				_changed(peer, pdata)
+				return
+		Net.notify(peer, "Tu n'as pas de bouteille d'eau du robinet.")
+		return
+	var gate := Items.avarie(it, age)
+	var resultat: Dictionary = Corps.soigner(pdata["corps"], effet[0], float(effet[1]) * (0.5 if gate else 1.0))
 	if resultat["texte"] != "":
 		Net.notify(peer, resultat["texte"])
 	if not resultat["ok"]:
@@ -284,7 +303,53 @@ func use_item(peer: int, uid: int) -> void:
 	if Net.states.has(peer):
 		var bouche: Vector3 = Net.states[peer]["pos"] + Vector3(0, 1.4, 0)
 		Net.broadcast_sound("boire" if effet[0] == "boire" else "soin", bouche)
-	inv.erase(it)
+	# Avarié, ou tiré d'un robinet : on risque l'intoxication.
+	var risque := 0.7 if gate else float(info.get("risque", 0.0))
+	if risque > 0.0 and _rng.randf() < risque:
+		pdata["corps"]["intox"] = 1.0
+		Net.notify(peer, "Ça avait un drôle de goût." if not gate else "C'était avarié.")
+	if info.has("vide"):
+		it["type"] = info["vide"]   # il reste la bouteille
+		it.erase("etat")
+	else:
+		inv.erase(it)
+	_changed(peer, pdata)
+
+
+## Un robinet : on y remplit une bouteille vide, sinon on boit à même le jet. L'eau n'est pas
+## sûre, et elle finit par ne plus couler.
+func tap(peer: int, meuble_id: int) -> void:
+	var pdata := _alive(peer)
+	if pdata.is_empty() or not Net.states.has(peer):
+		return
+	var evier := {}
+	for m: Dictionary in Layout.meubles(meuble_id / 20):
+		if int(m["id"]) == meuble_id and m["genre"] == "evier":
+			evier = m
+	if evier.is_empty():
+		return
+	var ou: Vector3 = (evier["monde"] as Transform3D).origin
+	var feet: Vector3 = Net.states[peer]["pos"]
+	if Vector2(feet.x - ou.x, feet.z - ou.z).length() > OPENING_RANGE:
+		return
+	if age > WATER_DAYS * Items.JOUR:
+		Net.notify(peer, "Le robinet crache un peu d'air. Plus une goutte.")
+		return
+	for it in pdata["items"]:
+		if it["type"] == "bouteille_vide":
+			it["type"] = "eau_robinet"
+			Net.notify(peer, "Bouteille remplie au robinet.")
+			_noise(ou + Vector3(0, 1.0, 0), 3.0, "boire")
+			_changed(peer, pdata)
+			return
+	var resultat: Dictionary = Corps.soigner(pdata["corps"], "boire", 30.0)
+	Net.notify(peer, "Tu bois au robinet." if resultat["ok"] else resultat["texte"])
+	if not resultat["ok"]:
+		return
+	_noise(ou + Vector3(0, 1.0, 0), 3.0, "boire")
+	if _rng.randf() < float(Items.TYPES["eau_robinet"]["risque"]):
+		pdata["corps"]["intox"] = 1.0
+		Net.notify(peer, "Ça avait un drôle de goût.")
 	_changed(peer, pdata)
 
 
@@ -299,12 +364,18 @@ func drop_item(peer: int, uid: int) -> void:
 	var yaw: float = Net.states[peer]["yaw"]
 	var forward := Vector3(-sin(yaw), 0, -cos(yaw))
 	inv.erase(it)
-	_add_world_item(int(it["uid"]), it["type"], _ground_spot(peer, it["type"], forward * 0.9))
+	_add_world_item(int(it["uid"]), it["type"], _ground_spot(peer, it["type"], forward * 0.9), it.get("etat", -1.0))
 	_changed(peer, pdata)
 
 
-func _add_world_item(item_id: int, type: String, pos: Vector3) -> void:
+## "etat" : pour un objet qui se périme, l'âge du monde auquel il sera avarié. Sans indication,
+## un objet périssable qui apparaît est frais : il lui reste entre un tiers et la totalité de sa durée.
+func _add_world_item(item_id: int, type: String, pos: Vector3, etat := -1.0) -> void:
 	items[item_id] = {"type": type, "pos": pos}
+	if Items.TYPES[type].has("perime"):
+		if etat < 0.0:
+			etat = age + float(Items.TYPES[type]["perime"]) * Items.JOUR * _rng.randf_range(0.35, 1.0)
+		items[item_id]["etat"] = etat
 	Net.broadcast_item_added(item_id, type, pos)
 
 
@@ -379,8 +450,10 @@ func opening_action(peer: int, opening_id: int, action: String) -> void:
 					return
 				state["verrou"] = false
 				state["ouverte"] = true
-				state["pv"] = maxi(20, int(state["pv"]) - 40)  # une porte forcée tient moins bien
-				_noise(centre, 14.0, "porte_force")
+				# Au pied-de-biche, c'est plus propre : moins de bruit, moins de dégâts.
+				var outil := weapon_of(pdata) == "pied_de_biche"
+				state["pv"] = maxi(20, int(state["pv"]) - (20 if outil else 40))  # une porte forcée tient moins bien
+				_noise(centre, 8.0 if outil else 14.0, "porte_force")
 			_:
 				return
 	else:
@@ -394,7 +467,7 @@ func opening_action(peer: int, opening_id: int, action: String) -> void:
 				if weapon_of(pdata) == "" and _rng.randf() < 0.5:
 					Corps.coupure(pdata["corps"], "bras droit", _rng)
 					Net.notify(peer, "Tu t'es ouvert la main sur le verre.")
-					Net.send_body(peer, pdata["corps"], int(pdata["hp"]))
+					Net.send_body(peer, pdata["corps"], int(pdata["hp"]), age)
 			"barricader":
 				if int(state["planches"]) >= Layout.PLANCHES_MAX:
 					return
@@ -593,7 +666,7 @@ func _kill(peer: int, pdata: Dictionary, cause := "") -> void:
 		var it: Dictionary = inv[i]
 		var angle := TAU * float(i) / float(inv.size())
 		var offset := Vector3(cos(angle), 0, sin(angle)) * 0.6
-		_add_world_item(int(it["uid"]), it["type"], _ground_spot(peer, it["type"], offset))
+		_add_world_item(int(it["uid"]), it["type"], _ground_spot(peer, it["type"], offset), it.get("etat", -1.0))
 	pdata["items"] = []
 	_changed(peer, pdata)
 	if cause == "":

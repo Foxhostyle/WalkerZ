@@ -291,12 +291,18 @@ func _physics_process(delta: float) -> void:
 	var item_id := -1
 	var opening_id := -1
 	var container_id := -1
+	var looked_tap := -1
 	if not _dead and not _inventory_open():
 		var looked := _looked()
 		item_id = looked[0]
 		opening_id = looked[1]
 		container_id = looked[2]
+		looked_tap = looked[3]
 	var action := _opening(opening_id, delta)
+	if looked_tap >= 0:
+		action = "[E] Remplir une bouteille" if _has("bouteille_vide") else "[E] Boire au robinet"
+		if Input.is_action_just_pressed("interagir"):
+			Net.request_tap(looked_tap)
 	if container_id >= 0:
 		action = _search(container_id, delta)
 	else:
@@ -305,6 +311,13 @@ func _physics_process(delta: float) -> void:
 		hud.show_prompt(item_id, action)
 	if item_id >= 0 and Input.is_action_just_pressed("interagir"):
 		Net.request_pickup(item_id)
+
+
+func _has(type: String) -> bool:
+	for it in Net.inventory:
+		if it["type"] == type:
+			return true
+	return false
 
 
 ## Fouiller le meuble visé : garder E enfoncé. Renvoie le texte à afficher.
@@ -380,7 +393,7 @@ func _opening(id: int, delta: float) -> String:
 				_hold_id = id
 				_hold_time = 0.0
 			_hold_time += delta
-			var total: float = HOLD_TIMES[wanted]
+			var total: float = Items.duree_geste(wanted, _weapon, Net.inventory)
 			if _hold_time >= total:
 				_hold = ""
 				_hold_time = 0.0
@@ -468,7 +481,7 @@ func _on_respawned() -> void:
 	_head.rotation.x = 0.0
 
 
-## Ce que le joueur vise à portée de main : [id d'objet, id d'ouverture, id de meuble], -1 si rien.
+## Ce que le joueur vise à portée de main : [id d'objet, id d'ouverture, id de meuble, id de robinet], -1 si rien.
 func _looked() -> Array:
 	var from := _camera.global_position
 	var to := from - _camera.global_transform.basis.z * REACH
@@ -476,12 +489,14 @@ func _looked() -> Array:
 	query.exclude = [get_rid()]
 	var hit := get_world_3d().direct_space_state.intersect_ray(query)
 	if hit.is_empty():
-		return [-1, -1, -1]
+		return [-1, -1, -1, -1]
 	var collider: Object = hit["collider"]
 	if collider.has_meta("item_id"):
-		return [int(collider.get_meta("item_id")), -1, -1]
+		return [int(collider.get_meta("item_id")), -1, -1, -1]
 	if collider.has_meta("ouverture_id"):
-		return [-1, int(collider.get_meta("ouverture_id")), -1]
+		return [-1, int(collider.get_meta("ouverture_id")), -1, -1]
 	if collider.has_meta("meuble_id"):
-		return [-1, -1, int(collider.get_meta("meuble_id"))]
-	return [-1, -1, -1]
+		return [-1, -1, int(collider.get_meta("meuble_id")), -1]
+	if collider.has_meta("robinet_id"):
+		return [-1, -1, -1, int(collider.get_meta("robinet_id"))]
+	return [-1, -1, -1, -1]

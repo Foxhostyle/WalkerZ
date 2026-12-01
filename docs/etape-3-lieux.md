@@ -1,6 +1,6 @@
 # Walker Z — étape 3 : les lieux qui se fouillent
 
-*L'étape se fait en trois tranches. La première est faite : les portes et les fenêtres.*
+*L'étape s'est faite en trois tranches : les portes et les fenêtres, le village à la française avec ses pièces et ses meubles, puis les objets.*
 
 ## Tranche 1 : portes et fenêtres (faite)
 
@@ -107,6 +107,48 @@ Le contenu est tiré une fois à la création du monde. Dans les pavillons du d�
 - **Les mondes sauvegardés avant cette version ne sont plus lisibles**, encore une fois.
 - **Fluidité non mesurée** avec ce village.
 
-## Tranche 3 : objets (à faire)
+## Tranche 3 : les objets (faite)
 
-Catalogue élargi, nourriture qui périme, eau du robinet, outils, de quoi barricader.
+### La nourriture se périme
+
+- **Le pain** se garde un jour et demi de jeu, **les fruits** deux jours et demi (un jour de jeu vaut une heure). Les conserves et les biscuits ne se périment pas.
+- Dans le sac, un objet périmé est marqué **« avarié »**. Avarié, il nourrit moitié moins, et sept fois sur dix il rend malade.
+- **L'intoxication** dure un quart d'heure : on vomit, on perd son eau cinq fois plus vite, le souffle est court, la santé baisse un peu.
+
+### L'eau
+
+- Boire une bouteille laisse une **bouteille vide**, qu'on garde.
+- Les maisons du bourg ont un **évier**. Viser le robinet et appuyer sur E remplit une bouteille vide ; sans bouteille, on boit au jet.
+- **L'eau du robinet n'est pas sûre** : trois fois sur dix, elle intoxique. Une **pastille de purification** rend potable une bouteille remplie au robinet.
+- **Au bout de trois jours de jeu, les robinets ne coulent plus.**
+
+L'eau n'est donc plus comptée à trois bouteilles : on peut tenir longtemps, à condition de trouver des bouteilles, des pastilles, et de s'y prendre avant que l'eau s'arrête.
+
+### Les outils
+
+| Outil | En main ou dans le sac | Effet |
+|---|---|---|
+| **Pied-de-biche** | en main | Force une porte en 1,5 s au lieu de 4, avec moins de bruit (8 m au lieu de 14) et moins de dégâts. Arrache une planche en 1 s au lieu de 3. C'est aussi l'arme la plus forte, mais lente et lourde (2 kg). |
+| **Marteau** | dans le sac | Cloue une planche en 1,5 s au lieu de 3. Arme passable. |
+| **Couteau de cuisine** | en main | Arme rapide, courte, qui ne repousse pas le zombie. |
+
+### Où on trouve quoi
+
+Tout ça est rangé dans les meubles du bourg : le pain à la boulangerie, les fruits dans les frigos et à l'épicerie, les pastilles à la pharmacie et à l'épicerie, le couteau dans les cuisines, le marteau et le pied-de-biche dans les réserves, les bouteilles vides au café et dans les cuisines. Les pavillons du départ n'ont pas changé.
+
+### Un zombie mieux distrait
+
+Au passage, un défaut de comportement a été corrigé : un zombie qui avait perdu de vue un joueur ignorait les bruits suivants et restait planté au dernier endroit où il l'avait vu. Maintenant, s'il ne voit ni n'entend plus sa proie, un bruit le fait venir.
+
+### Vérifications
+
+- Les huit scénarios passent. Le scénario « survie » vérifie en plus : pain avarié reconnu dans le sac et moitié moins nourrissant, intoxication, bouteille vide après avoir bu, remplissage au robinet, pastille, robinet à sec après trois jours, durées des gestes avec outils.
+
+### Ce qui n'est pas fait
+
+- **Pas de cuisson ni d'eau bouillie** : il faudra le feu, à l'étape 5.
+- **Pas d'eau de pluie**, pas de puits : la fontaine de la place est à sec.
+- **Les objets au sol ne montrent pas s'ils sont avariés** : on ne le voit qu'une fois dans le sac.
+- **Les nouveaux objets ont des formes simples** et une icône générique dans le sac.
+- **Les armes ne s'usent pas** : prévu à l'étape 4.
+- **L'équilibrage** (durées de conservation, risques, trois jours d'eau) est une première estimation.

@@ -364,15 +364,15 @@ static func etat_initial(o: Dictionary) -> Dictionary:
 
 ## Ce qu'on peut trouver dans un meuble, selon ce qu'il est : [objets possibles, minimum, maximum].
 const BUTINS := {
-	"salon": [["piles", "allumettes", "bandage", "planche"], 0, 2],
-	"cuisine": [["conserve", "conserve", "eau", "allumettes"], 1, 3],
-	"frigo": [["eau", "conserve", "eau"], 0, 2],
-	"reserve": [["conserve", "eau", "planche", "piles"], 1, 3],
-	"pain": [["conserve", "conserve", "eau"], 1, 2],
-	"pharmacie": [["bandage", "desinfectant", "antibiotiques", "attelle", "bandage"], 2, 4],
-	"epicerie": [["conserve", "eau", "conserve", "eau", "piles", "allumettes"], 2, 4],
-	"bar": [["eau", "eau", "allumettes", "conserve"], 1, 3],
-	"bureau": [["piles", "allumettes", "bandage"], 0, 2],
+	"salon": [["piles", "allumettes", "bandage", "planche", "marteau", "biscuits"], 0, 2],
+	"cuisine": [["conserve", "biscuits", "pain", "couteau", "allumettes", "bouteille_vide", "fruits"], 1, 3],
+	"frigo": [["eau", "fruits", "fruits", "conserve"], 0, 2],
+	"reserve": [["conserve", "eau", "planche", "piles", "pied_de_biche", "marteau", "planche"], 1, 3],
+	"pain": [["pain", "pain", "biscuits", "pain"], 1, 3],
+	"pharmacie": [["bandage", "desinfectant", "antibiotiques", "attelle", "bandage", "pastilles"], 2, 4],
+	"epicerie": [["conserve", "eau", "biscuits", "eau", "piles", "allumettes", "fruits", "pastilles"], 2, 4],
+	"bar": [["eau", "eau", "allumettes", "biscuits", "bouteille_vide"], 1, 3],
+	"bureau": [["piles", "allumettes", "bandage", "pastilles"], 0, 2],
 	"sacristie": [["allumettes", "bandage", "eau"], 1, 2],
 }
 
@@ -399,6 +399,7 @@ static func meubles(index: int) -> Array:
 				_meuble("buffet", w / 2.0 - 1.5, zc + 0.42, Vector3(1.6, 1.0, 0.45), "salon"),
 				_meuble("placard", -w / 2.0 + 0.42, -d / 2.0 + 1.3, Vector3(1.8, 2.0, 0.45), "cuisine", PI / 2.0),
 				_meuble("frigo", -w / 2.0 + 0.55, zc - 0.55, Vector3(0.7, 1.8, 0.7), "frigo"),
+				_meuble("evier", -w / 2.0 + 1.9, -d / 2.0 + 0.4, Vector3(1.0, 0.9, 0.55)),
 			]
 		"mairie":
 			out = [

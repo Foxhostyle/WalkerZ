@@ -46,6 +46,7 @@ var _stagger := 0.0
 var _knock := Vector3.ZERO
 var _wait := 2.0
 var _walk_time := 0.0
+var _perceives := false     # il voit ou entend quelqu'un en ce moment
 var _bang := 0.0             # temps avant le prochain coup dans une porte
 
 # Animation (tout le monde) : le corps et la démarche viennent de scripts/vitrine/personnage.gd.
@@ -161,6 +162,7 @@ func _perceive() -> void:
 		if (seen or heard) and dist < best_dist:
 			best = id
 			best_dist = dist
+	_perceives = best != -1
 	if best != -1:
 		_target = best
 		_goal = Net.states[best]["pos"]
@@ -171,7 +173,8 @@ func _perceive() -> void:
 func hear(pos: Vector3, radius: float) -> void:
 	if mode == "dead" or _flat(pos - global_position).length() > radius:
 		return
-	if _memory <= 0.0 or not _target_alive():
+	# Tant qu'il voit ou entend sa proie, un bruit ne le détourne pas ; s'il l'a perdue, il y va.
+	if _memory <= 0.0 or not _target_alive() or not _perceives:
 		_goal = pos
 	_memory = MEMORY
 

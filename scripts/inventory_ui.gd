@@ -325,6 +325,11 @@ func _draw() -> void:
 	for it in Net.inventory:
 		var moving: bool = dragging and int(it["uid"]) == int(_drag["uid"])
 		_draw_item(_item_rect(it), it["type"], 0.25 if moving else 1.0)
+		if Items.avarie(it, Net.age):
+			# Avarié : la tuile vire au brun, avec une mention.
+			var r := _item_rect(it).grow(-2.0)
+			draw_rect(r, Color(0.35, 0.22, 0.05, 0.45))
+			_text("avarié", r.position + Vector2(4.0, r.size.y - 5.0), 10, Color(0.95, 0.75, 0.35))
 	if dragging:
 		var drag_size := Vector2(Grid.footprint(_drag["type"], _drag_rot)) * CELL
 		_draw_item(Rect2(_mouse - _grab, drag_size), _drag["type"], 0.85)

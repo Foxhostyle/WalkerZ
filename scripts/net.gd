@@ -33,6 +33,7 @@ var health := 100
 var body: Dictionary = {}       # mon corps : soif, faim, sang, plaies (voir corps.gd)
 var states: Dictionary = {}       # id réseau -> {pos, yaw, pitch, speed}
 var zombies: Dictionary = {}      # id de zombie -> {pos, yaw, mode}
+var age := 0.0                    # âge du monde (s), pour savoir ce qui est avarié
 var containers: Dictionary = {}   # id de meuble -> vrai s'il a déjà été fouillé
 var moving: Dictionary = {}       # id de porte -> heure (ms) de fin de la manœuvre douce en cours
 var openings: Dictionary = {}     # id d'ouverture -> état d'une porte ou d'une fenêtre (voir layout.gd)
@@ -172,6 +173,14 @@ func request_opening(opening_id: int, action: String) -> void:
 		_req_opening.rpc_id(1, opening_id, action)
 
 
+## Se servir d'un robinet : remplir une bouteille vide, ou boire.
+func request_tap(meuble_id: int) -> void:
+	if server != null:
+		server.tap(1, meuble_id)
+	else:
+		_req_tap.rpc_id(1, meuble_id)
+
+
 ## Fouiller un meuble : ce qu'il contient apparaît dessus ou devant.
 func request_search(container_id: int) -> void:
 	if server != null:
@@ -210,8 +219,8 @@ func send_inventory(peer: int, items: Array, hp: int) -> void:
 
 
 ## L'état du corps d'un joueur, envoyé à lui seul.
-func send_body(peer: int, corps: Dictionary, hp: int) -> void:
-	_to_peer(peer, "_body", [corps, hp])
+func send_body(peer: int, corps: Dictionary, hp: int, world_age := -1.0) -> void:
+	_to_peer(peer, "_body", [corps, hp, world_age])
 
 
 func send_respawn(peer: int) -> void:
@@ -388,6 +397,12 @@ func _req_opening(opening_id: int, action: String) -> void:
 
 
 @rpc("any_peer", "call_remote", "reliable")
+func _req_tap(meuble_id: int) -> void:
+	if server != null:
+		server.tap(multiplayer.get_remote_sender_id(), meuble_id)
+
+
+@rpc("any_peer", "call_remote", "reliable")
 func _req_search(container_id: int) -> void:
 	if server != null:
 		server.search(multiplayer.get_remote_sender_id(), container_id)
@@ -409,7 +424,9 @@ func _req_respawn() -> void:
 
 @rpc("authority", "call_local", "reliable")
 func _item_added(item_id: int, type: String, pos: Vector3) -> void:
-	world_items[item_id] = {"type": type, "pos": pos}
+	# Chez l'hôte, la liste est celle du serveur : l'objet y est déjà, avec son état.
+	if not world_items.has(item_id):
+		world_items[item_id] = {"type": type, "pos": pos}
 	item_added.emit(item_id)
 
 
@@ -430,7 +447,9 @@ func _inventory(items: Array, hp: int) -> void:
 
 
 @rpc("authority", "call_remote", "reliable")
-func _body(corps: Dictionary, hp: int) -> void:
+func _body(corps: Dictionary, hp: int, world_age: float) -> void:
+	if world_age >= 0.0:
+		age = world_age
 	var previous := health
 	body = corps
 	health = hp
