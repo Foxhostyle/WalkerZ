@@ -10,6 +10,7 @@ extends Node3D
 ##   --instants="nom:12.5;nom2:40"   une image de la visite à chacun de ces instants
 ##   --capture=fichier.png --images=45   attend N images puis enregistre et quitte
 ##   --sans-aide                     masque les textes (pour filmer)
+##   --libre                         démarre en marche libre
 
 const Terrain := preload("res://scripts/vitrine/terrain.gd")
 const Matieres := preload("res://scripts/vitrine/matieres.gd")
@@ -23,17 +24,17 @@ const Scene := preload("res://scripts/vitrine/scene.gd")
 
 const GRAIN := """
 shader_type canvas_item;
-uniform float force = 0.035;
-uniform float bords = 0.32;
+uniform float force = 0.014;
+uniform float bords = 0.26;
 float h(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
 void fragment(){
 	// Bords à peine assombris et grain léger : de quoi unifier l'image, sans se faire remarquer.
 	vec2 c = UV - 0.5;
 	float v = smoothstep(0.35, 0.95, length(c * vec2(1.0, 0.8))) * bords;
 	float g = h(FRAGCOORD.xy + fract(TIME * 7.0) * 311.0) - 0.5;
-	COLOR = vec4(vec3(0.5 + g * 0.5), 0.0);
-	COLOR = g > 0.0 ? vec4(1.0, 1.0, 1.0, g * force) : vec4(0.0, 0.0, 0.0, -g * force);
-	COLOR = mix(COLOR, vec4(0.0, 0.0, 0.0, 1.0), v);
+	float ag = abs(g) * force * (1.0 - v);
+	float alpha = v + ag;
+	COLOR = vec4(vec3(g > 0.0 ? ag / max(alpha, 0.0001) : 0.0), alpha);
 }
 """
 
@@ -57,12 +58,30 @@ var _libre := false
 var _message := ""
 var _message_t := 0.0
 var _lampe_visite: SpotLight3D
+var _pret := false
 
 
 func _ready() -> void:
 	for arg in OS.get_cmdline_user_args():
 		var parts := arg.trim_prefix("--").split("=", true, 1)
 		_args[parts[0]] = parts[1] if parts.size() > 1 else ""
+	# Un mot à l'écran pendant que le décor se construit (quelques secondes).
+	var attente := CanvasLayer.new()
+	var fond := ColorRect.new()
+	fond.set_anchors_preset(Control.PRESET_FULL_RECT)
+	fond.color = Color.BLACK
+	attente.add_child(fond)
+	var mot := Label.new()
+	mot.text = "Walker Z  ·  la vitrine se prépare…"
+	mot.set_anchors_preset(Control.PRESET_CENTER)
+	mot.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	mot.add_theme_color_override("font_color", Color(0.75, 0.73, 0.68))
+	attente.add_child(mot)
+	add_child(attente)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var t0 := Time.get_ticks_msec()
+
 	ambiance = Ambiance.new()
 	ambiance.lumiere = _args.get("lumiere", "crepuscule")
 	add_child(ambiance)
@@ -74,6 +93,7 @@ func _ready() -> void:
 	accessoires.construire(self)
 	vegetation = Vegetation.new()
 	vegetation.construire(self)
+	_troncs()
 	ambiance.lampes_interieur = maison.lampes
 	ambiance.flammes = maison.flammes
 	ambiance.appliquer(ambiance.lumiere)
@@ -102,7 +122,16 @@ func _ready() -> void:
 	visite.lumiere_demandee.connect(_sur_lumiere)
 	visite.action.connect(scene.jouer)
 	visite.boucle.connect(scene.remettre)
+	visite.actif = false
 	add_child(visite)
+	print("vitrine construite en %d ms" % (Time.get_ticks_msec() - t0))
+	# Quelques images sous le voile noir : les matières se compilent avant que la visite commence.
+	for i in 8:
+		await get_tree().process_frame
+	attente.queue_free()
+	_pret = true
+	visite.actif = true
+	scene.remettre()
 	if _args.has("temps"):
 		visite.recommencer(float(_args["temps"]))
 	if _args.has("cam") or _args.has("vues"):
@@ -110,6 +139,8 @@ func _ready() -> void:
 		_voile.color = Color(0, 0, 0, 0)
 		_cam_fixe(_args.get("cam", "20,1.65,4.5,0,2.2,-9,50"))
 		_lampe_visite.visible = ambiance.lampe_voulue()
+	if _args.has("libre"):
+		_basculer_mode()
 	if _args.has("capture"):
 		_capturer()
 
@@ -144,7 +175,20 @@ func _sol() -> void:
 	col.shape = forme
 	corps.add_child(col)
 	add_child(corps)
-	# Les troncs proches arrêtent le marcheur.
+
+
+## Les troncs des arbres proches arrêtent le marcheur.
+func _troncs() -> void:
+	var corps := StaticBody3D.new()
+	for t: Array in vegetation.troncs:
+		var forme := CylinderShape3D.new()
+		forme.radius = t[1]
+		forme.height = 4.0
+		var col := CollisionShape3D.new()
+		col.shape = forme
+		col.position = (t[0] as Vector3) + Vector3(0, 2.0, 0)
+		corps.add_child(col)
+	add_child(corps)
 
 
 func _interface() -> void:
@@ -191,6 +235,10 @@ func _texte_aide() -> void:
 
 
 func _process(delta: float) -> void:
+	if not _pret:
+		return
+	if _args.has("chrono") and Engine.get_process_frames() % 10 == 0:
+		print("chrono t=%.1f image=%d reel=%d ms script=%.1f ms 3d=%s" % [visite.temps, Engine.get_process_frames(), Time.get_ticks_msec(), Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0, not get_viewport().disable_3d])
 	_message_t = maxf(0.0, _message_t - delta)
 	var texte := "%d images/s   ·   %s   ·   qualité %s" % [Engine.get_frames_per_second(), NOMS_LUMIERE[ambiance.lumiere], NOMS_QUALITE[ambiance.qualite()]]
 	if _message_t > 0.0:
@@ -209,6 +257,8 @@ func _sur_lumiere(nom: String) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if not _pret:
+		return
 	if event is InputEventMouseMotion and _libre:
 		marcheur.tourner((event as InputEventMouseMotion).relative)
 		return
@@ -287,7 +337,9 @@ func _capturer() -> void:
 		for item: String in (_args["instants"] as String).split(";", false):
 			var parts := item.split(":")
 			var t := float(parts[1])
+			# Entre deux instants, on ne dessine pas la 3D : seule la simulation avance.
 			while visite.temps < t:
+				get_viewport().disable_3d = visite.temps < t - 1.3
 				await get_tree().process_frame
 			await RenderingServer.frame_post_draw
 			get_viewport().get_texture().get_image().save_png(fichier.replace(".png", "-%s.png" % parts[0]))

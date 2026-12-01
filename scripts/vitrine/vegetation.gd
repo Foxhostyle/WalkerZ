@@ -127,9 +127,9 @@ func _foret(parent: Node3D) -> void:
 	var sapins: Array[Transform3D] = []
 	var r := RandomNumberGenerator.new()
 	r.seed = 99
-	for i in 60000:
-		var x := r.randf_range(-520.0, 520.0)
-		var z := r.randf_range(-520.0, 520.0)
+	for i in 34000:
+		var x := r.randf_range(-390.0, 390.0)
+		var z := r.randf_range(-390.0, 390.0)
 		var e := absf(Terrain.ecart_route(x, z))
 		var loin := Vector2(x - 2.0, z + 6.0).length()
 		if loin < 34.0 or e < 9.0:
@@ -149,7 +149,7 @@ func _foret(parent: Node3D) -> void:
 			sapins.append(Transform3D(Basis(Vector3.UP, r.randf() * TAU).scaled(Vector3(s * r.randf_range(0.8, 1.1), s, s * r.randf_range(0.8, 1.1))), Vector3(x, y - 0.3, z)))
 		else:
 			var s := r.randf_range(8.0, 15.0)
-			var k := r.randi() % 4 if loin < 150.0 else 4 + r.randi() % 2
+			var k := r.randi() % 4 if loin < 115.0 else 4 + r.randi() % 2
 			listes[k].append(Transform3D(Basis(Vector3.UP, r.randf() * TAU).scaled(Vector3(s, s * r.randf_range(0.85, 1.1), s)), Vector3(x, y - 0.2, z)))
 	for k in 6:
 		_multi(parent, "Bois%d" % k, modeles[k], listes[k], [], k < 4)
@@ -161,14 +161,14 @@ func _foret(parent: Node3D) -> void:
 func _sapin() -> ArrayMesh:
 	var g := Geo.new(6)
 	g.tube(PackedVector3Array([Vector3.ZERO, Vector3(0, 1.0, 0)]), PackedFloat32Array([0.035, 0.004]), 5, "sapin", Color(0.5, 0.42, 0.35))
-	var etages := 9
+	var etages := 6
 	for e in etages:
 		var t := float(e) / float(etages - 1)
 		var y := lerpf(0.2, 0.93, t)
 		var rayon := lerpf(0.24, 0.035, pow(t, 0.8)) * (0.9 + 0.2 * fmod(float(e) * 0.37, 1.0))
 		var pts := PackedVector3Array()
-		var n := 9
-		var centre := Vector3(0, y + 0.07, 0)
+		var n := 7
+		var centre := Vector3(0, y + 0.1, 0)
 		for k in n:
 			var a := TAU * float(k) / float(n) + float(e) * 0.7
 			var rr := rayon * (1.0 if k % 2 == 0 else 0.62)
@@ -312,7 +312,7 @@ func _herbe(parent: Node3D) -> void:
 	for couronne in 2:
 		var xfs: Array = []
 		var cols: Array = []
-		var total := 60000 if couronne == 0 else 34000
+		var total := 52000 if couronne == 0 else 16000
 		for i in total:
 			var rayon := 24.0 * sqrt(r.randf()) if couronne == 0 else lerpf(22.0, 70.0, pow(r.randf(), 0.8))
 			var az := r.randf() * TAU
@@ -327,7 +327,7 @@ func _herbe(parent: Node3D) -> void:
 			var h := lerpf(0.14, 0.42, friche) * r.randf_range(0.6, 1.3)
 			h += 0.3 * (1.0 - smoothstep(0.0, 1.0, absf(e + Terrain.ROUTE_LARGEUR * 0.5 + 1.75)))
 			h += 0.25 * (1.0 - smoothstep(0.0, 1.5, absf(e - Terrain.ROUTE_LARGEUR * 0.5 - 2.1)))
-			var large := r.randf_range(0.8, 1.5) if couronne == 0 else r.randf_range(1.6, 3.2)
+			var large := r.randf_range(0.8, 1.5) if couronne == 0 else r.randf_range(2.0, 3.6)
 			if couronne == 1:
 				h *= 1.25
 			var basis := Basis(Vector3.UP, r.randf() * TAU).scaled(Vector3(large, h, large))
@@ -335,7 +335,7 @@ func _herbe(parent: Node3D) -> void:
 			var c := paille.lerp(olive, clampf(Terrain.bruit(x, z, 0.05) * 0.8 + 0.45 + r.randf_range(-0.25, 0.25), 0.0, 1.0))
 			c = c.lerp(brun, r.randf() * 0.4)
 			cols.append(c * r.randf_range(0.75, 1.2))
-		var mesh := _touffe(13, 0.006, 0.11) if couronne == 0 else _touffe(9, 0.012, 0.16)
+		var mesh := _touffe(11, 0.006, 0.11) if couronne == 0 else _touffe(8, 0.013, 0.2)
 		var mmi := _multi(parent, "Herbe%d" % couronne, mesh, xfs, cols, false)
 		if couronne == 0:
 			herbe = mmi
@@ -398,7 +398,7 @@ func _feuilles(parent: Node3D) -> void:
 	var cols: Array = []
 	var teintes := [Color(0.38, 0.24, 0.08), Color(0.22, 0.13, 0.06), Color(0.11, 0.075, 0.045), Color(0.42, 0.33, 0.11), Color(0.3, 0.19, 0.08)]
 	for i in 150000:
-		if xfs.size() >= 30000:
+		if xfs.size() >= 22000:
 			break
 		var rayon := 40.0 * pow(r.randf(), 0.7)
 		var az := r.randf() * TAU

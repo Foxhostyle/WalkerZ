@@ -275,8 +275,8 @@ func _gouttiere() -> void:
 		ray.append(0.065)
 	_g.tube(pts, ray, 8, "zinc")
 	# Descente à l'angle est, avec son coude.
-	var d0 := Vector3(dx - 0.15, y - 0.05, z)
-	var d1 := Vector3(dx - 0.15, y - 0.3, P / 2.0 + 0.09)
+	var d0 := Vector3(L / 2.0 - 0.2, y - 0.05, z)
+	var d1 := Vector3(L / 2.0 - 0.2, y - 0.25, z - 0.1)
 	var d2 := Vector3(dx - 0.6, 0.35, P / 2.0 + 0.09)
 	var d2b := Vector3(L / 2.0 - 0.2, 0.35, P / 2.0 + 0.09)
 	_g.tube(PackedVector3Array([monde(d0), monde(d1), monde(Vector3(d2b.x, y - 0.55, d2b.z)), monde(d2b), monde(d2b + Vector3(0.05, -0.2, 0.18))]), PackedFloat32Array([0.045, 0.045, 0.045, 0.045, 0.045]), 8, "zinc")
@@ -347,6 +347,28 @@ func _meubles() -> void:
 	_bocal(b + Vector3(-0.4, 1.6, -0.08), Color(0.5, 0.42, 0.25))
 	_bocal(b + Vector3(-0.18, 1.6, -0.06), Color(0.35, 0.3, 0.2))
 	_bocal(b + Vector3(0.45, 1.6, -0.1), Color(0.45, 0.4, 0.3))
+	# Étagère murale, cadre et calendrier au-dessus de la table ; caisse de pommes dessous.
+	var mur_z := -P / 2.0 + E
+	_box(Vector3(1.3, 0.03, 0.2), Vector3(3.0, y0 + 1.55, mur_z + 0.1), "bois_meuble", Color(0.9, 0.85, 0.8), Basis(Vector3.BACK, -0.015), 0.005)
+	for sx: float in [-0.5, 0.5]:
+		_box(Vector3(0.025, 0.16, 0.16), Vector3(3.0 + sx, y0 + 1.46, mur_z + 0.09), "fer", Color.WHITE, Basis.IDENTITY, 0.004)
+	_bocal(Vector3(2.55, y0 + 1.565, mur_z + 0.1), Color(0.42, 0.3, 0.16))
+	_bocal(Vector3(2.7, y0 + 1.565, mur_z + 0.11), Color(0.3, 0.33, 0.22))
+	_bocal(Vector3(2.9, y0 + 1.565, mur_z + 0.09), Color(0.5, 0.45, 0.3))
+	_box(Vector3(0.2, 0.13, 0.12), Vector3(3.25, y0 + 1.63, mur_z + 0.1), "peint", Color(0.3, 0.33, 0.4), Basis(Vector3.UP, 0.2), 0.006)
+	_box(Vector3(0.11, 0.2, 0.11), Vector3(3.5, y0 + 1.665, mur_z + 0.1), "fer_blanc", Color(0.55, 0.55, 0.5), Basis(Vector3.UP, -0.3), 0.01)
+	_box(Vector3(0.52, 0.4, 0.025), Vector3(4.6, y0 + 1.6, mur_z + 0.014), "bois_meuble", Color(0.7, 0.65, 0.6), Basis(Vector3.BACK, 0.035), 0.006)
+	_box(Vector3(0.44, 0.32, 0.008), Vector3(4.6, y0 + 1.6, mur_z + 0.028), "peint", Color(0.42, 0.44, 0.4), Basis(Vector3.BACK, 0.035), 0.0)
+	_box(Vector3(0.24, 0.34, 0.006), Vector3(5.35, y0 + 1.5, mur_z + 0.005), "peint", Color(0.66, 0.62, 0.52), Basis(Vector3.BACK, -0.02), 0.0)
+	var caisse := Vector3(3.6, y0, mur_z + 0.32)
+	for k in 3:
+		for sz: float in [-1.0, 1.0]:
+			_box(Vector3(0.5, 0.07, 0.012), caisse + Vector3(0, 0.05 + 0.09 * float(k), sz * 0.17), "bois_gris", Color(1.2, 1.1, 1.0), Basis.IDENTITY, 0.003)
+		for sx: float in [-1.0, 1.0]:
+			_box(Vector3(0.012, 0.07, 0.34), caisse + Vector3(sx * 0.25, 0.05 + 0.09 * float(k), 0), "bois_gris", Color(1.2, 1.1, 1.0), Basis.IDENTITY, 0.003)
+	_box(Vector3(0.5, 0.012, 0.34), caisse + Vector3(0, 0.012, 0), "bois_gris", Color(1.1, 1.0, 0.9), Basis.IDENTITY, 0.003)
+	# Rideau tiré à moitié sur la fenêtre est.
+	_box(Vector3(0.03, 1.45, 0.42), Vector3(L / 2.0 - E - 0.03, y0 + 1.58, 0.42), "tissu", Color(0.3, 0.28, 0.24), Basis(Vector3.RIGHT, 0.02), 0.012)
 	# Poêle à bois et son tuyau, dans l'angle ouest.
 	var p := Vector3(-L / 2.0 + E + 0.55, y0, -1.9)
 	_box(Vector3(0.9, 0.03, 0.9), p + Vector3(0, 0.015, 0), "fer", Color(0.8, 0.8, 0.8), Basis.IDENTITY, 0.004)
@@ -415,7 +437,7 @@ func _objets_table(t: Vector3, rt: Basis) -> void:
 	# Bouteilles d'eau.
 	for k: Array in [[0.15, -0.15], [0.26, -0.05]]:
 		var c := t + rt * Vector3(k[0], 0, k[1])
-		_g.tube(PackedVector3Array([monde(c), monde(c + Vector3(0, 0.17, 0)), monde(c + Vector3(0, 0.215, 0)), monde(c + Vector3(0, 0.245, 0))]), PackedFloat32Array([0.035, 0.035, 0.014, 0.014]), 12, "email", Color(0.42, 0.52, 0.58))
+		_g.tube(PackedVector3Array([monde(c), monde(c + Vector3(0, 0.17, 0)), monde(c + Vector3(0, 0.215, 0)), monde(c + Vector3(0, 0.245, 0))]), PackedFloat32Array([0.035, 0.035, 0.014, 0.014]), 12, "email", Color(0.16, 0.25, 0.22))
 		_g.cylindre(monde(c + Vector3(0, 0.245, 0)), monde(c + Vector3(0, 0.262, 0)), 0.016, 10, "peint", Color(0.25, 0.3, 0.4))
 	# Bandage roulé, boîte d'antibiotiques, piles, allumettes.
 	var bd := t + rt * Vector3(0.52, 0.03, 0.12)
@@ -477,8 +499,8 @@ func _lumieres(noeud: Node3D) -> void:
 	var b := OmniLight3D.new()
 	b.position = _bougie
 	b.light_color = Color(1.0, 0.6, 0.28)
-	b.light_energy = 1.3
-	b.set_meta("energie", 1.3)
+	b.light_energy = 0.55
+	b.set_meta("energie", 0.55)
 	b.omni_range = 6.5
 	b.omni_attenuation = 1.4
 	b.shadow_enabled = true
