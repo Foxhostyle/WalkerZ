@@ -215,9 +215,11 @@ func _fenetre(w: Transform3D, o: Dictionary) -> void:
 	for side: float in [-1.0, 1.0]:
 		_g.boite(Vector3(0.055, haut, 0.06), w * Transform3D(Basis.IDENTITY, Vector3(cu + side * (larg / 2.0 - 0.027), cv, zf)), "peint", blanc, 0.006)
 		_g.boite(Vector3(larg, 0.055, 0.06), w * Transform3D(Basis.IDENTITY, Vector3(cu, cv + side * (haut / 2.0 - 0.027), zf)), "peint", blanc, 0.006)
-	_g.boite(Vector3(0.05, haut - 0.1, 0.05), w * Transform3D(Basis.IDENTITY, Vector3(cu, cv, zf)), "peint", blanc, 0.006)
-	_g.boite(Vector3(larg - 0.1, 0.03, 0.035), w * Transform3D(Basis.IDENTITY, Vector3(cu, cv + haut * 0.17, zf)), "peint", blanc, 0.004)
+	# Les croisillons et la vitre d'une fenêtre qu'on peut casser sont posés par decor.gd :
+	# ils disparaissent avec elle. Ici, seulement ceux de l'étage.
 	if o.get("vitre_fixe", false):
+		_g.boite(Vector3(0.05, haut - 0.1, 0.05), w * Transform3D(Basis.IDENTITY, Vector3(cu, cv, zf)), "peint", blanc, 0.006)
+		_g.boite(Vector3(larg - 0.1, 0.03, 0.035), w * Transform3D(Basis.IDENTITY, Vector3(cu, cv + haut * 0.17, zf)), "peint", blanc, 0.004)
 		_g.boite(Vector3(larg - 0.1, haut - 0.1, 0.006), w * Transform3D(Basis.IDENTITY, Vector3(cu, cv, zf)), "verre_sale", Color(0.5, 0.55, 0.6), 0.0)
 	# Volets : 1 = ouvert, plaqué contre la façade ; plus bas = entrebâillé ; 0 = pas de volet.
 	var volets: Array = o["volets"]

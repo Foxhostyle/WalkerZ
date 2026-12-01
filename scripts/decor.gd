@@ -346,14 +346,16 @@ func _ouvrants() -> void:
 			if o["type"] == "porte":
 				# Le battant pivote autour de son gond, vers l'intérieur.
 				var gond := Node3D.new()
-				gond.transform = repere * Transform3D(Basis.IDENTITY, Vector3(float(o["u0"]) + 0.03, 0.0, -Layout.WALL / 2.0 - 0.03))
+				# Le battant remplit exactement le cadre : entre les deux montants, sous la traverse,
+				# et dans l'épaisseur du mur.
+				gond.transform = repere * Transform3D(Basis.IDENTITY, Vector3(float(o["u0"]) + 0.053, 0.0, -0.03))
 				groupe.add_child(gond)
 				var g := Geo.new(id)
-				var lb := larg - 0.12
+				var lb := larg - 0.106
 				var teinte := Color(0.75, 0.82, 0.85) * r.randf_range(0.8, 1.15)
 				for i in 5:
 					var lp := lb / 5.0
-					g.boite(Vector3(lp - 0.004, haut - 0.08, 0.04), Transform3D(Basis.IDENTITY, Vector3(lp * (float(i) + 0.5), (haut - 0.08) / 2.0 + 0.02, 0.0)), "bois_volet", teinte * r.randf_range(0.85, 1.15), 0.004)
+					g.boite(Vector3(lp - 0.002, haut - 0.06, 0.04), Transform3D(Basis.IDENTITY, Vector3(lp * (float(i) + 0.5), (haut - 0.06) / 2.0 + 0.006, 0.0)), "bois_volet", teinte * r.randf_range(0.85, 1.15), 0.003)
 				for v: float in [0.25, 1.0, 1.75]:
 					g.boite(Vector3(lb, 0.11, 0.025), Transform3D(Basis.IDENTITY, Vector3(lb / 2.0, v, -0.03)), "bois_volet", teinte * 0.8, 0.004)
 				g.boite(Vector3(0.13, 0.025, 0.05), Transform3D(Basis.IDENTITY, Vector3(lb - 0.1, 1.02, 0.045)), "fer", Color.WHITE, 0.006)
@@ -363,9 +365,36 @@ func _ouvrants() -> void:
 			else:
 				var centre := repere * Vector3((float(o["u0"]) + float(o["u1"])) / 2.0, (float(o["v0"]) + float(o["v1"])) / 2.0, 0.0)
 				var gv := Geo.new(id)
-				gv.boite(Vector3(larg - 0.1, haut - 0.1, 0.006), Transform3D(repere.basis, centre), "verre", Color.WHITE, 0.0)
+				var plan := Transform3D(repere.basis, centre)
+				var blanc := Color(0.62, 0.6, 0.55)
+				gv.boite(Vector3(larg - 0.1, haut - 0.1, 0.006), plan, "verre", Color.WHITE, 0.0)
+				# Les croisillons tiennent à la vitre : ils partent avec elle.
+				var montants := 1 if larg < 1.5 else 3
+				for k in montants:
+					var x := larg * (float(k) + 1.0) / float(montants + 1) - larg / 2.0
+					gv.boite(Vector3(0.05, haut - 0.1, 0.05), plan * Transform3D(Basis.IDENTITY, Vector3(x, 0, 0)), "peint", blanc, 0.006)
+				gv.boite(Vector3(larg - 0.1, 0.03, 0.035), plan * Transform3D(Basis.IDENTITY, Vector3(0, haut * 0.17, 0)), "peint", blanc, 0.004)
 				var vitre := gv.poser(groupe, "Vitre%d" % id, false)
 				_portee(vitre)
+				# Une fois cassée : des éclats restent accrochés au cadre, et un bout de croisillon pend.
+				var ge := Geo.new(id + 7)
+				var demi_l := larg / 2.0 - 0.055
+				var demi_h := haut / 2.0 - 0.055
+				var nb := int(larg * 5.0)
+				for k in nb:
+					var x := lerpf(-demi_l, demi_l, (float(k) + r.randf()) / float(nb))
+					var lg := r.randf_range(0.06, 0.16)
+					for bord: float in [-1.0, 1.0]:
+						var pointe := r.randf_range(0.06, 0.28) * (1.0 if bord < 0.0 else 0.7)
+						ge.plaque(PackedVector3Array([plan * Vector3(x - lg, bord * demi_h, 0), plan * Vector3(x + lg, bord * demi_h, 0), plan * Vector3(x + r.randf_range(-lg, lg), bord * (demi_h - pointe), 0)]), repere.basis.z, "verre_sale", Color(1.5, 1.65, 1.7))
+				for k in int(haut * 4.0):
+					var y := lerpf(-demi_h, demi_h, (float(k) + r.randf()) / float(int(haut * 4.0)))
+					var lg := r.randf_range(0.05, 0.14)
+					for bord: float in [-1.0, 1.0]:
+						ge.plaque(PackedVector3Array([plan * Vector3(bord * demi_l, y - lg, 0), plan * Vector3(bord * demi_l, y + lg, 0), plan * Vector3(bord * (demi_l - r.randf_range(0.05, 0.2)), y + r.randf_range(-lg, lg), 0)]), repere.basis.z, "verre_sale", Color(1.5, 1.65, 1.7))
+				ge.boite(Vector3(0.05, haut * 0.3, 0.05), plan * Transform3D(Basis(Vector3.BACK, 0.5), Vector3(-demi_l * 0.2, demi_h - haut * 0.13, 0.02)), "peint", blanc, 0.006)
+				var eclats := ge.poser(groupe, "Eclats%d" % id, false)
+				_portee(eclats)
 				# Trois planches clouées de travers, par-dessus la fenêtre, côté rue.
 				var planches: Array[Node3D] = []
 				for i in Layout.PLANCHES_MAX:
@@ -375,8 +404,14 @@ func _ouvrants() -> void:
 					var xf := Transform3D(repere.basis, centre) * Transform3D(rot, Vector3(r.randf_range(-0.06, 0.06), y, Layout.WALL / 2.0 + 0.03 + 0.012 * float(i % 2)))
 					gp.boite(Vector3(larg + r.randf_range(0.35, 0.6), r.randf_range(0.2, 0.27), 0.025), xf, "bois_gris", Color(1, 1, 1) * r.randf_range(0.75, 1.2), 0.004)
 					planches.append(_portee(gp.poser(groupe, "Planche%d_%d" % [id, i])))
-				_pieces[id] = {"type": "fenetre", "vitre": vitre, "planches": planches}
+				_pieces[id] = {"type": "fenetre", "vitre": vitre, "eclats": eclats, "planches": planches}
 			_suivre_ouverture(id, false)
+	# Pour les captures : --vitres-cassees montre toutes les fenêtres cassées (à l'image seulement).
+	if OS.get_cmdline_user_args().has("--vitres-cassees"):
+		for id: int in _pieces:
+			if _pieces[id]["type"] == "fenetre":
+				(_pieces[id]["vitre"] as Node3D).visible = false
+				(_pieces[id]["eclats"] as Node3D).visible = true
 	Net.opening_changed.connect(_suivre_ouverture.bind(true))
 	Net.opening_moving.connect(_manoeuvrer)
 
@@ -429,6 +464,7 @@ func _suivre_ouverture(id: int, anime: bool) -> void:
 			gond.transform.basis = vers
 	else:
 		(piece["vitre"] as Node3D).visible = state["vitre"]
+		(piece["eclats"] as Node3D).visible = not state["vitre"]
 		var planches: Array = piece["planches"]
 		for i in planches.size():
 			(planches[i] as Node3D).visible = i < int(state["planches"])
