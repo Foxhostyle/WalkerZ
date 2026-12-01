@@ -33,7 +33,8 @@ const ARBRES := [
 	[52.0, -30.0, 12.5, 80, "frene"],
 ]
 const NOMS_LUMIERE := {"crepuscule": "crépuscule", "jour": "jour gris", "nuit": "nuit"}
-const NOMS_QUALITE := ["", "basse", "moyenne", "haute"]
+const NOMS_QUALITE := ["automatique (60 images/s)", "basse", "moyenne", "haute"]
+const IMAGE_MS := 1000.0 / 60.0   # budget d'une image pour tenir 60 images par seconde
 
 const GRAIN := """
 shader_type canvas_item;
@@ -58,6 +59,11 @@ var _herbe_fine: Array[MultiMeshInstance3D] = []
 var _torche: SpotLight3D
 var _torche_voulue := false
 var _camera_fixe: Camera3D
+var _choix_qualite := 0      # 0 = automatique, sinon 1 à 3 imposé par le joueur
+var _cout_ms := 0.0          # coût moyen d'une image (processeur + carte graphique)
+var _lent := 0.0             # secondes passées au-dessus du budget
+var _rapide := 0.0           # secondes passées largement en dessous
+var _echelle := 1.0          # dernier recours en automatique : calculer moins de points
 
 
 # --- Ce qui compte pour la partie : les obstacles ajoutés, identiques chez tous ---
@@ -527,7 +533,7 @@ func _charger_reglages() -> void:
 	var cfg := ConfigFile.new()
 	cfg.load(REGLAGES)
 	var lumiere: String = cfg.get_value("image", "lumiere", "crepuscule")
-	var qualite: int = cfg.get_value("image", "qualite", 2)
+	var qualite: int = cfg.get_value("image", "qualite", 0)
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--lumiere="):
 			lumiere = arg.trim_prefix("--lumiere=")
@@ -535,7 +541,10 @@ func _charger_reglages() -> void:
 			qualite = int(arg.trim_prefix("--qualite="))
 	if not Ambiance.LUMIERES.has(lumiere):
 		lumiere = "crepuscule"
-	_appliquer(lumiere, qualite)
+	_choix_qualite = clampi(qualite, 0, 3)
+	RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
+	# En automatique, on part de la qualité moyenne et la mesure ajuste ensuite.
+	_appliquer(lumiere, _choix_qualite if _choix_qualite > 0 else 2)
 
 
 func _appliquer(lumiere: String, qualite: int) -> void:
@@ -552,7 +561,7 @@ func _appliquer(lumiere: String, qualite: int) -> void:
 func _enregistrer() -> void:
 	var cfg := ConfigFile.new()
 	cfg.set_value("image", "lumiere", ambiance.lumiere)
-	cfg.set_value("image", "qualite", ambiance.qualite())
+	cfg.set_value("image", "qualite", _choix_qualite)
 	cfg.save(REGLAGES)
 
 
@@ -567,14 +576,58 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			_enregistrer()
 			Net.notice.emit("Lumière : %s" % NOMS_LUMIERE[ambiance.lumiere])
 		KEY_F3:
-			_appliquer(ambiance.lumiere, ambiance.qualite() % 3 + 1)
+			_choix_qualite = (_choix_qualite + 1) % 4
+			_echelle = 1.0
+			_lent = 0.0
+			_rapide = 0.0
+			_appliquer(ambiance.lumiere, _choix_qualite if _choix_qualite > 0 else 2)
 			_enregistrer()
-			Net.notice.emit("Qualité d'image : %s" % NOMS_QUALITE[ambiance.qualite()])
+			Net.notice.emit("Qualité d'image : %s" % NOMS_QUALITE[_choix_qualite])
 		KEY_F4:
 			_torche_voulue = not _torche_voulue
 
 
-func _process(_delta: float) -> void:
+## Qualité automatique : on mesure ce que coûte réellement chaque image (et non le nombre
+## d'images affichées, plafonné par l'écran). Trop cher pour 60 images par seconde : on baisse
+## d'un cran, puis on calcule moins de points. Beaucoup de marge : on remonte.
+func _tenir_la_cadence(delta: float) -> void:
+	var vp := get_viewport().get_viewport_rid()
+	var cout := RenderingServer.viewport_get_measured_render_time_cpu(vp) + RenderingServer.viewport_get_measured_render_time_gpu(vp)
+	# Si l'image met plus longtemps que prévu à arriver, c'est aussi un signe (processeur chargé).
+	var reel := delta * 1000.0
+	_cout_ms = lerpf(_cout_ms, maxf(cout, reel if reel > IMAGE_MS * 1.15 else 0.0), 0.05)
+	if _choix_qualite != 0:
+		return
+	if _cout_ms > IMAGE_MS * 0.95:
+		_lent += delta
+		_rapide = 0.0
+	elif _cout_ms < IMAGE_MS * 0.5:
+		_rapide += delta
+		_lent = 0.0
+	else:
+		_lent = maxf(0.0, _lent - delta)
+		_rapide = 0.0
+	var q: int = ambiance.qualite()
+	if _lent > 1.5:
+		_lent = 0.0
+		if q > 1:
+			_appliquer(ambiance.lumiere, q - 1)
+		elif _echelle > 0.5:
+			_echelle = maxf(0.5, _echelle - 0.1)
+		_cout_ms = IMAGE_MS * 0.7   # laisse le temps à la mesure de retomber
+	elif _rapide > 8.0:
+		_rapide = 0.0
+		if _echelle < 1.0:
+			_echelle = minf(1.0, _echelle + 0.1)
+		elif q < 3:
+			_appliquer(ambiance.lumiere, q + 1)
+		_cout_ms = IMAGE_MS * 0.7
+	if q == 1:
+		get_viewport().scaling_3d_scale = 0.75 * _echelle
+
+
+func _process(delta: float) -> void:
+	_tenir_la_cadence(delta)
 	# La lampe torche suit la caméra du joueur (elle n'existe qu'une fois la partie lancée).
 	var cam := get_viewport().get_camera_3d()
 	if cam == null or cam == _camera_fixe:
