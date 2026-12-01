@@ -7,6 +7,7 @@ extends Node
 ##   poursuite    : le zombie contourne les murs pour rejoindre un joueur dans une maison
 ##   entrees      : simule le clavier et la souris (à lancer avec une fenêtre, pas en --headless)
 ##   vitrine-*    : met en scène une capture d'écran (avec --screenshot)
+##   film         : joue une petite partie à la place du joueur, pour l'enregistrer en vidéo
 
 const Grid := preload("res://scripts/grid.gd")
 
@@ -40,6 +41,8 @@ func _ready() -> void:
 			await _vitrine_inventaire()
 		"vitrine-zombie":
 			await _vitrine_zombie()
+		"film":
+			await _film()
 		_:
 			_check("scenario connu", false)
 	print("TEST termine : %d echec(s)" % _failed)
@@ -460,3 +463,116 @@ func _shot(suffix := "") -> void:
 func _timeout() -> void:
 	print("TEST ECHEC : scenario trop long ou connexion impossible")
 	get_tree().quit(1)
+
+
+# --- Film : une petite partie jouée toute seule, avec de vrais déplacements ---
+
+## Tour d'horizon, entrée dans la maison d'en face, ramassage de la batte, combat contre le
+## zombie, puis la même rue de jour et de nuit. Tout avance avec le temps simulé.
+func _film() -> void:
+	var moi := _me()
+	moi.rotation.y = 1.2
+	await _film_regarder(Vector3(-30, 1.6, -3), 1.0)
+	await _film_regarder(Vector3(0, 2.0, -9), 2.2)
+	await _film_regarder(Vector3(30, 1.5, 1), 2.2)
+	await _film_aller(Vector3(0, 0, -4.2))
+	await _film_aller(Vector3(0.1, 0, -6.9))
+	var batte := _find("batte")
+	if batte >= 0:
+		var pos: Vector3 = Net.world_items[batte]["pos"]
+		await _film_regarder(pos, 1.3)
+		Net.request_pickup(batte)
+		await _wait(0.6)
+		print("TEST film : batte a %.2f m, arme '%s', sante %d" % [moi.global_position.distance_to(pos), Net.players[Net.my_id()]["weapon"], Net.health])
+	await _film_regarder(Vector3(-2, 0.9, -12), 1.6)
+	await _film_regarder(Vector3(1.5, 1.2, -13.5), 1.4)
+	await _film_aller(Vector3(0, 0, -6.9))
+	await _film_aller(Vector3(0.5, 0, -3.8))
+	await _film_aller(Vector3(3.0, 0, 1.3))   # contourne l'épave par le sud
+	await _film_aller(Vector3(10.5, 0, 1.6))
+	# Combat : aller au zombie, frapper dès qu'il est à portée, reculer d'un pas après chaque coup.
+	var temps := 0.0
+	var recharge := 0.0
+	while temps < 28.0 and Net.zombies.has(0) and Net.zombies[0]["mode"] != "dead":
+		var dt := get_physics_process_delta_time()
+		temps += dt
+		recharge -= dt
+		var z: Vector3 = Net.zombies[0]["pos"]
+		var d := Vector2(z.x - moi.global_position.x, z.z - moi.global_position.z).length()
+		_film_viser(z + Vector3(0, 1.3, 0), dt, 7.0)
+		Input.action_release("avancer")
+		Input.action_release("reculer")
+		if d > 1.9:
+			Input.action_press("avancer")
+		elif recharge <= 0.0:
+			moi._try_attack()
+			recharge = 0.95
+		elif recharge > 0.45 and d < 1.6:
+			Input.action_press("reculer")
+		await get_tree().physics_frame
+	Input.action_release("avancer")
+	Input.action_release("reculer")
+	await _wait(0.6)
+	print("TEST film : zombie en %s, moi en %s" % [Net.zombies[0]["pos"], moi.global_position])
+	print("TEST film : combat de %.1f s, zombie %s, sante %d, arme '%s'" % [temps, Net.zombies[0]["mode"], Net.health, Net.players[Net.my_id()]["weapon"]])
+	if Net.zombies.has(0):
+		var corps: Vector3 = Net.zombies[0]["pos"]
+		await _film_regarder(corps + Vector3(0, 0.2, 0), 2.2)
+	# La même rue sous les deux autres lumières.
+	var decor := Net.world.get_node_or_null("Habillage")
+	var q: int = decor.ambiance.qualite() if decor != null else 2
+	await _film_regarder(Vector3(-30, 1.8, 0), 1.6)
+	if decor != null:
+		decor._appliquer("jour", q)
+	await _film_aller(Vector3(-9, 0, -0.6))
+	await _film_regarder(Vector3(-12, 1.6, -8), 1.5)
+	if decor != null:
+		decor._appliquer("nuit", q)
+	await _wait(1.0)
+	await _film_aller(Vector3(-12, 0, -4.6))
+	await _film_aller(Vector3(-12, 0, -7.2))
+	await _film_regarder(Vector3(-14, 0.9, -12), 2.0)
+	await _wait(1.0)
+	print("TEST film : fin en %s" % moi.global_position)
+
+
+## Tourne le regard vers un point, en douceur.
+func _film_viser(point: Vector3, dt: float, vivacite: float) -> void:
+	var moi := _me()
+	var tete: Node3D = moi._head
+	var vers := point - tete.global_position
+	var cap := atan2(-vers.x, -vers.z)
+	var pente := clampf(atan2(vers.y, Vector2(vers.x, vers.z).length()), -1.2, 1.2)
+	var k := minf(1.0, vivacite * dt)
+	moi.rotation.y = lerp_angle(moi.rotation.y, cap, k)
+	tete.rotation.x = lerpf(tete.rotation.x, pente, k)
+
+
+func _film_regarder(point: Vector3, duree: float) -> void:
+	var t := 0.0
+	while t < duree:
+		var dt := get_physics_process_delta_time()
+		t += dt
+		_film_viser(point, dt, 3.5)
+		await get_tree().physics_frame
+
+
+## Marche jusqu'à un point au sol, le regard dans la direction de la marche.
+func _film_aller(cible: Vector3) -> void:
+	var moi := _me()
+	var t := 0.0
+	while t < 12.0:
+		var dt := get_physics_process_delta_time()
+		t += dt
+		var ecart := Vector2(cible.x - moi.global_position.x, cible.z - moi.global_position.z)
+		if ecart.length() < 0.35:
+			break
+		_film_viser(Vector3(cible.x, 1.5, cible.z), dt, 6.0)
+		# On n'avance qu'une fois à peu près tourné vers la cible : pas de marche en crabe.
+		var cap := atan2(-ecart.x, -ecart.y)
+		if absf(angle_difference(moi.rotation.y, cap)) < 0.5:
+			Input.action_press("avancer")
+		else:
+			Input.action_release("avancer")
+		await get_tree().physics_frame
+	Input.action_release("avancer")
