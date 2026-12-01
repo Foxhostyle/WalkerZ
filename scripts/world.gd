@@ -7,6 +7,7 @@ const Zombie := preload("res://scripts/zombie.gd")
 const Hud := preload("res://scripts/hud.gd")
 const Items := preload("res://scripts/items.gd")
 const Layout := preload("res://scripts/layout.gd")
+const Decor := preload("res://scripts/decor.gd")
 
 var hud: CanvasLayer
 
@@ -163,39 +164,28 @@ func _remove_item(id: int) -> void:
 
 # --- Décor ---
 
+## Tout ce qui se voit (ciel, brume, sol, maisons, arbres, herbe) vient de scripts/decor.gd.
+## Sans écran (tests, serveur), on s'en passe : la partie n'en dépend pas.
 func _build_environment() -> void:
-	var sky := Sky.new()
-	sky.sky_material = ProceduralSkyMaterial.new()
-	var env := Environment.new()
-	env.background_mode = Environment.BG_SKY
-	env.sky = sky
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	env.fog_enabled = true
-	env.fog_density = 0.008
-	var we := WorldEnvironment.new()
-	we.environment = env
-	add_child(we)
-
-	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-50, 30, 0)
-	sun.shadow_enabled = true
-	add_child(sun)
+	if DisplayServer.get_name() == "headless":
+		return
+	add_child(Decor.new())
 
 
+## Les volumes qu'on ne traverse pas. Ils sont invisibles : l'habillage les recouvre.
 func _build_block() -> void:
-	_box(Vector3(120, 1, 120), Vector3(0, -0.5, 0), Color(0.3, 0.36, 0.26))        # terrain
-	_box(Vector3(60, 0.02, 6), Vector3(0, 0.01, 0), Color(0.15, 0.15, 0.16), false) # route
-	_box(Vector3(4.2, 1.4, 1.8), Vector3(-6, 0.7, 1.6), Color(0.5, 0.1, 0.1))       # voitures
-	_box(Vector3(4.2, 1.4, 1.8), Vector3(7, 0.7, -1.6), Color(0.2, 0.25, 0.4))
+	_box(Vector3(120, 1, 120), Vector3(0, -0.5, 0))        # terrain
+	_box(Vector3(4.2, 1.4, 1.8), Vector3(-6, 0.7, 1.6))    # voitures
+	_box(Vector3(4.2, 1.4, 1.8), Vector3(7, 0.7, -1.6))
 	for c in Layout.house_centers():
 		_build_house(c)
+	for solide: Array in Decor.solides():                  # poteaux et troncs
+		_box(solide[0], solide[1])
 
 
 ## Une maison : quatre murs, une porte côté rue, une table et une étagère.
 func _build_house(c: Vector3) -> void:
 	var dir := Layout.street_dir(c)
-	var wall_color := Color(0.78, 0.74, 0.66)
 	var w := Layout.HOUSE_W
 	var d := Layout.HOUSE_D
 	var h := Layout.HOUSE_H
@@ -204,46 +194,26 @@ func _build_house(c: Vector3) -> void:
 	var seg_w := (w - Layout.DOOR_W) / 2.0
 	var seg_x := Layout.DOOR_W / 2.0 + seg_w / 2.0
 
-	_box(Vector3(w, h, t), Vector3(c.x, h / 2.0, c.z - dir * d / 2.0), wall_color)
-	_box(Vector3(t, h, d), Vector3(c.x - w / 2.0, h / 2.0, c.z), wall_color)
-	_box(Vector3(t, h, d), Vector3(c.x + w / 2.0, h / 2.0, c.z), wall_color)
-	_box(Vector3(seg_w, h, t), Vector3(c.x - seg_x, h / 2.0, front_z), wall_color)
-	_box(Vector3(seg_w, h, t), Vector3(c.x + seg_x, h / 2.0, front_z), wall_color)
-	_box(Vector3(Layout.DOOR_W, h - Layout.DOOR_H, t), Vector3(c.x, (h + Layout.DOOR_H) / 2.0, front_z), wall_color)
-	_box(Vector3(w + 0.6, 0.2, d + 0.6), Vector3(c.x, h + 0.1, c.z), Color(0.35, 0.2, 0.18))
-	_box(Vector3(w, 0.04, d), Vector3(c.x, 0.02, c.z), Color(0.45, 0.33, 0.22), false)
-
-	var wood := Color(0.4, 0.27, 0.15)
-	_box(Vector3(1.6, 0.8, 0.8), Layout.table_pos(c), wood)
-	_box(Vector3(2.0, 1.8, 0.4), Layout.shelf_pos(c), wood)
-
-	var lamp := OmniLight3D.new()
-	lamp.position = Vector3(c.x, 2.6, c.z)
-	lamp.omni_range = 7.0
-	lamp.light_energy = 0.8
-	add_child(lamp)
+	_box(Vector3(w, h, t), Vector3(c.x, h / 2.0, c.z - dir * d / 2.0))
+	_box(Vector3(t, h, d), Vector3(c.x - w / 2.0, h / 2.0, c.z))
+	_box(Vector3(t, h, d), Vector3(c.x + w / 2.0, h / 2.0, c.z))
+	_box(Vector3(seg_w, h, t), Vector3(c.x - seg_x, h / 2.0, front_z))
+	_box(Vector3(seg_w, h, t), Vector3(c.x + seg_x, h / 2.0, front_z))
+	_box(Vector3(Layout.DOOR_W, h - Layout.DOOR_H, t), Vector3(c.x, (h + Layout.DOOR_H) / 2.0, front_z))
+	_box(Vector3(w + 0.6, 0.2, d + 0.6), Vector3(c.x, h + 0.1, c.z))  # plafond
+	_box(Vector3(1.6, 0.8, 0.8), Layout.table_pos(c))
+	_box(Vector3(2.0, 1.8, 0.4), Layout.shelf_pos(c))
 
 
-## Un bloc du décor. "solid" : on ne peut pas le traverser.
-func _box(size: Vector3, pos: Vector3, color: Color, solid := true) -> void:
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = color
-	var mesh := BoxMesh.new()
-	mesh.size = size
-	mesh.material = mat
-	var visual := MeshInstance3D.new()
-	visual.mesh = mesh
+## Un volume du décor qu'on ne traverse pas.
+func _box(size: Vector3, pos: Vector3) -> void:
+	var shape := BoxShape3D.new()
+	shape.size = size
+	var col := CollisionShape3D.new()
+	col.shape = shape
 	var body := StaticBody3D.new()
 	body.position = pos
-	body.add_child(visual)
-	if solid:
-		var shape := BoxShape3D.new()
-		shape.size = size
-		var col := CollisionShape3D.new()
-		col.shape = shape
-		body.add_child(col)
-	else:
-		body.collision_layer = 0
+	body.add_child(col)
 	_decor.add_child(body)
 
 

@@ -43,13 +43,10 @@ var _knock := Vector3.ZERO
 var _wait := 2.0
 var _walk_time := 0.0
 
-# Animation (tout le monde)
-var _model: Node3D
-var _arms: Array[Node3D] = []
-var _legs: Array[Node3D] = []
-var _step := 0.0
-var _attack_anim := -1.0  # temps écoulé depuis le début du coup, -1 si aucun
-var _flinch := 0.0
+# Animation (tout le monde) : le corps et la démarche viennent de scripts/vitrine/personnage.gd.
+# Il suit la position que le jeu impose à ce noeud, sans jamais la décider lui-même.
+const Personnage := preload("res://scripts/vitrine/personnage.gd")
+var _perso: Node3D
 
 
 func _ready() -> void:
@@ -61,8 +58,7 @@ func _ready() -> void:
 	collision_mask = 1   # bloqué par le décor uniquement
 	if mode == "dead":
 		collision_layer = 0
-		_model.rotation.x = PI / 2.0
-		_model.position.y = 0.15
+		_perso.coucher()
 	if not _host:
 		set_physics_process(false)
 
@@ -286,53 +282,20 @@ func _process(delta: float) -> void:
 func play_event(kind: String) -> void:
 	match kind:
 		"attack":
-			_attack_anim = 0.0
+			# Le coup du personnage touche à 0,52 s : on part un peu plus loin pour tomber sur ATTACK_WINDUP.
+			_perso.jouer("frappe", 0.52 - ATTACK_WINDUP)
 		"hit":
-			_flinch = 0.45
-			_attack_anim = -1.0
+			_perso.direction_coup = Vector3.ZERO
+			_perso.jouer("encaisse")
 		"die":
 			mode = "dead"
 			collision_layer = 0  # on peut enjamber le corps
-			_attack_anim = -1.0
+			_perso.direction_coup = Vector3.ZERO
+			_perso.jouer("chute")
 
 
-func _animate(delta: float) -> void:
-	var blend := minf(1.0, 12.0 * delta)
-
-	# Jambes : balancement quand il marche ou court.
-	var swing := 0.0
-	if mode == "walk" or mode == "chase":
-		_step += delta * (10.0 if mode == "chase" else 4.5)
-		swing = sin(_step) * (0.6 if mode == "chase" else 0.3)
-	_legs[0].rotation.x = lerpf(_legs[0].rotation.x, swing, blend)
-	_legs[1].rotation.x = lerpf(_legs[1].rotation.x, -swing, blend)
-
-	# Bras : pendants au repos, tendus en chasse, levés puis abattus pendant un coup.
-	var arm := 0.45
-	if mode == "chase" or mode == "attack":
-		arm = 1.3 + sin(_step * 0.5) * 0.08
-	if _attack_anim >= 0.0:
-		_attack_anim += delta
-		if _attack_anim < ATTACK_WINDUP:
-			arm = lerpf(1.3, 2.7, _attack_anim / ATTACK_WINDUP)
-		elif _attack_anim < ATTACK_WINDUP + 0.3:
-			arm = lerpf(2.7, 0.7, minf(1.0, (_attack_anim - ATTACK_WINDUP) / 0.1))
-		else:
-			_attack_anim = -1.0
-	if mode == "dead":
-		arm = 0.0
-	for a in _arms:
-		a.rotation.x = lerpf(a.rotation.x, arm, minf(1.0, 16.0 * delta))
-
-	# Corps : penché en arrière quand il est frappé, couché sur le dos quand il est mort.
-	_flinch = move_toward(_flinch, 0.0, 1.5 * delta)
-	var lean := _flinch
-	var height := 0.0
-	if mode == "dead":
-		lean = PI / 2.0
-		height = 0.15
-	_model.rotation.x = lerpf(_model.rotation.x, lean, minf(1.0, 8.0 * delta))
-	_model.position.y = lerpf(_model.position.y, height, minf(1.0, 8.0 * delta))
+func _animate(_delta: float) -> void:
+	_perso.suivre(global_position, rotation.y)
 
 
 func _build_body() -> void:
@@ -344,36 +307,8 @@ func _build_body() -> void:
 	col.position.y = 0.875
 	add_child(col)
 
-	_model = Node3D.new()
-	add_child(_model)
-	var skin := Color(0.56, 0.63, 0.5)
-	var shirt := Color(0.33, 0.36, 0.3)
-	var pants := Color(0.18, 0.19, 0.24)
-	var eyes := Color(0.6, 0.05, 0.05)
-	_part(_model, Vector3(0.46, 0.6, 0.26), Vector3(0, 1.15, 0), shirt)
-	_part(_model, Vector3(0.24, 0.26, 0.24), Vector3(0, 1.6, 0), skin)
-	_part(_model, Vector3(0.05, 0.04, 0.02), Vector3(-0.06, 1.63, -0.125), eyes)
-	_part(_model, Vector3(0.05, 0.04, 0.02), Vector3(0.06, 1.63, -0.125), eyes)
-	for side: float in [-1.0, 1.0]:
-		var arm := Node3D.new()
-		arm.position = Vector3(0.29 * side, 1.38, 0)
-		_model.add_child(arm)
-		_part(arm, Vector3(0.11, 0.6, 0.11), Vector3(0, -0.3, 0), skin)
-		_arms.append(arm)
-		var leg := Node3D.new()
-		leg.position = Vector3(0.12 * side, 0.85, 0)
-		_model.add_child(leg)
-		_part(leg, Vector3(0.18, 0.85, 0.2), Vector3(0, -0.425, 0), pants)
-		_legs.append(leg)
-
-
-func _part(parent: Node3D, size: Vector3, pos: Vector3, color: Color) -> void:
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = color
-	var mesh := BoxMesh.new()
-	mesh.size = size
-	mesh.material = mat
-	var visual := MeshInstance3D.new()
-	visual.mesh = mesh
-	visual.position = pos
-	parent.add_child(visual)
+	_perso = Personnage.new()
+	_perso.type = "zombie"
+	_perso.graine = zombie_id
+	add_child(_perso)
+	_perso.suivre(global_position, rotation.y)

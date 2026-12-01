@@ -31,6 +31,10 @@ var graine := 0
 var sol: Callable = Callable()
 var direction_coup := Vector3.ZERO
 var mort := false
+## Mode « piloté » (le vrai jeu) : quelqu'un d'autre impose la position et le cap à chaque image
+## avec suivre() ; le personnage en déduit sa vitesse, son pas et la pose de ses pieds.
+var pilote := false
+var batte_visible := true
 
 # Démarches : deux par personnage, mélangées selon la vitesse.
 # pose_* : phase où le pied se pose ; vol_* : part du cycle passée en l'air ; biais_* : décalage
@@ -242,7 +246,7 @@ func regarder_devant() -> void:
 	_regarde = false
 
 
-func jouer(action: String) -> void:
+func jouer(action: String, depart := 0.0) -> void:
 	if mort or (_chute and action != "chute"):
 		return
 	var a := _definir_action(action)
@@ -250,9 +254,10 @@ func jouer(action: String) -> void:
 		return
 	_action = action
 	_act = a
-	_ta = 0.0
+	_ta = depart
 	_evt = 0
 	_pousse_av = 0.0
+	_fini_emis = false
 	var d := direction_coup
 	d.y = 0.0
 	if d.length() < 0.01:
@@ -268,14 +273,56 @@ func jouer(action: String) -> void:
 		_chute_pos = _os[M.BASSIN].origin
 		_chute_y0 = _chute_pos.y - _sol(_chute_pos.x, _chute_pos.z)
 		_chute_dir = (d * 0.55 - _avant() * 0.8).normalized()
+		for k in 2:
+			if not _mou[k] or type != "zombie":
+				_poignet[k] = _os[M.MAIN_G + k].origin
+				_poignet_av[k] = _poignet[k]
+				_coude[k] = _os[M.AVANT_G + k].origin
+				_coude_av[k] = _coude[k]
 		_mou[0] = true
 		_mou[1] = true
-		_poignet[1] = _os[M.MAIN_D].origin
-		_poignet_av[1] = _poignet[1]
-		_coude[1] = _os[M.AVANT_D].origin
-		_coude_av[1] = _coude[1]
 		for p in _pieds:
 			p.en_vol = false
+
+
+## Mode piloté : position au sol et cap imposés pour cette image (à appeler à chaque image).
+func suivre(ou: Vector3, cap_impose: float) -> void:
+	if not _suivi_pret:
+		_suivi_pret = true
+		pilote = true
+		top_level = true
+		_y_pilote = ou.y
+		placer(ou, cap_impose)
+	_suivi_pos = ou
+	_suivi_cap = cap_impose
+
+
+## Couché tout de suite, sans jouer la chute (corps déjà mort au chargement).
+func coucher() -> void:
+	if mort or _chute:
+		return
+	direction_coup = Vector3.ZERO
+	jouer("chute")
+	_ta = float(_act["duree"])
+	for i in 50:
+		_calculer(0.04)
+
+
+## Remet debout un personnage tombé (réapparition).
+func relever(ou: Vector3, cap_impose: float) -> void:
+	mort = false
+	_chute = false
+	_action = ""
+	_fini_emis = false
+	_mou[0] = type == "zombie"
+	_mou[1] = false
+	_main_pret = false
+	for p in _pieds:
+		p.decal = Vector2.ZERO
+	_suivi_pos = ou
+	_suivi_cap = cap_impose
+	_y_pilote = ou.y
+	placer(ou, cap_impose)
 
 
 func position_sol() -> Vector3:
@@ -320,6 +367,8 @@ func _calculer(dt: float) -> void:
 
 
 func _sol(x: float, z: float) -> float:
+	if pilote:
+		return _y_pilote
 	return float(sol.call(x, z)) if sol.is_valid() else 0.0
 
 
@@ -355,10 +404,76 @@ func _demarche(v: float) -> Dictionary:
 	out["talon"] = float(out["talon"]) * bas
 	out["pousse"] = float(out["pousse"]) * (0.35 + 0.65 * bas)
 	out["cadence_min"] = 0.55 * v0 / float(a["foulee"])
+	# Au-delà de l'allure rapide (vitesses du jeu) : foulée plus longue, appuis plus brefs.
+	var ex := v / float(b["v"])
+	if ex > 1.0:
+		out["foulee"] = float(out["foulee"]) * pow(ex, 0.6)
+		out["vol_g"] = 1.0 - (1.0 - float(out["vol_g"])) / ex
+		out["vol_d"] = 1.0 - (1.0 - float(out["vol_d"])) / ex
 	return out
 
 
+var _suivi_pret := false
+var _suivi_pos := Vector3.ZERO
+var _suivi_cap := 0.0
+var _y_pilote := 0.0
+var _vel := Vector3.ZERO
+var _dir := Vector3.ZERO     # sens du déplacement (mode piloté : pas forcément le cap)
+
+
+func _maj_pilote(dt: float) -> void:
+	var dep := _suivi_pos - _pos
+	var dy := dep.y
+	dep.y = 0.0
+	if dep.length() > 1.5 or absf(dy) > 1.5:
+		# Téléportation : on repart debout à l'arrivée, sans étirer les jambes.
+		_y_pilote = _suivi_pos.y
+		_vel = Vector3.ZERO
+		placer(_suivi_pos, _suivi_cap)
+		return
+	# La hauteur imposée (saut, marche) emporte les pieds avec le corps.
+	if dy != 0.0:
+		_y_pilote = _suivi_pos.y
+		for p in _pieds:
+			p.pos.y += dy
+			p.dep_pos.y += dy
+			p.cib_pos.y += dy
+		_r_y.x += dy
+	# Ce qui est simulé dans le monde (main crispée, bras ballant) est porté par le corps :
+	# sans cela les bras traînent loin derrière aux vitesses du jeu.
+	var porte := _suivi_pos - _pos
+	_r_main.x += porte
+	for k in 2:
+		if _mou[k]:
+			_coude[k] += porte * 0.85
+			_coude_av[k] += porte * 0.85
+			_poignet[k] += porte * 0.85
+			_poignet_av[k] += porte * 0.85
+	_vel = _vel.lerp(dep / dt, minf(1.0, 10.0 * dt))
+	_pos = _suivi_pos
+	_cap = _suivi_cap
+	_cap_voulu = _cap
+	var avant_v := _vitesse
+	var v := _vel.length()
+	_dir = _vel / v if v > 0.05 else _avant()
+	# Le jeu peut imposer la pleine vitesse d'un coup : on lance le pas même si un pied rattrape.
+	if not _marche and v > 0.25:
+		_demarrer_marche()
+	if _marche:
+		_vitesse = v
+		if v < 0.12:
+			_arreter_marche()
+	else:
+		_vitesse = 0.0
+	_accel = lerpf(_accel, (_vitesse - avant_v) / dt, minf(1.0, 8.0 * dt))
+	_v_cible = _vitesse
+
+
 func _maj_deplacement(dt: float) -> void:
+	if pilote:
+		_maj_pilote(dt)
+		return
+	_dir = _avant()
 	var lent: Dictionary = DEMARCHES[_lente]
 	var zombie := type == "zombie"
 	var acc := 1.6 if zombie else 2.6
@@ -410,7 +525,7 @@ func _demarrer_marche() -> void:
 	_marche = true
 	_dem = _demarche(0.0)
 	# Le pied le plus en arrière part le premier ; à égalité, la bonne jambe du zombie.
-	var av := _avant()
+	var av := _dir if pilote else _avant()
 	var g := (_pieds[0].pos - _pos).dot(av)
 	var d := (_pieds[1].pos - _pos).dot(av)
 	var premier := 0 if g <= d + 0.02 else 1
@@ -451,7 +566,7 @@ func _progres(p: Pied) -> float:
 
 func _maj_pieds(dt: float) -> void:
 	_dem = _demarche(_vitesse)
-	var av := _avant()
+	var av := _dir if pilote and _dir != Vector3.ZERO else _avant()
 	var dr := _droite()
 	var zombie := type == "zombie"
 	var cadence := 0.0
@@ -502,8 +617,10 @@ func _maj_pieds(dt: float) -> void:
 				p.cib_tangage = float(dm["talon"])
 		if p.en_vol and p.au_temps:
 			p.u += dt / p.duree
-			if not _marche:
+			if not _marche or pilote:
 				p.cib_pos = _repos_pied(p)
+				if _marche:
+					p.cib_pos += av * _vitesse * 0.12
 				p.cib_lacet = _cap - p.cote * float(_dem["ouv"])
 			if p.u >= 1.0:
 				_atterrir(p)
@@ -744,6 +861,8 @@ func _maj_corps(dt: float) -> void:
 			y_max = minf(y_max, chev[k].y + sqrt(maxf(lm * lm - dh * dh, 0.0025)) - hr.y)
 			if dh > jambe * 0.985 and not p.en_vol and not _marche:
 				_decoller(p, true, 0.0, 0.03, 0.18)   # jambe hors de portée : pas d'urgence
+			if pilote and _marche and dh > jambe * 0.78 and not p.en_vol:
+				_decoller(p, true, 0.0, 0.06, 0.14)   # départ ou arrêt brutal imposé par le jeu : le pied rattrape
 		# Jamais plus haut que debout, jambes tendues.
 		y_cible = minf(y_cible, _pos.y + float(_m["cheville"]) + jambe * float(g["tendu"]) + hb + float(g["rebond"]))
 		y_cible += d_bassin.y
@@ -887,7 +1006,7 @@ func _maj_bras(dt: float, b_poit: Basis, poitrine: Vector3) -> void:
 	var lb: float = _m["bras"]
 	var la: float = _m["avant"]
 	var epaules: Array[Vector3] = [poitrine + b_poit * Vector3(-ep.x, ep.y, 0), poitrine + b_poit * Vector3(ep.x, ep.y, 0)]
-	if type == "survivant":
+	if type == "survivant" and not _chute:
 		# Les deux mains tiennent la batte ; elle suit le buste avec un léger retard.
 		var cap_course := clampf((_vitesse - 1.25) / 2.1, 0.0, 1.0)
 		var k_base := Vector3(0.06, -0.21, -0.25).lerp(Vector3(0.1, -0.2, -0.22), cap_course)
@@ -945,6 +1064,10 @@ func _maj_bras(dt: float, b_poit: Basis, poitrine: Vector3) -> void:
 			_os[M.BRAS_G + k] = Transform3D(M.base(coude - epaules[k], b_poit.z), epaules[k])
 			_os[M.AVANT_G + k] = Transform3D(M.base(poignet - coude, b_poit.z), coude)
 			_os[M.MAIN_G + k] = Transform3D(M.base(poignet - coude, b_poit.z), poignet)
+			if type == "survivant" and k == 1:
+				# La batte reste dans la main droite, le long du sol.
+				var axe_b := (poignet - coude).normalized()
+				_os[M.BATTE] = Transform3D(M.base(axe_b, Vector3.UP), poignet - axe_b * 0.1)
 		else:
 			var chasse := clampf((_vitesse - 0.42) / 1.4, 0.0, 1.0)
 			var base_m := Vector3(0.16, -0.2, -0.2).lerp(Vector3(0.1, 0.12, -0.5), chasse)
@@ -1023,9 +1146,8 @@ func _ecrire() -> void:
 		var loc := inv * _os[k]
 		_sq.set_bone_pose_position(k, loc.origin)
 		_sq.set_bone_pose_rotation(k, loc.basis.orthonormalized().get_rotation_quaternion())
-	if type == "zombie":
-		# Pas de batte : l'os inutilisé reste rangé dans le bassin.
-		pass
+	if type == "survivant":
+		_sq.set_bone_pose_scale(M.BATTE, Vector3.ONE if batte_visible else Vector3.ONE * 0.001)
 
 
 # --- Actions ---
@@ -1081,11 +1203,11 @@ func _maj_action(dt: float) -> void:
 				if not p.en_vol and not _marche:
 					_decoller(p, true, 0.0, 0.05, float(e[4]))
 	# Bousculade : le corps est déplacé, les pieds rattrapent.
-	if _act["pistes"].has("pousse") and not _chute:
+	if _act["pistes"].has("pousse") and not _chute and not pilote:
 		var x := _piste("pousse").x
 		_pos += _coup_monde * (x - _pousse_av)
 		_pousse_av = x
-	if _act["pistes"].has("avance") and not _chute:
+	if _act["pistes"].has("avance") and not _chute and not pilote:
 		var x2 := _piste("avance").x
 		_pos += _avant() * (x2 - _pousse_av)
 		_pousse_av = x2
@@ -1136,7 +1258,7 @@ func _definir_action(nom: String) -> Dictionary:
 			"bassin_pos": [[0.0, z], [0.2, Vector3(0, -0.06, 0)], [0.6, Vector3(0, -0.03, 0)], [1.0, z]],
 			"tete_rot": [[0.0, z], [0.12, Vector3(0.0, -0.25, 0.0)], [0.5, Vector3(0.0, 0.1, 0.0)], [1.0, z]],
 		}, "evts": []}
-	if nom == "chute" and type == "zombie":
+	if nom == "chute":
 		# Le coup fait partir le haut du corps, les genoux cèdent, le bassin tombe en arrière,
 		# puis le dos, puis la tête. Un genou reste relevé, l'autre jambe s'allonge.
 		return {"duree": 2.6, "fige": true, "pistes": {

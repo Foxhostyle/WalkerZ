@@ -178,7 +178,8 @@ void vertex(){
 	wn = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 	masque = COLOR.rgb;
 }
-float axe_route(float x){ return 2.6 * sin((x + 14.0) / 34.0) + 0.9 * sin(x / 13.0 + 1.0); }
+uniform float droite = 0.0; // 1 : la route suit l'axe x en ligne droite (le jeu)
+float axe_route(float x){ return (2.6 * sin((x + 14.0) / 34.0) + 0.9 * sin(x / 13.0 + 1.0)) * (1.0 - droite); }
 void fragment(){
 	float pres = 1.0 - smoothstep(4.0, 14.0, length(VERTEX));
 	float n1 = fbm(wp * 3.1);
@@ -322,6 +323,7 @@ const TABLE := {
 	"platre": [MUR, {"mode": 2, "teinte": Color(0.5, 0.47, 0.4)}],
 	"tuiles": [TOIT, {}],
 	"sol": [SOL, {}],
+	"sol_jeu": [SOL, {"droite": 1.0}],
 	"bois_gris": [BOIS, {"teinte": Color(0.3, 0.24, 0.17), "usure": 0.85}],
 	"bois_volet": [BOIS, {"teinte": Color(0.2, 0.27, 0.25), "usure": 0.5}],
 	"bois_charpente": [BOIS, {"teinte": Color(0.2, 0.15, 0.1), "usure": 0.35}],

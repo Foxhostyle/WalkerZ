@@ -17,6 +17,7 @@ const BAT_STRIKE := Vector3(-95, 55, 20)  # batte en fin de coup : elle balaie l
 const FIST_VIEW := Vector3(0.3, -0.36, -0.55)    # position du poing à l'écran
 const WEAPON_VIEW := Vector3(0.45, -0.55, -0.55)  # position de la main qui tient une arme
 const SKIN := Color(0.85, 0.68, 0.55)
+const Personnage := preload("res://scripts/vitrine/personnage.gd")
 
 var peer_id := 1
 var is_local := false
@@ -24,7 +25,7 @@ var hud: Node = null
 
 var _head: Node3D
 var _camera: Camera3D
-var _model: Node3D  # corps visible des autres joueurs
+var _model: Node3D  # corps visible des autres joueurs (personnage animé, piloté par le réseau)
 var _label: Label3D
 var _hand: Node3D   # ce que le joueur tient
 var _hand_rest := Vector3.ZERO
@@ -64,20 +65,13 @@ func _ready() -> void:
 		collision_layer = 0
 		collision_mask = 0
 		set_physics_process(false)
-		_model = Node3D.new()
+		_model = Personnage.new()
+		_model.type = "survivant"
+		_model.graine = peer_id
 		add_child(_model)
-		var mesh := CapsuleMesh.new()
-		mesh.radius = 0.35
-		mesh.height = 1.8
-		var mat := StandardMaterial3D.new()
-		mat.albedo_color = Color(0.25, 0.4, 0.6)
-		mesh.material = mat
-		var body := MeshInstance3D.new()
-		body.mesh = mesh
-		body.position.y = 0.9
-		_model.add_child(body)
-		_hand_rest = Vector3(0.4, 1.05, -0.2)
-		_model.add_child(_hand)
+		_model.suivre(global_position, rotation.y)
+		_hand.free()
+		_hand = null
 		_label = Label3D.new()
 		_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		_label.position.y = 2.1
@@ -97,6 +91,9 @@ func set_weapon(type: String) -> void:
 	if type == _weapon:
 		return
 	_weapon = type
+	if not is_local:
+		_model.batte_visible = type != ""
+		return
 	if _swing != null:
 		_swing.kill()
 	for child in _hand.get_children():
@@ -133,13 +130,20 @@ func set_dead(dead: bool) -> void:
 		fall.tween_property(_head, "position:y", 0.3 if dead else EYE_HEIGHT, 0.4)
 		fall.tween_property(_head, "rotation:z", 1.1 if dead else 0.0, 0.4)
 	else:
-		_model.rotation.x = -PI / 2.0 if dead else 0.0
-		_model.position.y = 0.35 if dead else 0.0
+		if dead:
+			_model.direction_coup = Vector3.ZERO
+			_model.jouer("chute")
+		else:
+			_model.relever(global_position, rotation.y)
 		_label.visible = not dead
 
 
 ## Geste d'attaque (coup de batte ou coup de poing).
 func play_attack() -> void:
+	if not is_local:
+		# L'annonce arrive au moment de l'impact : on prend le geste juste avant qu'il fouette.
+		_model.jouer("frappe", 0.42)
+		return
 	if _swing != null:
 		_swing.kill()
 	_swing = create_tween()
@@ -160,6 +164,10 @@ func apply_state(state: Dictionary, delta: float) -> void:
 		global_position = global_position.lerp(target, minf(1.0, 15.0 * delta))
 	rotation.y = lerp_angle(rotation.y, state["yaw"], minf(1.0, 15.0 * delta))
 	_head.rotation.x = state["pitch"]
+	_model.suivre(global_position, rotation.y)
+	var pitch: float = state["pitch"]
+	var devant := -global_transform.basis.z
+	_model.regarder(global_position + Vector3(0, EYE_HEIGHT, 0) + (devant * cos(pitch) + Vector3.UP * sin(pitch)) * 6.0)
 
 
 func _unhandled_input(event: InputEvent) -> void:
