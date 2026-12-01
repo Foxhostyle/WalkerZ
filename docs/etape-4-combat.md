@@ -54,7 +54,7 @@ Le crâne passe par trois états : entamé, enfoncé, défoncé. Une plaie sombr
 
 ### Les vagues
 
-Le monde n'est plus figé. **Chaque nouveau jour de jeu** (une heure), une vague arrive par les routes et la ruelle : trois zombies le premier jour, un de plus chaque jour, tant qu'il y en a moins de 28 debout.
+Le monde n'est plus figé. **Chaque nouveau jour de jeu** (une heure), une vague arrive par les routes et la ruelle : quatre zombies au bout du premier jour, un de plus à chaque jour suivant, tant qu'il y en a moins de 28 debout.
 
 - **Dès le deuxième jour** : des claqueurs se mêlent aux vagues.
 - **Dès le troisième jour** : des casqués.
