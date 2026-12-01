@@ -11,6 +11,7 @@ extends Node3D
 ##   --capture=fichier.png --images=45   attend N images puis enregistre et quitte
 ##   --sans-aide                     masque les textes (pour filmer)
 ##   --libre                         démarre en marche libre
+##   --film-depuis=60                ne dessine la 3D qu'à partir de cet instant (pour refilmer une fin)
 
 const Terrain := preload("res://scripts/vitrine/terrain.gd")
 const Matieres := preload("res://scripts/vitrine/matieres.gd")
@@ -237,6 +238,8 @@ func _texte_aide() -> void:
 func _process(delta: float) -> void:
 	if not _pret:
 		return
+	if _args.has("film-depuis"):
+		get_viewport().disable_3d = visite.temps < float(_args["film-depuis"])
 	if _args.has("chrono") and Engine.get_process_frames() % 10 == 0:
 		print("chrono t=%.1f image=%d reel=%d ms script=%.1f ms 3d=%s" % [visite.temps, Engine.get_process_frames(), Time.get_ticks_msec(), Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0, not get_viewport().disable_3d])
 	_message_t = maxf(0.0, _message_t - delta)

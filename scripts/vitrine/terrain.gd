@@ -67,11 +67,11 @@ static func hauteur(x: float, z: float) -> float:
 	# Relief général : la vallée monte vers le nord, doucement d'abord, puis franchement.
 	var nord := maxf(0.0, -z - 24.0)
 	var sud := maxf(0.0, z - 26.0)
-	var h := pow(nord, 1.45) * 0.022 + pow(sud, 1.3) * 0.018
+	var h := pow(nord, 1.42) * 0.014 + pow(sud, 1.3) * 0.014
 	h += bruit(x, z, 0.012) * 2.2 * _smooth(15.0, 80.0, absf(z))
 	# Au loin, des crêtes et des combes : ce sont elles qu'on devine dans la brume.
-	h += (bruit(x, z, 0.0032) * 38.0 + bruit(x + 300.0, z, 0.0011) * 70.0) * _smooth(90.0, 420.0, absf(z))
-	h += maxf(0.0, bruit(x, z + 500.0, 0.0018)) * 45.0 * _smooth(160.0, 500.0, absf(x))
+	h += (bruit(x, z, 0.0032) * 24.0 + bruit(x + 300.0, z, 0.0011) * 38.0) * _smooth(90.0, 420.0, absf(z))
+	h += maxf(0.0, bruit(x, z + 500.0, 0.0018)) * 30.0 * _smooth(160.0, 500.0, absf(x))
 	h += bruit(x, z, 0.045) * 0.55 * _smooth(6.0, 30.0, ae)
 	h += bruit(x, z, 0.21) * 0.10 * _smooth(3.0, 8.0, ae)
 	# Le pré au sud descend un peu vers le fond de vallée.

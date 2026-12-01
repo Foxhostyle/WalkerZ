@@ -62,10 +62,10 @@ const LUMIERES := {
 	"nuit": {
 		"soleil": Vector3(0.5, 0.62, 0.45), "soleil_couleur": Color(0.5, 0.62, 0.95), "soleil_energie": 0.12,
 		"soleil_taille": 2.0,
-		"zenith": Color(0.012, 0.017, 0.032), "horizon": Color(0.022, 0.03, 0.05), "lueur": Color(0.3, 0.4, 0.7),
-		"lueur_force": 0.06, "nuage_sombre": Color(0.009, 0.013, 0.025), "nuage_clair": Color(0.026, 0.035, 0.058),
-		"couverture": 0.6, "ciel_energie": 1.0, "ambiante": 1.0,
-		"brume": 0.016, "brume_couleur": Color(0.02, 0.028, 0.045), "brume_volume": 0.03, "brume_albedo": Color(0.8, 0.85, 0.95),
+		"zenith": Color(0.022, 0.032, 0.06), "horizon": Color(0.04, 0.055, 0.095), "lueur": Color(0.3, 0.4, 0.7),
+		"lueur_force": 0.06, "nuage_sombre": Color(0.016, 0.024, 0.045), "nuage_clair": Color(0.045, 0.06, 0.1),
+		"couverture": 0.6, "ciel_energie": 2.0, "ambiante": 0.6,
+		"brume": 0.016, "brume_couleur": Color(0.014, 0.02, 0.036), "brume_volume": 0.03, "brume_albedo": Color(0.8, 0.85, 0.95),
 		"brume_soleil": 0.0, "brume_soleil_volume": 1.0, "exposition": 1.6, "humidite": 0.7, "lampe": true, "interieur": 1.0,
 	},
 }
@@ -232,3 +232,5 @@ func _brume() -> void:
 	env.volumetric_fog_enabled = volume
 	env.volumetric_fog_density = p["brume_volume"]
 	env.fog_density = p["brume"] * (0.55 if volume else 1.5)
+	# Sans brume volumétrique, le ciel est voilé davantage pour rester accordé aux lointains.
+	env.fog_sky_affect = 0.55 if volume else 0.85
