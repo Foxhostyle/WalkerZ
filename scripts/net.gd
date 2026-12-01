@@ -1,29 +1,36 @@
 extends Node
 ## Réseau et état partagé de la partie.
-## Le joueur qui héberge fait autorité : c'est lui qui décide qui ramasse quoi
-## et qui sauvegarde le monde. Les objets pris ne reviennent jamais.
+## Les joueurs envoient des demandes à l'hôte ; l'hôte décide (voir server.gd),
+## puis annonce le résultat à tout le monde.
 
 signal started
 signal connection_failed
 signal server_closed
-signal names_changed
-signal item_taken(item_id: int, by_peer: int)
+signal players_changed
+signal item_added(item_id: int)
+signal item_removed(item_id: int)
 signal inventory_changed
+signal health_changed(previous: int)
+signal notice(text: String)
+signal player_attacked(peer: int)
+signal zombie_event(zombie_id: int, kind: String)
+signal respawned
 
-const PORT := 24565
 const MAX_CLIENTS := 5  # 6 joueurs avec l'hôte
-const PICKUP_RANGE := 4.0
 
+var port := 24565
 var my_name := "Survivant"
-var save_file := "user://monde.json"
+var save_file := "user://monde.sav"
 
-var names: Dictionary = {}      # id réseau -> pseudo
-var taken: Dictionary = {}      # id d'objet -> true
-var inventory: Dictionary = {}  # mon inventaire : type -> quantité
-var states: Dictionary = {}     # id réseau -> {pos, yaw, pitch}
-var item_defs: Dictionary = {}  # id d'objet -> {type, pos}, rempli par le monde
+var players: Dictionary = {}      # id réseau -> {name, weapon, dead}
+var world_items: Dictionary = {}  # id d'objet -> {type, pos} : objets posés dans le monde
+var inventory: Array = []         # mes objets : {uid, type, slot, x, y, rot}
+var health := 100
+var states: Dictionary = {}       # id réseau -> {pos, yaw, pitch, speed}
+var zombies: Dictionary = {}      # id de zombie -> {pos, yaw, mode}
 
-var _inventories: Dictionary = {}  # hôte uniquement : pseudo -> inventaire
+var server: Node = null   # logique de l'hôte ; absent chez les autres joueurs
+var world: Node3D = null  # le monde 3D, une fois la partie lancée
 
 
 func _ready() -> void:
@@ -33,22 +40,35 @@ func _ready() -> void:
 	multiplayer.peer_disconnected.connect(_on_peer_disconnected)
 
 
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST and server != null:
+		server.save()
+
+
 func my_id() -> int:
 	return multiplayer.get_unique_id()
 
 
+func has_save() -> bool:
+	return FileAccess.file_exists(save_file)
+
+
 ## Démarre une partie en tant qu'hôte. Renvoie un message d'erreur, ou "" si tout va bien.
-func host() -> String:
+func host(new_world := false) -> String:
 	var peer := ENetMultiplayerPeer.new()
-	if peer.create_server(PORT, MAX_CLIENTS) != OK:
-		return "Impossible d'ouvrir le port %d. Une partie tourne déjà ?" % PORT
+	if peer.create_server(port, MAX_CLIENTS) != OK:
+		return "Impossible d'ouvrir le port %d. Une partie est déjà ouverte sur ce PC ?" % port
 	multiplayer.multiplayer_peer = peer
-	_load()
+	server = load("res://scripts/server.gd").new()
+	server.name = "Server"
+	server.save_file = save_file
+	add_child(server)
+	if new_world or not server.load_world():
+		server.new_world()
+	world_items = server.items
+	zombies = server.zombies
 	my_name = _clean_name(my_name)
-	names = {1: my_name}
-	if not _inventories.has(my_name):
-		_inventories[my_name] = {}
-	inventory = _inventories[my_name]
+	_add_player(1, my_name)
 	started.emit()
 	return ""
 
@@ -56,33 +76,126 @@ func host() -> String:
 ## Rejoint la partie d'un hôte. Renvoie un message d'erreur, ou "" si la connexion est lancée.
 func join(ip: String) -> String:
 	var peer := ENetMultiplayerPeer.new()
-	if peer.create_client(ip, PORT) != OK:
+	if peer.create_client(ip, port) != OK:
 		return "Adresse invalide."
 	multiplayer.multiplayer_peer = peer
 	return ""
 
 
 func leave() -> void:
+	if server != null:
+		server.save()
+		server.queue_free()
+		server = null
 	if multiplayer.multiplayer_peer != null:
 		multiplayer.multiplayer_peer.close()
 	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
-	names = {}
-	taken = {}
-	inventory = {}
+	players = {}
+	world_items = {}
+	inventory = []
+	health = 100
 	states = {}
-	_inventories = {}
+	zombies = {}
 
 
-func send_state(pos: Vector3, yaw: float, pitch: float) -> void:
-	states[my_id()] = {"pos": pos, "yaw": yaw, "pitch": pitch}
-	_state.rpc(pos, yaw, pitch)
+# --- Ce que chaque joueur envoie ---
+
+func send_state(pos: Vector3, yaw: float, pitch: float, speed: float) -> void:
+	states[my_id()] = {"pos": pos, "yaw": yaw, "pitch": pitch, "speed": speed}
+	_state.rpc(pos, yaw, pitch, speed)
 
 
 func request_pickup(item_id: int) -> void:
-	if multiplayer.is_server():
-		_do_pickup(1, item_id)
+	if server != null:
+		server.pickup(1, item_id)
 	else:
-		_pickup.rpc_id(1, item_id)
+		_req_pickup.rpc_id(1, item_id)
+
+
+## Déplace un objet de l'inventaire : slot "sac" (case x, y, pivoté ou non) ou "main".
+func request_move(uid: int, slot: String, x: int, y: int, rot: bool) -> void:
+	if server != null:
+		server.move_item(1, uid, slot, x, y, rot)
+	else:
+		_req_move.rpc_id(1, uid, slot, x, y, rot)
+
+
+func request_use(uid: int) -> void:
+	if server != null:
+		server.use_item(1, uid)
+	else:
+		_req_use.rpc_id(1, uid)
+
+
+func request_drop(uid: int) -> void:
+	if server != null:
+		server.drop_item(1, uid)
+	else:
+		_req_drop.rpc_id(1, uid)
+
+
+func request_attack() -> void:
+	if server != null:
+		server.attack(1)
+	else:
+		_req_attack.rpc_id(1)
+
+
+func request_respawn() -> void:
+	if server != null:
+		server.respawn(1)
+	else:
+		_req_respawn.rpc_id(1)
+
+
+# --- Ce que l'hôte annonce ---
+
+func broadcast_players() -> void:
+	_players.rpc(players)
+
+
+func broadcast_item_added(item_id: int, type: String, pos: Vector3) -> void:
+	_item_added.rpc(item_id, type, pos)
+
+
+func broadcast_item_removed(item_id: int) -> void:
+	_item_removed.rpc(item_id)
+
+
+func broadcast_player_attack(peer: int) -> void:
+	_player_attacked.rpc(peer)
+
+
+func send_inventory(peer: int, items: Array, hp: int) -> void:
+	_to_peer(peer, "_inventory", [items, hp])
+
+
+func send_respawn(peer: int) -> void:
+	_to_peer(peer, "_respawn", [])
+
+
+func notify(peer: int, text: String) -> void:
+	_to_peer(peer, "_notice", [text])
+
+
+func notify_all(text: String) -> void:
+	_notice.rpc(text)
+
+
+func send_zombie_state(zombie_id: int, pos: Vector3, yaw: float, mode: String) -> void:
+	_zombie_state.rpc(zombie_id, pos, yaw, mode)
+
+
+func send_zombie_event(zombie_id: int, kind: String) -> void:
+	_zombie_event.rpc(zombie_id, kind)
+
+
+## Envoie un message à un seul joueur, qui peut être l'hôte lui-même.
+func _to_peer(peer: int, method: String, args: Array) -> void:
+	if peer == my_id():
+		callv(method, args)
+	elif multiplayer.get_peers().has(peer):
+		callv("rpc_id", [peer, method] + args)
 
 
 # --- Connexion ---
@@ -103,10 +216,9 @@ func _on_server_disconnected() -> void:
 
 func _on_peer_disconnected(id: int) -> void:
 	states.erase(id)
-	if multiplayer.is_server() and names.has(id):
-		names.erase(id)
-		_names.rpc(names)
-		names_changed.emit()
+	if server != null and players.has(id):
+		players.erase(id)
+		broadcast_players()
 
 
 func _clean_name(pname: String) -> String:
@@ -116,112 +228,149 @@ func _clean_name(pname: String) -> String:
 	return pname
 
 
+func _name_taken(pname: String) -> bool:
+	for id in players:
+		if players[id]["name"] == pname:
+			return true
+	return false
+
+
+## Hôte : inscrit un joueur et renvoie ses données sauvegardées.
+func _add_player(id: int, pname: String) -> Dictionary:
+	var pdata: Dictionary = server.player_data(pname)
+	players[id] = {"name": pname, "weapon": server.weapon_of(pdata), "dead": int(pdata["hp"]) <= 0}
+	if id == 1:
+		inventory = pdata["items"]
+		health = int(pdata["hp"])
+	return pdata
+
+
 @rpc("any_peer", "call_remote", "reliable")
 func _register(pname: String) -> void:
-	if not multiplayer.is_server():
+	if server == null:
 		return
 	var id := multiplayer.get_remote_sender_id()
+	if players.has(id):
+		return
 	pname = _clean_name(pname)
-	while pname in names.values():
+	while _name_taken(pname):
 		pname += "'"
-	names[id] = pname
-	if not _inventories.has(pname):
-		_inventories[pname] = {}
-	_welcome.rpc_id(id, taken.keys(), _inventories[pname], names)
-	_names.rpc(names)
-	names_changed.emit()
+	var pdata := _add_player(id, pname)
+	_welcome.rpc_id(id, players, world_items, zombies, pdata["items"], int(pdata["hp"]))
+	broadcast_players()
 
 
 @rpc("authority", "call_remote", "reliable")
-func _welcome(taken_ids: Array, inv: Dictionary, all_names: Dictionary) -> void:
-	taken = {}
-	for i in taken_ids:
-		taken[int(i)] = true
+func _welcome(all_players: Dictionary, items: Dictionary, zombie_states: Dictionary, inv: Array, hp: int) -> void:
+	players = all_players
+	world_items = items
+	zombies = zombie_states
 	inventory = inv
-	names = all_names
-	my_name = names.get(my_id(), my_name)
+	health = hp
+	my_name = players[my_id()]["name"]
 	started.emit()
 
 
-@rpc("authority", "call_remote", "reliable")
-func _names(all_names: Dictionary) -> void:
-	names = all_names
-	names_changed.emit()
+@rpc("authority", "call_local", "reliable")
+func _players(all_players: Dictionary) -> void:
+	players = all_players
+	players_changed.emit()
 
 
 # --- Positions des joueurs ---
 
 @rpc("any_peer", "call_remote", "unreliable_ordered")
-func _state(pos: Vector3, yaw: float, pitch: float) -> void:
-	states[multiplayer.get_remote_sender_id()] = {"pos": pos, "yaw": yaw, "pitch": pitch}
+func _state(pos: Vector3, yaw: float, pitch: float, speed: float) -> void:
+	states[multiplayer.get_remote_sender_id()] = {"pos": pos, "yaw": yaw, "pitch": pitch, "speed": speed}
 
 
-# --- Ramassage ---
+# --- Demandes reçues par l'hôte ---
 
 @rpc("any_peer", "call_remote", "reliable")
-func _pickup(item_id: int) -> void:
-	if multiplayer.is_server():
-		_do_pickup(multiplayer.get_remote_sender_id(), item_id)
+func _req_pickup(item_id: int) -> void:
+	if server != null:
+		server.pickup(multiplayer.get_remote_sender_id(), item_id)
 
 
-func _do_pickup(peer: int, item_id: int) -> void:
-	if taken.has(item_id) or not item_defs.has(item_id):
-		return
-	if not names.has(peer) or not states.has(peer):
-		return
-	var player_pos: Vector3 = states[peer]["pos"]
-	var item_pos: Vector3 = item_defs[item_id]["pos"]
-	if player_pos.distance_to(item_pos) > PICKUP_RANGE:
-		return
-	taken[item_id] = true
-	var inv: Dictionary = _inventories[names[peer]]
-	var type: String = item_defs[item_id]["type"]
-	inv[type] = int(inv.get(type, 0)) + 1
-	_save()
-	_item_taken.rpc(item_id, peer)
-	item_taken.emit(item_id, peer)
-	if peer == 1:
-		inventory_changed.emit()
-	else:
-		_inventory.rpc_id(peer, inv)
+@rpc("any_peer", "call_remote", "reliable")
+func _req_move(uid: int, slot: String, x: int, y: int, rot: bool) -> void:
+	if server != null:
+		server.move_item(multiplayer.get_remote_sender_id(), uid, slot, x, y, rot)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _req_use(uid: int) -> void:
+	if server != null:
+		server.use_item(multiplayer.get_remote_sender_id(), uid)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _req_drop(uid: int) -> void:
+	if server != null:
+		server.drop_item(multiplayer.get_remote_sender_id(), uid)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _req_attack() -> void:
+	if server != null:
+		server.attack(multiplayer.get_remote_sender_id())
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _req_respawn() -> void:
+	if server != null:
+		server.respawn(multiplayer.get_remote_sender_id())
+
+
+# --- Annonces reçues par les joueurs ---
+
+@rpc("authority", "call_local", "reliable")
+func _item_added(item_id: int, type: String, pos: Vector3) -> void:
+	world_items[item_id] = {"type": type, "pos": pos}
+	item_added.emit(item_id)
+
+
+@rpc("authority", "call_local", "reliable")
+func _item_removed(item_id: int) -> void:
+	world_items.erase(item_id)
+	item_removed.emit(item_id)
 
 
 @rpc("authority", "call_remote", "reliable")
-func _item_taken(item_id: int, by_peer: int) -> void:
-	taken[item_id] = true
-	item_taken.emit(item_id, by_peer)
-
-
-@rpc("authority", "call_remote", "reliable")
-func _inventory(inv: Dictionary) -> void:
-	inventory = inv
+func _inventory(items: Array, hp: int) -> void:
+	var previous := health
+	inventory = items
+	health = hp
 	inventory_changed.emit()
+	if hp != previous:
+		health_changed.emit(previous)
 
 
-# --- Sauvegarde (hôte uniquement) ---
+@rpc("authority", "call_local", "reliable")
+func _notice(text: String) -> void:
+	notice.emit(text)
 
-func _save() -> void:
-	var f := FileAccess.open(save_file, FileAccess.WRITE)
-	if f == null:
-		push_error("Sauvegarde impossible : %s" % save_file)
+
+@rpc("authority", "call_local", "reliable")
+func _player_attacked(peer: int) -> void:
+	player_attacked.emit(peer)
+
+
+@rpc("authority", "call_remote", "unreliable_ordered")
+func _zombie_state(zombie_id: int, pos: Vector3, yaw: float, mode: String) -> void:
+	# Un zombie mort le reste : on ignore un message de position arrivé en retard.
+	if zombies.has(zombie_id) and zombies[zombie_id]["mode"] == "dead":
 		return
-	f.store_string(JSON.stringify({"taken": taken.keys(), "inventories": _inventories}, "\t"))
+	zombies[zombie_id] = {"pos": pos, "yaw": yaw, "mode": mode}
 
 
-func _load() -> void:
-	taken = {}
-	_inventories = {}
-	if not FileAccess.file_exists(save_file):
-		return
-	var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(save_file))
-	if typeof(data) != TYPE_DICTIONARY:
-		push_error("Sauvegarde illisible : %s" % save_file)
-		return
-	for i in data.get("taken", []):
-		taken[int(i)] = true
-	var invs: Dictionary = data.get("inventories", {})
-	for pname in invs:
-		var inv := {}
-		for type in invs[pname]:
-			inv[type] = int(invs[pname][type])
-		_inventories[pname] = inv
+@rpc("authority", "call_local", "reliable")
+func _zombie_event(zombie_id: int, kind: String) -> void:
+	if kind == "die" and zombies.has(zombie_id):
+		zombies[zombie_id]["mode"] = "dead"
+	zombie_event.emit(zombie_id, kind)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _respawn() -> void:
+	respawned.emit()

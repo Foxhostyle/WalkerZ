@@ -1,13 +1,16 @@
 extends Node
 ## Point d'entrée : touches, menu principal, lancement et arrêt d'une partie.
 ##
-## Lancement rapide en ligne de commande (après "--") :
+## Options de lancement (après "--"), utiles pour les tests :
 ##   --host                héberger tout de suite
+##   --new                 avec --host : repartir d'un monde neuf
 ##   --join=ADRESSE        rejoindre tout de suite
 ##   --name=PSEUDO         pseudo à utiliser
 ##   --save=CHEMIN         fichier de sauvegarde de l'hôte
-##   --test-pickup         test automatique du ramassage, puis quitte
-##   --screenshot=CHEMIN   enregistre une capture d'écran après 1,5 s, puis quitte
+##   --port=NUMERO         port réseau (pour tester sans gêner une partie déjà ouverte)
+##   --test=SCENARIO       lance un scénario de scripts/autotest.gd, puis quitte
+##   --screenshot=CHEMIN   enregistre une capture d'écran, puis quitte
+##   --delay=SECONDES      attente avant la capture (2 par défaut)
 
 const World := preload("res://scripts/world.gd")
 const SETTINGS_FILE := "user://reglages.cfg"
@@ -16,7 +19,10 @@ var _world: Node3D
 var _menu: Control
 var _name_edit: LineEdit
 var _ip_edit: LineEdit
+var _host_button: Button
+var _new_button: Button
 var _status: Label
+var _confirm_new := false
 
 
 func _ready() -> void:
@@ -27,21 +33,24 @@ func _ready() -> void:
 	Net.connection_failed.connect(_back_to_menu.bind("Connexion impossible. Vérifie l'adresse et que l'hôte a lancé la partie."))
 	Net.server_closed.connect(_back_to_menu.bind("L'hôte a fermé la partie."))
 	_handle_args()
+	_refresh_menu()
 
 
 func _setup_inputs() -> void:
 	# Touches physiques : ZQSD sur un clavier AZERTY, WASD sur un QWERTY.
 	var keys := {
-		"avancer": KEY_W, "reculer": KEY_S, "gauche": KEY_A, "droite": KEY_D,
-		"sauter": KEY_SPACE, "courir": KEY_SHIFT, "interagir": KEY_E,
+		"avancer": [KEY_W], "reculer": [KEY_S], "gauche": [KEY_A], "droite": [KEY_D],
+		"sauter": [KEY_SPACE], "courir": [KEY_SHIFT], "interagir": [KEY_E],
+		"inventaire": [KEY_TAB, KEY_I],
 	}
 	for action in keys:
 		if InputMap.has_action(action):
 			continue
 		InputMap.add_action(action)
-		var ev := InputEventKey.new()
-		ev.physical_keycode = keys[action]
-		InputMap.action_add_event(action, ev)
+		for key in keys[action]:
+			var ev := InputEventKey.new()
+			ev.physical_keycode = key
+			InputMap.action_add_event(action, ev)
 
 
 func _build_menu() -> void:
@@ -70,10 +79,13 @@ func _build_menu() -> void:
 	_name_edit.max_length = 20
 	box.add_child(_name_edit)
 
-	var host_button := Button.new()
-	host_button.text = "Héberger une partie"
-	host_button.pressed.connect(_on_host_pressed)
-	box.add_child(host_button)
+	_host_button = Button.new()
+	_host_button.pressed.connect(_on_host_pressed)
+	box.add_child(_host_button)
+
+	_new_button = Button.new()
+	_new_button.pressed.connect(_on_new_pressed)
+	box.add_child(_new_button)
 
 	_ip_edit = LineEdit.new()
 	_ip_edit.placeholder_text = "Adresse de l'hôte (ex. 192.168.1.20)"
@@ -90,10 +102,30 @@ func _build_menu() -> void:
 	box.add_child(_status)
 
 
+func _refresh_menu() -> void:
+	_confirm_new = false
+	_host_button.text = "Continuer la partie" if Net.has_save() else "Héberger une partie"
+	_new_button.text = "Nouveau monde"
+	_new_button.visible = Net.has_save()
+
+
 func _on_host_pressed() -> void:
+	_start_host(false)
+
+
+## Un monde neuf efface l'ancien : on demande un second clic pour confirmer.
+func _on_new_pressed() -> void:
+	if not _confirm_new:
+		_confirm_new = true
+		_new_button.text = "Confirmer : effacer le monde actuel"
+		return
+	_start_host(true)
+
+
+func _start_host(new_world: bool) -> void:
 	_save_settings()
 	Net.my_name = _name_edit.text
-	_status.text = Net.host()
+	_status.text = Net.host(new_world)
 
 
 func _on_join_pressed() -> void:
@@ -118,6 +150,7 @@ func _back_to_menu(message: String) -> void:
 		_world = null
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	_menu.show()
+	_refresh_menu()
 	_status.text = message
 
 
@@ -144,13 +177,18 @@ func _handle_args() -> void:
 		Net.my_name = args["name"]
 	if args.has("save"):
 		Net.save_file = args["save"]
-	if args.has("test-pickup"):
-		add_child(load("res://scripts/autotest.gd").new())
+	if args.has("port"):
+		Net.port = int(args["port"])
+	if args.has("test"):
+		var test: Node = load("res://scripts/autotest.gd").new()
+		test.scenario = args["test"]
+		test.screenshot = args.get("screenshot", "")
+		add_child(test)
 	if args.has("host"):
-		_status.text = Net.host()
+		_status.text = Net.host(args.has("new"))
 	elif args.has("join"):
 		_status.text = Net.join(args["join"])
-	if args.has("screenshot"):
-		await get_tree().create_timer(1.5).timeout
+	if args.has("screenshot") and not args.has("test"):
+		await get_tree().create_timer(float(args.get("delay", "2"))).timeout
 		get_viewport().get_texture().get_image().save_png(args["screenshot"])
 		get_tree().quit()

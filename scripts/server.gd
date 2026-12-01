@@ -1,0 +1,306 @@
+extends Node
+## Logique de l'hôte. Tout se décide ici : butin, inventaires, santé, combat, sauvegarde.
+## Les autres joueurs envoient des demandes ; l'hôte les vérifie avant de les appliquer.
+
+const Items := preload("res://scripts/items.gd")
+const Grid := preload("res://scripts/grid.gd")
+const Layout := preload("res://scripts/layout.gd")
+
+const SAVE_VERSION := 2
+const PICKUP_RANGE := 4.0
+const MAX_HP := 100
+const ZOMBIE_HP := 100
+const AUTOSAVE_SECONDS := 10.0
+const ATTACK_NOISE := 10.0  # distance à laquelle un coup s'entend
+
+var save_file := "user://monde.sav"
+var next_id := 0
+var items: Dictionary = {}    # id d'objet -> {type, pos} : objets posés dans le monde
+var players: Dictionary = {}  # pseudo -> {hp, items} ; items : [{uid, type, slot, x, y, rot}]
+var zombies: Dictionary = {}  # id de zombie -> {pos, yaw, hp, mode}
+
+var _last_attack: Dictionary = {}  # id réseau -> heure du dernier coup (s)
+var _autosave := 0.0
+
+
+func _process(delta: float) -> void:
+	_autosave += delta
+	if _autosave >= AUTOSAVE_SECONDS:
+		save()
+
+
+# --- Monde et sauvegarde ---
+
+func new_world() -> void:
+	next_id = 0
+	items = {}
+	players = {}
+	zombies = {}
+	for def in Layout.initial_items():
+		items[next_id] = def
+		next_id += 1
+	zombies[0] = {"pos": Layout.ZOMBIE_SPAWN, "yaw": 0.0, "hp": ZOMBIE_HP, "mode": "idle"}
+	save()
+
+
+## Charge la sauvegarde. Renvoie faux s'il n'y en a pas (ou si elle est illisible).
+func load_world() -> bool:
+	if not FileAccess.file_exists(save_file):
+		return false
+	var data: Variant = str_to_var(FileAccess.get_file_as_string(save_file))
+	if typeof(data) != TYPE_DICTIONARY or int(data.get("version", 0)) != SAVE_VERSION:
+		# On met le fichier de côté plutôt que de l'écraser.
+		var path := ProjectSettings.globalize_path(save_file)
+		DirAccess.rename_absolute(path, path + ".illisible")
+		push_warning("Sauvegarde illisible, mise de côté : %s.illisible" % path)
+		return false
+	next_id = data["next_id"]
+	items = data["items"]
+	players = data["players"]
+	zombies = data["zombies"]
+	for id in zombies:
+		if zombies[id]["mode"] != "dead":
+			zombies[id]["mode"] = "idle"
+	return true
+
+
+func save() -> void:
+	_autosave = 0.0
+	var f := FileAccess.open(save_file, FileAccess.WRITE)
+	if f == null:
+		push_error("Sauvegarde impossible : %s" % save_file)
+		return
+	f.store_string(var_to_str({
+		"version": SAVE_VERSION, "next_id": next_id,
+		"items": items, "players": players, "zombies": zombies,
+	}))
+
+
+# --- Joueurs ---
+
+func player_data(pname: String) -> Dictionary:
+	if not players.has(pname):
+		players[pname] = {"hp": MAX_HP, "items": []}
+	return players[pname]
+
+
+## Type de l'objet tenu en main, ou "".
+func weapon_of(pdata: Dictionary) -> String:
+	for it in pdata["items"]:
+		if it["slot"] == "main":
+			return it["type"]
+	return ""
+
+
+func _data_of(peer: int) -> Dictionary:
+	if not Net.players.has(peer):
+		return {}
+	return player_data(Net.players[peer]["name"])
+
+
+## Données du joueur s'il est connu et vivant, {} sinon.
+func _alive(peer: int) -> Dictionary:
+	var pdata := _data_of(peer)
+	if pdata.is_empty() or int(pdata["hp"]) <= 0:
+		return {}
+	return pdata
+
+
+func _find(inv: Array, uid: int) -> Dictionary:
+	for it in inv:
+		if int(it["uid"]) == uid:
+			return it
+	return {}
+
+
+## À appeler après tout changement d'inventaire ou de santé d'un joueur.
+func _changed(peer: int, pdata: Dictionary) -> void:
+	var info: Dictionary = Net.players[peer]
+	var weapon := weapon_of(pdata)
+	var dead := int(pdata["hp"]) <= 0
+	if info["weapon"] != weapon or info["dead"] != dead:
+		info["weapon"] = weapon
+		info["dead"] = dead
+		Net.broadcast_players()
+	Net.send_inventory(peer, pdata["items"], int(pdata["hp"]))
+	save()
+
+
+# --- Objets ---
+
+func pickup(peer: int, item_id: int) -> void:
+	var pdata := _alive(peer)
+	if pdata.is_empty() or not items.has(item_id) or not Net.states.has(peer):
+		return
+	var def: Dictionary = items[item_id]
+	var player_pos: Vector3 = Net.states[peer]["pos"]
+	var item_pos: Vector3 = def["pos"]
+	if player_pos.distance_to(item_pos) > PICKUP_RANGE:
+		return
+	var type: String = def["type"]
+	var inv: Array = pdata["items"]
+	var entry := {"uid": item_id, "type": type, "slot": "sac", "x": 0, "y": 0, "rot": false}
+	if Items.is_weapon(type) and weapon_of(pdata) == "":
+		entry["slot"] = "main"  # une arme va directement en main si la main est libre
+	else:
+		var spot := Grid.find_spot(inv, type)
+		if spot.is_empty():
+			Net.notify(peer, "Inventaire plein.")
+			return
+		entry.merge(spot, true)
+	items.erase(item_id)
+	inv.append(entry)
+	Net.broadcast_item_removed(item_id)
+	_changed(peer, pdata)
+	Net.notify_all("%s a pris : %s" % [Net.players[peer]["name"], Items.nom(type)])
+
+
+func move_item(peer: int, uid: int, slot: String, x: int, y: int, rot: bool) -> void:
+	var pdata := _alive(peer)
+	if pdata.is_empty():
+		return
+	var inv: Array = pdata["items"]
+	var it := _find(inv, uid)
+	if it.is_empty():
+		return
+	if slot == "main":
+		if not Items.is_weapon(it["type"]):
+			return
+		for other in inv:
+			if other["slot"] == "main" and int(other["uid"]) != uid:
+				Net.notify(peer, "Tu as déjà quelque chose en main.")
+				return
+		it["slot"] = "main"
+	elif slot == "sac":
+		if not Grid.can_place(inv, it["type"], x, y, rot, uid):
+			return
+		it["slot"] = "sac"
+		it["x"] = x
+		it["y"] = y
+		it["rot"] = rot
+	else:
+		return
+	_changed(peer, pdata)
+
+
+func use_item(peer: int, uid: int) -> void:
+	var pdata := _alive(peer)
+	if pdata.is_empty():
+		return
+	var inv: Array = pdata["items"]
+	var it := _find(inv, uid)
+	if it.is_empty():
+		return
+	var info: Dictionary = Items.TYPES[it["type"]]
+	if not info.has("soin"):
+		return
+	if int(pdata["hp"]) >= MAX_HP:
+		Net.notify(peer, "Tu n'es pas blessé.")
+		return
+	pdata["hp"] = mini(MAX_HP, int(pdata["hp"]) + int(info["soin"]))
+	inv.erase(it)
+	_changed(peer, pdata)
+
+
+func drop_item(peer: int, uid: int) -> void:
+	var pdata := _alive(peer)
+	if pdata.is_empty() or not Net.states.has(peer):
+		return
+	var inv: Array = pdata["items"]
+	var it := _find(inv, uid)
+	if it.is_empty():
+		return
+	var yaw: float = Net.states[peer]["yaw"]
+	var forward := Vector3(-sin(yaw), 0, -cos(yaw))
+	inv.erase(it)
+	_add_world_item(int(it["uid"]), it["type"], _ground_spot(peer, it["type"], forward * 0.9))
+	_changed(peer, pdata)
+
+
+func _add_world_item(item_id: int, type: String, pos: Vector3) -> void:
+	items[item_id] = {"type": type, "pos": pos}
+	Net.broadcast_item_added(item_id, type, pos)
+
+
+## Endroit où poser un objet au sol, à côté d'un joueur.
+func _ground_spot(peer: int, type: String, offset: Vector3) -> Vector3:
+	var feet: Vector3 = Net.states[peer]["pos"] if Net.states.has(peer) else Layout.player_spawn(peer)
+	var size: Vector3 = Items.TYPES[type]["taille"]
+	if Net.world == null:
+		return feet + offset + Vector3(0, size.y / 2.0, 0)
+	return Net.world.place_on_ground(feet, offset, size.y / 2.0)
+
+
+# --- Combat ---
+
+func attack(peer: int) -> void:
+	var pdata := _alive(peer)
+	if pdata.is_empty() or not Net.states.has(peer) or Net.world == null:
+		return
+	var weapon: Dictionary = Items.arme(Net.players[peer]["weapon"])
+	var now := Time.get_ticks_msec() / 1000.0
+	if now - float(_last_attack.get(peer, -10.0)) < float(weapon["delai"]) * 0.85:
+		return
+	_last_attack[peer] = now
+	Net.broadcast_player_attack(peer)
+
+	var state: Dictionary = Net.states[peer]
+	var feet: Vector3 = state["pos"]
+	var yaw: float = state["yaw"]
+	var eye := feet + Vector3(0, 1.6, 0)
+	var forward := Vector3(-sin(yaw), 0, -cos(yaw))
+	for zombie in Net.world.zombie_nodes():
+		if zombie.is_dead():
+			continue
+		zombie.hear(feet, ATTACK_NOISE)
+		var to: Vector3 = zombie.global_position - feet
+		to.y = 0
+		var dist := to.length()
+		if dist > float(weapon["portee"]):
+			continue
+		if dist > 0.3 and forward.dot(to / dist) < 0.5:
+			continue
+		if not Net.world.line_clear(eye, zombie.global_position + Vector3(0, 1.2, 0)):
+			continue
+		zombie.hurt(int(weapon["degats"]), feet, float(weapon["recul"]), peer)
+
+
+func damage_player(peer: int, amount: int) -> void:
+	var pdata := _alive(peer)
+	if pdata.is_empty():
+		return
+	pdata["hp"] = maxi(0, int(pdata["hp"]) - amount)
+	if int(pdata["hp"]) == 0:
+		_kill(peer, pdata)
+	else:
+		_changed(peer, pdata)
+
+
+## Le joueur meurt : tout ce qu'il portait tombe au sol autour de lui.
+func _kill(peer: int, pdata: Dictionary) -> void:
+	var inv: Array = pdata["items"]
+	for i in inv.size():
+		var it: Dictionary = inv[i]
+		var angle := TAU * float(i) / float(inv.size())
+		var offset := Vector3(cos(angle), 0, sin(angle)) * 0.6
+		_add_world_item(int(it["uid"]), it["type"], _ground_spot(peer, it["type"], offset))
+	pdata["items"] = []
+	_changed(peer, pdata)
+	Net.notify_all("%s est mort." % Net.players[peer]["name"])
+
+
+func respawn(peer: int) -> void:
+	var pdata := _data_of(peer)
+	if pdata.is_empty() or int(pdata["hp"]) > 0:
+		return
+	pdata["hp"] = MAX_HP
+	_changed(peer, pdata)
+	Net.send_respawn(peer)
+
+
+func zombie_killed(by_peer: int) -> void:
+	var who := "Quelqu'un"
+	if Net.players.has(by_peer):
+		who = Net.players[by_peer]["name"]
+	Net.notify_all("%s a tué le zombie." % who)
+	save()
