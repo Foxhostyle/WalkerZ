@@ -17,7 +17,7 @@ const FICHIER := "user://sons.cfg"
 const FREQ := 22050
 ## [identifiant, nom affiché, variante par défaut, volume de base en dB]
 const EVENEMENTS := [
-	["pas_route", "Pas sur la route", "pierre", -8.0],
+	["pas_route", "Pas sur la route", "sec", -8.0],
 	["pas_herbe", "Pas dans l'herbe et la terre", "sable", -10.0],
 	["pas_bois", "Pas sur le plancher", "plancher", -8.0],
 	["souffle", "Souffle court", "essouffle", -6.0],
@@ -31,11 +31,11 @@ const EVENEMENTS := [
 	["boire", "Boire", "eau", -12.0],
 	["soin", "Manger, se soigner", "papier", -12.0],
 	["zombie_repos", "Zombie : râles", "rales_a", -5.0],
-	["zombie_alerte", "Zombie : il t'a repéré", "cri_a", -4.0],
+	["zombie_alerte", "Zombie : il t'a repéré", "cri_b", -4.0],
 	["zombie_coup", "Zombie : il frappe", "grogne_a", -5.0],
 	["zombie_mal", "Zombie : il encaisse", "douleur_a", -4.0],
 	["zombie_mort", "Zombie : il meurt", "mort_a", -3.0],
-	["vent", "Vent", "vent_1", -16.0],
+	["vent", "Vent", "synthese", -16.0],
 ]
 const BOUCLES := ["souffle", "coeur", "vent"]
 const SYNTHESES := ["pas_route", "pas_herbe", "pas_bois", "souffle", "coeur", "coup_vide", "coup_porte", "vent"]
