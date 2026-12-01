@@ -235,8 +235,8 @@ func _maisons() -> void:
 		var l := OmniLight3D.new()
 		l.position = p
 		l.light_color = Color(1.0, 0.66, 0.36)
-		l.light_energy = 1.6
-		l.omni_range = 7.5
+		l.light_energy = 2.6
+		l.omni_range = 9.0
 		l.omni_attenuation = 1.3
 		l.shadow_bias = 0.06
 		l.light_volumetric_fog_energy = 0.6
@@ -550,6 +550,9 @@ func _charger_reglages() -> void:
 func _appliquer(lumiere: String, qualite: int) -> void:
 	ambiance.appliquer(lumiere)
 	ambiance.regler_qualite(qualite)
+	# Le jeu demande d'y voir un peu plus clair que le tableau de la vitrine.
+	ambiance.env.ambient_light_energy *= 1.3
+	ambiance.env.tonemap_exposure *= 1.1
 	var q: int = ambiance.qualite()
 	for l in _lampes:
 		l.shadow_enabled = q >= 2

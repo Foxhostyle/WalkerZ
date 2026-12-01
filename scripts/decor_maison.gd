@@ -360,4 +360,4 @@ func _lanterne() -> void:
 		for sz: float in [-1.0, 1.0]:
 			_box(Vector3(0.008, 0.22, 0.008), p + Vector3(sx * 0.05, 0.01, sz * 0.05), "fer", Color.WHITE, Basis.IDENTITY, 0.0)
 	_box(Vector3(0.035, 0.07, 0.035), p + Vector3(0, -0.03, 0), "flamme", Color.WHITE, Basis.IDENTITY, 0.012)
-	lampes.append(_monde(p + Vector3(0, -0.12, 0)))
+	lampes.append(_monde(p + Vector3(0, -0.2, 0)))
