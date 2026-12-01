@@ -56,6 +56,10 @@ func _combat() -> void:
 		var nav: NavigationMesh = Net.world._decor.navigation_mesh
 		_check("carte de deplacement du zombie (%d polygones)" % nav.get_polygon_count(), nav.get_polygon_count() > 10)
 	_check("zombie vivant au depart", Net.zombies.has(0) and Net.zombies[0]["mode"] != "dead")
+	var ma_tenue: Dictionary = Net.players[Net.my_id()].get("tenue", {})
+	_check("l'hote connait ma tenue", ma_tenue.size() == 6)
+	if not Net.my_tenue.is_empty():
+		_check("la tenue choisie est celle que les autres recoivent", ma_tenue == Net.my_tenue)
 	_check("sante 100 au depart", Net.health == 100)
 
 	# Ramasser : la batte va en main, le reste dans le sac.
@@ -367,6 +371,9 @@ func _vitrine_hote() -> void:
 	while Time.get_ticks_msec() - start < 40000:
 		for id in Net.players:
 			if id != Net.my_id() and Net.players[id]["weapon"] == "batte":
+				# Attend qu'il soit vraiment arrivé devant l'hôte (sa position suit avec un peu de retard).
+				while Time.get_ticks_msec() - start < 40000 and not (Net.states.has(id) and Net.states[id]["pos"].distance_to(_me().global_position) < 5.0):
+					await _wait(0.2)
 				await _wait(1.5)
 				await _shot()
 				return
@@ -379,7 +386,7 @@ func _figurant() -> void:
 	await _take("batte")
 	_me().global_position = Vector3(-1.5, 0.2, -3.0)
 	_me().rotation.y = PI
-	for i in 8:
+	for i in 40:   # reste assez longtemps pour un hôte lent ; s'arrête dès qu'il ferme la partie
 		if _me() == null:
 			return  # l'hôte a fermé la partie
 		_me()._try_attack()

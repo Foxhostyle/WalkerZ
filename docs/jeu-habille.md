@@ -48,6 +48,20 @@ Pour comparer les apparences, lancer la scène `scenes/vitrine_perso.tscn` avec 
 | ![Jour gris](jeu/jour.jpg) | ![Nuit](jeu/nuit.jpg) |
 | ![Un zombie en jeu](jeu/perso-en-jeu-zombie.jpg) | ![Le zombie frappe](jeu/perso-en-jeu-coup.jpg) |
 
+## Choisir son personnage
+
+Le menu a maintenant un volet « Ton personnage », avec un aperçu qui tourne. On y choisit :
+
+- la couleur de la **veste**, du **pantalon** et du **sac**, parmi douze teintes ternes (pas de rouge : il reste réservé au sang) ;
+- la **coiffe** : capuche, bonnet ou tête nue, et la couleur du bonnet ;
+- la **silhouette** : 24 corps et visages différents.
+
+Le choix est gardé d'une fois sur l'autre et envoyé à l'hôte à la connexion : c'est ainsi que les autres joueurs te voient. On ne se voit pas soi-même en jeu, d'où l'aperçu. La tenue ne se change pas en cours de partie.
+
+| Dans le menu | Vue par un autre joueur |
+|---|---|
+| ![Le volet du menu](jeu/tenue-menu.jpg) | ![La même tenue en partie](jeu/tenue-en-jeu.jpg) |
+
 ## Nouvelles touches
 
 | Touche | Effet |
@@ -86,4 +100,3 @@ Presque rien, et c'est voulu : murs, portes, meubles, voitures et butin sont aux
 - Les objets à ramasser et la main à l'écran sont encore des formes simples aux couleurs plates.
 - Au bord du terrain (à 60 m du centre), on tombe toujours dans le vide comme avant, alors que le sol visible continue.
 - Le test « mort et réapparition à deux joueurs » échoue de temps en temps sur « les 2 objets sont tombés au sol » (une fois sur cinq ici). C'était déjà le cas avant les nouveaux personnages.
-- Le corps d'un autre joueur n'a été vu que sur un banc d'essai, pas dans une vraie partie à deux à l'écran.

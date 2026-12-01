@@ -20,6 +20,8 @@ const COTES := 14
 ## Matières (lues par le programme d'affichage plus bas).
 enum { TISSU, PEAU, CUIR, CHEVEUX, BOIS, JEAN, LAINE, OEIL, VISAGE }
 
+const Tenue := preload("res://scripts/tenue.gd")
+
 const AVANT := -PI / 2.0   # angle du milieu du devant sur un anneau du tronc
 
 const PROGRAMME := """
@@ -390,13 +392,20 @@ static func traits(type: String, graine: int) -> Dictionary:
 	return out
 
 
-func construire(type: String, graine: int) -> void:
+## "tenue" (voir scripts/tenue.gd) remplace les vêtements tirés de la graine par ceux qu'un joueur a choisis.
+func construire(type: String, graine: int, tenue := {}) -> void:
 	_type = type
 	_mort = type == "zombie"
 	_rng.seed = hash([type, graine, 7])
 	m = mesures(type, graine)
 	st = apparence(type, graine)
 	_vis = traits(type, graine)
+	if not tenue.is_empty() and not _mort:
+		st["c_haut"] = Tenue.TEINTES[int(tenue["veste"])]
+		st["c_bas"] = Tenue.TEINTES[int(tenue["pantalon"])]
+		st["c_sac"] = Tenue.TEINTES[int(tenue["sac"])]
+		st["c_bonnet"] = Tenue.TEINTES[int(tenue["bonnet"])]
+		st["coiffe"] = Tenue.COIFFES[int(tenue["coiffe"])]
 	_ts = m["s"]
 	_poses_de_repos()
 	if _mort:

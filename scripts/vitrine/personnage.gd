@@ -28,6 +28,8 @@ const M := preload("res://scripts/vitrine/perso_maillage.gd")
 
 var type := "zombie"
 var graine := 0
+## Tenue choisie par un joueur (scripts/tenue.gd) ; vide : vêtements tirés de la graine. À régler AVANT add_child.
+var tenue := {}
 var sol: Callable = Callable()
 var direction_coup := Vector3.ZERO
 var mort := false
@@ -165,7 +167,7 @@ var _dbg: Dictionary = {}
 
 func _ready() -> void:
 	_fab = M.new()
-	_fab.construire(type, graine)
+	_fab.construire(type, graine, tenue)
 	_m = _fab.m
 	_sq = _fab.squelette
 	add_child(_sq)

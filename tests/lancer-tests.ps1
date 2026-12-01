@@ -50,7 +50,7 @@ Invoke-Game @('--host', '--new', '--name=Hote', '--save=user://test1.sav', '--te
 
 "=== 2. Hote + client : combat ==="
 $h = Start-TestHost @('--host', '--new', '--name=Hote', '--save=user://test2.sav')
-Invoke-Game @('--join=127.0.0.1', '--name=Ami', '--test=combat')
+Invoke-Game @('--join=127.0.0.1', '--name=Ami', '--tenue=4,9,7,1,8,5', '--test=combat')
 Stop-TestHost $h
 
 "=== 3. Hote relance + meme client : persistance ==="
