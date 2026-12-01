@@ -69,6 +69,7 @@ Les personnages ne jouent pas des boucles sur place : le pas avance avec la dist
 
 - **Les personnages de près et en pleine lumière.** Corps lisses sans plis, mains en moufles, pas de visage. L'image du zombie en plein jour ci-dessus le montre : il reste un mannequin.
 - **La course du survivant** est en dessous de sa marche, et **l'encaissement** du coup manque de violence. La chute est correcte de loin, raide de près.
+- **Le ciel de nuit** reste plus sombre que les collines embrumées, ce qui découpe la crête à l'envers. Le défaut est visible sur l'image de nuit ci-dessus et dans la vidéo.
 - **La camionnette** tient au second plan, pas en gros plan.
 - **L'intérieur** est juste mais peu meublé.
 - **Le soubassement de pierre** fait encore un peu « briques » de près.
