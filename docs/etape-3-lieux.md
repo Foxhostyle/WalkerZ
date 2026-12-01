@@ -47,23 +47,63 @@ Sept sons nouveaux, réglables dans Paramètres > Sons comme les autres : porte 
 - **Pas de planches à ramasser** ailleurs que sur les fenêtres condamnées.
 - **Les volets** restent un décor.
 
-## Le terrain d'essai : un village
+## Tranche 2 : le village à la française (faite, première version)
 
-Pour jouer à plusieurs, le quartier de six maisons est devenu un village :
+| | |
+|---|---|
+| ![La Grande Rue](etape3/grande-rue.jpg) | ![La place et l'église](etape3/place.jpg) |
 
-![Une rue du village](etape3/village.jpg)
+Le quadrillage de pavillons a laissé la place à un vrai bourg.
 
-- **54 maisons** sur six rangées, toutes fouillables, avec leur butin (216 objets au départ).
-- **Trois rues parallèles** et deux rues de traverse ; le point de départ est au milieu de la rue principale, comme avant.
-- **13 zombies** : celui d'origine près du départ, les autres dans les rues extérieures, les traverses et les arrière-cours.
-- **Six épaves**, des arbres dans les arrière-cours et autour du village.
-- Le terrain où l'on peut marcher fait **400 m de côté** (120 m avant).
+### Le plan
 
-C'est un terrain d'essai, pas la carte du jeu : toutes les maisons ont encore le même plan.
+- **La sortie du bourg**, à l'ouest : les six pavillons d'origine, autour du point de départ. Rien n'y a changé.
+- **La route** file vers l'est, tourne, et devient la **Grande Rue**.
+- **Côté nord de la Grande Rue** : sept maisons mitoyennes à étage, façades au ras du trottoir, toutes de hauteur et de couleur différentes. Parmi elles, la **boulangerie** et le **café-tabac**.
+- **La place de l'église**, en terre stabilisée : la fontaine (à sec), le monument aux morts, deux bancs, des platanes.
+- **L'église**, en pierre, avec son clocher-porche et sa flèche d'ardoise, au fond de la place.
+- **La mairie**, avec son drapeau, sur le côté ouest.
+- **La pharmacie** (sa croix verte), **l'épicerie** et une maison, sur le côté est.
+- **Une ruelle** part du coin de la place, tourne deux fois entre trois maisons posées de travers, et rejoint la route près des pavillons.
 
-## Tranche 2 : pièces et meubles (à faire)
+En tout 21 bâtiments, 13 zombies (un près du départ, douze dans le bourg), cinq épaves.
 
-Plusieurs plans de maisons avec des cloisons et des portes intérieures ; placards, tiroirs, frigo, armoire à pharmacie qui s'ouvrent ; butin rangé par pièce, invisible avant d'ouvrir.
+### Des pièces
+
+- Les maisons du bourg ont **deux pièces** : la salle sur la rue, la cuisine derrière, séparées par une cloison et sa porte. Une porte de derrière donne sur l'arrière.
+- Les commerces ont la **boutique** (vitrine et porte sur la rue) et la **réserve** derrière, avec une porte de service.
+- La mairie a une salle et un bureau. L'église est une nef, avec une petite porte sur le côté.
+- Les portes intérieures marchent comme les autres (doucement ou d'un coup), mais ne se verrouillent pas et cèdent plus vite.
+
+### Des meubles à fouiller
+
+Dans le bourg, **le butin ne se voit plus** : il est rangé. Viser un meuble et garder **E** enfoncé deux secondes le fouille ; ce qu'il contient apparaît dessus, ou par terre devant s'il est haut. Un meuble ne se fouille qu'une fois, et il peut être vide.
+
+| Lieu | Meubles | On y trouve surtout |
+|---|---|---|
+| Maison | buffet, placard de cuisine, frigo | conserves, eau, allumettes, piles, parfois une planche |
+| Boulangerie, épicerie | rayonnages, placard de réserve | conserves, eau |
+| Café-tabac | comptoir, rayonnages, réserve | eau, allumettes |
+| Pharmacie | rayonnages, réserve | bandages, désinfectant, antibiotiques, attelles |
+| Mairie | deux armoires | piles, allumettes |
+| Église | une armoire | allumettes, bandage, eau |
+
+Le contenu est tiré une fois à la création du monde. Dans les pavillons du départ, le butin reste posé en vue, comme avant.
+
+### Vérifications
+
+- Les huit scénarios de tests passent. Ils vérifient en plus : qu'aucune porte ne donne dans un autre bâtiment, qu'aucun zombie n'apparaît dans un mur, que chaque pièce de chaque bâtiment est accessible à pied depuis la rue, et qu'un meuble de la pharmacie se fouille (le butin apparaît à portée de main, une seule fois). Ce dernier contrôle a trouvé et fait corriger des meubles qui bouchaient le passage.
+- Quatre images du bourg ont été regardées.
+
+### Ce qui n'est pas fait
+
+- **L'étage ne se visite pas** : il n'y a pas d'escalier. Il fait la silhouette des maisons, c'est tout.
+- **Toutes les maisons du bourg ont le même plan** (deux pièces), à la largeur près. Pas encore de chambre ni de salle de bain.
+- **Les meubles ne s'ouvrent pas à l'image** : le butin apparaît, mais les portes du placard ne bougent pas.
+- **Pas de jardins ni de murets** derrière les maisons, pas de lavoir, pas d'abribus, pas de panneau d'entrée de village.
+- **Les vitraux de l'église** sont un décor : on ne voit pas à travers.
+- **Les mondes sauvegardés avant cette version ne sont plus lisibles**, encore une fois.
+- **Fluidité non mesurée** avec ce village.
 
 ## Tranche 3 : objets (à faire)
 

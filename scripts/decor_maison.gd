@@ -9,7 +9,7 @@ const Layout := preload("res://scripts/layout.gd")
 
 const E := Layout.WALL
 ## Teintes d'enduit des maisons du bourg (elles multiplient le crépi de base) et de leurs volets.
-const ENDUITS := [Color(1.25, 1.12, 0.9), Color(1.1, 1.05, 0.98), Color(1.3, 1.05, 0.78), Color(0.98, 0.98, 1.0), Color(1.2, 1.15, 1.0), Color(1.15, 0.95, 0.8)]
+const ENDUITS := [Color(1.45, 1.25, 0.9), Color(1.2, 1.15, 1.05), Color(1.5, 1.1, 0.7), Color(0.85, 0.88, 0.92), Color(1.4, 1.35, 1.15), Color(1.3, 0.9, 0.7), Color(0.95, 0.85, 0.7), Color(1.55, 1.45, 1.2)]
 const VOLETS := [Color(0.75, 0.95, 1.3), Color(0.8, 1.15, 0.8), Color(1.5, 0.6, 0.5), Color(1.2, 1.15, 0.95), Color(0.6, 0.7, 0.9), Color(1.0, 0.8, 0.55)]
 
 var L := Layout.HOUSE_W    # largeur de façade
@@ -42,6 +42,9 @@ func construire(g: Geo, index: int) -> void:
 	P = b["d"]
 	H = b["h"]
 	HT = H + (2.8 if int(b["niveaux"]) > 1 else 0.0)
+	# Dans une rue de bourg, aucune maison n'a tout à fait la hauteur de sa voisine.
+	if _genre != "pavillon" and _genre != "eglise" and int(b["niveaux"]) > 1:
+		HT += [0.0, 0.35, 0.7, 1.1][_rng.randi() % 4]
 	_mur_mat = "crepi"
 	_bardage = _genre == "pavillon"
 	PENTE = 36.0 if _genre == "pavillon" else _rng.randf_range(30.0, 38.0)

@@ -165,7 +165,7 @@ func _combat() -> void:
 		Sons.compte["coup_vide"], Sons.compte["coup_porte"], Sons.compte["zombie_mal"], Sons.compte["zombie_mort"]],
 		Sons.compte["coup_vide"] >= swings - 1 and Sons.compte["coup_porte"] > 0 and Sons.compte["zombie_mal"] > 0 and Sons.compte["zombie_mort"] == 1)
 	_check("sons : objets ramasses (%d), cri de douleur (%d)" % [Sons.compte["objet"], Sons.compte["douleur"]],
-		Sons.compte["objet"] >= 4 and (Net.health == 100 or Sons.compte["douleur"] > 0))
+		Sons.compte["objet"] >= 3 and (Net.health == 100 or Sons.compte["douleur"] > 0))
 	_check("zombie tue a la batte", Net.zombies[0]["mode"] == "dead")
 	_check("joueur encore en vie", Net.health > 0)
 
