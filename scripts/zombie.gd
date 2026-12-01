@@ -309,7 +309,7 @@ func _bruits(delta: float) -> void:
 		_foulee += fait
 	if _foulee >= (1.0 if chasse else 0.6):
 		_foulee = 0.0
-		Sons.jouer(Sons.pas_ici(global_position), global_position, -3.0 if chasse else -9.0)
+		Sons.jouer(Sons.pas_ici(global_position), global_position, -6.0 if chasse else -12.0)
 
 
 ## Réaction visuelle à un événement annoncé par l'hôte.

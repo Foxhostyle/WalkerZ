@@ -42,6 +42,7 @@ Huit sons ont aussi une version fabriquée par le code (pas, souffle, cœur, cou
 
 - Les sept scénarios de tests passent. Ils vérifient que les sons se déclenchent au bon moment (coups, zombie qui encaisse et meurt, pas en courant, boisson) et que toutes les variantes se chargent.
 - La fenêtre des sons a été vue à l'écran. Je n'ai pas pu y cliquer.
+- J'ai enregistré 25 secondes de jeu et mesuré le signal : le vent, les pas, le ramassage et le combat produisent bien du son. Le combat saturait ; j'ai baissé les sons les plus forts et ajouté un limiteur, sans pouvoir réécouter.
 
 ## Ce qui n'est pas fait
 

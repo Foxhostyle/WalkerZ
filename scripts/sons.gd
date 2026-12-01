@@ -26,13 +26,13 @@ const EVENEMENTS := [
 	["douleur", "Cri de douleur", "cri", -6.0],
 	["mort", "Dernier cri", "dernier_cri", -4.0],
 	["coup_vide", "Coup dans le vide", "sifflement_a", -8.0],
-	["coup_porte", "Coup qui porte", "choc_a", -3.0],
+	["coup_porte", "Coup qui porte", "choc_a", -5.0],
 	["objet", "Ramasser un objet", "objets", -12.0],
 	["boire", "Boire", "eau", -12.0],
 	["soin", "Manger, se soigner", "papier", -12.0],
 	["zombie_repos", "Zombie : râles", "rales_a", -5.0],
-	["zombie_alerte", "Zombie : il t'a repéré", "cri_a", 0.0],
-	["zombie_coup", "Zombie : il frappe", "grogne_a", -2.0],
+	["zombie_alerte", "Zombie : il t'a repéré", "cri_a", -4.0],
+	["zombie_coup", "Zombie : il frappe", "grogne_a", -5.0],
 	["zombie_mal", "Zombie : il encaisse", "douleur_a", -4.0],
 	["zombie_mort", "Zombie : il meurt", "mort_a", -3.0],
 	["vent", "Vent", "vent_1", -16.0],
@@ -86,7 +86,7 @@ func _ready() -> void:
 			_volumes[ev] = cfg.get_value("volumes", ev, 1.0)
 	for i in 14:
 		var p := AudioStreamPlayer3D.new()
-		p.unit_size = 5.0
+		p.unit_size = 3.0
 		p.max_distance = 70.0
 		p.attenuation_model = AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE
 		add_child(p)
@@ -100,6 +100,8 @@ func _ready() -> void:
 		add_child(p)
 		_boucles[ev] = p
 		_forces[ev] = 0.0
+	# Plusieurs sons forts en même temps ne doivent pas saturer.
+	AudioServer.add_bus_effect(0, AudioEffectHardLimiter.new())
 	_appliquer_general()
 
 
