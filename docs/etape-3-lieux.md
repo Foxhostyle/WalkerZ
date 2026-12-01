@@ -55,6 +55,8 @@ Sept sons nouveaux, réglables dans Paramètres > Sons comme les autres : porte 
 
 Le quadrillage de pavillons a laissé la place à un vrai bourg.
 
+![Le café-tabac et la boulangerie, au crépuscule](etape3/cafe.jpg)
+
 ### Le plan
 
 - **La sortie du bourg**, à l'ouest : les six pavillons d'origine, autour du point de départ. Rien n'y a changé.

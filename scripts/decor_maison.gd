@@ -27,6 +27,7 @@ var _rng := RandomNumberGenerator.new()
 var _crepi := Color.WHITE
 var _volets := Color.WHITE
 var _genre := "pavillon"
+var _soubassement := true
 var _cloison := false      # on est en train de monter la cloison intérieure
 var _mur_mat := "crepi"
 var _bardage := true
@@ -129,6 +130,8 @@ func _murs(index: int) -> void:
 				baie["dalle"] = mur == "facade"
 				liste.append(baie)
 		_cloison = mur == "cloison"
+		# Entre deux maisons mitoyennes, pas de soubassement : il traverserait chez le voisin.
+		_soubassement = _genre == "pavillon" or mur == "facade" or mur == "fond"
 		_mur(Layout.repere_mur(index, mur), Layout.longueur_mur(index, mur), liste, 0.0, H)
 	_cloison = false
 	_pignon(1.0)
@@ -186,9 +189,10 @@ func _pan(w: Transform3D, u0: float, u1: float, v0: float, v1: float) -> void:
 		_g.boite(Vector3(u1 - u0, v1 - v0, E - 0.04), w * Transform3D(Basis.IDENTITY, c), "platre", Color.WHITE, 0.004)
 		return
 	_g.boite(Vector3(u1 - u0, v1 - v0, E - 0.02), w * Transform3D(Basis.IDENTITY, c + Vector3(0, 0, 0.01)), _mur_mat, _crepi, 0.015)
-	_g.boite(Vector3(u1 - u0, v1 - v0, 0.02), w * Transform3D(Basis.IDENTITY, c + Vector3(0, 0, -E / 2.0 + 0.01)), "platre", Color.WHITE, 0.003)
+	# Le plâtre dépasse un peu vers l'intérieur : il cache le mur du voisin, collé au nôtre.
+	_g.boite(Vector3(u1 - u0, v1 - v0, 0.03), w * Transform3D(Basis.IDENTITY, c + Vector3(0, 0, -E / 2.0 - 0.01)), "platre", Color.WHITE, 0.003)
 	# Soubassement de pierre, un peu en avant de l'enduit.
-	if v0 < 0.01 and _mur_mat == "crepi":
+	if v0 < 0.01 and _mur_mat == "crepi" and _soubassement:
 		var hs := minf(0.62, v1)
 		_g.boite(Vector3(u1 - u0 + 0.06, hs, 0.07), w * Transform3D(Basis.IDENTITY, Vector3(c.x, hs / 2.0, E / 2.0 + 0.012)), "pierre", Color.WHITE, 0.02)
 
