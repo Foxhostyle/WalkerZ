@@ -654,17 +654,17 @@ func _survie() -> void:
 	_check("a bout de souffle : plus de course (%.1f m/s)" % vitesse_epuise, vitesse_epuise < 4.0)
 
 	# On met le joueur à l'abri du zombie pour la suite.
-	moi.global_position = Vector3(-50.0, 0.2, 40.0)
+	moi.global_position = Vector3(-150.0, 0.2, 150.0)
 	await _wait(0.3)
 
 	# Objets inutiles : gardés.
 	_check("antibiotiques ramasses", await _take("antibiotiques"))
-	moi.global_position = Vector3(-50.0, 0.2, 40.0)
+	moi.global_position = Vector3(-150.0, 0.2, 150.0)
 	Net.request_use(int(_item("antibiotiques")["uid"]))
 	await _wait(0.3)
 	_check("antibiotiques gardes si pas malade", not _item("antibiotiques").is_empty())
 	_check("eau ramassee", await _take("eau"))
-	moi.global_position = Vector3(-50.0, 0.2, 40.0)
+	moi.global_position = Vector3(-150.0, 0.2, 150.0)
 	Net.request_use(int(_item("eau")["uid"]))
 	await _wait(0.3)
 	_check("eau gardee si pas soif", not _item("eau").is_empty())
@@ -701,7 +701,7 @@ func _survie() -> void:
 	_check("la plaie fait perdre du sang (%.1f -> %.1f)" % [sang_avant, Net.body["sang"]], Net.body["sang"] < sang_avant - 2.0)
 	_check("desinfectant ramasse", await _take("desinfectant"))
 	_check("bandage ramasse", await _take("bandage"))
-	moi.global_position = Vector3(-50.0, 0.2, 40.0)
+	moi.global_position = Vector3(-150.0, 0.2, 150.0)
 	Net.request_use(int(_item("desinfectant")["uid"]))
 	Net.request_use(int(_item("bandage")["uid"]))
 	await _wait(0.3)
@@ -718,7 +718,7 @@ func _survie() -> void:
 		"attelle": false, "infectee": false, "age": 0.0, "delai": 0.0})
 	_check("jambe cassee : ni course ni pleine vitesse", Corps.capacites(Net.body)["course"] == false and Corps.capacites(Net.body)["vitesse"] <= 0.5)
 	_check("attelle ramassee", await _take("attelle"))
-	moi.global_position = Vector3(-50.0, 0.2, 40.0)
+	moi.global_position = Vector3(-150.0, 0.2, 150.0)
 	Net.request_use(int(_item("attelle")["uid"]))
 	await _wait(0.3)
 	_check("l'attelle rend de la vitesse", Corps.capacites(Net.body)["vitesse"] > 0.7 and _item("attelle").is_empty())
@@ -819,10 +819,12 @@ func _lieux() -> void:
 	moi.global_position = Vector3(cp.x, 0.2, cp.z) - np * 1.2
 	await _wait(0.4)
 	Net.request_opening(1, "basculer")
+	Net.request_opening(1, "basculer")  # second appui : d'un coup
 	await _wait(0.2)
 	Net.request_opening(1, "verrouiller")
 	await _wait(0.3)
 	_check("de l'interieur : fermee puis verrouillee", not Net.openings[1]["ouverte"] and Net.openings[1]["verrou"])
+	Net.request_opening(1, "basculer")
 	Net.request_opening(1, "basculer")
 	await _wait(0.3)
 	_check("de l'interieur : une porte verrouillee s'ouvre", Net.openings[1]["ouverte"])
@@ -845,11 +847,35 @@ func _lieux() -> void:
 	await _wait(0.3)
 	_check("une porte hors de portee ne bouge pas", Net.openings[41]["ouverte"])
 
+	# Doucement ou d'un coup : la porte de la maison 5 (ouverte au départ).
+	var douce: Dictionary = monde.opening_spec(51)
+	var cd := Layout.centre_ouverture(douce)
+	moi.global_position = Vector3(cd.x, 0.2, cd.z) + Layout.dehors(douce) * 1.2
+	await _wait(0.4)
+	Net.openings[51]["grince"] = 0.0
+	var bruits_avant: int = Sons.compte["porte_ferme"]
+	Net.request_opening(51, "basculer")
+	await _wait(0.6)
+	_check("doucement : la porte n'a pas encore bouge", Net.openings[51]["ouverte"])
+	await _wait(1.3)
+	_check("doucement : fermee au bout d'une seconde et demie, sans grincer", not Net.openings[51]["ouverte"] and Sons.compte["porte_ferme"] == bruits_avant + 1 and Sons.compte["porte_grince"] == 0)
+	Net.openings[51]["grince"] = 1.0
+	Net.openings[51]["pv"] = 40
+	Net.request_opening(51, "basculer")
+	await _wait(1.9)
+	_check("une porte abimee qui grince : ca s'entend", Net.openings[51]["ouverte"] and Sons.compte["porte_grince"] == 1)
+	Net.request_opening(51, "basculer")
+	await _wait(0.3)
+	Net.request_opening(51, "basculer")
+	await _wait(0.2)
+	_check("un second appui en cours de route : fermee d'un coup", not Net.openings[51]["ouverte"])
+
 	# Un zombie défonce une porte fermée : on s'enferme dans la maison d'en face et on fait du bruit.
 	var zombie: Node3D = monde._zombies[0]
 	moi.global_position = Vector3(0.0, 0.2, -7.2)
 	await _wait(0.4)
 	Net.request_opening(41, "basculer")
+	Net.request_opening(41, "basculer")  # second appui : d'un coup
 	await _wait(0.3)
 	_check("porte de la maison d'en face fermee", not Net.openings[41]["ouverte"])
 	moi.global_position = Vector3(0.0, 0.2, -10.0)

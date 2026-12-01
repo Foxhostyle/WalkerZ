@@ -37,6 +37,7 @@ const EVENEMENTS := [
 	["zombie_mort", "Zombie : il meurt", "mort_a", -3.0],
 	["porte_ouvre", "Porte qui s'ouvre", "porte_a", -8.0],
 	["porte_ferme", "Porte qui se ferme", "porte_a", -6.0],
+	["porte_grince", "Porte qui grince", "court", -4.0],
 	["porte_force", "Porte forcée ou défoncée", "bois_qui_casse", -2.0],
 	["porte_cogne", "Zombie qui cogne à une porte", "coups_c", -3.0],
 	["verre", "Vitre brisée", "verre_a", -2.0],
@@ -222,7 +223,7 @@ func _charger(ev: String, variante: String) -> Array:
 func pas_ici(pos: Vector3) -> String:
 	if Decor._dans_maison(pos.x, pos.z, 0.0):
 		return "pas_bois"
-	if absf(pos.x) < 70.0 and absf(pos.z) < 70.0 and Decor.masques(pos.x, pos.z).r > 0.5:
+	if absf(pos.x) < Decor.PRES and absf(pos.z) < Decor.PRES and Decor.masques(pos.x, pos.z).r > 0.5:
 		return "pas_route"
 	return "pas_herbe"
 

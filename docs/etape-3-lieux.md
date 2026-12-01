@@ -10,12 +10,15 @@
 
 ### Les portes
 
-- **E** ouvre et ferme. Une porte fermée arrête le regard des zombies et leur passage.
+- **Un appui sur E** : on ouvre ou on ferme **doucement**, en une seconde et demie. Les zombies ne l'entendent qu'à 2 m.
+- **Un second appui pendant qu'elle bouge** : on la pousse ou on la claque **d'un coup**. C'est immédiat, et ça s'entend à 10 m.
+- **Une porte peut grincer** quand on la manœuvre doucement : ça s'entend alors à 7 m. Chaque porte a son caractère, fixé à la création du monde (certaines ne grincent presque jamais, d'autres souvent), et une porte forcée ou cognée par un zombie grince bien plus.
+- Une porte fermée arrête le regard des zombies et leur passage.
 - Certaines sont **verrouillées**. De l'intérieur, on les ouvre normalement. De l'extérieur, il faut les **forcer** : garder E enfoncé quatre secondes. C'est très bruyant (les zombies l'entendent à 14 m) et la porte en ressort abîmée.
 - De l'intérieur, **F** verrouille et déverrouille. Le verrou n'arrête pas les zombies, il arrête les autres joueurs.
 - **Un zombie ne sait pas ouvrir une porte.** En chasse, il cogne dessus : une porte intacte tient une douzaine de secondes face à un seul zombie, moins si elle a été forcée, moins encore s'ils sont plusieurs. Une porte défoncée ne se referme plus.
 
-Au départ, trois maisons sont ouvertes (dont celle en face du point de départ), deux sont fermées, une est verrouillée.
+Autour du point de départ, trois maisons sont ouvertes (dont celle d'en face), deux sont fermées, une est verrouillée. Dans le reste du village, une porte sur trois est ouverte et une sur quatre est verrouillée.
 
 ### Les fenêtres
 
@@ -27,7 +30,7 @@ Au départ, trois maisons sont ouvertes (dont celle en face du point de départ)
 
 ### Les sons
 
-Six sons nouveaux, réglables dans Paramètres > Sons comme les autres : porte qui s'ouvre, qui se ferme, porte forcée ou défoncée, zombie qui cogne, vitre brisée, planche clouée ou arrachée.
+Sept sons nouveaux, réglables dans Paramètres > Sons comme les autres : porte qui s'ouvre, qui se ferme, qui grince, porte forcée ou défoncée, zombie qui cogne, vitre brisée, planche clouée ou arrachée.
 
 ### Vérifications
 
@@ -43,6 +46,18 @@ Six sons nouveaux, réglables dans Paramètres > Sons comme les autres : porte q
 - **Un zombie qui erre** (sans chasser) bute contre une porte fermée sans cogner.
 - **Pas de planches à ramasser** ailleurs que sur les fenêtres condamnées.
 - **Les volets** restent un décor.
+
+## Le terrain d'essai : un village
+
+Pour jouer à plusieurs, le quartier de six maisons est devenu un village :
+
+- **54 maisons** sur six rangées, toutes fouillables, avec leur butin (216 objets au départ).
+- **Trois rues parallèles** et deux rues de traverse ; le point de départ est au milieu de la rue principale, comme avant.
+- **13 zombies** : celui d'origine près du départ, les autres dans les rues extérieures, les traverses et les arrière-cours.
+- **Six épaves**, des arbres dans les arrière-cours et autour du village.
+- Le terrain où l'on peut marcher fait **400 m de côté** (120 m avant).
+
+C'est un terrain d'essai, pas la carte du jeu : toutes les maisons ont encore le même plan.
 
 ## Tranche 2 : pièces et meubles (à faire)
 

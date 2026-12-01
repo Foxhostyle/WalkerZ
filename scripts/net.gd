@@ -13,6 +13,7 @@ signal inventory_changed
 signal health_changed(previous: int)
 signal body_changed
 signal opening_changed(opening_id: int)
+signal opening_moving(opening_id: int, to_open: bool, seconds: float)  # une porte qu'on manœuvre doucement
 signal notice(text: String)
 signal player_attacked(peer: int)
 signal zombie_event(zombie_id: int, kind: String)
@@ -31,6 +32,7 @@ var health := 100
 var body: Dictionary = {}       # mon corps : soif, faim, sang, plaies (voir corps.gd)
 var states: Dictionary = {}       # id réseau -> {pos, yaw, pitch, speed}
 var zombies: Dictionary = {}      # id de zombie -> {pos, yaw, mode}
+var moving: Dictionary = {}       # id de porte -> heure (ms) de fin de la manœuvre douce en cours
 var openings: Dictionary = {}     # id d'ouverture -> état d'une porte ou d'une fenêtre (voir layout.gd)
 
 var server: Node = null   # logique de l'hôte ; absent chez les autres joueurs
@@ -217,8 +219,12 @@ func send_zombie_state(zombie_id: int, pos: Vector3, yaw: float, mode: String) -
 
 
 ## Un son que tout le monde doit entendre, à un endroit du monde (toux, cri, objet ramassé).
-func broadcast_sound(event: String, pos: Vector3) -> void:
-	_sound.rpc(event, pos)
+func broadcast_sound(event: String, pos: Vector3, gain := 0.0) -> void:
+	_sound.rpc(event, pos, gain)
+
+
+func broadcast_opening_moving(opening_id: int, to_open: bool, seconds: float) -> void:
+	_opening_moving.rpc(opening_id, to_open, seconds)
 
 
 func broadcast_opening(opening_id: int, state: Dictionary) -> void:
@@ -417,8 +423,14 @@ func _opening(opening_id: int, state: Dictionary) -> void:
 
 
 @rpc("authority", "call_local", "unreliable")
-func _sound(event: String, pos: Vector3) -> void:
-	Sons.jouer(event, pos)
+func _sound(event: String, pos: Vector3, gain: float) -> void:
+	Sons.jouer(event, pos, gain)
+
+
+@rpc("authority", "call_local", "reliable")
+func _opening_moving(opening_id: int, to_open: bool, seconds: float) -> void:
+	moving[opening_id] = Time.get_ticks_msec() + int(seconds * 1000.0)
+	opening_moving.emit(opening_id, to_open, seconds)
 
 
 @rpc("authority", "call_local", "reliable")

@@ -8,6 +8,10 @@ const Layout := preload("res://scripts/layout.gd")
 const Corps := preload("res://scripts/corps.gd")
 
 const SAVE_VERSION := 3
+const DOOR_SLOW := 1.5        # secondes pour ouvrir ou fermer une porte en douceur
+const DOOR_QUIET := 2.0       # distance à laquelle une porte manœuvrée doucement s'entend
+const DOOR_CREAK := 7.0       # ... si elle grince
+const DOOR_LOUD := 10.0       # ... si on la pousse ou la claque d'un coup
 const OPENING_RANGE := 3.5   # distance d'où l'on peut agir sur une porte ou une fenêtre
 const PICKUP_RANGE := 4.0
 const MAX_HP := 100
@@ -23,6 +27,7 @@ var players: Dictionary = {}  # pseudo -> {hp, items, corps} ; corps : voir corp
 var zombies: Dictionary = {}  # id de zombie -> {pos, yaw, hp, mode}
 var openings: Dictionary = {} # id d'ouverture -> état (voir layout.gd, "etat_initial")
 
+var _gestes: Dictionary = {}  # id de porte -> {cible, reste} : manœuvres douces en cours
 var _specs: Dictionary = {}   # id d'ouverture -> sa description fixe (mur, cotes)
 
 var _last_attack: Dictionary = {}  # id réseau -> heure du dernier coup (s)
@@ -35,6 +40,12 @@ func _process(delta: float) -> void:
 	_autosave += delta
 	if _autosave >= AUTOSAVE_SECONDS:
 		save()
+	for door: int in _gestes.keys():
+		var geste: Dictionary = _gestes[door]
+		geste["reste"] = float(geste["reste"]) - delta
+		if float(geste["reste"]) <= 0.0:
+			_gestes.erase(door)
+			_door_done(door, geste["cible"], false)
 	_pouls += delta
 	if _pouls >= 1.0:
 		_live(_pouls)
@@ -80,7 +91,9 @@ func new_world() -> void:
 	for def in Layout.initial_items():
 		items[next_id] = def
 		next_id += 1
-	zombies[0] = {"pos": Layout.ZOMBIE_SPAWN, "yaw": 0.0, "hp": ZOMBIE_HP, "mode": "idle"}
+	var spawns := Layout.zombie_spawns()
+	for i in spawns.size():
+		zombies[i] = {"pos": spawns[i], "yaw": float(i) * 1.7, "hp": ZOMBIE_HP, "mode": "idle"}
 	openings = {}
 	for o: Dictionary in Layout.toutes_ouvertures():
 		openings[int(o["id"])] = Layout.etat_initial(o)
@@ -324,16 +337,19 @@ func opening_action(peer: int, opening_id: int, action: String) -> void:
 			return  # défoncée : elle ne ferme plus
 		match action:
 			"basculer":
-				if state["ouverte"]:
-					state["ouverte"] = false
-					_noise(centre, 4.0, "porte_ferme")
-				elif state["verrou"] and not inside:
+				# Un appui : on manœuvre la porte doucement. Un second pendant qu'elle bouge :
+				# on la pousse ou on la claque d'un coup, et ça s'entend.
+				if _gestes.has(opening_id):
+					var cible: bool = _gestes[opening_id]["cible"]
+					_gestes.erase(opening_id)
+					_door_done(opening_id, cible, true)
+					return
+				if not state["ouverte"] and state["verrou"] and not inside:
 					Net.notify(peer, "C'est verrouillé.")
 					return
-				else:
-					state["verrou"] = false
-					state["ouverte"] = true
-					_noise(centre, 4.0, "porte_ouvre")
+				_gestes[opening_id] = {"cible": not state["ouverte"], "reste": DOOR_SLOW}
+				Net.broadcast_opening_moving(opening_id, not state["ouverte"], DOOR_SLOW)
+				return
 			"verrouiller":
 				if state["ouverte"] or not inside:
 					return
@@ -397,6 +413,30 @@ func opening_action(peer: int, opening_id: int, action: String) -> void:
 				return
 			_:
 				return
+	_opening_changed(opening_id)
+
+
+## Fin d'une manœuvre de porte. "fort" : poussée ou claquée d'un coup. En douceur, elle ne
+## s'entend presque pas, sauf si elle grince : ça dépend de la porte et de son état.
+func _door_done(opening_id: int, cible: bool, fort: bool) -> void:
+	var state: Dictionary = openings[opening_id]
+	if int(state["pv"]) <= 0 or state["ouverte"] == cible:
+		return
+	var centre := Layout.centre_ouverture(_spec(opening_id))
+	state["ouverte"] = cible
+	if cible:
+		state["verrou"] = false
+	var son := "porte_ouvre" if cible else "porte_ferme"
+	if fort:
+		Net.broadcast_sound(son, centre, 3.0)
+		_noise(centre, DOOR_LOUD, "")
+	else:
+		var risque := clampf(float(state.get("grince", 0.3)) * 0.6 + float(Layout.PORTE_PV - int(state["pv"])) * 0.008, 0.0, 1.0)
+		if _rng.randf() < risque:
+			_noise(centre, DOOR_CREAK, "porte_grince")
+		else:
+			Net.broadcast_sound(son, centre, -14.0)
+			_noise(centre, DOOR_QUIET, "")
 	_opening_changed(opening_id)
 
 
@@ -520,5 +560,5 @@ func zombie_killed(by_peer: int) -> void:
 	var who := "Quelqu'un"
 	if Net.players.has(by_peer):
 		who = Net.players[by_peer]["name"]
-	Net.notify_all("%s a tué le zombie." % who)
+	Net.notify_all("%s a tué un zombie." % who)
 	save()

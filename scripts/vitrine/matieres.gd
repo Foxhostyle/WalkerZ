@@ -173,10 +173,12 @@ const SOL := """
 shader_type spatial;
 """ + COMMUN + """
 varying vec3 masque;
+varying float ecart; // le jeu : écart à l'axe de la rue la plus proche, donné par le maillage
 void vertex(){
 	wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	wn = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 	masque = COLOR.rgb;
+	ecart = (COLOR.a - 0.5) * 8.0;
 }
 uniform float droite = 0.0; // 1 : la route suit l'axe x en ligne droite (le jeu)
 float axe_route(float x){ return (2.6 * sin((x + 14.0) / 34.0) + 0.9 * sin(x / 13.0 + 1.0)) * (1.0 - droite); }
@@ -205,7 +207,7 @@ void fragment(){
 	float fis = abs(fbm(vec3(wp.xz * 0.55, 5.0)) - 0.5);
 	float fissure = (1.0 - smoothstep(0.0, 0.004, fis)) * smoothstep(0.5, 0.62, fbm(vec3(wp.xz * 0.21, 14.0)));
 	col_route *= 1.0 - fissure * 0.65;
-	float e = wp.z - axe_route(wp.x);
+	float e = mix(wp.z - axe_route(wp.x), ecart, droite);
 	float bande = (1.0 - smoothstep(0.045, 0.06, abs(e))) * step(0.45, fract(wp.x / 6.0)) * smoothstep(0.35, 0.6, fbm(vec3(wp.xz * 1.7, 2.0)));
 	col_route = mix(col_route, vec3(0.36, 0.35, 0.33), bande * 0.55);
 	// Feuilles et terre ramenées sur les bords de la chaussée.

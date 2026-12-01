@@ -315,14 +315,17 @@ func _opening(id: int, delta: float) -> String:
 	var f_text := ""
 	var f_action := ""
 	if spec["type"] == "porte":
-		if state["ouverte"]:
-			e_text = "Fermer la porte"
+		if int(Net.moving.get(id, 0)) > Time.get_ticks_msec():
+			e_text = "D'un coup (bruyant)"
+			e_action = "basculer"
+		elif state["ouverte"]:
+			e_text = "Fermer doucement"
 			e_action = "basculer"
 		elif state["verrou"] and not inside:
 			e_text = "Forcer la porte (verrouillée)"
 			e_action = "forcer"
 		else:
-			e_text = "Ouvrir la porte"
+			e_text = "Ouvrir doucement"
 			e_action = "basculer"
 			if inside:
 				f_text = "Déverrouiller" if state["verrou"] else "Verrouiller"

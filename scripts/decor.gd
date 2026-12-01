@@ -16,22 +16,10 @@ const Layout := preload("res://scripts/layout.gd")
 
 const REGLAGES := "user://image.cfg"
 const ROUTE := 3.0          # demi-largeur de la chaussée
-const BORD := 60.0          # demi-côté du terrain où l'on marche
+const BORD := Layout.TERRAIN   # demi-côté du terrain où l'on marche
 const POTEAU_Z := 4.6
 const POTEAU_PAS := 24.0
-const VOITURES := [
-	[Vector3(-6, 0, 1.6), 0.03, Color(1.9, 0.5, 0.42)],
-	[Vector3(7, 0, -1.6), PI - 0.05, Color(0.85, 1.0, 1.5)],
-]
-## Grands arbres : [x, z, hauteur, graine, essence]. Tous hors de la zone où circulent les zombies.
-const ARBRES := [
-	[-23.0, 22.0, 13.0, 3, "chene"], [-5.0, 24.5, 10.5, 8, "frene"], [9.5, 21.5, 12.0, 12, "chene"],
-	[27.0, 23.0, 14.0, 17, "chene"], [-31.0, -22.0, 12.5, 21, "frene"], [-14.0, -24.0, 14.5, 26, "chene"],
-	[4.0, -21.5, 11.0, 33, "chene"], [20.5, -23.5, 13.0, 38, "frene"], [40.0, -8.5, 12.0, 41, "chene"],
-	[41.5, 10.0, 10.0, 47, "frene"], [-40.0, 6.5, 13.5, 52, "chene"], [-39.0, -11.0, 11.0, 58, "chene"],
-	[49.0, 27.0, 14.0, 63, "chene"], [-50.0, -28.0, 13.0, 69, "frene"], [-48.0, 31.0, 12.0, 74, "chene"],
-	[52.0, -30.0, 12.5, 80, "frene"],
-]
+const PRES := 92.0             # demi-étendue détaillée autour du village (sol fin, herbe fine)
 const NOMS_LUMIERE := {"crepuscule": "crépuscule", "jour": "jour gris", "nuit": "nuit"}
 const NOMS_QUALITE := ["automatique (60 images/s)", "basse", "moyenne", "haute"]
 const IMAGE_MS := 1000.0 / 60.0   # budget d'une image pour tenir 60 images par seconde
@@ -78,10 +66,32 @@ static func solides() -> Array:
 	for x in _poteaux_x():
 		if absf(x) < BORD - 1.0:
 			out.append([Vector3(0.3, 4.0, 0.3), Vector3(x, 2.0, POTEAU_Z)])
-	for a: Array in ARBRES:
+	for a: Array in arbres():
 		var d: float = a[2] * 0.07
 		out.append([Vector3(d, 4.0, d), Vector3(a[0], 2.0, a[1])])
 	return out
+
+
+static var _liste_arbres: Array = []
+
+
+## Grands arbres : [x, z, hauteur, graine, essence]. Dans les arrière-cours et autour du village.
+static func arbres() -> Array:
+	if _liste_arbres.is_empty():
+		var r := RandomNumberGenerator.new()
+		r.seed = 2024
+		for cote: float in [-1.0, 1.0]:
+			var x := -42.0
+			while x <= 42.1:
+				if r.randf() < 0.6:
+					_liste_arbres.append([x + r.randf_range(-1.5, 1.5), cote * (20.0 + r.randf_range(-2.0, 2.0)), r.randf_range(10.0, 14.5), r.randi() % 1000, "chene" if r.randf() < 0.6 else "frene"])
+				x += 12.0
+		for i in 16:
+			var a := TAU * float(i) / 16.0 + r.randf_range(-0.12, 0.12)
+			var p := Vector2(cos(a) * r.randf_range(82.0, 100.0), sin(a) * r.randf_range(72.0, 86.0))
+			if absf(p.y) > 9.0:
+				_liste_arbres.append([p.x, p.y, r.randf_range(10.0, 14.5), r.randi() % 1000, "chene" if r.randf() < 0.6 else "frene"])
+	return _liste_arbres
 
 
 static func _poteaux_x() -> Array[float]:
@@ -105,39 +115,48 @@ static func hauteur(x: float, z: float) -> float:
 	var h := pow(maxf(az - (BORD + 2.0), 0.0), 1.36) * 0.028
 	h += Terrain.bruit(x, z, 0.02) * 1.5 * smoothstep(0.0, 40.0, dehors)
 	h += (Terrain.bruit(x, z, 0.0032) * 22.0 + Terrain.bruit(x + 300.0, z, 0.0011) * 30.0) * smoothstep(90.0, 400.0, az)
-	h += pow(maxf(ax - 150.0, 0.0), 1.2) * 0.012 * smoothstep(0.0, 60.0, az)
+	h += pow(maxf(ax - (BORD + 90.0), 0.0), 1.2) * 0.012 * smoothstep(0.0, 60.0, az)
 	return h * smoothstep(0.0, 14.0, dehors)
 
 
 static func _maison_proche(x: float, z: float) -> Vector3:
-	var best := Vector3.ZERO
-	var dmin := INF
-	for c in Layout.house_centers():
-		var d := Vector2(x - c.x, z - c.z).length_squared()
-		if d < dmin:
-			dmin = d
-			best = c
-	return best
+	return Layout.maison_proche(x, z)
 
 
-## Masques du sol : r = chaussée, g = terre battue, b = humidité (flaques).
+## Écart (signé) à l'axe de la rue la plus proche : les trois rues le long de x, les deux traverses.
+static func ecart_rue(x: float, z: float) -> float:
+	var e := z   # la rue principale file jusqu'à l'horizon
+	if absf(x) <= Layout.RUES_X[1] + ROUTE:
+		for rz: float in Layout.RUES_Z:
+			if absf(z - rz) < absf(e):
+				e = z - rz
+	if absf(z) <= Layout.RUES_Z[2] + ROUTE:
+		for rx: float in Layout.RUES_X:
+			if absf(x - rx) < absf(e):
+				e = x - rx
+	return e
+
+
+## Masques du sol : r = chaussée, g = terre battue, b = humidité (flaques), a = écart à la rue.
 static func masques(x: float, z: float) -> Color:
-	var az := absf(z)
-	var route := 1.0 - smoothstep(ROUTE - 0.15, ROUTE + 0.15, az + Terrain.bruit(x, z, 0.9) * 0.12)
-	var terre := (1.0 - smoothstep(ROUTE + 0.2, ROUTE + 1.5, az + Terrain.bruit(x, z, 0.5) * 0.35)) * 0.8
+	var e := ecart_rue(x, z)
+	var ae := absf(e)
+	var route := 1.0 - smoothstep(ROUTE - 0.15, ROUTE + 0.15, ae + Terrain.bruit(x, z, 0.9) * 0.12)
+	var terre := (1.0 - smoothstep(ROUTE + 0.2, ROUTE + 1.5, ae + Terrain.bruit(x, z, 0.5) * 0.35)) * 0.8
 	var c := _maison_proche(x, z)
 	var dx := absf(x - c.x)
 	var dz := absf(z - c.z)
-	# Allée de la route à la porte, et sol piétiné autour de la maison.
+	# Allée de la rue à la porte, et sol piétiné autour de la maison.
 	var allee := 1.0 - smoothstep(0.6, 1.4, dx + Terrain.bruit(x, z, 0.8) * 0.3)
-	if az > absf(c.z) or az < ROUTE:
+	var vers_rue := (z - c.z) * Layout.street_dir(c)
+	if vers_rue < 0.0 or vers_rue > 10.0 - ROUTE:
 		allee = 0.0
 	var mur := Vector2(maxf(dx - Layout.HOUSE_W * 0.5, 0.0), maxf(dz - Layout.HOUSE_D * 0.5, 0.0)).length()
 	var seuil := (1.0 - smoothstep(0.3, 1.3, mur + Terrain.bruit(x, z, 0.7) * 0.3)) * 0.9
 	terre = maxf(maxf(terre, allee), seuil)
 	var creux := smoothstep(0.42, 0.62, -Terrain.bruit(x + 40.0, z, 0.16) * 0.5 - Terrain.bruit(x, z + 9.0, 0.45) * 0.5)
 	var humide := creux * maxf(route * 0.9, terre)
-	return Color(route, terre * (1.0 - route), humide, 1.0)
+	return Color(route, terre * (1.0 - route), humide, clampf(e / 8.0 + 0.5, 0.0, 1.0))
 
 
 static func _dans_maison(x: float, z: float, marge: float) -> bool:
@@ -146,7 +165,7 @@ static func _dans_maison(x: float, z: float, marge: float) -> bool:
 
 
 static func _sous_voiture(x: float, z: float) -> bool:
-	for v: Array in VOITURES:
+	for v: Array in Layout.EPAVES:
 		var p: Vector3 = v[0]
 		if absf(x - p.x) < 2.3 and absf(z - p.z) < 1.1:
 			return true
@@ -177,15 +196,15 @@ func _ready() -> void:
 
 func _sol() -> void:
 	var coords := PackedFloat32Array()
-	var pas := 0.6
-	var c := -66.0
-	while c <= 66.001:
+	var pas := 0.8
+	var c := -PRES + 4.0
+	while c <= PRES - 3.999:
 		coords.append(c)
 		c += pas
 	var all := PackedFloat32Array()
 	var outer := PackedFloat32Array()
-	var edge := 66.0
-	while edge < 430.0:
+	var edge := PRES - 4.0
+	while edge < 620.0:
 		pas = minf(pas * 1.22, 16.0)
 		edge += pas
 		outer.append(edge)
@@ -208,7 +227,7 @@ func _sol() -> void:
 			verts[j * n + i] = Vector3(x, hauteur(x, z), z)
 			var d := 0.5
 			norms[j * n + i] = Vector3(hauteur(x - d, z) - hauteur(x + d, z), 2.0 * d, hauteur(x, z - d) - hauteur(x, z + d)).normalized()
-			cols[j * n + i] = masques(x, z) if maxf(absf(x), absf(z)) < 70.0 else Color(0, 0, 0, 1)
+			cols[j * n + i] = masques(x, z) if maxf(absf(x), absf(z)) < PRES else Color(0, 0, 0, 1)
 	for j in n - 1:
 		for i in n - 1:
 			var a := j * n + i
@@ -245,6 +264,10 @@ func _maisons() -> void:
 		l.omni_attenuation = 1.3
 		l.shadow_bias = 0.06
 		l.light_volumetric_fog_energy = 0.6
+		# De loin, une lampe ne coûte plus rien.
+		l.distance_fade_enabled = true
+		l.distance_fade_begin = 45.0
+		l.distance_fade_length = 12.0
 		add_child(l)
 		_lampes.append(l)
 
@@ -279,13 +302,14 @@ func _ouvrants() -> void:
 					g.boite(Vector3(lb, 0.11, 0.025), Transform3D(Basis.IDENTITY, Vector3(lb / 2.0, v, -0.03)), "bois_volet", teinte * 0.8, 0.004)
 				g.boite(Vector3(0.13, 0.025, 0.05), Transform3D(Basis.IDENTITY, Vector3(lb - 0.1, 1.02, 0.045)), "fer", Color.WHITE, 0.006)
 				g.boite(Vector3(0.13, 0.025, 0.05), Transform3D(Basis.IDENTITY, Vector3(lb - 0.1, 1.02, -0.06)), "fer", Color.WHITE, 0.006)
-				g.poser(gond, "Battant")
+				_portee(g.poser(gond, "Battant"))
 				_pieces[id] = {"type": "porte", "gond": gond}
 			else:
 				var centre := repere * Vector3((float(o["u0"]) + float(o["u1"])) / 2.0, (float(o["v0"]) + float(o["v1"])) / 2.0, 0.0)
 				var gv := Geo.new(id)
 				gv.boite(Vector3(larg - 0.1, haut - 0.1, 0.006), Transform3D(repere.basis, centre), "verre", Color.WHITE, 0.0)
 				var vitre := gv.poser(groupe, "Vitre%d" % id, false)
+				_portee(vitre)
 				# Trois planches clouées de travers, par-dessus la fenêtre, côté rue.
 				var planches: Array[Node3D] = []
 				for i in Layout.PLANCHES_MAX:
@@ -294,10 +318,34 @@ func _ouvrants() -> void:
 					var rot := Basis(Vector3.BACK, r.randf_range(-0.14, 0.14))
 					var xf := Transform3D(repere.basis, centre) * Transform3D(rot, Vector3(r.randf_range(-0.06, 0.06), y, Layout.WALL / 2.0 + 0.03 + 0.012 * float(i % 2)))
 					gp.boite(Vector3(larg + r.randf_range(0.35, 0.6), r.randf_range(0.2, 0.27), 0.025), xf, "bois_gris", Color(1, 1, 1) * r.randf_range(0.75, 1.2), 0.004)
-					planches.append(gp.poser(groupe, "Planche%d_%d" % [id, i]))
+					planches.append(_portee(gp.poser(groupe, "Planche%d_%d" % [id, i])))
 				_pieces[id] = {"type": "fenetre", "vitre": vitre, "planches": planches}
 			_suivre_ouverture(id, false)
 	Net.opening_changed.connect(_suivre_ouverture.bind(true))
+	Net.opening_moving.connect(_manoeuvrer)
+
+
+## Une porte qu'on ouvre ou ferme doucement : le battant tourne lentement.
+func _manoeuvrer(id: int, vers_ouvert: bool, secondes: float) -> void:
+	if not _pieces.has(id) or _pieces[id]["type"] != "porte":
+		return
+	var piece: Dictionary = _pieces[id]
+	var gond: Node3D = piece["gond"]
+	var base: Basis = piece.get("base", gond.transform.basis)
+	piece["base"] = base
+	if piece.has("tween") and (piece["tween"] as Tween).is_valid():
+		(piece["tween"] as Tween).kill()
+	var tween := create_tween()
+	tween.tween_property(gond, "transform:basis", base * Basis.from_euler(Vector3(0.0, 1.47 if vers_ouvert else 0.0, 0.0)), secondes).set_trans(Tween.TRANS_SINE)
+	piece["tween"] = tween
+
+
+## Les petites pièces ne sont dessinées que de près.
+func _portee(groupe: Node3D) -> Node3D:
+	for enfant in groupe.get_children():
+		if enfant is GeometryInstance3D:
+			(enfant as GeometryInstance3D).visibility_range_end = 75.0
+	return groupe
 
 
 func _suivre_ouverture(id: int, anime: bool) -> void:
@@ -315,9 +363,12 @@ func _suivre_ouverture(id: int, anime: bool) -> void:
 		var base: Basis = piece.get("base", gond.transform.basis)
 		piece["base"] = base
 		var vers := base * Basis.from_euler(cible)
+		if piece.has("tween") and (piece["tween"] as Tween).is_valid():
+			(piece["tween"] as Tween).kill()
 		if anime:
 			var tween := create_tween()
-			tween.tween_property(gond, "transform:basis", vers, 0.18 if defoncee else 0.4).set_trans(Tween.TRANS_SINE)
+			tween.tween_property(gond, "transform:basis", vers, 0.15).set_trans(Tween.TRANS_SINE)
+			piece["tween"] = tween
 		else:
 			gond.transform.basis = vers
 	else:
@@ -330,7 +381,7 @@ func _suivre_ouverture(id: int, anime: bool) -> void:
 ## Deux épaves de berlines sur la chaussée, dans le volume des voitures du jeu (4,2 x 1,4 x 1,8 m).
 func _voitures() -> void:
 	var g := Geo.new(9)
-	for v: Array in VOITURES:
+	for v: Array in Layout.EPAVES:
 		var cap: float = v[1]
 		# Repère de l'épave : avant vers -z. Elle est posée le long de la route (axe x).
 		_voiture(g, Transform3D(Basis(Vector3.UP, PI / 2.0 + cap), v[0]), v[2])
@@ -428,7 +479,7 @@ func _arbres() -> void:
 	var groupe := Node3D.new()
 	groupe.name = "Arbres"
 	add_child(groupe)
-	for a: Array in ARBRES:
+	for a: Array in arbres():
 		var g := Geo.new(a[3])
 		_veg._arbre(g, a[3], a[2], a[4], 5)
 		var mi := MeshInstance3D.new()
@@ -448,26 +499,26 @@ func _foret() -> void:
 	var sapins: Array[Transform3D] = []
 	var r := RandomNumberGenerator.new()
 	r.seed = 99
-	for i in 30000:
-		var x := r.randf_range(-390.0, 390.0)
-		var z := r.randf_range(-390.0, 390.0)
+	for i in 36000:
+		var x := r.randf_range(-560.0, 560.0)
+		var z := r.randf_range(-560.0, 560.0)
 		var loin := maxf(absf(x), absf(z))
 		if loin < BORD + 6.0 or absf(z) < ROUTE + 7.0:
 			continue
 		var bois := Terrain.bruit(x, z, 0.006) * 0.5 + 0.5
-		var pente := smoothstep(BORD + 4.0, 120.0, absf(z))
+		var pente := smoothstep(BORD + 4.0, BORD + 70.0, absf(z))
 		var haie := 1.0 - smoothstep(0.0, 4.0, absf(fposmod(x + Terrain.bruit(z, 0.0, 0.02) * 18.0, 62.0) - 31.0))
 		var dens := maxf(pente * smoothstep(0.2, 0.5, bois), haie * 0.3 * (1.0 - pente))
 		if r.randf() > dens:
 			continue
 		var y := hauteur(x, z)
-		var resineux := smoothstep(90.0, 200.0, absf(z)) * 0.9 + 0.08 * pente
+		var resineux := smoothstep(BORD + 40.0, BORD + 150.0, absf(z)) * 0.9 + 0.08 * pente
 		if r.randf() < resineux:
 			var s := r.randf_range(12.0, 22.0)
 			sapins.append(Transform3D(Basis(Vector3.UP, r.randf() * TAU).scaled(Vector3(s * r.randf_range(0.8, 1.1), s, s * r.randf_range(0.8, 1.1))), Vector3(x, y - 0.3, z)))
 		else:
 			var s := r.randf_range(8.0, 15.0)
-			var k := r.randi() % 4 if loin < 140.0 else 4 + r.randi() % 2
+			var k := r.randi() % 4 if loin < BORD + 90.0 else 4 + r.randi() % 2
 			listes[k].append(Transform3D(Basis(Vector3.UP, r.randf() * TAU).scaled(Vector3(s, s * r.randf_range(0.85, 1.1), s)), Vector3(x, y - 0.2, z)))
 	for k in 6:
 		_veg._multi(self, "Bois%d" % k, modeles[k], listes[k], [], k < 4)
@@ -513,7 +564,7 @@ func _dalles(nom: String, mesh: Mesh, xfs: Array, cols: Array, cote: float, port
 
 
 func _herbe_possible(x: float, z: float) -> float:
-	if maxf(absf(x), absf(z)) < 70.0:
+	if maxf(absf(x), absf(z)) < PRES:
 		var m := masques(x, z)
 		if m.r > 0.25 or m.g > 0.55:
 			return 0.0
@@ -534,8 +585,8 @@ func _herbe() -> void:
 	for nappe in 2:
 		var xfs: Array = []
 		var cols: Array = []
-		var demi := Vector2(52.0, 36.0) if nappe == 0 else Vector2(92.0, 84.0)
-		var total := 70000 if nappe == 0 else 26000
+		var demi := Vector2(Layout.VILLAGE.x + 6.0, Layout.VILLAGE.y + 4.0) if nappe == 0 else Vector2(150.0, 140.0)
+		var total := 230000 if nappe == 0 else 60000
 		for i in total:
 			var x := r.randf_range(-demi.x, demi.x)
 			var z := r.randf_range(-demi.y, demi.y)
@@ -545,8 +596,8 @@ func _herbe() -> void:
 			# Herbe haute là où personne ne passe : au pied des murs, en friche derrière les maisons.
 			var friche := Terrain.bruit(x, z, 0.09) * 0.5 + 0.5
 			var h := lerpf(0.14, 0.42, friche) * r.randf_range(0.6, 1.3)
-			h += 0.22 * smoothstep(13.0, 20.0, absf(z))
-			h += 0.2 * (1.0 - smoothstep(0.0, 1.2, absf(absf(z) - ROUTE - 1.9)))
+			h += 0.22 * smoothstep(13.0, 20.0, absf(ecart_rue(x, z)))
+			h += 0.2 * (1.0 - smoothstep(0.0, 1.2, absf(absf(ecart_rue(x, z)) - ROUTE - 1.9)))
 			var large := r.randf_range(0.8, 1.5) if nappe == 0 else r.randf_range(2.0, 3.6)
 			if nappe == 1:
 				h *= 1.25
@@ -568,21 +619,20 @@ func _feuilles() -> void:
 	var xfs: Array = []
 	var cols: Array = []
 	var teintes := [Color(0.38, 0.24, 0.08), Color(0.22, 0.13, 0.06), Color(0.11, 0.075, 0.045), Color(0.42, 0.33, 0.11), Color(0.3, 0.19, 0.08)]
-	for i in 220000:
-		if xfs.size() >= 26000:
+	for i in 600000:
+		if xfs.size() >= 70000:
 			break
-		var x := r.randf_range(-56.0, 56.0)
-		var z := r.randf_range(-38.0, 38.0)
+		var x := r.randf_range(-Layout.VILLAGE.x - 4.0, Layout.VILLAGE.x + 4.0)
+		var z := r.randf_range(-Layout.VILLAGE.y - 2.0, Layout.VILLAGE.y + 2.0)
 		if _dans_maison(x, z, 0.12) or _sous_voiture(x, z):
 			continue
 		var c := _maison_proche(x, z)
 		var mur := Vector2(maxf(absf(x - c.x) - Layout.HOUSE_W * 0.5, 0.0), maxf(absf(z - c.z) - Layout.HOUSE_D * 0.5, 0.0)).length()
 		var d := 0.04 + (1.0 - smoothstep(0.0, 1.2, mur))
-		for a: Array in ARBRES:
-			d += 0.8 * (1.0 - smoothstep(0.0, a[2] * 0.6, Vector2(x - a[0], z - a[1]).length()))
-		d += 0.55 * (1.0 - smoothstep(0.0, 0.6, absf(absf(z) - ROUTE - 0.1)))
+		var e := absf(ecart_rue(x, z))
+		d += 0.55 * (1.0 - smoothstep(0.0, 0.6, absf(e - ROUTE - 0.1)))
 		d *= 0.55 + 0.9 * (Terrain.bruit(x, z, 0.35) * 0.5 + 0.5)
-		if absf(z) < ROUTE - 0.3:
+		if e < ROUTE - 0.3:
 			d *= 0.25
 		if r.randf() * 1.6 > d:
 			continue
@@ -647,7 +697,7 @@ func _appliquer(lumiere: String, qualite: int) -> void:
 	ambiance.env.tonemap_exposure *= 1.1
 	var q: int = ambiance.qualite()
 	for l in _lampes:
-		l.shadow_enabled = q >= 2
+		l.shadow_enabled = q >= 3
 	for h in _herbe_fine:
 		h.visibility_range_end = minf([24.0, 40.0, 55.0][q - 1], _distance)
 	ambiance.soleil.directional_shadow_max_distance = minf(ambiance.soleil.directional_shadow_max_distance, _distance)

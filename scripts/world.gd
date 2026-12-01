@@ -182,9 +182,10 @@ func _build_environment() -> void:
 
 ## Les volumes qu'on ne traverse pas. Ils sont invisibles : l'habillage les recouvre.
 func _build_block() -> void:
-	_box(Vector3(120, 1, 120), Vector3(0, -0.5, 0))        # terrain
-	_box(Vector3(4.2, 1.4, 1.8), Vector3(-6, 0.7, 1.6))    # voitures
-	_box(Vector3(4.2, 1.4, 1.8), Vector3(7, 0.7, -1.6))
+	_box(Vector3(Layout.TERRAIN * 2.0, 1, Layout.TERRAIN * 2.0), Vector3(0, -0.5, 0))  # terrain
+	for epave: Array in Layout.EPAVES:
+		var ou: Vector3 = epave[0]
+		_box(Vector3(4.2, 1.4, 1.8), ou + Vector3(0, 0.7, 0))
 	var centres := Layout.house_centers()
 	for index in centres.size():
 		_build_house(index, centres[index])
@@ -306,9 +307,12 @@ func _bake_navigation() -> void:
 	nav.cell_size = 0.1
 	nav.agent_radius = 0.3
 	nav.agent_height = 1.75
-	# Seulement le quartier, et sous le niveau des toits pour qu'ils ne comptent pas comme un sol.
-	nav.filter_baking_aabb = AABB(Vector3(-34, -1, -18), Vector3(68, 3.4, 36))
+	# Seulement le village, et sous le niveau des toits pour qu'ils ne comptent pas comme un sol.
+	var v := Layout.VILLAGE
+	nav.filter_baking_aabb = AABB(Vector3(-v.x, -1, -v.y), Vector3(v.x * 2.0, 3.4, v.y * 2.0))
+	var debut := Time.get_ticks_msec()
 	var source := NavigationMeshSourceGeometryData3D.new()
 	NavigationServer3D.parse_source_geometry_data(nav, source, _decor)
 	NavigationServer3D.bake_from_source_geometry_data(nav, source)
 	_decor.navigation_mesh = nav
+	print("Trajets des zombies calculés en %.1f s (%d polygones)." % [(Time.get_ticks_msec() - debut) / 1000.0, nav.get_polygon_count()])
