@@ -104,6 +104,7 @@ func _sync_players() -> void:
 			p.peer_id = id
 			p.is_local = id == Net.my_id()
 			p.hud = hud
+			p.tenue = Net.players[id].get("tenue", {})
 			p.name = "Joueur%d" % id
 			p.position = Layout.player_spawn(id)
 			add_child(p)

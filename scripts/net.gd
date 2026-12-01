@@ -3,6 +3,8 @@ extends Node
 ## Les joueurs envoient des demandes à l'hôte ; l'hôte décide (voir server.gd),
 ## puis annonce le résultat à tout le monde.
 
+const Tenue := preload("res://scripts/tenue.gd")
+
 signal started
 signal connection_failed
 signal server_closed
@@ -25,9 +27,10 @@ const MAX_CLIENTS := 5  # 6 joueurs avec l'hôte
 
 var port := 24565
 var my_name := "Survivant"
+var my_tenue := {}                # ma tenue, choisie dans le menu (scripts/tenue.gd)
 var save_file := "user://monde.sav"
 
-var players: Dictionary = {}      # id réseau -> {name, weapon, dead}
+var players: Dictionary = {}      # id réseau -> {name, weapon, dead, tenue}
 var world_items: Dictionary = {}  # id d'objet -> {type, pos} : objets posés dans le monde
 var inventory: Array = []         # mes objets : {uid, type, slot, x, y, rot}
 var health := 100
@@ -84,7 +87,7 @@ func host(new_world := false) -> String:
 	openings = server.openings
 	containers = server.searched
 	my_name = _clean_name(my_name)
-	_add_player(1, my_name)
+	_add_player(1, my_name, my_tenue)
 	started.emit()
 	return ""
 
@@ -282,7 +285,7 @@ func _to_peer(peer: int, method: String, args: Array) -> void:
 # --- Connexion ---
 
 func _on_connected() -> void:
-	_register.rpc_id(1, my_name)
+	_register.rpc_id(1, my_name, my_tenue)
 
 
 func _on_connection_failed() -> void:
@@ -317,9 +320,10 @@ func _name_taken(pname: String) -> bool:
 
 
 ## Hôte : inscrit un joueur et renvoie ses données sauvegardées.
-func _add_player(id: int, pname: String) -> Dictionary:
+func _add_player(id: int, pname: String, tenue: Dictionary) -> Dictionary:
 	var pdata: Dictionary = server.player_data(pname)
-	players[id] = {"name": pname, "weapon": server.weapon_of(pdata), "dead": int(pdata["hp"]) <= 0}
+	players[id] = {"name": pname, "weapon": server.weapon_of(pdata), "dead": int(pdata["hp"]) <= 0,
+			"tenue": Tenue.nettoyer(tenue, hash(pname))}
 	if id == 1:
 		inventory = pdata["items"]
 		health = int(pdata["hp"])
@@ -328,7 +332,7 @@ func _add_player(id: int, pname: String) -> Dictionary:
 
 
 @rpc("any_peer", "call_remote", "reliable")
-func _register(pname: String) -> void:
+func _register(pname: String, tenue: Dictionary) -> void:
 	if server == null:
 		return
 	var id := multiplayer.get_remote_sender_id()
@@ -337,7 +341,7 @@ func _register(pname: String) -> void:
 	pname = _clean_name(pname)
 	while _name_taken(pname):
 		pname += "'"
-	var pdata := _add_player(id, pname)
+	var pdata := _add_player(id, pname, tenue)
 	_welcome.rpc_id(id, players, world_items, zombies, openings, containers, pdata["items"], int(pdata["hp"]))
 	send_body(id, pdata["corps"], int(pdata["hp"]))
 	broadcast_players()

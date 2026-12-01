@@ -31,6 +31,7 @@ const Personnage := preload("res://scripts/vitrine/personnage.gd")
 var peer_id := 1
 var is_local := false
 var hud: Node = null
+var tenue := {}   # vêtements choisis par ce joueur (scripts/tenue.gd)
 
 var _head: Node3D
 var _camera: Camera3D
@@ -86,7 +87,8 @@ func _ready() -> void:
 		set_physics_process(false)
 		_model = Personnage.new()
 		_model.type = "survivant"
-		_model.graine = peer_id
+		_model.graine = int(tenue.get("corps", peer_id))
+		_model.tenue = tenue
 		add_child(_model)
 		_model.suivre(global_position, rotation.y)
 		_hand.free()
