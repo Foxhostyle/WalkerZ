@@ -1,8 +1,36 @@
 extends CanvasLayer
-## Affichage en jeu : viseur, invite de ramassage, santé, messages, écran de mort et inventaire.
+## Affichage en jeu : invite de ramassage, messages, écran de mort et inventaire.
+## Pas de jauges : l'état du corps se lit dans l'image (souffle court, sang perdu, fièvre) et
+## dans les phrases. F1 réaffiche les aides (viseur, barre de santé, rappel des touches).
 
 const Items := preload("res://scripts/items.gd")
 const InventoryUI := preload("res://scripts/inventory_ui.gd")
+
+## Ce que le corps fait à la vue : bords qui s'assombrissent quand le souffle manque, rouge qui
+## bat quand on saigne, couleurs qui s'éteignent quand le sang manque, image qui flotte avec la fièvre.
+const SENSATIONS := """
+shader_type canvas_item;
+uniform sampler2D ecran : hint_screen_texture, filter_linear;
+uniform float sombre = 0.0;
+uniform float rouge = 0.0;
+uniform float gris = 0.0;
+uniform float trouble = 0.0;
+void fragment(){
+	vec2 uv = SCREEN_UV;
+	vec2 c = UV - 0.5;
+	uv += trouble * 0.006 * vec2(sin(TIME * 1.3 + UV.y * 9.0), cos(TIME * 1.1 + UV.x * 7.0));
+	vec3 col = texture(ecran, uv).rgb;
+	if (trouble > 0.0) {
+		col = mix(col, 0.5 * (texture(ecran, uv + vec2(0.004, 0.0) * trouble).rgb + texture(ecran, uv - vec2(0.004, 0.0) * trouble).rgb), 0.6);
+	}
+	float l = dot(col, vec3(0.3, 0.59, 0.11));
+	col = mix(col, vec3(l), gris);
+	float bord = smoothstep(0.25, 0.8, length(c * vec2(1.0, 0.85)));
+	col *= 1.0 - bord * sombre;
+	col = mix(col, vec3(0.35, 0.0, 0.0), bord * rouge);
+	COLOR = vec4(col, 1.0);
+}
+"""
 
 const BAR_SIZE := Vector2(260, 22)
 
@@ -16,9 +44,22 @@ var _health_text: Label
 var _flash: ColorRect
 var _death: Control
 var _messages: Array[String] = []
+var _sensations: ShaderMaterial
+var _voile: ColorRect
+var _aides: Array[Control] = []   # ce que F1 affiche ou masque
+var _temps := 0.0
 
 
 func _ready() -> void:
+	var sh := Shader.new()
+	sh.code = SENSATIONS
+	_sensations = ShaderMaterial.new()
+	_sensations.shader = sh
+	_voile = ColorRect.new()
+	_voile.material = _sensations
+	add_child(_voile)
+	_voile.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
 	# Voile rouge quand on prend un coup.
 	_flash = ColorRect.new()
 	_flash.color = Color(0.7, 0.0, 0.0, 0.0)
@@ -27,6 +68,7 @@ func _ready() -> void:
 
 	var cross := _label("+", Control.PRESET_CENTER)
 	cross.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_aides.append(cross)
 
 	_prompt = _label("", Control.PRESET_CENTER)
 	_prompt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -38,7 +80,8 @@ func _ready() -> void:
 	_players.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	_players.position += Vector2(-16, 12)
 
-	var hint := _label("Tab : inventaire    Clic gauche : frapper    E : prendre    F2 : lumière    F3 : qualité    F4 : lampe", Control.PRESET_BOTTOM_RIGHT)
+	var hint := _label("Tab : sac et état    Clic : frapper    E : prendre    Maj : courir    C : s'accroupir    F1 : aides    F2 : lumière    F3 : qualité    F4 : lampe", Control.PRESET_BOTTOM_RIGHT)
+	_aides.append(hint)
 	hint.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	hint.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	hint.position += Vector2(-16, -12)
@@ -56,6 +99,50 @@ func _ready() -> void:
 	Net.notice.connect(_add_message)
 	_refresh_players()
 	_refresh_health()
+	for a in _aides:
+		a.visible = false
+
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	var key := event as InputEventKey
+	if key != null and key.pressed and not key.echo and key.keycode == KEY_F1:
+		for a in _aides:
+			a.visible = not a.visible
+
+
+func _process(delta: float) -> void:
+	_temps += delta
+	var corps: Dictionary = Net.body
+	var moi := get_tree().get_first_node_in_group("local_player")
+	var souffle := 100.0
+	if moi != null:
+		souffle = moi.breath
+	var sang := 100.0
+	var saigne := 0.0
+	var mal := 0.0
+	var soif := 100.0
+	if not corps.is_empty():
+		sang = corps["sang"]
+		soif = corps["eau"]
+		mal = maxf(float(corps["fievre"]), maxf(0.0, float(corps["infection"])))
+		for p: Dictionary in corps["plaies"]:
+			if not p["bandee"]:
+				saigne += float(p["saigne"])
+	if Net.health <= 0:
+		saigne = 0.0
+	# Le souffle court bat au rythme de la respiration ; le sang qui coule, au rythme du cœur.
+	var respire := 0.75 + 0.25 * sin(_temps * 5.0)
+	var coeur := 0.6 + 0.4 * absf(sin(_temps * 3.6))
+	var sombre := clampf(1.0 - souffle / 45.0, 0.0, 1.0) * 0.55 * respire + clampf((70.0 - sang) / 40.0, 0.0, 1.0) * 0.5
+	var rouge := clampf(saigne / 7.0, 0.0, 1.0) * 0.5 * coeur + clampf((45.0 - Net.health) / 45.0, 0.0, 1.0) * 0.35
+	var gris := maxf(clampf((80.0 - sang) / 45.0, 0.0, 1.0), clampf((25.0 - soif) / 25.0, 0.0, 1.0) * 0.6)
+	_sensations.set_shader_parameter("sombre", clampf(sombre, 0.0, 0.9))
+	_sensations.set_shader_parameter("rouge", clampf(rouge, 0.0, 0.8))
+	_sensations.set_shader_parameter("gris", gris)
+	var trouble := clampf((mal - 0.2) / 0.6, 0.0, 1.0)
+	_sensations.set_shader_parameter("trouble", trouble)
+	# Quand tout va bien, ce voile ne coûte rien : il n'est pas dessiné.
+	_voile.visible = sombre + rouge + gris + trouble > 0.01
 
 
 func show_prompt(item_id: int) -> void:
@@ -103,6 +190,7 @@ func _build_health_column() -> void:
 	_health_text.position = Vector2(8, 1)
 	bar.add_child(_health_text)
 
+	_aides.append(bar)
 	add_child(column)
 	column.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
 	column.grow_vertical = Control.GROW_DIRECTION_BEGIN

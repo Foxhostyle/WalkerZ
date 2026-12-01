@@ -4,9 +4,16 @@ extends CharacterBody3D
 
 const Items := preload("res://scripts/items.gd")
 const Layout := preload("res://scripts/layout.gd")
+const Corps := preload("res://scripts/corps.gd")
 
 const WALK_SPEED := 3.5
 const SPRINT_SPEED := 6.0
+const CROUCH_SPEED := 1.0     # accroupi : assez lent pour ne pas être entendu
+const CROUCH_EYE := 1.0
+const BREATH_SPRINT := 5.5    # souffle dépensé par seconde de course (18 s à vide, sac léger)
+const BREATH_JUMP := 6.0
+const LIGHT_LOAD := 8.0       # kilos portés sans gêne
+const HEAVY_LOAD := 30.0      # au-delà, on ne peut pas faire pire
 const JUMP_SPEED := 4.5
 const MOUSE_SENSITIVITY := 0.0025
 const REACH := 3.0
@@ -31,6 +38,10 @@ var _hand: Node3D   # ce que le joueur tient
 var _hand_rest := Vector3.ZERO
 var _weapon := "?"  # valeur impossible : force le premier affichage
 var _dead := false
+var breath := 100.0        # souffle : la course et les coups le dépensent
+var winded := false        # à bout de souffle : plus de course tant qu'on n'a pas récupéré
+var crouched := false
+var _fall_speed := 0.0
 var _next_attack := 0.0
 var _swing: Tween
 var _gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity")
@@ -124,7 +135,8 @@ func set_dead(dead: bool) -> void:
 		return
 	_dead = dead
 	if is_local:
-		# La vue tombe au sol.
+		# La vue tombe au sol. Un mort ne gêne plus les zombies : ils ne poussent pas son corps.
+		collision_mask = 1 if dead else 1 | 8
 		_hand.visible = not dead
 		var fall := create_tween().set_parallel()
 		fall.tween_property(_head, "position:y", 0.3 if dead else EYE_HEIGHT, 0.4)
@@ -197,7 +209,13 @@ func _try_attack() -> void:
 	if now < _next_attack:
 		return
 	var weapon: Dictionary = Items.arme(_weapon)
-	_next_attack = now + float(weapon["delai"])
+	# Un coup coûte du souffle. Essoufflé ou blessé au bras, on frappe moins souvent.
+	var cost := 9.0 if _weapon != "" else 5.0
+	var delay := float(weapon["delai"]) / float(Corps.capacites(Net.body)["force"])
+	if breath < cost:
+		delay *= 1.6
+	breath = maxf(0.0, breath - cost)
+	_next_attack = now + delay
 	play_attack()
 	await get_tree().create_timer(HIT_DELAY).timeout
 	Net.request_attack()
@@ -208,18 +226,49 @@ func _physics_process(delta: float) -> void:
 		velocity.y -= _gravity * delta
 	var dir := Vector3.ZERO
 	var speed := WALK_SPEED
+	var can: Dictionary = Corps.capacites(Net.body)
+	# Le sac : jusqu'à 8 kg on ne sent rien, ensuite on ralentit et on s'essouffle plus vite.
+	var charge := clampf((Items.poids(Net.inventory) - LIGHT_LOAD) / (HEAVY_LOAD - LIGHT_LOAD), 0.0, 1.0)
+	var sprinting := false
 	if not _dead:
-		if is_on_floor() and Input.is_action_just_pressed("sauter"):
+		crouched = Input.is_action_pressed("accroupir")
+		if is_on_floor() and Input.is_action_just_pressed("sauter") and not crouched and breath >= BREATH_JUMP:
 			velocity.y = JUMP_SPEED
+			breath -= BREATH_JUMP
 		var input := Input.get_vector("gauche", "droite", "avancer", "reculer")
 		dir = (transform.basis * Vector3(input.x, 0, input.y)).normalized()
-		if Input.is_action_pressed("courir"):
-			speed = SPRINT_SPEED
+		speed *= float(can["vitesse"]) * (1.0 - 0.3 * charge)
+		if crouched:
+			speed = minf(speed, CROUCH_SPEED)
+		elif Input.is_action_pressed("courir") and can["course"] and not winded and dir != Vector3.ZERO:
+			speed = SPRINT_SPEED * float(can["vitesse"]) * (1.0 - 0.3 * charge)
+			sprinting = true
+	else:
+		crouched = false
+	# Souffle : la course le vide, le repos le rend (plus vite immobile).
+	var top: float = can["souffle"]
+	if sprinting:
+		breath -= BREATH_SPRINT * (1.0 + charge) * delta
+		if breath <= 0.0:
+			breath = 0.0
+			winded = true
+	else:
+		breath = minf(top, breath + (7.0 if dir == Vector3.ZERO else 4.0) * delta)
+		if breath > minf(25.0, top * 0.6):
+			winded = false
+	breath = minf(breath, top)
 	velocity.x = dir.x * speed
 	velocity.z = dir.z * speed
+	var falling := -velocity.y if not is_on_floor() else 0.0
 	move_and_slide()
+	# Atterrissage : au-delà d'une certaine vitesse, on se fait mal.
+	if is_on_floor() and _fall_speed > 7.0 and not _dead:
+		Net.request_fall(_fall_speed)
+	_fall_speed = falling if not is_on_floor() else 0.0
+	if not _dead:
+		_head.position.y = lerpf(_head.position.y, CROUCH_EYE if crouched else EYE_HEIGHT, minf(1.0, 10.0 * delta))
 
-	Net.send_state(global_position, rotation.y, _head.rotation.x, Vector2(velocity.x, velocity.z).length())
+	Net.send_state(global_position, rotation.y, _head.rotation.x, Vector2(velocity.x, velocity.z).length(), crouched)
 
 	var item_id := -1
 	if not _dead and not _inventory_open():
@@ -237,6 +286,8 @@ func _inventory_open() -> bool:
 func _on_respawned() -> void:
 	global_position = Layout.player_spawn(peer_id)
 	velocity = Vector3.ZERO
+	breath = 100.0
+	winded = false
 	rotation.y = 0.0
 	_head.rotation.x = 0.0
 

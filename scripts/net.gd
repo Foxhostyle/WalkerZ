@@ -11,6 +11,7 @@ signal item_added(item_id: int)
 signal item_removed(item_id: int)
 signal inventory_changed
 signal health_changed(previous: int)
+signal body_changed
 signal notice(text: String)
 signal player_attacked(peer: int)
 signal zombie_event(zombie_id: int, kind: String)
@@ -26,6 +27,7 @@ var players: Dictionary = {}      # id réseau -> {name, weapon, dead}
 var world_items: Dictionary = {}  # id d'objet -> {type, pos} : objets posés dans le monde
 var inventory: Array = []         # mes objets : {uid, type, slot, x, y, rot}
 var health := 100
+var body: Dictionary = {}       # mon corps : soif, faim, sang, plaies (voir corps.gd)
 var states: Dictionary = {}       # id réseau -> {pos, yaw, pitch, speed}
 var zombies: Dictionary = {}      # id de zombie -> {pos, yaw, mode}
 
@@ -94,15 +96,25 @@ func leave() -> void:
 	world_items = {}
 	inventory = []
 	health = 100
+	body = {}
 	states = {}
 	zombies = {}
 
 
 # --- Ce que chaque joueur envoie ---
 
-func send_state(pos: Vector3, yaw: float, pitch: float, speed: float) -> void:
-	states[my_id()] = {"pos": pos, "yaw": yaw, "pitch": pitch, "speed": speed}
-	_state.rpc(pos, yaw, pitch, speed)
+## "crouched" : accroupi, donc plus bas et plus difficile à voir.
+func send_state(pos: Vector3, yaw: float, pitch: float, speed: float, crouched := false) -> void:
+	states[my_id()] = {"pos": pos, "yaw": yaw, "pitch": pitch, "speed": speed, "crouched": crouched}
+	_state.rpc(pos, yaw, pitch, speed, crouched)
+
+
+## Atterrissage brutal : l'hôte décide des dégâts.
+func request_fall(speed: float) -> void:
+	if server != null:
+		server.fall(1, speed)
+	else:
+		_req_fall.rpc_id(1, speed)
 
 
 func request_pickup(item_id: int) -> void:
@@ -168,6 +180,11 @@ func broadcast_player_attack(peer: int) -> void:
 
 func send_inventory(peer: int, items: Array, hp: int) -> void:
 	_to_peer(peer, "_inventory", [items, hp])
+
+
+## L'état du corps d'un joueur, envoyé à lui seul.
+func send_body(peer: int, corps: Dictionary, hp: int) -> void:
+	_to_peer(peer, "_body", [corps, hp])
 
 
 func send_respawn(peer: int) -> void:
@@ -242,6 +259,7 @@ func _add_player(id: int, pname: String) -> Dictionary:
 	if id == 1:
 		inventory = pdata["items"]
 		health = int(pdata["hp"])
+		body = pdata["corps"]
 	return pdata
 
 
@@ -257,6 +275,7 @@ func _register(pname: String) -> void:
 		pname += "'"
 	var pdata := _add_player(id, pname)
 	_welcome.rpc_id(id, players, world_items, zombies, pdata["items"], int(pdata["hp"]))
+	send_body(id, pdata["corps"], int(pdata["hp"]))
 	broadcast_players()
 
 
@@ -280,8 +299,8 @@ func _players(all_players: Dictionary) -> void:
 # --- Positions des joueurs ---
 
 @rpc("any_peer", "call_remote", "unreliable_ordered")
-func _state(pos: Vector3, yaw: float, pitch: float, speed: float) -> void:
-	states[multiplayer.get_remote_sender_id()] = {"pos": pos, "yaw": yaw, "pitch": pitch, "speed": speed}
+func _state(pos: Vector3, yaw: float, pitch: float, speed: float, crouched: bool) -> void:
+	states[multiplayer.get_remote_sender_id()] = {"pos": pos, "yaw": yaw, "pitch": pitch, "speed": speed, "crouched": crouched}
 
 
 # --- Demandes reçues par l'hôte ---
@@ -317,6 +336,12 @@ func _req_attack() -> void:
 
 
 @rpc("any_peer", "call_remote", "reliable")
+func _req_fall(speed: float) -> void:
+	if server != null:
+		server.fall(multiplayer.get_remote_sender_id(), speed)
+
+
+@rpc("any_peer", "call_remote", "reliable")
 func _req_respawn() -> void:
 	if server != null:
 		server.respawn(multiplayer.get_remote_sender_id())
@@ -342,6 +367,16 @@ func _inventory(items: Array, hp: int) -> void:
 	inventory = items
 	health = hp
 	inventory_changed.emit()
+	if hp != previous:
+		health_changed.emit(previous)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _body(corps: Dictionary, hp: int) -> void:
+	var previous := health
+	body = corps
+	health = hp
+	body_changed.emit()
 	if hp != previous:
 		health_changed.emit(previous)
 

@@ -13,7 +13,7 @@ const DOOR_W := 1.2
 const DOOR_H := 2.1
 
 const ZOMBIE_SPAWN := Vector3(22, 0, 2)
-const LOOT_TYPES := ["conserve", "eau", "bandage", "piles", "antibiotiques", "allumettes"]
+const LOOT_TYPES := ["conserve", "eau", "bandage", "piles", "antibiotiques", "allumettes", "desinfectant", "attelle"]
 
 
 static func house_centers() -> Array[Vector3]:

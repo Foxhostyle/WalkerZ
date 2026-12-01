@@ -5,6 +5,7 @@ extends Node
 const Items := preload("res://scripts/items.gd")
 const Grid := preload("res://scripts/grid.gd")
 const Layout := preload("res://scripts/layout.gd")
+const Corps := preload("res://scripts/corps.gd")
 
 const SAVE_VERSION := 2
 const PICKUP_RANGE := 4.0
@@ -16,17 +17,44 @@ const ATTACK_NOISE := 10.0  # distance à laquelle un coup s'entend
 var save_file := "user://monde.sav"
 var next_id := 0
 var items: Dictionary = {}    # id d'objet -> {type, pos} : objets posés dans le monde
-var players: Dictionary = {}  # pseudo -> {hp, items} ; items : [{uid, type, slot, x, y, rot}]
+var players: Dictionary = {}  # pseudo -> {hp, items, corps} ; corps : voir corps.gd ; items : [{uid, type, slot, x, y, rot}]
 var zombies: Dictionary = {}  # id de zombie -> {pos, yaw, hp, mode}
 
 var _last_attack: Dictionary = {}  # id réseau -> heure du dernier coup (s)
 var _autosave := 0.0
+var _pouls := 0.0   # le corps des joueurs vit par pas d'une seconde
+var _rng := RandomNumberGenerator.new()
 
 
 func _process(delta: float) -> void:
 	_autosave += delta
 	if _autosave >= AUTOSAVE_SECONDS:
 		save()
+	_pouls += delta
+	if _pouls >= 1.0:
+		_live(_pouls)
+		_pouls = 0.0
+
+
+## Fait vivre le corps de chaque joueur présent : soif, faim, saignements, fièvre, maladie.
+func _live(dt: float) -> void:
+	for peer: int in Net.players.keys():
+		var pdata := _alive(peer)
+		if pdata.is_empty():
+			continue
+		var effort := 0.0
+		if Net.states.has(peer):
+			effort = clampf(float(Net.states[peer]["speed"]) / 6.0, 0.0, 1.0)
+		var bilan: Dictionary = Corps.vivre(pdata["corps"], dt, effort)
+		for texte: String in bilan["messages"]:
+			Net.notify(peer, texte)
+		var degats: int = bilan["degats"]
+		if degats != 0:
+			pdata["hp"] = clampi(int(pdata["hp"]) - degats, 0, MAX_HP)
+		if int(pdata["hp"]) <= 0:
+			_kill(peer, pdata, bilan["cause"])
+		else:
+			Net.send_body(peer, pdata["corps"], int(pdata["hp"]))
 
 
 # --- Monde et sauvegarde ---
@@ -80,7 +108,9 @@ func save() -> void:
 
 func player_data(pname: String) -> Dictionary:
 	if not players.has(pname):
-		players[pname] = {"hp": MAX_HP, "items": []}
+		players[pname] = {"hp": MAX_HP, "items": [], "corps": Corps.neuf()}
+	if not players[pname].has("corps"):
+		players[pname]["corps"] = Corps.neuf()  # sauvegarde d'avant le corps
 	return players[pname]
 
 
@@ -123,6 +153,7 @@ func _changed(peer: int, pdata: Dictionary) -> void:
 		info["dead"] = dead
 		Net.broadcast_players()
 	Net.send_inventory(peer, pdata["items"], int(pdata["hp"]))
+	Net.send_body(peer, pdata["corps"], int(pdata["hp"]))
 	save()
 
 
@@ -192,12 +223,14 @@ func use_item(peer: int, uid: int) -> void:
 	if it.is_empty():
 		return
 	var info: Dictionary = Items.TYPES[it["type"]]
-	if not info.has("soin"):
+	if not info.has("effet"):
 		return
-	if int(pdata["hp"]) >= MAX_HP:
-		Net.notify(peer, "Tu n'es pas blessé.")
-		return
-	pdata["hp"] = mini(MAX_HP, int(pdata["hp"]) + int(info["soin"]))
+	var effet: Array = info["effet"]
+	var resultat: Dictionary = Corps.soigner(pdata["corps"], effet[0], effet[1])
+	if resultat["texte"] != "":
+		Net.notify(peer, resultat["texte"])
+	if not resultat["ok"]:
+		return  # l'objet ne servirait à rien : on le garde
 	inv.erase(it)
 	_changed(peer, pdata)
 
@@ -265,19 +298,41 @@ func attack(peer: int) -> void:
 		zombie.hurt(int(weapon["degats"]), feet, float(weapon["recul"]), peer)
 
 
-func damage_player(peer: int, amount: int) -> void:
+## "by_zombie" : le coup laisse une plaie (morsure ou entaille) en plus des dégâts.
+func damage_player(peer: int, amount: int, by_zombie := false) -> void:
 	var pdata := _alive(peer)
 	if pdata.is_empty():
 		return
 	pdata["hp"] = maxi(0, int(pdata["hp"]) - amount)
 	if int(pdata["hp"]) == 0:
 		_kill(peer, pdata)
+		return
+	if by_zombie:
+		Net.notify(peer, Corps.coup_de_zombie(pdata["corps"], _rng))
+	_changed(peer, pdata)
+
+
+## Un joueur annonce un atterrissage brutal.
+func fall(peer: int, speed: float) -> void:
+	var pdata := _alive(peer)
+	if pdata.is_empty():
+		return
+	var avant: int = (pdata["corps"]["plaies"] as Array).size()
+	var degats: int = Corps.chute(pdata["corps"], clampf(speed, 0.0, 60.0), _rng)
+	if degats <= 0:
+		return
+	if (pdata["corps"]["plaies"] as Array).size() > avant:
+		Net.notify(peer, "Ta jambe a craqué en touchant le sol.")
+	pdata["hp"] = maxi(0, int(pdata["hp"]) - degats)
+	if int(pdata["hp"]) == 0:
+		_kill(peer, pdata, "d'une chute")
 	else:
 		_changed(peer, pdata)
 
 
 ## Le joueur meurt : tout ce qu'il portait tombe au sol autour de lui.
-func _kill(peer: int, pdata: Dictionary) -> void:
+func _kill(peer: int, pdata: Dictionary, cause := "") -> void:
+	pdata["hp"] = 0
 	var inv: Array = pdata["items"]
 	for i in inv.size():
 		var it: Dictionary = inv[i]
@@ -286,7 +341,10 @@ func _kill(peer: int, pdata: Dictionary) -> void:
 		_add_world_item(int(it["uid"]), it["type"], _ground_spot(peer, it["type"], offset))
 	pdata["items"] = []
 	_changed(peer, pdata)
-	Net.notify_all("%s est mort." % Net.players[peer]["name"])
+	if cause == "":
+		Net.notify_all("%s est mort." % Net.players[peer]["name"])
+	else:
+		Net.notify_all("%s est mort %s." % [Net.players[peer]["name"], cause])
 
 
 func respawn(peer: int) -> void:
@@ -294,6 +352,7 @@ func respawn(peer: int) -> void:
 	if pdata.is_empty() or int(pdata["hp"]) > 0:
 		return
 	pdata["hp"] = MAX_HP
+	pdata["corps"] = Corps.neuf()
 	_changed(peer, pdata)
 	Net.send_respawn(peer)
 

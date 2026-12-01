@@ -16,6 +16,8 @@ const ATTACK_WINDUP := 0.45   # temps d'armement : c'est le moment de reculer
 const ATTACK_COOLDOWN := 1.1
 const ATTACK_DAMAGE := 20
 const EYE := Vector3(0, 1.5, 0)
+const CROUCH_HEAD := Vector3(0, 0.95, 0)  # hauteur de la tête d'un joueur accroupi
+const CROUCH_SIGHT := 0.6                # accroupi, on est vu de moins loin
 const CHEST := Vector3(0, 1.2, 0)
 
 var zombie_id := 0
@@ -128,8 +130,11 @@ func _perceive() -> void:
 		var speed: float = state["speed"]
 		var heard := (speed > 4.5 and dist <= NOISE_RUN) or (speed > 1.0 and dist <= NOISE_WALK)
 		var seen := false
-		if dist <= SIGHT_RANGE and (dist <= CLOSE_RANGE or forward.dot(to / dist) >= SIGHT_DOT):
-			seen = Net.world.line_clear(global_position + EYE, player_pos + EYE)
+		# Accroupi, on est plus bas (une voiture suffit à cacher) et on se remarque de moins loin.
+		var crouched: bool = state.get("crouched", false)
+		var sight := SIGHT_RANGE * (CROUCH_SIGHT if crouched else 1.0)
+		if dist <= sight and (dist <= CLOSE_RANGE or forward.dot(to / dist) >= SIGHT_DOT):
+			seen = Net.world.line_clear(global_position + EYE, player_pos + (CROUCH_HEAD if crouched else EYE))
 		if (seen or heard) and dist < best_dist:
 			best = id
 			best_dist = dist
@@ -196,7 +201,7 @@ func _strike() -> void:
 		return
 	var target_pos: Vector3 = Net.states[_target]["pos"]
 	if _flat(target_pos - global_position).length() <= ATTACK_REACH and _can_hit(target_pos):
-		Net.server.damage_player(_target, ATTACK_DAMAGE)
+		Net.server.damage_player(_target, ATTACK_DAMAGE, true)
 
 
 ## Il reçoit un coup (appelé par l'hôte).

@@ -7,6 +7,7 @@ extends Control
 ## L'affichage ne décide de rien : il envoie des demandes, et montre l'inventaire tel que l'hôte le renvoie.
 
 const Items := preload("res://scripts/items.gd")
+const Corps := preload("res://scripts/corps.gd")
 const Grid := preload("res://scripts/grid.gd")
 
 const CELL := 56.0
@@ -41,6 +42,7 @@ func _ready() -> void:
 	visible = false
 	Net.inventory_changed.connect(_on_inventory_changed)
 	Net.health_changed.connect(_on_health_changed)
+	Net.body_changed.connect(queue_redraw)
 	Net.players_changed.connect(_on_players_changed)
 
 
@@ -167,8 +169,8 @@ func press_right(pos: Vector2) -> void:
 	if not it.is_empty():
 		_menu_item = it
 		var info: Dictionary = Items.TYPES[it["type"]]
-		if info.has("soin"):
-			_menu.append({"label": "Utiliser", "action": "use"})
+		if info.has("effet"):
+			_menu.append({"label": info["usage"], "action": "use"})
 		if info.has("arme"):
 			if it["slot"] == "main":
 				_menu.append({"label": "Ranger dans le sac", "action": "stow"})
@@ -282,14 +284,23 @@ func _draw() -> void:
 	draw_rect(slot, C_LINE, false, 1.0)
 	_text("EN MAIN", slot.position + Vector2(10.0, 33.0), 13, C_DIM)
 
-	# Santé et rappel des commandes
+	# Ce que le corps ressent (pas de chiffres), le poids du sac, et le rappel des commandes.
 	var left := slot.position + Vector2(0.0, CELL)
-	_text("Santé  %d / 100" % Net.health, left + Vector2(0.0, 34.0), 14, C_TEXT)
-	draw_rect(Rect2(left + Vector2(0.0, 44.0), Vector2(SLOT_W, 8.0)), Color(0, 0, 0, 0.6))
-	draw_rect(Rect2(left + Vector2(0.0, 44.0), Vector2(SLOT_W * clampf(Net.health / 100.0, 0.0, 1.0), 8.0)), Color(0.72, 0.12, 0.1))
-	var help := ["Glisser : déplacer", "R : pivoter", "Clic droit : actions", "Lâcher hors du panneau : jeter", "Tab : fermer"]
+	_text("COMMENT TU TE SENS", left + Vector2(0.0, 30.0), 13, C_DIM)
+	var lines := Corps.ressenti(Net.body)
+	if Net.health < 35:
+		lines.append("Tu tiens à peine debout.")
+	elif Net.health < 70:
+		lines.append("Tu as mal partout.")
+	for i in lines.size():
+		_text(lines[i], left + Vector2(0.0, 50.0 + i * 18.0), 12, C_TEXT)
+	var bas := 50.0 + lines.size() * 18.0 + 12.0
+	var kilos := Items.poids(Net.inventory)
+	var charge := "léger" if kilos <= 8.0 else ("lourd" if kilos <= 18.0 else "très lourd")
+	_text("Sac : %.1f kg (%s)" % [kilos, charge], left + Vector2(0.0, bas), 12, C_TEXT)
+	var help := ["Glisser : déplacer", "R : pivoter", "Clic droit : utiliser, jeter", "Tab : fermer"]
 	for i in help.size():
-		_text(help[i], left + Vector2(0.0, 96.0 + i * 20.0), 12, C_DIM)
+		_text(help[i], left + Vector2(0.0, bas + 26.0 + i * 18.0), 11, C_DIM)
 
 	# Grille
 	draw_rect(grid, C_CELL)

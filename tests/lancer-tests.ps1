@@ -69,6 +69,9 @@ Invoke-Game @('--host', '--new', '--name=Hote', '--save=user://test4.sav', '--te
 "=== 6. Hote seul : poursuite jusque dans une maison ==="
 Invoke-Game @('--host', '--new', '--name=Hote', '--save=user://test5.sav', '--test=poursuite')
 
+"=== 7. Hote seul : le corps (souffle, soif, plaies, soins, maladie) ==="
+Invoke-Game @('--host', '--new', '--name=Hote', '--save=user://test6.sav', '--test=survie')
+
 Remove-Item "$env:APPDATA\Godot\app_userdata\Walker Z\test*.sav" -ErrorAction SilentlyContinue
 "=== Total des echecs : $total ==="
 exit $total
