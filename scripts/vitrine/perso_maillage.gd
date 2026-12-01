@@ -18,7 +18,7 @@ const NOMS := ["bassin", "ventre", "poitrine", "cou", "tete", "bras_g", "bras_d"
 const COTES := 14
 
 ## Matières (lues par le programme d'affichage plus bas).
-enum { TISSU, PEAU, CUIR, CHEVEUX, BOIS, JEAN, LAINE, OEIL }
+enum { TISSU, PEAU, CUIR, CHEVEUX, BOIS, JEAN, LAINE, OEIL, VISAGE }
 
 const AVANT := -PI / 2.0   # angle du milieu du devant sur un anneau du tronc
 
@@ -32,6 +32,8 @@ varying flat float matiere;
 varying vec2 oc;              // x : lumière qui arrive (1 = dégagé) ; y : salissure
 varying vec3 teinte;
 varying float sang;
+varying vec4 fq;               // visage : position sur le visage type (x, y), part de face, barbe. Cheveux : z = distance au bord
+varying vec2 par;              // clarté des poils, âge
 
 float h13(vec3 p){ p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
 float vn(vec3 p){
@@ -56,6 +58,8 @@ void vertex(){
 	vec3 c = COLOR.rgb;
 	teinte = mix(pow((c + 0.055) / 1.055, vec3(2.4)), c / 12.92, lessThan(c, vec3(0.04045)));
 	sang = COLOR.a;
+	fq = CUSTOM1;
+	par = UV2;
 }
 
 void fragment(){
@@ -93,7 +97,7 @@ void fragment(){
 		rough = 0.96;
 		spec = 0.2;
 		duvet = m == 6 ? 0.55 : 0.3;
-	} else if (m == 1) {
+	} else if (m == 1 || m == 8) {
 		// Peau : jamais unie. Morte, elle se marbre et les veines ressortent.
 		float marbre = vn(rp * 17.0 + 11.0);
 		col *= 0.88 + 0.22 * moyen;
@@ -103,6 +107,91 @@ void fragment(){
 		h = moyen * 0.0012 + vn(rp * 300.0) * 0.00025 * pres;
 		rough = mix(0.6, 0.72, mort);
 		spec = 0.35;
+		if (m == 8) {
+			// Le visage est dessiné point par point sur un visage type : il suit ensuite la forme de chacun.
+			vec2 q = fq.xy;
+			float f = fq.z;
+			float ax = abs(q.x);
+			float net = smoothstep(0.004, 0.0012, length(fwidth(q)));
+			vec3 c_poil = vec3(par.x) * vec3(1.0, 0.86, 0.72);
+			// Oeil : une fente en amande, le globe derrière.
+			vec2 e = vec2(ax - 0.031, q.y - 0.013);
+			float ex = e.x / 0.0135;
+			float haut = mix(0.0052, 0.0044, mort) * (1.0 - ex * ex);
+			float bas = -0.0036 * (1.0 - ex * ex);
+			float dedans = min(haut - e.y, e.y - bas);
+			float oeil = smoothstep(0.0, 0.0006, dedans) * f;
+			float cerne = exp(-pow(e.x / 0.02, 2.0) - pow((e.y + 0.003) / 0.012, 2.0)) * f;
+			col = mix(col, col * mix(vec3(0.82, 0.7, 0.7), vec3(0.42, 0.3, 0.34), mort), cerne * 0.85);
+			h -= 0.0007 * exp(-pow((e.y - haut - 0.0045) / 0.0013, 2.0)) * step(abs(ex), 1.3) * f;
+			h -= 0.0005 * exp(-pow((e.y - bas + 0.0065) / 0.0022, 2.0)) * step(abs(ex), 1.2) * f;
+			float cils = smoothstep(0.0013, 0.0, -dedans) * step(abs(ex), 1.08) * (e.y > 0.0 ? 1.0 : 0.45);
+			col *= 1.0 - 0.7 * cils * f * (1.0 - oeil);
+			float r = length(e - vec2(-0.0004, 0.0007));
+			vec3 blanc = mix(vec3(0.4, 0.36, 0.33), vec3(0.17, 0.165, 0.125), mort);
+			blanc = mix(blanc, blanc * vec3(1.0, 0.55, 0.5), 0.5 * smoothstep(0.45, 0.7, vn(vec3(q * 900.0, 2.0))) * mort);
+			blanc *= 1.0 - 0.55 * smoothstep(0.004, 0.0135, abs(e.x));
+			vec3 iris = mix(vec3(0.075, 0.05, 0.03), vec3(0.2, 0.22, 0.21), mort);
+			iris *= 0.6 + 0.8 * vn(vec3(atan(e.y, e.x) * 7.0, r * 700.0, 3.0));
+			iris *= 1.0 - 0.5 * smoothstep(0.0042, 0.0056, r);
+			vec3 globe = mix(blanc, iris, smoothstep(0.0058, 0.0051, r));
+			globe = mix(globe, vec3(0.006), smoothstep(0.0024, 0.0018, r) * mix(1.0, 0.5, mort));
+			globe *= mix(0.3, 1.0, smoothstep(0.0, 0.0034, haut - e.y));
+			col = mix(col, globe, oeil);
+			h *= 1.0 - oeil;
+			rough = mix(rough, mix(0.1, 0.35, mort), oeil);
+			spec = mix(spec, mix(0.7, 0.4, mort), oeil);
+			// Sourcils : des poils couchés vers la tempe.
+			float sy = 0.0318 + 0.0035 * sin(clamp((ax - 0.008) / 0.045, 0.0, 1.0) * 3.1416) - 0.006 * smoothstep(0.036, 0.056, ax);
+			float sep = 0.0042 * (1.0 - 0.6 * smoothstep(0.028, 0.056, ax));
+			float sourcil = smoothstep(sep, sep * 0.3, abs(q.y - sy)) * smoothstep(0.006, 0.012, ax) * smoothstep(0.057, 0.05, ax) * f;
+			sourcil *= mix(0.75, 0.45 + 0.7 * vn(vec3(q.x * 1300.0 + q.y * 500.0, q.y * 500.0, 1.0)), net);
+			col = mix(col, c_poil * 0.6, clamp(sourcil, 0.0, 1.0) * mix(0.9, 0.6, mort));
+			// Narines.
+			float narine = exp(-pow((ax - 0.0082) / 0.0038, 2.0) - pow((q.y + 0.0352) / 0.0021, 2.0)) * f;
+			col *= 1.0 - 0.85 * narine;
+			// Lèvres, et entre elles la bouche : fermée chez le vivant, entrouverte sur les dents chez le mort.
+			float xm = q.x / 0.024;
+			float lv = clamp(1.0 - xm * xm, 0.0, 1.0);
+			float my = q.y + 0.0588 + 0.0025 * xm * xm * mort;   // les coins tombent chez le mort
+			float l_haut = 0.0052 * lv * (1.0 - 0.3 * exp(-pow(q.x / 0.004, 2.0)));
+			float l_bas = -0.0068 * lv;
+			float levre = smoothstep(0.0, 0.0012, min(l_haut - my, my - l_bas)) * step(abs(xm), 1.0) * f;
+			vec3 c_levre = mix(col * vec3(0.92, 0.62, 0.6), col * vec3(0.55, 0.44, 0.48), mort);
+			c_levre *= 1.0 - 0.25 * net * smoothstep(0.55, 0.8, vn(vec3(q.x * 1500.0, q.y * 150.0, 5.0)));
+			col = mix(col, c_levre, levre * 0.9);
+			h += 0.0005 * levre;
+			float fente = mix(0.0006 * lv, 0.0036 * clamp(1.0 - pow(q.x / 0.016, 2.0), 0.0, 1.0), mort);
+			float ouvert = (1.0 - smoothstep(fente * 0.5, fente, abs(my + 0.0008 * mort))) * step(0.00005, fente) * f;
+			vec3 c_bouche = vec3(0.012, 0.006, 0.006);
+			float dent = smoothstep(-0.0002, 0.0008, my + 0.0008) * mort;
+			float entre = smoothstep(0.08, 0.2, abs(fract(q.x / 0.0042 + 0.5) - 0.5));
+			c_bouche = mix(c_bouche, vec3(0.3, 0.27, 0.19) * (0.5 + 0.5 * entre) * (0.6 + 0.6 * vn(vec3(q * 600.0, 9.0))), dent * 0.9);
+			col = mix(col, c_bouche, ouvert);
+			h -= 0.0012 * ouvert;
+			rough = mix(rough, 0.4, ouvert * dent);
+			// Pli du nez à la bouche, rides du front : ils se creusent avec l'âge.
+			float age = par.y + 0.5 * mort;
+			vec2 pa = vec2(0.0135, -0.034); vec2 pb = vec2(0.027, -0.062);
+			vec2 ab = pb - pa; vec2 aq = vec2(ax, q.y) - pa;
+			float dpli = length(aq - ab * clamp(dot(aq, ab) / dot(ab, ab), 0.0, 1.0));
+			float pli = smoothstep(0.0028, 0.0, dpli) * f;
+			h -= 0.0007 * (0.3 + age) * pli;
+			col *= 1.0 - 0.22 * (0.2 + age) * pli;
+			float front = smoothstep(0.042, 0.05, q.y) * smoothstep(0.082, 0.07, q.y) * smoothstep(0.05, 0.035, ax) * f;
+			float ride = smoothstep(0.8, 1.0, sin(q.y * 700.0 + 5.0 * vn(vec3(q.x * 55.0, q.y * 30.0, 7.0)))) * smoothstep(0.35, 0.6, vn(vec3(q * 90.0, 4.0))) * front * age * net;
+			h -= 0.0004 * ride;
+			col *= 1.0 - 0.07 * ride;
+			// Barbe naissante : la mâchoire, le menton, le dessus de la lèvre.
+			float zone = smoothstep(-0.03, -0.047, q.y) * (1.0 - levre) * (1.0 - ouvert) * smoothstep(0.3, 0.75, f + 0.4);
+			float grain = mix(0.5, vn(rp * 1300.0), pres);
+			col = mix(col, c_poil * 0.5, fq.w * zone * (0.3 + 0.5 * grain));
+			// Le mort : plaies sèches qui ne se sont jamais refermées.
+			float plaie = smoothstep(0.8, 0.86, vn(rp * 75.0 + 19.0)) * smoothstep(0.45, 0.6, vn(rp * 13.0 + 3.0)) * mort * (1.0 - oeil);
+			col = mix(col, vec3(0.03, 0.014, 0.013), plaie * 0.7);
+			h -= 0.0008 * plaie;
+			rough = mix(rough, 0.5, plaie);
+		}
 	} else if (m == 2) {
 		// Cuir et caoutchouc : lisses, rayés, ternis par endroits.
 		float rayure = vn(rp * vec3(90.0, 260.0, 90.0));
@@ -115,6 +204,8 @@ void fragment(){
 		// Cheveux : des mèches, pas une calotte.
 		float meche = vn(rp * vec3(210.0, 16.0, 210.0));
 		float touffe = vn(rp * vec3(48.0, 9.0, 48.0) + 4.0);
+		// La chevelure s'effiloche à sa lisière au lieu de finir en dents de scie.
+		if (fq.z + (meche - 0.5) * 0.13 + (touffe - 0.5) * 0.05 < 0.0) { discard; }
 		col *= 0.75 + 0.3 * meche + 0.2 * touffe;
 		h = touffe * 0.004 + meche * 0.0012 * pres;
 		rough = 0.72;
@@ -168,6 +259,12 @@ var _w := PackedFloat32Array()
 var _i := PackedInt32Array()
 var _x := PackedFloat32Array()    # position au repos + matière
 var _uv := PackedVector2Array()   # lumière reçue, salissure
+var _x1 := PackedFloat32Array()   # visage : (x, y, face, barbe) ; cheveux : distance au bord
+var _uv2 := PackedVector2Array()  # clarté des poils, âge
+var _q1 := [0.0, 0.0, 1.0, 0.0]   # valeurs du prochain sommet
+var _q2 := Vector2.ZERO
+var _fq := Vector3.ZERO           # dernier point calculé par _forme_tete, sur le visage type
+var _vis := {}                    # traits du visage
 var _type := ""
 var _rng := RandomNumberGenerator.new()
 var _mat := TISSU
@@ -270,12 +367,25 @@ static func apparence(type: String, graine: int) -> Dictionary:
 			"c_bonnet": bonnets[r.randi() % bonnets.size()]}
 
 
+## Les traits du visage, entre -1 et 1 autour du visage type. La graine 0 est le visage type.
+static func traits(type: String, graine: int) -> Dictionary:
+	var r := RandomNumberGenerator.new()
+	r.seed = hash([type, graine, 23])
+	var out := {}
+	for nom: String in ["machoire", "menton", "nez", "nez_large", "arcade", "joues", "crane", "levres"]:
+		out[nom] = 0.0 if graine == 0 else r.randf_range(-1.0, 1.0)
+	out["barbe"] = 0.35 if graine == 0 else maxf(0.0, r.randf_range(-0.4, 0.9))
+	out["age"] = 0.3 if graine == 0 else r.randf_range(0.0, 1.0)
+	return out
+
+
 func construire(type: String, graine: int) -> void:
 	_type = type
 	_mort = type == "zombie"
 	_rng.seed = hash([type, graine, 7])
 	m = mesures(type, graine)
 	st = apparence(type, graine)
+	_vis = traits(type, graine)
 	_ts = m["s"]
 	_poses_de_repos()
 	if _mort:
@@ -299,12 +409,15 @@ func construire(type: String, graine: int) -> void:
 	arrays[Mesh.ARRAY_COLOR] = _c
 	arrays[Mesh.ARRAY_TEX_UV] = _uv
 	arrays[Mesh.ARRAY_CUSTOM0] = _x
+	arrays[Mesh.ARRAY_CUSTOM1] = _x1
+	arrays[Mesh.ARRAY_TEX_UV2] = _uv2
 	arrays[Mesh.ARRAY_BONES] = _b
 	arrays[Mesh.ARRAY_WEIGHTS] = _w
 	arrays[Mesh.ARRAY_INDEX] = _i
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {},
-			Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
+			(Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
+			| (Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM1_SHIFT))
 	mesh.surface_set_material(0, _matiere(_mort))
 	# Le maillage suit des os qui s'éloignent de leur pose de repos (chute, coups) :
 	# une boîte englobante large évite qu'il disparaisse au bord de l'écran.
@@ -920,6 +1033,8 @@ func _main(k: int, couleur: Color, pose: String) -> void:
 
 ## Le crâne et le visage : une direction (depuis le centre de la tête) donne un point de la surface.
 ## Tout est en mètres pour une taille de référence ; le visage regarde vers -Z.
+## On sculpte d'abord un visage type (les yeux, le nez, la bouche y sont toujours au même
+## endroit : l'affichage s'y repère), puis on le déforme selon les traits du personnage.
 func _forme_tete(d: Vector3) -> Vector3:
 	var lx := 0.077
 	var ly := 0.114
@@ -937,69 +1052,89 @@ func _forme_tete(d: Vector3) -> Vector3:
 	# Le dessous du menton est plat ; une mâchoire morte pend un peu.
 	p.y = maxf(p.y, -ly * (0.93 if _mort else 0.89))
 	var face := smoothstep(-0.2, -0.62, d.z)
+	var fx := p.x
+	var fy := p.y
+	_fq = Vector3(fx, fy, face)
 	if face > 0.0:
-		var ax := absf(p.x)
+		var ax := absf(fx)
 		var out := 0.0
-		# Nez : il part d'entre les yeux et tombe net sous la pointe.
-		out += 0.021 * exp(-pow(p.x / 0.0115, 2.0)) * smoothstep(0.03, -0.022, p.y) * smoothstep(-0.04, -0.026, p.y)
-		# Arcades, pommettes, bouche, menton.
-		out += 0.005 * exp(-pow((p.y - 0.031) / 0.011, 2.0)) * exp(-pow(p.x / 0.055, 2.0))
-		out += 0.004 * exp(-pow((ax - 0.046) / 0.016, 2.0) - pow((p.y + 0.012) / 0.014, 2.0))
-		out += 0.0045 * exp(-pow(p.x / 0.03, 2.0) - pow((p.y + 0.058) / 0.016, 2.0))
-		out += 0.006 * exp(-pow(p.x / 0.02, 2.0) - pow((p.y + 0.092) / 0.014, 2.0))
-		# Orbites.
-		out -= (0.012 if _mort else 0.009) * exp(-pow((ax - 0.031) / 0.015, 2.0) - pow((p.y - 0.013) / 0.0105, 2.0))
-		if _mort:
-			# Joues creuses, bouche entrouverte.
-			out -= 0.008 * exp(-pow((ax - 0.04) / 0.018, 2.0) - pow((p.y + 0.046) / 0.02, 2.0))
-			out -= 0.009 * exp(-pow(p.x / 0.017, 2.0) - pow((p.y + 0.066) / 0.011, 2.0))
+		# Front bombé, arcades.
+		out += 0.003 * exp(-pow((fy - 0.06) / 0.025, 2.0) - pow(fx / 0.05, 2.0))
+		out += 0.0055 * (1.0 + 0.5 * float(_vis["arcade"])) * exp(-pow((fy - 0.032) / 0.009, 2.0) - pow(fx / 0.052, 2.0)) * (0.7 + 0.3 * smoothstep(0.0, 0.02, ax))
+		# L'oeil : une orbite creuse, le globe qui la remplit, la paupière qui le couvre.
+		var ex := ax - 0.031
+		var ey := fy - 0.013
+		out -= (0.0125 if _mort else 0.0095) * exp(-pow(ex / 0.0155, 2.0) - pow(ey / 0.011, 2.0))
+		out += 0.0056 * exp(-pow(ex / 0.0105, 2.0) - pow(ey / 0.0075, 2.0))
+		out += 0.0022 * exp(-pow(ex / 0.014, 2.0) - pow((ey - 0.0085) / 0.003, 2.0))
+		# Le nez : une arête étroite qui s'élargit, une pointe ronde, deux ailes, et le dessous qui tombe net.
+		var arete := smoothstep(0.034, -0.02, fy) * smoothstep(-0.04, -0.03, fy)
+		var large := lerpf(0.0065, 0.0105, smoothstep(0.02, -0.03, fy))
+		var nez := 0.019 * exp(-pow(fx / large, 2.0)) * arete
+		nez += 0.006 * exp(-pow(fx / 0.009, 2.0) - pow((fy + 0.027) / 0.007, 2.0))
+		nez += 0.0055 * exp(-pow((ax - 0.0125) / 0.0055, 2.0) - pow((fy + 0.031) / 0.0055, 2.0))
+		out += nez * (1.0 + 0.25 * float(_vis["nez"]))
+		# Pommettes, joues, tempes.
+		out += 0.0045 * exp(-pow((ax - 0.046) / 0.016, 2.0) - pow((fy + 0.01) / 0.013, 2.0))
+		out += 0.004 * (float(_vis["joues"]) - (1.6 if _mort else 0.0)) * exp(-pow((ax - 0.039) / 0.02, 2.0) - pow((fy + 0.045) / 0.022, 2.0))
+		out -= 0.003 * exp(-pow((ax - 0.06) / 0.012, 2.0) - pow((fy - 0.035) / 0.02, 2.0))
+		# Le pli qui descend de l'aile du nez au coin de la bouche.
+		out -= 0.0018 * exp(-pow((ax - 0.0135 + (fy + 0.034) * 0.48) / 0.004, 2.0)) * smoothstep(-0.03, -0.036, fy) * smoothstep(-0.066, -0.056, fy)
+		# La bouche : un museau, deux lèvres, la fente entre elles, le creux sous la lèvre, le menton.
+		var bx := exp(-pow(fx / 0.026, 2.0))
+		var charnu := 1.0 + 0.35 * float(_vis["levres"])
+		out += 0.005 * exp(-pow(fx / 0.03, 2.0) - pow((fy + 0.058) / 0.017, 2.0))
+		out += 0.0026 * charnu * bx * exp(-pow((fy + 0.0545) / 0.0035, 2.0))
+		out += 0.0032 * charnu * bx * exp(-pow((fy + 0.0645) / 0.0042, 2.0))
+		out -= (0.004 if _mort else 0.0022) * exp(-pow(fx / 0.02, 2.0) - pow((fy + 0.0592) / 0.002, 2.0))
+		out -= 0.003 * exp(-pow(fx / 0.022, 2.0) - pow((fy + 0.075) / 0.005, 2.0))
+		out += 0.007 * exp(-pow(fx / 0.02, 2.0) - pow((fy + 0.09) / 0.012, 2.0))
 		p.z -= out * face
+	# Les traits propres au personnage déforment le visage type.
+	p.x *= (1.0 + 0.11 * float(_vis["machoire"]) * smoothstep(-0.01, -0.07, fy)) * (1.0 + 0.035 * float(_vis["crane"]))
+	p.y -= 0.009 * float(_vis["menton"]) * smoothstep(-0.035, -0.1, fy)
+	p.x *= 1.0 + 0.22 * float(_vis["nez_large"]) * exp(-pow(fx / 0.022, 2.0) - pow((fy + 0.03) / 0.014, 2.0)) * face
 	return p * _ts
 
 
-func _couleur_tete(d: Vector3, p: Vector3) -> Color:
-	p /= _ts
+func _couleur_tete(d: Vector3, _p: Vector3) -> Color:
+	var fx := _fq.x
+	var fy := _fq.y
+	var face := _fq.z
+	_q1 = [fx, fy, face, float(_vis["barbe"]) * (0.5 if _mort else 1.0)]
 	var col := _c_peau
-	var ax := absf(p.x)
-	var face := smoothstep(-0.2, -0.62, d.z)
-	# Les ombres du visage : orbites, dessous du nez, creux des joues.
-	var orbite := exp(-pow((ax - 0.031) / 0.017, 2.0) - pow((p.y - 0.013) / 0.012, 2.0)) * face
-	col = col.lerp(Color(0.07, 0.055, 0.055) if _mort else col.darkened(0.45), orbite * (0.85 if _mort else 0.55))
-	var bouche := exp(-pow(p.x / (0.018 if _mort else 0.024), 2.0) - pow((p.y + 0.062) / 0.008, 2.0)) * face
+	var ax := absf(fx)
+	# Les grandes ombres du visage : orbites, joues creuses. Le détail est dessiné à l'affichage.
+	var orbite := exp(-pow((ax - 0.031) / 0.019, 2.0) - pow((fy - 0.014) / 0.013, 2.0)) * face
+	col = col.lerp(Color(0.1, 0.075, 0.08) if _mort else col.darkened(0.35), orbite * (0.6 if _mort else 0.3))
 	if _mort:
-		col = col.lerp(Color(0.07, 0.03, 0.03), minf(1.0, bouche * 1.3))
-		col = col.lerp(col.darkened(0.35), exp(-pow((ax - 0.04) / 0.02, 2.0) - pow((p.y + 0.046) / 0.022, 2.0)) * face)
+		col = col.lerp(col.darkened(0.35), exp(-pow((ax - 0.04) / 0.02, 2.0) - pow((fy + 0.046) / 0.022, 2.0)) * face)
 	else:
-		col = col.lerp(Color(col.r * 0.8, col.g * 0.62, col.b * 0.62), bouche * 0.8)
-		# L'ombre de la barbe.
-		col = col.lerp(col.darkened(0.3), 0.5 * face * smoothstep(-0.03, -0.075, p.y))
-	col = col.lerp(col.darkened(0.3), exp(-pow(p.x / 0.014, 2.0) - pow((p.y + 0.038) / 0.006, 2.0)) * face)
-	# Sourcils.
-	var sourcil := exp(-pow((p.y - 0.032 + ax * 0.08) / 0.0095, 2.0)) * smoothstep(0.006, 0.016, ax) * smoothstep(0.058, 0.044, ax) * face
-	col = col.lerp(_c_cheveux.darkened(0.3), minf(1.0, sourcil * (0.6 if _mort else 1.1)))
+		# Le sang affleure aux joues, au nez, aux oreilles.
+		var rose := exp(-pow((ax - 0.04) / 0.02, 2.0) - pow((fy + 0.02) / 0.018, 2.0)) + 0.7 * exp(-pow(fx / 0.012, 2.0) - pow((fy + 0.024) / 0.01, 2.0))
+		col = col.lerp(Color(col.r * 1.05, col.g * 0.84, col.b * 0.82), minf(1.0, rose) * 0.55 * face)
 	# Le cuir chevelu prend la teinte des cheveux qui le couvrent.
-	if _coiffure != "" and _a_des_cheveux(d, 0.0):
-		col = col.lerp(_c_cheveux, 0.75 if _coiffure != "ras" else 0.5)
+	if _coiffure != "":
+		col = col.lerp(_c_cheveux, (0.8 if _coiffure != "ras" else 0.5) * smoothstep(-0.05, 0.05, _bord_cheveux(d)))
 	elif _coiffure == "degarni" and d.y > 0.3:
 		col = col.lerp(_c_cheveux, 0.12)
 	return col
 
 
-## Vrai là où poussent les cheveux, selon la coiffure. "marge" élargit la zone.
-func _a_des_cheveux(d: Vector3, marge: float) -> bool:
+## Distance (sans unité) à la lisière des cheveux : positive là où ils poussent.
+func _bord_cheveux(d: Vector3) -> float:
 	# Limite basse : haute sur le front, au-dessus de l'oreille sur le côté, basse sur la nuque.
 	var lim := lerpf(0.62, -0.5, smoothstep(-0.3, 0.7, d.z))
 	if _coiffure == "long":
 		lim = lerpf(0.62, -0.95, smoothstep(-0.38, 0.25, d.z))
-	if d.y < lim - marge:
-		return false
-	if _coiffure == "degarni" and d.y > 0.55 - marge and d.z < 0.5:
-		return false     # le dessus du crâne est nu
-	return true
+	var b := d.y - lim
+	if _coiffure == "degarni":
+		b = minf(b, maxf(0.55 - d.y, d.z - 0.5))    # le dessus du crâne est nu
+	return b
 
 
 func _garder_cheveux(d: Vector3) -> bool:
-	return _a_des_cheveux(d, 0.0)
+	return _bord_cheveux(d) > -0.12
 
 
 func _forme_cheveux(d: Vector3) -> Vector3:
@@ -1015,10 +1150,13 @@ func _forme_cheveux(d: Vector3) -> Vector3:
 	elif _coiffure == "degarni":
 		ep = 0.006
 	ep *= 0.8 + 0.4 * sin(d.x * 13.0 + d.z * 9.0) * sin(d.y * 11.0)
-	return (p + Vector3(d.x, d.y * 0.9, d.z).normalized() * ep) * _ts
+	# À la lisière, les cheveux se couchent sur la peau.
+	ep *= smoothstep(-0.12, 0.1, _bord_cheveux(d))
+	return (p + Vector3(d.x, d.y * 0.9, d.z).normalized() * (ep + 0.003)) * _ts
 
 
-func _couleur_cheveux(_d: Vector3, _p: Vector3) -> Color:
+func _couleur_cheveux(d: Vector3, _p: Vector3) -> Color:
+	_q1 = [0.0, 0.0, _bord_cheveux(d), 0.0]
 	return _c_cheveux
 
 
@@ -1035,24 +1173,24 @@ func _forme_bonnet(d: Vector3) -> Vector3:
 	return (p + d * ep) * _ts
 
 
-func _forme_oeil(d: Vector3) -> Vector3:
-	# Le pôle du globe regarde devant : l'iris est un disque net.
-	return Vector3(d.x * 0.0115, d.z * 0.0075, d.y * 0.0075) * _ts
-
-
-func _couleur_oeil(d: Vector3, _p: Vector3) -> Color:
-	if d.z > 0.2 or d.z < -0.7:
-		return _c_peau.darkened(0.45)      # les paupières couvrent le haut et le bas du globe
-	if d.y < -0.72:
-		return Color(0.33, 0.35, 0.34) if _mort else Color(0.055, 0.045, 0.04)   # iris : voilé chez le mort
-	return Color(0.27, 0.27, 0.24) if _mort else Color(0.3, 0.285, 0.265)
-
-
+## Le pavillon de l'oreille : un disque mince, ourlé au bord, creusé au centre, décollé vers l'arrière.
 func _forme_oreille(d: Vector3) -> Vector3:
-	# Un pavillon plat, un peu décollé vers l'arrière.
-	return Vector3(d.x * 0.006 + maxf(d.z, 0.0) * 0.004 * _cote_oreille, d.y * 0.027 * (1.0 - 0.3 * smoothstep(0.0, -1.0, d.y)), d.z * 0.013) * _ts
+	var r2 := d.y * d.y + d.z * d.z
+	var dehors := 1.0 if d.x * _cote_oreille > 0.0 else 0.0
+	var x := d.x * 0.0035
+	x += _cote_oreille * dehors * (0.003 * smoothstep(0.55, 0.9, r2) - 0.0035 * (1.0 - smoothstep(0.0, 0.5, r2)))
+	var y := d.y * 0.028 * (1.0 - 0.3 * smoothstep(0.0, -1.0, d.y))
+	var z := d.z * 0.0145
+	x += _cote_oreille * (z + 0.0145) * 0.2
+	return Vector3(x, y, z) * _ts
 
 var _cote_oreille := 1.0
+
+
+func _couleur_oreille(d: Vector3, _p: Vector3) -> Color:
+	var creux := (1.0 - smoothstep(0.0, 0.55, d.y * d.y + d.z * d.z)) * (1.0 if d.x * _cote_oreille > 0.0 else 0.0)
+	var col := _c_peau if _mort else Color(_c_peau.r * 1.04, _c_peau.g * 0.88, _c_peau.b * 0.86)
+	return col.darkened(0.1 + 0.45 * creux)
 
 
 func _tete() -> void:
@@ -1061,35 +1199,35 @@ func _tete() -> void:
 	var s := _ts
 	var peau := _c_peau
 	_mat = PEAU
-	# Cou : large à la base, les trapèzes le rejoignent.
-	_cotes = 12
+	# Cou : large à la base, les trapèzes le rejoignent ; la pomme d'Adam pointe devant.
+	_cotes = 14
 	var mg := 0.92 if _mort else 1.0
 	var cou := []
 	cou.append(_anneau(Vector3(0, cy - 0.06, 0.014), Vector3(0.066 * mg, 0, 0), Vector3(0, 0, 0.062 * mg), {POITRINE: 0.6, COU: 0.4}, peau.darkened(0.15)))
 	cou.append(_anneau(Vector3(0, cy - 0.01, 0.012), Vector3(0.053 * mg, 0, 0), Vector3(0, 0, 0.055 * mg), {COU: 1.0}, peau.darkened(0.1)))
-	cou.append(_anneau(Vector3(0, cy + 0.035, 0.01), Vector3(0.049 * mg, 0, 0), Vector3(0, 0, 0.053 * mg), {COU: 0.75, TETE: 0.25}, peau.darkened(0.1)))
+	cou.append(_anneau(Vector3(0, cy + 0.035, 0.008), Vector3(0.049 * mg, 0, 0), Vector3(0, 0, 0.056 * mg), {COU: 0.75, TETE: 0.25}, peau.darkened(0.1)))
 	cou.append(_anneau(Vector3(0, t.y + 0.03, 0.008), Vector3(0.048 * mg, 0, 0), Vector3(0, 0, 0.052 * mg), {COU: 0.4, TETE: 0.6}, peau.darkened(0.2)))
 	_peau(cou, false, false)
 	var centre := t + Vector3(0, 0.075 * s, -0.012)
 	var os := {TETE: 1.0}
-	_globe(centre, 30, 32, _forme_tete, os, _couleur_tete, Callable(), 0.45)
-	# Yeux : sombres chez le vivant, voilés de blanc chez le mort.
-	_mat = OEIL
-	for cote: float in [-1.0, 1.0]:
-		var dir := Vector3(cote * 0.39, 0.115, -0.91).normalized()
-		var pos := centre + _forme_tete(dir) + Vector3(0, 0, 0.0045 * s)
-		_globe(pos, 8, 10, _forme_oeil, os, _couleur_oeil)
+	# Le visage : maillage serré devant, lâche derrière.
+	_mat = VISAGE
+	_q2 = Vector2(clampf(_c_cheveux.get_luminance() * 1.6, 0.03, 0.6), _vis["age"])
+	_globe(centre, 56, 64, _forme_tete, os, _couleur_tete, Callable(), 0.5)
+	_q1 = [0.0, 0.0, 1.0, 0.0]
 	# Oreilles.
 	_mat = PEAU
 	for cote2: float in [-1.0, 1.0]:
 		_cote_oreille = cote2
 		var dir2 := Vector3(cote2, -0.03, 0.14).normalized()
 		var pos2 := centre + _forme_tete(dir2) + Vector3(-cote2 * 0.001, 0.0, 0.004) * s
-		var teinte := peau.darkened(0.12)
-		_globe(pos2, 5, 8, _forme_oreille, os, func(_d: Vector3, _p: Vector3) -> Color: return teinte)
+		_globe(pos2, 10, 14, _forme_oreille, os, _couleur_oreille)
 	if _coiffure != "" and _coiffure != "ras":
 		_mat = CHEVEUX
-		_globe(centre, 22, 28, _forme_cheveux, os, _couleur_cheveux, _garder_cheveux)
+		# Même découpage que le crâne : les deux surfaces restent parallèles, sans se traverser.
+		_globe(centre, 56, 64, _forme_cheveux, os, _couleur_cheveux, _garder_cheveux, 0.5)
+		_q1 = [0.0, 0.0, 1.0, 0.0]
+	_q2 = Vector2.ZERO
 
 
 func _bonnet(couleur: Color) -> void:
@@ -1254,6 +1392,8 @@ func _sommet(p: Vector3, poids: Dictionary, couleur: Color) -> int:
 	_x.append(p.z)
 	_x.append(float(_mat))
 	_uv.append(Vector2(1.0, 0.0))
+	_x1.append_array(_q1)
+	_uv2.append(_q2)
 	var os := poids.keys()
 	var total := 0.0
 	for o in os:
@@ -1330,10 +1470,15 @@ func _globe(centre: Vector3, nlat: int, nlon: int, forme: Callable, poids: Dicti
 			var u := TAU * float(k) / nlon
 			var ph := u - serre * sin(u - 1.5 * PI)
 			var d := Vector3(sin(a) * cos(ph), -cos(a), sin(a) * sin(ph))
+			if garder.is_valid() and not garder.call(d):
+				# Hors de la partie tracée : un sommet de remplissage, qu'aucun triangle n'utilise.
+				_sommet(centre, poids, Color.BLACK)
+				ok.append(0)
+				continue
 			var p: Vector3 = forme.call(d)
 			var col: Color = teinte.call(d, p)
 			_sommet(centre + p, poids, col)
-			ok.append(1 if (not garder.is_valid() or garder.call(d)) else 0)
+			ok.append(1)
 	for j in nlat:
 		for k in nlon:
 			var k2 := (k + 1) % nlon

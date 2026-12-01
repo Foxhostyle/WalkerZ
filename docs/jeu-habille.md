@@ -17,7 +17,7 @@
 
 ## Les personnages, de plus près
 
-Les zombies et les survivants ne sont plus des mannequins lisses. Chacun a un visage (arcades, nez, orbites, mâchoire), des oreilles, des cheveux, des mains avec des doigts, et des vêtements qui ont une matière : trame du tissu, plis, usure, boue qui remonte par le bas des jambes, sang séché aux bords déchirés. Aucune image n'est utilisée : tout est calculé.
+Les zombies et les survivants ne sont plus des mannequins lisses. Chacun a un vrai visage (voir plus bas), des oreilles, des cheveux, des mains avec des doigts, et des vêtements qui ont une matière : trame du tissu, plis, usure, boue qui remonte par le bas des jambes, sang séché aux bords déchirés. Aucune image n'est utilisée : tout est calculé.
 
 Chaque personnage est différent selon son numéro : taille, corpulence, teint, coiffure, vêtements (chemise, maillot, pull, veste), manche arrachée, pied nu, blessures. Les survivants portent une capuche, un bonnet ou rien. Toutes les teintes restent ternes ; le rouge ne sert qu'au sang.
 
@@ -25,7 +25,13 @@ Chaque personnage est différent selon son numéro : taille, corpulence, teint, 
 |---|---|
 | ![Six zombies](jeu/perso-zombies.jpg) | ![Six survivants](jeu/perso-survivants.jpg) |
 
-![Visages de près](jeu/perso-visages.jpg)
+### Les visages
+
+Chaque visage est sculpté finement (front, arcades, paupières, arête et ailes du nez, pommettes, lèvres, menton), puis dessiné au point près : yeux avec iris et pupille, cils, sourcils poil par poil, narines, lèvres, barbe naissante, rides du front et pli du nez à la bouche. Les traits changent d'une personne à l'autre : mâchoire, menton, nez, arcades, joues, lèvres, âge, barbe.
+
+Les morts ont les orbites creusées et cernées, les yeux voilés, les joues rentrées, la bouche entrouverte sur les dents et des plaies sèches. La chevelure s'effiloche à sa lisière au lieu de finir en bord net.
+
+![Visages de près : quatre morts, quatre vivants](jeu/perso-visages.jpg)
 
 Pour comparer les apparences, lancer la scène `scenes/vitrine_perso.tscn` avec les options `-- --perso=zombie --vue=rang --rang=6` (ou `--perso=survivant` ; `--tour=180` pour les voir de dos, `--vue=portrait` pour les visages).
 
@@ -64,11 +70,12 @@ Presque rien, et c'est voulu : murs, portes, meubles, voitures et butin sont aux
 
 ## Défauts connus
 
-- De très près, les visages restent sommaires : pas de paupières qui bougent, pas d'expression, bouche figée.
-- Les nouvelles matières des personnages n'ont été vues qu'en rendu logiciel : leur coût sur une vraie carte graphique n'est pas mesuré. Fabriquer un personnage prend environ 20 millièmes de seconde, au moment où il apparaît.
+- Les visages sont figés : pas de clignement, pas d'expression, la bouche ne bouge pas.
+- Les nouvelles matières des personnages n'ont été vues qu'en rendu logiciel : leur coût sur une vraie carte graphique n'est pas mesuré. Fabriquer un personnage prend environ 60 millièmes de seconde (mesuré ici), au moment où il apparaît : avec une dizaine de zombies, cela allonge le chargement de moins d'une seconde.
 - La course du zombie est frénétique (quatre à cinq pas par seconde), et il fait une fente basse pendant deux dixièmes de seconde quand il démarre d'un coup.
 - Un autre joueur sans arme garde les mains jointes comme s'il tenait une batte ; son coup de poing réutilise le geste de batte.
 - Un joueur déjà mort quand on rejoint la partie rejoue sa chute.
 - Les objets à ramasser et la main à l'écran sont encore des formes simples aux couleurs plates.
 - Au bord du terrain (à 60 m du centre), on tombe toujours dans le vide comme avant, alors que le sol visible continue.
+- Le test « mort et réapparition à deux joueurs » échoue de temps en temps sur « les 2 objets sont tombés au sol » (une fois sur cinq ici). C'était déjà le cas avant les nouveaux personnages.
 - Le corps d'un autre joueur n'a été vu que sur un banc d'essai, pas dans une vraie partie à deux à l'écran.

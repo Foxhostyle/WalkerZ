@@ -4,6 +4,7 @@ extends Node3D
 ## Options (après "--") : --perso=zombie|survivant|duo  --scenario=trajet|ligne|actions|chute|repos
 ##   --vue=profil|face|trois|silhouette|large|portrait|rang  --csv=CHEMIN  --sol=plat|bosses  --graine=N
 ##   --rang=N : N personnages côte à côte, graines successives (pour comparer les apparences)
+##   --ecart=M : distance entre deux personnages du rang
 ##   --tour=ANGLE : tourne les personnages du rang (degrés), pour les voir de dos ou de profil
 
 const Personnage := preload("res://scripts/vitrine/personnage.gd")
@@ -44,7 +45,7 @@ func _ready() -> void:
 		var depart := Vector3(0, 0, -1.6 * k)
 		var cap_depart := -PI / 2.0
 		if rang > 0:
-			depart = Vector3((k - (rang - 1) * 0.5) * 0.85, 0, 0)
+			depart = Vector3((k - (rang - 1) * 0.5) * float(_args.get("ecart", "0.85")), 0, 0)
 			cap_depart = PI + deg_to_rad(float(_args.get("tour", "0")))
 		p.placer(depart, cap_depart)
 		_persos.append(p)
