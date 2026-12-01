@@ -15,6 +15,8 @@ const ATTACK_REACH := 2.0     # distance à laquelle le coup touche encore
 const ATTACK_WINDUP := 0.45   # temps d'armement : c'est le moment de reculer
 const ATTACK_COOLDOWN := 1.1
 const ATTACK_DAMAGE := 20
+const DOOR_BANG_EVERY := 1.1  # secondes entre deux coups dans une porte
+const DOOR_BANG_DAMAGE := 10  # une porte intacte (100) tient une douzaine de secondes face à un zombie
 const EYE := Vector3(0, 1.5, 0)
 const CROUCH_HEAD := Vector3(0, 0.95, 0)  # hauteur de la tête d'un joueur accroupi
 const CROUCH_SIGHT := 0.6                # accroupi, on est vu de moins loin
@@ -44,6 +46,7 @@ var _stagger := 0.0
 var _knock := Vector3.ZERO
 var _wait := 2.0
 var _walk_time := 0.0
+var _bang := 0.0             # temps avant le prochain coup dans une porte
 
 # Animation (tout le monde) : le corps et la démarche viennent de scripts/vitrine/personnage.gd.
 # Il suit la position que le jeu impose à ce noeud, sans jamais la décider lui-même.
@@ -111,11 +114,25 @@ func _physics_process(delta: float) -> void:
 	velocity.x = move.x
 	velocity.z = move.z
 	move_and_slide()
+	_door(delta, move)
 
 	_data["pos"] = global_position
 	_data["yaw"] = rotation.y
 	_data["mode"] = mode
 	Net.send_zombie_state(zombie_id, global_position, rotation.y, mode)
+
+
+## En chasse, bloqué contre une porte fermée : il cogne dessus jusqu'à ce qu'elle cède.
+func _door(delta: float, move: Vector3) -> void:
+	_bang = maxf(0.0, _bang - delta)
+	if mode != "chase" or move == Vector3.ZERO or _bang > 0.0 or _flat(get_real_velocity()).length() > 0.6:
+		return
+	var door: int = Net.world.closed_door_near(global_position, 1.3)
+	if door < 0:
+		return
+	_bang = DOOR_BANG_EVERY
+	Net.server.opening_hit(door, DOOR_BANG_DAMAGE)
+	Net.send_zombie_event(zombie_id, "bang")
 
 
 ## Cherche le joueur le plus proche qu'il voit ou entend.
@@ -319,6 +336,8 @@ func play_event(kind: String) -> void:
 		"attack":
 			Sons.jouer("zombie_coup", bouche)
 			# Le coup du personnage touche à 0,52 s : on part un peu plus loin pour tomber sur ATTACK_WINDUP.
+			_perso.jouer("frappe", 0.52 - ATTACK_WINDUP)
+		"bang":
 			_perso.jouer("frappe", 0.52 - ATTACK_WINDUP)
 		"hit":
 			Sons.jouer("coup_porte", global_position + CHEST)

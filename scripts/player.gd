@@ -12,6 +12,7 @@ const CROUCH_SPEED := 1.0     # accroupi : assez lent pour ne pas être entendu
 const CROUCH_EYE := 1.0
 const BREATH_SPRINT := 5.5    # souffle dépensé par seconde de course (18 s à vide, sac léger)
 const BREATH_JUMP := 6.0
+const HOLD_TIMES := {"forcer": 4.0, "arracher": 3.0, "barricader": 3.0}  # gestes longs (s)
 const LIGHT_LOAD := 8.0       # kilos portés sans gêne
 const HEAVY_LOAD := 30.0      # au-delà, on ne peut pas faire pire
 const JUMP_SPEED := 4.5
@@ -42,6 +43,10 @@ var breath := 100.0        # souffle : la course et les coups le dépensent
 var winded := false        # à bout de souffle : plus de course tant qu'on n'a pas récupéré
 var crouched := false
 var _fall_speed := 0.0
+var _hold := ""             # geste long en cours sur une ouverture ("forcer", "arracher", "barricader")
+var _hold_id := -1
+var _hold_time := 0.0
+var _vaulting := false     # en train d'enjamber une fenêtre
 var _stride := 0.0          # distance parcourue depuis le dernier pas entendu
 var _next_attack := 0.0
 var _swing: Tween
@@ -226,6 +231,9 @@ func _try_attack() -> void:
 
 
 func _physics_process(delta: float) -> void:
+	if _vaulting:
+		Net.send_state(global_position, rotation.y, _head.rotation.x, 1.5, true)
+		return
 	if not is_on_floor():
 		velocity.y -= _gravity * delta
 	var dir := Vector3.ZERO
@@ -279,12 +287,117 @@ func _physics_process(delta: float) -> void:
 	_body_sounds()
 
 	var item_id := -1
+	var opening_id := -1
 	if not _dead and not _inventory_open():
-		item_id = _looked_item()
+		var looked := _looked()
+		item_id = looked[0]
+		opening_id = looked[1]
+	var action := _opening(opening_id, delta)
 	if hud != null:
-		hud.show_prompt(item_id)
+		hud.show_prompt(item_id, action)
 	if item_id >= 0 and Input.is_action_just_pressed("interagir"):
 		Net.request_pickup(item_id)
+
+
+## Portes et fenêtres : ce qu'on peut faire sur celle qu'on vise, et le faire.
+## Un geste court part à l'appui ; un geste long (forcer, arracher, barricader) demande de
+## garder la touche enfoncée sans quitter l'ouverture des yeux. Renvoie le texte à afficher.
+func _opening(id: int, delta: float) -> String:
+	if id < 0 or not Net.openings.has(id) or Net.world == null:
+		_hold = ""
+		return ""
+	var spec: Dictionary = Net.world.opening_spec(id)
+	var state: Dictionary = Net.openings[id]
+	var inside := (global_position - Layout.centre_ouverture(spec)).dot(Layout.dehors(spec)) < 0.0
+	# [texte, action sur E, E maintenu ?, texte de F, action sur F, F maintenu ?]
+	var e_text := ""
+	var e_action := ""
+	var f_text := ""
+	var f_action := ""
+	if spec["type"] == "porte":
+		if state["ouverte"]:
+			e_text = "Fermer la porte"
+			e_action = "basculer"
+		elif state["verrou"] and not inside:
+			e_text = "Forcer la porte (verrouillée)"
+			e_action = "forcer"
+		else:
+			e_text = "Ouvrir la porte"
+			e_action = "basculer"
+			if inside:
+				f_text = "Déverrouiller" if state["verrou"] else "Verrouiller"
+				f_action = "verrouiller"
+	else:
+		var has_plank := false
+		for it in Net.inventory:
+			if it["type"] == "planche":
+				has_plank = true
+		if int(state["planches"]) > 0:
+			e_text = "Arracher une planche (%d)" % int(state["planches"])
+			e_action = "arracher"
+		elif state["vitre"]:
+			e_text = "Casser la vitre"
+			e_action = "casser"
+		else:
+			e_text = "Enjamber la fenêtre"
+			e_action = "franchir"
+		if has_plank and int(state["planches"]) < Layout.PLANCHES_MAX:
+			f_text = "Clouer une planche"
+			f_action = "barricader"
+
+	# Geste long en cours : il avance tant que la touche reste enfoncée.
+	for pair: Array in [[e_action, "interagir"], [f_action, "action2"]]:
+		var wanted: String = pair[0]
+		if not HOLD_TIMES.has(wanted):
+			continue
+		if Input.is_action_pressed(pair[1]):
+			if _hold != wanted or _hold_id != id:
+				_hold = wanted
+				_hold_id = id
+				_hold_time = 0.0
+			_hold_time += delta
+			var total: float = HOLD_TIMES[wanted]
+			if _hold_time >= total:
+				_hold = ""
+				_hold_time = 0.0
+				Net.request_opening(id, wanted)
+				return ""
+			return "%s… %d %%" % [e_text if wanted == e_action else f_text, int(100.0 * _hold_time / total)]
+		elif _hold == wanted:
+			_hold = ""
+	if e_action != "" and not HOLD_TIMES.has(e_action) and Input.is_action_just_pressed("interagir"):
+		if e_action == "franchir":
+			_vault(id, spec)
+		else:
+			Net.request_opening(id, e_action)
+	if f_action != "" and not HOLD_TIMES.has(f_action) and Input.is_action_just_pressed("action2"):
+		Net.request_opening(id, f_action)
+	var text := "[E%s] %s" % [" maintenu" if HOLD_TIMES.has(e_action) else "", e_text]
+	if f_text != "":
+		text += "      [F%s] %s" % [" maintenu" if HOLD_TIMES.has(f_action) else "", f_text]
+	return text
+
+
+## Enjambe une fenêtre sans vitre ni planches : on passe l'appui et on retombe de l'autre côté.
+func _vault(id: int, spec: Dictionary) -> void:
+	var centre := Layout.centre_ouverture(spec)
+	var out := Layout.dehors(spec)
+	var side := 1.0 if (global_position - centre).dot(out) >= 0.0 else -1.0
+	var sill := Vector3(centre.x, float(spec["v0"]) + 0.05, centre.z)
+	var landing := Vector3(centre.x, 0.05, centre.z) - out * side * 0.95
+	_vaulting = true
+	velocity = Vector3.ZERO
+	var mask := collision_mask
+	collision_mask = 0
+	Net.request_opening(id, "franchir")
+	var tween := create_tween()
+	tween.tween_property(self, "global_position", sill + out * side * 0.35, 0.3)
+	tween.parallel().tween_property(_head, "position:y", CROUCH_EYE - 0.25, 0.3)
+	tween.tween_property(self, "global_position", sill - out * side * 0.35, 0.35)
+	tween.tween_property(self, "global_position", landing, 0.3)
+	await tween.finished
+	collision_mask = mask
+	_vaulting = false
 
 
 ## Les pas : un par foulée, plus forts en courant, presque muets accroupi. Ce sont les mêmes
@@ -331,16 +444,18 @@ func _on_respawned() -> void:
 	_head.rotation.x = 0.0
 
 
-## Renvoie l'id de l'objet visé, ou -1.
-func _looked_item() -> int:
+## Ce que le joueur vise à portée de main : [id d'objet ou -1, id d'ouverture ou -1].
+func _looked() -> Array:
 	var from := _camera.global_position
 	var to := from - _camera.global_transform.basis.z * REACH
 	var query := PhysicsRayQueryParameters3D.create(from, to, 3)
 	query.exclude = [get_rid()]
 	var hit := get_world_3d().direct_space_state.intersect_ray(query)
 	if hit.is_empty():
-		return -1
+		return [-1, -1]
 	var collider: Object = hit["collider"]
 	if collider.has_meta("item_id"):
-		return int(collider.get_meta("item_id"))
-	return -1
+		return [int(collider.get_meta("item_id")), -1]
+	if collider.has_meta("ouverture_id"):
+		return [-1, int(collider.get_meta("ouverture_id"))]
+	return [-1, -1]

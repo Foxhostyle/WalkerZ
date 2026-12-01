@@ -35,6 +35,12 @@ const EVENEMENTS := [
 	["zombie_coup", "Zombie : il frappe", "grogne_a", -5.0],
 	["zombie_mal", "Zombie : il encaisse", "douleur_a", -4.0],
 	["zombie_mort", "Zombie : il meurt", "mort_a", -3.0],
+	["porte_ouvre", "Porte qui s'ouvre", "porte_a", -8.0],
+	["porte_ferme", "Porte qui se ferme", "porte_a", -6.0],
+	["porte_force", "Porte forcée ou défoncée", "bois_qui_casse", -2.0],
+	["porte_cogne", "Zombie qui cogne à une porte", "coups_c", -3.0],
+	["verre", "Vitre brisée", "verre_a", -2.0],
+	["planche", "Planche clouée ou arrachée", "marteau", -5.0],
 	["vent", "Vent", "synthese", -16.0],
 ]
 const BOUCLES := ["souffle", "coeur", "vent"]

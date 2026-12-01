@@ -7,7 +7,8 @@ const Grid := preload("res://scripts/grid.gd")
 const Layout := preload("res://scripts/layout.gd")
 const Corps := preload("res://scripts/corps.gd")
 
-const SAVE_VERSION := 2
+const SAVE_VERSION := 3
+const OPENING_RANGE := 3.5   # distance d'où l'on peut agir sur une porte ou une fenêtre
 const PICKUP_RANGE := 4.0
 const MAX_HP := 100
 const ZOMBIE_HP := 100
@@ -20,6 +21,9 @@ var next_id := 0
 var items: Dictionary = {}    # id d'objet -> {type, pos} : objets posés dans le monde
 var players: Dictionary = {}  # pseudo -> {hp, items, corps} ; corps : voir corps.gd ; items : [{uid, type, slot, x, y, rot}]
 var zombies: Dictionary = {}  # id de zombie -> {pos, yaw, hp, mode}
+var openings: Dictionary = {} # id d'ouverture -> état (voir layout.gd, "etat_initial")
+
+var _specs: Dictionary = {}   # id d'ouverture -> sa description fixe (mur, cotes)
 
 var _last_attack: Dictionary = {}  # id réseau -> heure du dernier coup (s)
 var _autosave := 0.0
@@ -77,6 +81,9 @@ func new_world() -> void:
 		items[next_id] = def
 		next_id += 1
 	zombies[0] = {"pos": Layout.ZOMBIE_SPAWN, "yaw": 0.0, "hp": ZOMBIE_HP, "mode": "idle"}
+	openings = {}
+	for o: Dictionary in Layout.toutes_ouvertures():
+		openings[int(o["id"])] = Layout.etat_initial(o)
 	save()
 
 
@@ -95,6 +102,7 @@ func load_world() -> bool:
 	items = data["items"]
 	players = data["players"]
 	zombies = data["zombies"]
+	openings = data["openings"]
 	for id in zombies:
 		if zombies[id]["mode"] != "dead":
 			zombies[id]["mode"] = "idle"
@@ -109,7 +117,7 @@ func save() -> void:
 		return
 	f.store_string(var_to_str({
 		"version": SAVE_VERSION, "next_id": next_id,
-		"items": items, "players": players, "zombies": zombies,
+		"items": items, "players": players, "zombies": zombies, "openings": openings,
 	}))
 
 
@@ -275,6 +283,140 @@ func _ground_spot(peer: int, type: String, offset: Vector3) -> Vector3:
 	if Net.world == null:
 		return feet + offset + Vector3(0, size.y / 2.0, 0)
 	return Net.world.place_on_ground(feet, offset, size.y / 2.0)
+
+
+# --- Portes et fenêtres ---
+
+func _spec(opening_id: int) -> Dictionary:
+	if _specs.is_empty():
+		for o: Dictionary in Layout.toutes_ouvertures():
+			_specs[int(o["id"])] = o
+	return _specs.get(opening_id, {})
+
+
+## Un bruit qui attire les zombies, et un son que tout le monde entend.
+func _noise(pos: Vector3, radius: float, sound: String) -> void:
+	if sound != "":
+		Net.broadcast_sound(sound, pos)
+	if Net.world != null:
+		for zombie in Net.world.zombie_nodes():
+			zombie.hear(pos, radius)
+
+
+func _opening_changed(opening_id: int) -> void:
+	Net.broadcast_opening(opening_id, openings[opening_id])
+	save()
+
+
+func opening_action(peer: int, opening_id: int, action: String) -> void:
+	var pdata := _alive(peer)
+	var spec := _spec(opening_id)
+	if pdata.is_empty() or spec.is_empty() or not openings.has(opening_id) or not Net.states.has(peer):
+		return
+	var centre := Layout.centre_ouverture(spec)
+	var feet: Vector3 = Net.states[peer]["pos"]
+	if Vector2(feet.x - centre.x, feet.z - centre.z).length() > OPENING_RANGE:
+		return
+	var state: Dictionary = openings[opening_id]
+	var inside := (feet - centre).dot(Layout.dehors(spec)) < 0.0
+	if spec["type"] == "porte":
+		if int(state["pv"]) <= 0:
+			return  # défoncée : elle ne ferme plus
+		match action:
+			"basculer":
+				if state["ouverte"]:
+					state["ouverte"] = false
+					_noise(centre, 4.0, "porte_ferme")
+				elif state["verrou"] and not inside:
+					Net.notify(peer, "C'est verrouillé.")
+					return
+				else:
+					state["verrou"] = false
+					state["ouverte"] = true
+					_noise(centre, 4.0, "porte_ouvre")
+			"verrouiller":
+				if state["ouverte"] or not inside:
+					return
+				state["verrou"] = not state["verrou"]
+				Net.notify(peer, "Porte verrouillée." if state["verrou"] else "Porte déverrouillée.")
+			"forcer":
+				if state["ouverte"] or not state["verrou"]:
+					return
+				state["verrou"] = false
+				state["ouverte"] = true
+				state["pv"] = maxi(20, int(state["pv"]) - 40)  # une porte forcée tient moins bien
+				_noise(centre, 14.0, "porte_force")
+			_:
+				return
+	else:
+		match action:
+			"casser":
+				if not state["vitre"] or int(state["planches"]) > 0:
+					return
+				state["vitre"] = false
+				_noise(centre, 18.0, "verre")
+				# À mains nues, une fois sur deux on s'ouvre la main.
+				if weapon_of(pdata) == "" and _rng.randf() < 0.5:
+					Corps.coupure(pdata["corps"], "bras droit", _rng)
+					Net.notify(peer, "Tu t'es ouvert la main sur le verre.")
+					Net.send_body(peer, pdata["corps"], int(pdata["hp"]))
+			"barricader":
+				if int(state["planches"]) >= Layout.PLANCHES_MAX:
+					return
+				var planche := {}
+				for it in pdata["items"]:
+					if it["type"] == "planche":
+						planche = it
+				if planche.is_empty():
+					Net.notify(peer, "Il te faut une planche.")
+					return
+				(pdata["items"] as Array).erase(planche)
+				state["planches"] = int(state["planches"]) + 1
+				_noise(centre, 10.0, "planche")
+				_changed(peer, pdata)
+			"arracher":
+				if int(state["planches"]) <= 0:
+					return
+				state["planches"] = int(state["planches"]) - 1
+				_noise(centre, 8.0, "planche")
+				# La planche va dans le sac s'il y a la place, sinon elle tombe au sol.
+				var inv: Array = pdata["items"]
+				var spot := Grid.find_spot(inv, "planche")
+				if spot.is_empty():
+					_add_world_item(next_id, "planche", _ground_spot(peer, "planche", (feet - centre).normalized() * 0.3))
+				else:
+					var entry := {"uid": next_id, "type": "planche", "slot": "sac", "x": 0, "y": 0, "rot": false}
+					entry.merge(spot, true)
+					inv.append(entry)
+				next_id += 1
+				_changed(peer, pdata)
+			"franchir":
+				if state["vitre"] or int(state["planches"]) > 0:
+					return
+				_noise(centre, 5.0, "")
+				return
+			_:
+				return
+	_opening_changed(opening_id)
+
+
+## Un zombie cogne sur une porte fermée. Elle finit par céder.
+func opening_hit(opening_id: int, damage: int) -> void:
+	var spec := _spec(opening_id)
+	if spec.is_empty() or spec["type"] != "porte":
+		return
+	var state: Dictionary = openings[opening_id]
+	if state["ouverte"] or int(state["pv"]) <= 0:
+		return
+	var centre := Layout.centre_ouverture(spec)
+	state["pv"] = maxi(0, int(state["pv"]) - damage)
+	if int(state["pv"]) == 0:
+		state["ouverte"] = true
+		state["verrou"] = false
+		Net.broadcast_sound("porte_force", centre)
+	else:
+		Net.broadcast_sound("porte_cogne", centre)
+	_opening_changed(opening_id)
 
 
 # --- Combat ---

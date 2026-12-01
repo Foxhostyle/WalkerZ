@@ -34,7 +34,7 @@ func construire(g: Geo, centre: Vector3, graine: int) -> void:
 	_volets = teintes[graine % teintes.size()]
 	var table := _o.affine_inverse() * Layout.table_pos(centre)
 	var etagere := _o.affine_inverse() * Layout.shelf_pos(centre)
-	_murs(etagere.x)
+	_murs(graine, centre)
 	_toit()
 	_cheminee(-signf(etagere.x) * 2.3)
 	_gouttiere(graine % 3 == 1)
@@ -54,35 +54,30 @@ func _box(taille: Vector3, pos: Vector3, mat: String, teinte := Color.WHITE, rot
 
 # --- Murs ---
 
-func _murs(x_etagere: float) -> void:
-	var lf := L + E
-	var ls := P - E
-	var porte := {"u0": lf / 2.0 - Layout.DOOR_W / 2.0, "u1": lf / 2.0 + Layout.DOOR_W / 2.0, "v0": 0.0, "v1": Layout.DOOR_H, "type": "porte"}
-	var facade := _o * Transform3D(Basis.IDENTITY, Vector3(-lf / 2.0, 0, P / 2.0))
-	_mur(facade, lf, [_baie(1.25, 1.1), porte, _baie(lf - 2.35, 1.1)])
-	# La fenêtre du fond évite l'étagère.
-	var arriere := _o * Transform3D(Basis(Vector3.UP, PI), Vector3(lf / 2.0, 0, -P / 2.0))
-	var u_fond := lf / 2.0 + signf(x_etagere) * 2.1 - 0.5
-	_mur(arriere, lf, [_baie(u_fond, 1.0)])
-	var est := _o * Transform3D(Basis(Vector3.UP, PI / 2.0), Vector3(L / 2.0, 0, ls / 2.0))
-	_mur(est, ls, [_baie(ls / 2.0 - 0.5 + _rng.randf_range(-1.0, 1.0), 1.0)])
-	var ouest := _o * Transform3D(Basis(Vector3.UP, -PI / 2.0), Vector3(-L / 2.0, 0, -ls / 2.0))
-	_mur(ouest, ls, [_baie(ls / 2.0 - 0.5 + _rng.randf_range(-1.0, 1.0), 1.0)])
+## Les murs suivent le plan de layout.gd : mêmes ouvertures que les murs qu'on ne traverse pas.
+## Le battant de la porte, les vitres et les planches bougent : c'est decor.gd qui les pose.
+func _murs(index: int, centre: Vector3) -> void:
+	var toutes := Layout.ouvertures(index)
+	for mur: String in Layout.MURS:
+		var liste := []
+		for o: Dictionary in toutes:
+			if o["mur"] == mur:
+				var baie := o.duplicate()
+				baie["volets"] = _volets_au_sort() if o["type"] == "fenetre" else [0.0, 0.0]
+				liste.append(baie)
+		_mur(Layout.repere_mur(centre, mur), Layout.longueur_mur(mur), liste)
 	_pignon(1.0)
 	_pignon(-1.0)
 
 
-## Une fenêtre tirée au sort : volets ouverts, volet qui pend, ou planches clouées.
-func _baie(u0: float, largeur: float) -> Dictionary:
-	var o := {"u0": u0, "u1": u0 + largeur, "v0": 0.95, "v1": 2.15, "type": "fenetre", "volets": [0.0, 0.0], "planches": false}
+## Volets d'une fenêtre : absents, ouverts, ou l'un des deux qui pend.
+func _volets_au_sort() -> Array:
 	var tirage := _rng.randf()
-	if tirage < 0.35:
-		o["planches"] = true
-	elif tirage < 0.6:
-		o["volets"] = [1.0, 1.0]
-	elif tirage < 0.85:
-		o["volets"] = [1.0, _rng.randf_range(0.3, 0.9)] if _rng.randf() < 0.5 else [_rng.randf_range(0.3, 0.9), 1.0]
-	return o
+	if tirage < 0.4:
+		return [0.0, 0.0]
+	if tirage < 0.7:
+		return [1.0, 1.0]
+	return [1.0, _rng.randf_range(0.3, 0.9)] if _rng.randf() < 0.5 else [_rng.randf_range(0.3, 0.9), 1.0]
 
 
 ## Un mur le long de l'axe x du repère "w" (extérieur vers +z), percé d'ouvertures.
@@ -133,16 +128,6 @@ func _fenetre(w: Transform3D, o: Dictionary) -> void:
 		_g.boite(Vector3(larg, 0.055, 0.06), w * Transform3D(Basis.IDENTITY, Vector3(cu, cv + side * (haut / 2.0 - 0.027), zf)), "peint", blanc, 0.006)
 	_g.boite(Vector3(0.05, haut - 0.1, 0.05), w * Transform3D(Basis.IDENTITY, Vector3(cu, cv, zf)), "peint", blanc, 0.006)
 	_g.boite(Vector3(larg - 0.1, 0.03, 0.035), w * Transform3D(Basis.IDENTITY, Vector3(cu, cv + haut * 0.17, zf)), "peint", blanc, 0.004)
-	_g.boite(Vector3(larg - 0.1, haut - 0.1, 0.006), w * Transform3D(Basis.IDENTITY, Vector3(cu, cv, zf)), "verre", Color.WHITE, 0.0)
-	if o["planches"]:
-		# Fenêtre condamnée : des planches clouées de travers par-dessus.
-		var n := 3 + _rng.randi() % 2
-		for i in n:
-			var y := v0 + haut * (float(i) + 0.5) / float(n) + _rng.randf_range(-0.05, 0.05)
-			var rot := Basis(Vector3.BACK, _rng.randf_range(-0.14, 0.14))
-			var lp := larg + _rng.randf_range(0.35, 0.6)
-			_g.boite(Vector3(lp, _rng.randf_range(0.13, 0.19), 0.025), w * Transform3D(rot, Vector3(cu + _rng.randf_range(-0.06, 0.06), y, E / 2.0 + 0.03 + 0.012 * float(i % 2))), "bois_gris", Color(1, 1, 1) * _rng.randf_range(0.75, 1.2), 0.004)
-		return
 	# Volets : 1 = ouvert, plaqué contre la façade ; plus bas = entrebâillé ; 0 = pas de volet.
 	var volets: Array = o["volets"]
 	for k in 2:
@@ -187,16 +172,6 @@ func _porte(w: Transform3D, o: Dictionary) -> void:
 	for side: float in [-1.0, 1.0]:
 		_g.boite(Vector3(0.05, haut, E + 0.03), w * Transform3D(Basis.IDENTITY, Vector3(cu + side * (larg / 2.0 - 0.025), haut / 2.0, 0.0)), "bois_charpente", Color.WHITE, 0.006)
 	_g.boite(Vector3(larg, 0.05, E + 0.03), w * Transform3D(Basis.IDENTITY, Vector3(cu, haut - 0.025, 0.0)), "bois_charpente", Color.WHITE, 0.006)
-	# Battant grand ouvert vers l'intérieur, contre le tableau de gauche : le passage reste libre.
-	var gond := w * Transform3D(Basis(Vector3.UP, _rng.randf_range(1.42, 1.52)), Vector3(cu - larg / 2.0 + 0.03, 0.0, -E / 2.0 - 0.03))
-	var lb := larg - 0.12
-	var n := 5
-	for i in n:
-		var lp := lb / float(n)
-		_g.boite(Vector3(lp - 0.004, haut - 0.08, 0.04), gond * Transform3D(Basis.IDENTITY, Vector3(lp * (float(i) + 0.5), (haut - 0.08) / 2.0 + 0.02, 0.0)), "bois_volet", _volets * Color(0.9, 0.9, 0.9) * (0.85 + _rng.randf() * 0.3), 0.004)
-	for v: float in [0.25, 1.0, 1.75]:
-		_g.boite(Vector3(lb, 0.11, 0.025), gond * Transform3D(Basis.IDENTITY, Vector3(lb / 2.0, v, -0.03)), "bois_volet", _volets * 0.8, 0.004)
-	_g.boite(Vector3(0.13, 0.025, 0.05), gond * Transform3D(Basis.IDENTITY, Vector3(lb - 0.1, 1.02, 0.045)), "fer", Color.WHITE, 0.006)
 
 
 ## Pignon (est ou ouest) : triangle de maçonnerie couvert d'un bardage de planches verticales.

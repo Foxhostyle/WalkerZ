@@ -8,6 +8,7 @@ extends Node
 ##   entrees      : simule le clavier et la souris (à lancer avec une fenêtre, pas en --headless)
 ##   vitrine-*    : met en scène une capture d'écran (avec --screenshot)
 ##   survie       : le corps (hôte seul) : souffle, accroupi, soif, plaies, soins, maladie, mort de soif
+##   lieux        : portes et fenêtres (hôte seul) : fermer, verrouiller, forcer, casser, enjamber, barricader, zombie qui défonce
 ##   film         : joue une petite partie à la place du joueur, pour l'enregistrer en vidéo
 
 const Grid := preload("res://scripts/grid.gd")
@@ -46,6 +47,8 @@ func _ready() -> void:
 			await _film()
 		"survie":
 			await _survie()
+		"lieux":
+			await _lieux()
 		_:
 			_check("scenario connu", false)
 	print("TEST termine : %d echec(s)" % _failed)
@@ -758,3 +761,116 @@ func _survie() -> void:
 	Net.request_respawn()
 	await _wait(0.6)
 	_check("reapparition : corps neuf", Net.health == 100 and Net.body["eau"] > 99.0 and Net.body["plaies"].is_empty())
+
+
+# --- Lieux : portes et fenêtres (hôte seul) ---
+
+func _lieux() -> void:
+	const Layout := preload("res://scripts/layout.gd")
+	if Net.server == null:
+		_check("scenario reserve a l'hote", false)
+		return
+	var moi := _me()
+	var monde: Node3D = Net.world
+	var oeil := Vector3(0, 1.5, 0)
+	var recus: Array[String] = []
+	Net.notice.connect(func(texte: String) -> void: recus.append(texte))
+
+	# Fenêtres de la maison 0 : la 2 est vitrée, la 0 est condamnée par des planches.
+	var vitree: Dictionary = monde.opening_spec(2)
+	var condamnee: Dictionary = monde.opening_spec(0)
+	var c2 := Layout.centre_ouverture(vitree)
+	var n2 := Layout.dehors(vitree)
+	var c0 := Layout.centre_ouverture(condamnee)
+	var n0 := Layout.dehors(condamnee)
+	_check("etat de depart des fenetres", Net.openings[2]["vitre"] and Net.openings[2]["planches"] == 0 and Net.openings[0]["planches"] == 3)
+	_check("on voit a travers une vitre", monde.line_clear(c2 + n2 * 1.5, c2 - n2 * 1.5))
+	_check("on ne voit pas a travers le mur d'a cote", not monde.line_clear(c2 + n2 * 1.5 + Vector3(0, 1.3, 0), c2 - n2 * 1.5 + Vector3(0, 1.3, 0)))
+	_check("on ne voit pas a travers des planches", not monde.line_clear(c0 + n0 * 1.5, c0 - n0 * 1.5))
+
+	# Casser la vitre, puis enjamber.
+	moi.global_position = Vector3(c2.x, 0.2, c2.z) + n2 * 0.9
+	await _wait(0.4)
+	Net.request_opening(2, "franchir")
+	await _wait(0.2)
+	Net.request_opening(2, "casser")
+	await _wait(0.3)
+	_check("la vitre se casse, et ca s'entend", Net.openings[2]["vitre"] == false and Sons.compte["verre"] == 1)
+	moi._vault(2, vitree)
+	await _wait(1.3)
+	var dedans := (moi.global_position - c2).dot(n2) < -0.5
+	_check("on enjambe la fenetre : le joueur est dans la maison %s" % moi.global_position, dedans and absf(moi.global_position.y) < 0.3)
+
+	# Porte verrouillée de la maison 0 : de l'intérieur on l'ouvre, de l'extérieur il faut la forcer.
+	var porte: Dictionary = monde.opening_spec(1)
+	var cp := Layout.centre_ouverture(porte)
+	var np := Layout.dehors(porte)
+	_check("porte fermee et verrouillee au depart", Net.openings[1]["verrou"] and not Net.openings[1]["ouverte"])
+	_check("une porte fermee arrete le regard", not monde.line_clear(cp + np * 1.5, cp - np * 1.5))
+	moi.global_position = Vector3(cp.x, 0.2, cp.z) + np * 1.2
+	await _wait(0.4)
+	Net.request_opening(1, "basculer")
+	await _wait(0.3)
+	_check("verrouillee : elle ne s'ouvre pas de dehors", not Net.openings[1]["ouverte"] and recus.has("C'est verrouillé."))
+	Net.request_opening(1, "forcer")
+	await _wait(0.3)
+	_check("forcee : ouverte, deverrouillee, abimee (%d)" % Net.openings[1]["pv"], Net.openings[1]["ouverte"] and not Net.openings[1]["verrou"] and Net.openings[1]["pv"] < 100)
+	_check("une porte ouverte laisse passer le regard", monde.line_clear(cp + np * 1.5, cp - np * 1.5))
+	moi.global_position = Vector3(cp.x, 0.2, cp.z) - np * 1.2
+	await _wait(0.4)
+	Net.request_opening(1, "basculer")
+	await _wait(0.2)
+	Net.request_opening(1, "verrouiller")
+	await _wait(0.3)
+	_check("de l'interieur : fermee puis verrouillee", not Net.openings[1]["ouverte"] and Net.openings[1]["verrou"])
+	Net.request_opening(1, "basculer")
+	await _wait(0.3)
+	_check("de l'interieur : une porte verrouillee s'ouvre", Net.openings[1]["ouverte"])
+
+	# Planches : on les arrache d'une fenêtre condamnée, on les cloue sur une autre.
+	moi.global_position = Vector3(c0.x, 0.2, c0.z) - n0 * 0.9
+	await _wait(0.4)
+	Net.request_opening(0, "franchir")
+	for i in 3:
+		Net.request_opening(0, "arracher")
+		await _wait(0.2)
+	_check("3 planches arrachees et dans le sac", Net.openings[0]["planches"] == 0 and _count("sac") == 3 and not _item("planche").is_empty())
+	_check("sans planches, on voit dehors", monde.line_clear(c0 + n0 * 1.5, c0 - n0 * 1.5))
+	moi.global_position = Vector3(c2.x, 0.2, c2.z) - n2 * 0.9
+	await _wait(0.4)
+	Net.request_opening(2, "barricader")
+	await _wait(0.3)
+	_check("une planche clouee : la fenetre est bouchee", Net.openings[2]["planches"] == 1 and _count("sac") == 2 and not monde.line_clear(c2 + n2 * 1.5, c2 - n2 * 1.5))
+	Net.request_opening(41, "basculer")
+	await _wait(0.3)
+	_check("une porte hors de portee ne bouge pas", Net.openings[41]["ouverte"])
+
+	# Un zombie défonce une porte fermée : on s'enferme dans la maison d'en face et on fait du bruit.
+	var zombie: Node3D = monde._zombies[0]
+	moi.global_position = Vector3(0.0, 0.2, -7.2)
+	await _wait(0.4)
+	Net.request_opening(41, "basculer")
+	await _wait(0.3)
+	_check("porte de la maison d'en face fermee", not Net.openings[41]["ouverte"])
+	moi.global_position = Vector3(0.0, 0.2, -10.0)
+	var debut := Time.get_ticks_msec()
+	var premier_coup := -1.0
+	while Net.openings[41]["pv"] > 0 and Time.get_ticks_msec() - debut < 40000:
+		zombie.hear(moi.global_position, 100.0)
+		if premier_coup < 0.0 and Net.openings[41]["pv"] < 100:
+			premier_coup = (Time.get_ticks_msec() - debut) / 1000.0
+			_check("tant que la porte tient, le zombie reste dehors", zombie.global_position.z > -6.2 and Net.health == 100)
+		await _wait(0.25)
+	var duree := (Time.get_ticks_msec() - debut) / 1000.0
+	print("TEST lieux : premier coup dans la porte a %.1f s, porte defoncee a %.1f s" % [premier_coup, duree])
+	_check("le zombie cogne puis defonce la porte", premier_coup > 0.0 and Net.openings[41]["pv"] == 0 and Net.openings[41]["ouverte"])
+	_check("une porte tient au moins 8 secondes", duree - premier_coup >= 8.0)
+	_check("les coups dans la porte s'entendent (%d)" % Sons.compte["porte_cogne"], Sons.compte["porte_cogne"] >= 5)
+	debut = Time.get_ticks_msec()
+	while Net.health == 100 and Time.get_ticks_msec() - debut < 12000:
+		zombie.hear(moi.global_position, 100.0)
+		await _wait(0.25)
+	_check("la porte tombee, le zombie entre et frappe", Net.health < 100 and zombie.global_position.z < -6.0)
+	Net.request_opening(41, "basculer")
+	await _wait(0.3)
+	_check("une porte defoncee ne se referme plus", Net.openings[41]["ouverte"])

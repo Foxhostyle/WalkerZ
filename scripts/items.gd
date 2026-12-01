@@ -29,6 +29,8 @@ const TYPES := {
 	"attelle": {"nom": "Attelle", "court": "Attelle", "couleur": Color(0.55, 0.5, 0.42),
 		"taille": Vector3(0.4, 0.06, 0.1), "cases": Vector2i(2, 1), "poids": 0.4,
 		"effet": ["attelle", 0.0], "usage": "Immobiliser une fracture"},
+	"planche": {"nom": "Planche", "court": "Planche", "couleur": Color(0.5, 0.4, 0.28),
+		"taille": Vector3(0.14, 0.03, 0.9), "cases": Vector2i(1, 3), "poids": 1.5},
 	"batte": {"nom": "Batte de baseball", "court": "Batte", "couleur": Color(0.72, 0.55, 0.32),
 		"taille": Vector3(0.09, 0.09, 0.85), "cases": Vector2i(1, 4), "allonge": true, "poids": 0.9,
 		"arme": {"degats": 25, "portee": 2.2, "delai": 0.9, "recul": 0.3}},

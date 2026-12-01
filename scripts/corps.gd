@@ -177,6 +177,11 @@ static func coup_de_zombie(c: Dictionary, rng: RandomNumberGenerator) -> String:
 	return "Il t'a entaillé : %s." % zone
 
 
+## Une coupure (du verre, par exemple).
+static func coupure(c: Dictionary, zone: String, rng: RandomNumberGenerator) -> void:
+	_ouvrir(c, zone, "entaille", 2.5, rng)
+
+
 ## Une chute. Renvoie les points de santé perdus ; au-delà d'un étage, une jambe casse.
 static func chute(c: Dictionary, vitesse: float, rng: RandomNumberGenerator) -> int:
 	if vitesse < 7.0:

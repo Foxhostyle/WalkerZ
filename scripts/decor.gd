@@ -59,6 +59,7 @@ var _herbe_fine: Array[MultiMeshInstance3D] = []
 var _torche: SpotLight3D
 var _torche_voulue := false
 var _camera_fixe: Camera3D
+var _pieces: Dictionary = {}  # id d'ouverture -> ses pièces mobiles (battant, vitre, planches)
 var _choix_qualite := 0      # 0 = automatique, sinon 1 à 3 imposé par le joueur
 var _cout_ms := 0.0          # coût moyen d'une image (processeur + carte graphique)
 var _lent := 0.0             # secondes passées au-dessus du budget
@@ -162,6 +163,7 @@ func _ready() -> void:
 	_veg = Vegetation.new()
 	_sol()
 	_maisons()
+	_ouvrants()
 	_voitures()
 	_poteaux()
 	_arbres()
@@ -245,6 +247,84 @@ func _maisons() -> void:
 		l.light_volumetric_fog_energy = 0.6
 		add_child(l)
 		_lampes.append(l)
+
+
+## Ce qui bouge dans les maisons : le battant de chaque porte, les vitres, les planches.
+## Leur état vient de l'hôte (Net.openings) ; on le suit quand il change.
+func _ouvrants() -> void:
+	var groupe := Node3D.new()
+	groupe.name = "Ouvrants"
+	add_child(groupe)
+	var r := RandomNumberGenerator.new()
+	var centres := Layout.house_centers()
+	for index in centres.size():
+		for o: Dictionary in Layout.ouvertures(index):
+			var id := int(o["id"])
+			r.seed = 500 + id
+			var repere := Layout.repere_mur(centres[index], o["mur"])
+			var larg: float = o["u1"] - o["u0"]
+			var haut: float = o["v1"] - o["v0"]
+			if o["type"] == "porte":
+				# Le battant pivote autour de son gond, vers l'intérieur.
+				var gond := Node3D.new()
+				gond.transform = repere * Transform3D(Basis.IDENTITY, Vector3(float(o["u0"]) + 0.03, 0.0, -Layout.WALL / 2.0 - 0.03))
+				groupe.add_child(gond)
+				var g := Geo.new(id)
+				var lb := larg - 0.12
+				var teinte := Color(0.75, 0.82, 0.85) * r.randf_range(0.8, 1.15)
+				for i in 5:
+					var lp := lb / 5.0
+					g.boite(Vector3(lp - 0.004, haut - 0.08, 0.04), Transform3D(Basis.IDENTITY, Vector3(lp * (float(i) + 0.5), (haut - 0.08) / 2.0 + 0.02, 0.0)), "bois_volet", teinte * r.randf_range(0.85, 1.15), 0.004)
+				for v: float in [0.25, 1.0, 1.75]:
+					g.boite(Vector3(lb, 0.11, 0.025), Transform3D(Basis.IDENTITY, Vector3(lb / 2.0, v, -0.03)), "bois_volet", teinte * 0.8, 0.004)
+				g.boite(Vector3(0.13, 0.025, 0.05), Transform3D(Basis.IDENTITY, Vector3(lb - 0.1, 1.02, 0.045)), "fer", Color.WHITE, 0.006)
+				g.boite(Vector3(0.13, 0.025, 0.05), Transform3D(Basis.IDENTITY, Vector3(lb - 0.1, 1.02, -0.06)), "fer", Color.WHITE, 0.006)
+				g.poser(gond, "Battant")
+				_pieces[id] = {"type": "porte", "gond": gond}
+			else:
+				var centre := repere * Vector3((float(o["u0"]) + float(o["u1"])) / 2.0, (float(o["v0"]) + float(o["v1"])) / 2.0, 0.0)
+				var gv := Geo.new(id)
+				gv.boite(Vector3(larg - 0.1, haut - 0.1, 0.006), Transform3D(repere.basis, centre), "verre", Color.WHITE, 0.0)
+				var vitre := gv.poser(groupe, "Vitre%d" % id, false)
+				# Trois planches clouées de travers, par-dessus la fenêtre, côté rue.
+				var planches: Array[Node3D] = []
+				for i in Layout.PLANCHES_MAX:
+					var gp := Geo.new(id * 10 + i)
+					var y := haut * (float(i) + 0.5) / float(Layout.PLANCHES_MAX) - haut / 2.0 + r.randf_range(-0.05, 0.05)
+					var rot := Basis(Vector3.BACK, r.randf_range(-0.14, 0.14))
+					var xf := Transform3D(repere.basis, centre) * Transform3D(rot, Vector3(r.randf_range(-0.06, 0.06), y, Layout.WALL / 2.0 + 0.03 + 0.012 * float(i % 2)))
+					gp.boite(Vector3(larg + r.randf_range(0.35, 0.6), r.randf_range(0.2, 0.27), 0.025), xf, "bois_gris", Color(1, 1, 1) * r.randf_range(0.75, 1.2), 0.004)
+					planches.append(gp.poser(groupe, "Planche%d_%d" % [id, i]))
+				_pieces[id] = {"type": "fenetre", "vitre": vitre, "planches": planches}
+			_suivre_ouverture(id, false)
+	Net.opening_changed.connect(_suivre_ouverture.bind(true))
+
+
+func _suivre_ouverture(id: int, anime: bool) -> void:
+	if not _pieces.has(id) or not Net.openings.has(id):
+		return
+	var piece: Dictionary = _pieces[id]
+	var state: Dictionary = Net.openings[id]
+	if piece["type"] == "porte":
+		var gond: Node3D = piece["gond"]
+		var defoncee: bool = int(state["pv"]) <= 0
+		# Fermée : dans le plan du mur. Ouverte : rabattue à l'intérieur. Défoncée : elle pend de travers.
+		var cible := Vector3(0.0, 1.47 if state["ouverte"] else 0.0, 0.0)
+		if defoncee:
+			cible = Vector3(0.12, 1.2, -0.2)
+		var base: Basis = piece.get("base", gond.transform.basis)
+		piece["base"] = base
+		var vers := base * Basis.from_euler(cible)
+		if anime:
+			var tween := create_tween()
+			tween.tween_property(gond, "transform:basis", vers, 0.18 if defoncee else 0.4).set_trans(Tween.TRANS_SINE)
+		else:
+			gond.transform.basis = vers
+	else:
+		(piece["vitre"] as Node3D).visible = state["vitre"]
+		var planches: Array = piece["planches"]
+		for i in planches.size():
+			(planches[i] as Node3D).visible = i < int(state["planches"])
 
 
 ## Deux épaves de berlines sur la chaussée, dans le volume des voitures du jeu (4,2 x 1,4 x 1,8 m).

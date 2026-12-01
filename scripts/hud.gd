@@ -80,7 +80,7 @@ func _ready() -> void:
 	_players.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	_players.position += Vector2(-16, 12)
 
-	var hint := _label("Tab : sac et état    Clic : frapper    E : prendre    Maj : courir    C : s'accroupir    F1 : aides    F2 : lumière    F4 : lampe    Échap : paramètres", Control.PRESET_BOTTOM_RIGHT)
+	var hint := _label("Tab : sac et état    Clic : frapper    E : prendre, ouvrir    F : verrouiller, clouer    Maj : courir    C : s'accroupir    F1 : aides    F2 : lumière    F4 : lampe    Échap : paramètres", Control.PRESET_BOTTOM_RIGHT)
 	_aides.append(hint)
 	hint.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	hint.grow_vertical = Control.GROW_DIRECTION_BEGIN
@@ -145,8 +145,11 @@ func _process(delta: float) -> void:
 	_voile.visible = sombre + rouge + gris + trouble > 0.01
 
 
-func show_prompt(item_id: int) -> void:
-	if item_id >= 0 and Net.world_items.has(item_id):
+## "action" : ce qu'on peut faire sur la porte ou la fenêtre visée (déjà rédigé par le joueur).
+func show_prompt(item_id: int, action := "") -> void:
+	if action != "":
+		_prompt.text = action
+	elif item_id >= 0 and Net.world_items.has(item_id):
 		_prompt.text = "[E] Prendre : %s" % Items.nom(Net.world_items[item_id]["type"])
 	else:
 		_prompt.text = ""

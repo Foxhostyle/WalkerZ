@@ -15,6 +15,8 @@ var _decor: NavigationRegion3D
 var _players: Dictionary = {}     # id réseau -> noeud joueur
 var _zombies: Dictionary = {}     # id de zombie -> noeud zombie
 var _item_nodes: Dictionary = {}  # id d'objet -> noeud
+var _ouvrants: Node3D             # battants et planches : hors des trajets des zombies
+var _ouvertures: Dictionary = {}  # id d'ouverture -> {spec, plein, vise, repere, centre}
 
 
 func _ready() -> void:
@@ -23,6 +25,9 @@ func _ready() -> void:
 	_decor = NavigationRegion3D.new()
 	_decor.name = "Decor"
 	add_child(_decor)
+	_ouvrants = Node3D.new()
+	_ouvrants.name = "Ouvrants"
+	add_child(_ouvrants)
 	_build_block()
 	if Net.server != null:
 		_bake_navigation()
@@ -37,6 +42,7 @@ func _ready() -> void:
 
 	Net.item_added.connect(_spawn_item)
 	Net.item_removed.connect(_remove_item)
+	Net.opening_changed.connect(_refresh_opening)
 	Net.players_changed.connect(_sync_players)
 	Net.player_attacked.connect(_on_player_attacked)
 	Net.zombie_event.connect(_on_zombie_event)
@@ -179,44 +185,117 @@ func _build_block() -> void:
 	_box(Vector3(120, 1, 120), Vector3(0, -0.5, 0))        # terrain
 	_box(Vector3(4.2, 1.4, 1.8), Vector3(-6, 0.7, 1.6))    # voitures
 	_box(Vector3(4.2, 1.4, 1.8), Vector3(7, 0.7, -1.6))
-	for c in Layout.house_centers():
-		_build_house(c)
+	var centres := Layout.house_centers()
+	for index in centres.size():
+		_build_house(index, centres[index])
 	for solide: Array in Decor.solides():                  # poteaux et troncs
 		_box(solide[0], solide[1])
 
 
-## Une maison : quatre murs, une porte côté rue, une table et une étagère.
-func _build_house(c: Vector3) -> void:
-	var dir := Layout.street_dir(c)
-	var w := Layout.HOUSE_W
-	var d := Layout.HOUSE_D
-	var h := Layout.HOUSE_H
-	var t := Layout.WALL
-	var front_z := c.z + dir * d / 2.0
-	var seg_w := (w - Layout.DOOR_W) / 2.0
-	var seg_x := Layout.DOOR_W / 2.0 + seg_w / 2.0
-
-	_box(Vector3(w, h, t), Vector3(c.x, h / 2.0, c.z - dir * d / 2.0))
-	_box(Vector3(t, h, d), Vector3(c.x - w / 2.0, h / 2.0, c.z))
-	_box(Vector3(t, h, d), Vector3(c.x + w / 2.0, h / 2.0, c.z))
-	_box(Vector3(seg_w, h, t), Vector3(c.x - seg_x, h / 2.0, front_z))
-	_box(Vector3(seg_w, h, t), Vector3(c.x + seg_x, h / 2.0, front_z))
-	_box(Vector3(Layout.DOOR_W, h - Layout.DOOR_H, t), Vector3(c.x, (h + Layout.DOOR_H) / 2.0, front_z))
-	_box(Vector3(w + 0.6, 0.2, d + 0.6), Vector3(c.x, h + 0.1, c.z))  # plafond
+## Une maison : quatre murs percés d'une porte et de fenêtres, un plafond, une table, une étagère.
+func _build_house(index: int, c: Vector3) -> void:
+	var ouvertures := Layout.ouvertures(index)
+	for mur: String in Layout.MURS:
+		var repere := Layout.repere_mur(c, mur)
+		var u := 0.0
+		for o: Dictionary in ouvertures:
+			if o["mur"] != mur:
+				continue
+			_pan(repere, u, o["u0"], 0.0, Layout.HOUSE_H)
+			_pan(repere, o["u0"], o["u1"], 0.0, o["v0"])               # allège d'une fenêtre
+			_pan(repere, o["u0"], o["u1"], o["v1"], Layout.HOUSE_H)    # linteau
+			u = o["u1"]
+			_build_opening(repere, o)
+		_pan(repere, u, Layout.longueur_mur(mur), 0.0, Layout.HOUSE_H)
+	_box(Vector3(Layout.HOUSE_W + 0.6, 0.2, Layout.HOUSE_D + 0.6), Vector3(c.x, Layout.HOUSE_H + 0.1, c.z))  # plafond
 	_box(Vector3(1.6, 0.8, 0.8), Layout.table_pos(c))
 	_box(Vector3(2.0, 1.8, 0.4), Layout.shelf_pos(c))
 
 
+## Un pan de mur plein, dans le repère du mur (u le long, v vers le haut).
+func _pan(repere: Transform3D, u0: float, u1: float, v0: float, v1: float) -> void:
+	if u1 - u0 < 0.01 or v1 - v0 < 0.01:
+		return
+	_box_xf(Vector3(u1 - u0, v1 - v0, Layout.WALL), repere * Transform3D(Basis.IDENTITY, Vector3((u0 + u1) / 2.0, (v0 + v1) / 2.0, 0.0)), _decor)
+
+
+## Ce qui bouge dans une ouverture : le battant d'une porte (il arrête le regard et le passage
+## quand elle est fermée), les planches d'une fenêtre (elles arrêtent le regard), et la zone que
+## le joueur vise pour agir dessus. Ces volumes ne comptent pas pour les trajets des zombies :
+## ils passent par les portes, et butent sur celles qui sont fermées.
+func _build_opening(repere: Transform3D, o: Dictionary) -> void:
+	var id := int(o["id"])
+	var largeur: float = o["u1"] - o["u0"]
+	var hauteur: float = o["v1"] - o["v0"]
+	var centre := Vector3((o["u0"] + o["u1"]) / 2.0, (o["v0"] + o["v1"]) / 2.0, 0.0)
+	var plein := _box_xf(Vector3(largeur, hauteur, 0.08), repere * Transform3D(Basis.IDENTITY, centre), _ouvrants)
+	var vise := _box_xf(Vector3(largeur, hauteur, Layout.WALL + 0.24), repere * Transform3D(Basis.IDENTITY, centre), _ouvrants)
+	vise.collision_layer = 2
+	vise.set_meta("ouverture_id", id)
+	_ouvertures[id] = {"spec": o, "plein": plein, "vise": vise, "repere": repere, "centre": repere * centre}
+	_refresh_opening(id)
+
+
+func _refresh_opening(id: int) -> void:
+	if not _ouvertures.has(id) or not Net.openings.has(id):
+		return
+	var o: Dictionary = _ouvertures[id]
+	var state: Dictionary = Net.openings[id]
+	var plein: StaticBody3D = o["plein"]
+	var vise: StaticBody3D = o["vise"]
+	var spec: Dictionary = o["spec"]
+	if spec["type"] == "porte":
+		var ouverte: bool = state["ouverte"]
+		plein.collision_layer = 0 if ouverte else 1
+		# Ouverte, on vise le battant rabattu à l'intérieur ; fermée, la porte elle-même.
+		var repere: Transform3D = o["repere"]
+		var haut := Layout.DOOR_H / 2.0
+		if ouverte:
+			vise.transform = repere * Transform3D(Basis(Vector3.UP, PI / 2.0), Vector3(float(spec["u0"]) + 0.08, haut, -Layout.WALL / 2.0 - 0.6))
+		else:
+			vise.transform = repere * Transform3D(Basis.IDENTITY, Vector3((float(spec["u0"]) + float(spec["u1"])) / 2.0, haut, 0.0))
+		vise.collision_layer = 0 if int(state["pv"]) <= 0 else 2
+	else:
+		plein.collision_layer = 1 if int(state["planches"]) > 0 else 0
+
+
+## La description fixe d'une ouverture (mur, cotes), ou {}.
+func opening_spec(id: int) -> Dictionary:
+	if _ouvertures.has(id):
+		return _ouvertures[id]["spec"]
+	return {}
+
+
+## Une porte fermée et encore debout à moins de "rayon" de ce point : son id, ou -1.
+func closed_door_near(pos: Vector3, rayon: float) -> int:
+	for id: int in _ouvertures:
+		var o: Dictionary = _ouvertures[id]
+		if o["spec"]["type"] != "porte" or not Net.openings.has(id):
+			continue
+		var state: Dictionary = Net.openings[id]
+		if state["ouverte"] or int(state["pv"]) <= 0:
+			continue
+		var centre: Vector3 = o["centre"]
+		if Vector2(pos.x - centre.x, pos.z - centre.z).length() <= rayon:
+			return id
+	return -1
+
+
 ## Un volume du décor qu'on ne traverse pas.
 func _box(size: Vector3, pos: Vector3) -> void:
+	_box_xf(size, Transform3D(Basis.IDENTITY, pos), _decor)
+
+
+func _box_xf(size: Vector3, xf: Transform3D, parent: Node3D) -> StaticBody3D:
 	var shape := BoxShape3D.new()
 	shape.size = size
 	var col := CollisionShape3D.new()
 	col.shape = shape
 	var body := StaticBody3D.new()
-	body.position = pos
+	body.transform = xf
 	body.add_child(col)
-	_decor.add_child(body)
+	parent.add_child(body)
+	return body
 
 
 ## Calcule où un zombie peut marcher, à partir des murs et des meubles (hôte uniquement).

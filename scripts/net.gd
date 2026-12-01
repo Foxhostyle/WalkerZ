@@ -12,6 +12,7 @@ signal item_removed(item_id: int)
 signal inventory_changed
 signal health_changed(previous: int)
 signal body_changed
+signal opening_changed(opening_id: int)
 signal notice(text: String)
 signal player_attacked(peer: int)
 signal zombie_event(zombie_id: int, kind: String)
@@ -30,6 +31,7 @@ var health := 100
 var body: Dictionary = {}       # mon corps : soif, faim, sang, plaies (voir corps.gd)
 var states: Dictionary = {}       # id réseau -> {pos, yaw, pitch, speed}
 var zombies: Dictionary = {}      # id de zombie -> {pos, yaw, mode}
+var openings: Dictionary = {}     # id d'ouverture -> état d'une porte ou d'une fenêtre (voir layout.gd)
 
 var server: Node = null   # logique de l'hôte ; absent chez les autres joueurs
 var world: Node3D = null  # le monde 3D, une fois la partie lancée
@@ -69,6 +71,7 @@ func host(new_world := false) -> String:
 		server.new_world()
 	world_items = server.items
 	zombies = server.zombies
+	openings = server.openings
 	my_name = _clean_name(my_name)
 	_add_player(1, my_name)
 	started.emit()
@@ -99,6 +102,7 @@ func leave() -> void:
 	body = {}
 	states = {}
 	zombies = {}
+	openings = {}
 
 
 # --- Ce que chaque joueur envoie ---
@@ -151,6 +155,15 @@ func request_attack() -> void:
 		server.attack(1)
 	else:
 		_req_attack.rpc_id(1)
+
+
+## Agir sur une porte ou une fenêtre : "basculer", "verrouiller", "forcer", "casser",
+## "barricader", "arracher", "franchir".
+func request_opening(opening_id: int, action: String) -> void:
+	if server != null:
+		server.opening_action(1, opening_id, action)
+	else:
+		_req_opening.rpc_id(1, opening_id, action)
 
 
 func request_respawn() -> void:
@@ -206,6 +219,10 @@ func send_zombie_state(zombie_id: int, pos: Vector3, yaw: float, mode: String) -
 ## Un son que tout le monde doit entendre, à un endroit du monde (toux, cri, objet ramassé).
 func broadcast_sound(event: String, pos: Vector3) -> void:
 	_sound.rpc(event, pos)
+
+
+func broadcast_opening(opening_id: int, state: Dictionary) -> void:
+	_opening.rpc(opening_id, state)
 
 
 func send_zombie_event(zombie_id: int, kind: String) -> void:
@@ -279,16 +296,17 @@ func _register(pname: String) -> void:
 	while _name_taken(pname):
 		pname += "'"
 	var pdata := _add_player(id, pname)
-	_welcome.rpc_id(id, players, world_items, zombies, pdata["items"], int(pdata["hp"]))
+	_welcome.rpc_id(id, players, world_items, zombies, openings, pdata["items"], int(pdata["hp"]))
 	send_body(id, pdata["corps"], int(pdata["hp"]))
 	broadcast_players()
 
 
 @rpc("authority", "call_remote", "reliable")
-func _welcome(all_players: Dictionary, items: Dictionary, zombie_states: Dictionary, inv: Array, hp: int) -> void:
+func _welcome(all_players: Dictionary, items: Dictionary, zombie_states: Dictionary, opening_states: Dictionary, inv: Array, hp: int) -> void:
 	players = all_players
 	world_items = items
 	zombies = zombie_states
+	openings = opening_states
 	inventory = inv
 	health = hp
 	my_name = players[my_id()]["name"]
@@ -341,6 +359,12 @@ func _req_attack() -> void:
 
 
 @rpc("any_peer", "call_remote", "reliable")
+func _req_opening(opening_id: int, action: String) -> void:
+	if server != null:
+		server.opening_action(multiplayer.get_remote_sender_id(), opening_id, action)
+
+
+@rpc("any_peer", "call_remote", "reliable")
 func _req_fall(speed: float) -> void:
 	if server != null:
 		server.fall(multiplayer.get_remote_sender_id(), speed)
@@ -384,6 +408,12 @@ func _body(corps: Dictionary, hp: int) -> void:
 	body_changed.emit()
 	if hp != previous:
 		health_changed.emit(previous)
+
+
+@rpc("authority", "call_local", "reliable")
+func _opening(opening_id: int, state: Dictionary) -> void:
+	openings[opening_id] = state
+	opening_changed.emit(opening_id)
 
 
 @rpc("authority", "call_local", "unreliable")

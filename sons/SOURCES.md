@@ -23,6 +23,10 @@ le vent a été coupé à 30 secondes.
 | `zombie_alerte/cri_a`, `zombie_coup/grogne_b`, `zombie_mal/douleur_b`, `zombie_mort/mort_a`, `douleur/cri`, `mort/dernier_cri` | Zombie / Skeleton / Monster Voice Effects | ArcadeParty | opengameart.org/content/zombie-skeleton-monster-voice-effects |
 | `toux/toux_longue` | Old Man Cough | AntumDeluge | opengameart.org/content/old-man-cough |
 | `toux/malade` | Sick Noises | frosty ham | opengameart.org/content/sick-noises |
+| `porte_ouvre/porte_a`, `porte_b`, `porte_ferme/porte_a`, `porte_b` | Door Open, Door Close Set | qubodup | opengameart.org/content/door-open-door-close-set |
+| `porte_ouvre/porte_c`, `porte_ferme/porte_c`, `porte_force/*`, `porte_cogne/coups_a`, `verre/verre_a`, `planche/outils` | 100 CC0 SFX | rubberduck | opengameart.org/content/100-cc0-sfx |
+| `porte_cogne/coups_b`, `verre/verre_b`, `planche/bois_a` | 100 CC0 SFX #2 | rubberduck | opengameart.org/content/100-cc0-sfx-2 |
+| `porte_force/bois_qui_casse`, `porte_cogne/coups_c`, `planche/marteau` | 100 CC0 metal and wood SFX | rubberduck | opengameart.org/content/100-cc0-metal-and-wood-sfx |
 
 Le fichier `.gdignore` empêche l'éditeur Godot d'importer ce dossier : le jeu lit les fichiers
 directement (voir `scripts/sons.gd`).
