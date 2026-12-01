@@ -27,7 +27,7 @@ Chaque personnage est différent selon son numéro : taille, corpulence, teint, 
 
 ![Visages de près](jeu/perso-visages.jpg)
 
-Pour comparer les apparences :  (ou ,  pour les voir de dos,  pour les visages).
+Pour comparer les apparences, lancer la scène `scenes/vitrine_perso.tscn` avec les options `-- --perso=zombie --vue=rang --rang=6` (ou `--perso=survivant` ; `--tour=180` pour les voir de dos, `--vue=portrait` pour les visages).
 
 | | |
 |---|---|
