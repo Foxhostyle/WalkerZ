@@ -41,3 +41,28 @@ Il contient le tableau, le nom de ta carte graphique et de ton processeur, et la
 - **Les collisions.** Il n'y en a aucune.
 
 C'est donc une mesure plutôt optimiste pour le processeur, et réaliste pour l'affichage.
+
+## Premier résultat (1er décembre 2026)
+
+Machine : portable, carte RTX 4090, processeur i7-13700HX.
+
+| Zombies | Basse | Moyenne | Haute |
+|---|---|---|---|
+| 50 | 416 images/s | 202 | 124 |
+| 150 | 351 | 200 | 123 |
+| 300 | 244 | 197 | 122 |
+| 600 | 209 | 192 | 120 |
+
+Pendant les pires images, la vitesse ne descend jamais sous 99 images par seconde.
+
+**Ce que ça dit**
+
+- L'approche tient : une ville de 900 bâtiments et 600 zombies tourne à deux fois la cadence visée, même en qualité haute.
+- La qualité coûte bien plus que les zombies : le temps de carte graphique passe de 1,8 à 4,5 puis 7,8 ms, presque sans dépendre du nombre de zombies.
+- En qualité basse, 600 zombies ajoutent environ 2,4 ms par image, côté programme. À ce rythme, quelques milliers de zombies simulés un par un ne tiendraient pas : il faudra bien les simuler en gros au loin.
+
+**Ce que ça ne dit pas**
+
+- La taille d'image notée (1280 x 720) était la taille logique, pas forcément celle de l'écran : l'essai tournait en plein écran. La mesure note maintenant la vraie taille de la fenêtre.
+- C'est une machine très haut de gamme. Rien ne dit que les machines des autres joueurs tiennent la même chose.
+- Pas de réseau, pas de collisions, pas d'intérieurs, pas d'intelligence des zombies : le vrai jeu coûtera plus cher.

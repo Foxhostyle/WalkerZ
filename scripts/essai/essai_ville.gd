@@ -341,7 +341,8 @@ func _verdict(r: Dictionary) -> String:
 func _terminer() -> void:
 	_fini = true
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED)
-	var taille := get_viewport().get_visible_rect().size
+	# La taille réelle de la fenêtre : c'est elle qui compte pour la carte graphique.
+	var taille := Vector2(DisplayServer.window_get_size())
 	var l: Array[String] = []
 	l.append("WALKER Z - ESSAI DE VILLE")
 	l.append("Date : %s" % Time.get_datetime_string_from_system(false, true))
