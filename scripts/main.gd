@@ -13,6 +13,7 @@ extends Node
 ##   --delay=SECONDES      attente avant la capture (2 par défaut)
 
 const World := preload("res://scripts/world.gd")
+const Reglages := preload("res://scripts/reglages.gd")
 const SETTINGS_FILE := "user://reglages.cfg"
 
 var _world: Node3D
@@ -23,10 +24,13 @@ var _host_button: Button
 var _new_button: Button
 var _status: Label
 var _confirm_new := false
+var _reglages: CanvasLayer
 
 
 func _ready() -> void:
 	_setup_inputs()
+	_reglages = Reglages.new()
+	add_child(_reglages)
 	_build_menu()
 	_load_settings()
 	Net.started.connect(_on_started)
@@ -96,6 +100,11 @@ func _build_menu() -> void:
 	join_button.text = "Rejoindre"
 	join_button.pressed.connect(_on_join_pressed)
 	box.add_child(join_button)
+
+	var settings_button := Button.new()
+	settings_button.text = "Paramètres"
+	settings_button.pressed.connect(_reglages.ouvrir)
+	box.add_child(settings_button)
 
 	_status = Label.new()
 	_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER

@@ -1,0 +1,255 @@
+extends CanvasLayer
+## Le menu des paramètres : qualité d'image, distance de vue, affichage, résolution,
+## compteur d'images par seconde. Il existe dès le menu principal et s'ouvre en jeu avec Échap.
+## Les choix sont gardés dans user://image.cfg ; l'habillage du jeu (decor.gd) les relit
+## quand le signal "change" part.
+
+signal change
+
+const FICHIER := "user://image.cfg"
+const QUALITES := ["Automatique (vise 60 images/s)", "Basse", "Moyenne", "Haute"]
+const DISTANCES := [[100, "Courte (100 m)"], [200, "Moyenne (200 m)"], [400, "Longue (400 m)"], [1000, "Très longue (1 km)"], [2500, "Maximale"]]
+const HAUTEURS := [0, 2160, 1440, 1080, 900, 720]   # 0 : la taille de l'écran
+
+var qualite := 0
+var distance := 2500
+var plein_ecran := true
+var hauteur := 0
+var compteur := false
+## Part de la résolution de l'écran réellement calculée pour la 3D (1 = tout).
+var echelle := 1.0
+
+var _fond: ColorRect
+var _fps: Label
+var _choix_qualite: OptionButton
+var _choix_distance: OptionButton
+var _choix_mode: OptionButton
+var _choix_resolution: OptionButton
+var _case_fps: CheckBox
+var _hauteurs: Array[int] = []
+var _mode_voulu := false     # vrai si le joueur a choisi lui-même plein écran ou fenêtre
+var _chrono := 0.0
+var _sans_ecran := false
+
+
+func _ready() -> void:
+	layer = 20
+	add_to_group("reglages")
+	_sans_ecran = DisplayServer.get_name() == "headless"
+	_lire()
+	_construire()
+	_appliquer_affichage()
+	# Pour les captures : --parametres ouvre le menu d'emblée, compteur affiché.
+	if OS.get_cmdline_user_args().has("--parametres"):
+		compteur = true
+		_fps.visible = true
+		_case_fps.set_pressed_no_signal(true)
+		_fond.visible = true
+
+
+func _lire() -> void:
+	var cfg := ConfigFile.new()
+	cfg.load(FICHIER)
+	qualite = clampi(cfg.get_value("image", "qualite", 0), 0, 3)
+	distance = cfg.get_value("image", "distance", 2500)
+	compteur = cfg.get_value("image", "compteur", false)
+	hauteur = cfg.get_value("image", "hauteur", 0)
+	_mode_voulu = cfg.has_section_key("image", "plein_ecran")
+	plein_ecran = cfg.get_value("image", "plein_ecran", true)
+
+
+## Enregistre sans effacer ce que d'autres ont écrit dans le même fichier (la lumière, par exemple).
+func _ecrire() -> void:
+	var cfg := ConfigFile.new()
+	cfg.load(FICHIER)
+	cfg.set_value("image", "qualite", qualite)
+	cfg.set_value("image", "distance", distance)
+	cfg.set_value("image", "compteur", compteur)
+	cfg.set_value("image", "hauteur", hauteur)
+	if _mode_voulu:
+		cfg.set_value("image", "plein_ecran", plein_ecran)
+	cfg.save(FICHIER)
+
+
+func _construire() -> void:
+	_fps = Label.new()
+	_fps.position = Vector2(14, 10)
+	_fps.add_theme_color_override("font_outline_color", Color.BLACK)
+	_fps.add_theme_constant_override("outline_size", 6)
+	_fps.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_fps)
+
+	_fond = ColorRect.new()
+	_fond.color = Color(0, 0, 0, 0.6)
+	_fond.mouse_filter = Control.MOUSE_FILTER_STOP
+	add_child(_fond)
+	_fond.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var centre := CenterContainer.new()
+	_fond.add_child(centre)
+	centre.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var cadre := PanelContainer.new()
+	centre.add_child(cadre)
+	var marge := MarginContainer.new()
+	for cote in ["left", "right", "top", "bottom"]:
+		marge.add_theme_constant_override("margin_" + cote, 22)
+	cadre.add_child(marge)
+	var boite := VBoxContainer.new()
+	boite.custom_minimum_size.x = 430
+	boite.add_theme_constant_override("separation", 10)
+	marge.add_child(boite)
+
+	var titre := Label.new()
+	titre.text = "PARAMÈTRES"
+	titre.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	titre.add_theme_font_size_override("font_size", 26)
+	boite.add_child(titre)
+
+	_choix_qualite = _liste(boite, "Qualité graphique")
+	for nom: String in QUALITES:
+		_choix_qualite.add_item(nom)
+	_choix_distance = _liste(boite, "Distance de vue")
+	for d: Array in DISTANCES:
+		_choix_distance.add_item(d[1])
+	_choix_mode = _liste(boite, "Affichage")
+	_choix_mode.add_item("Plein écran")
+	_choix_mode.add_item("Fenêtre")
+	_choix_resolution = _liste(boite, "Résolution")
+	var ecran := DisplayServer.screen_get_size() if not _sans_ecran else Vector2i(1920, 1080)
+	for h: int in HAUTEURS:
+		if h == 0:
+			_hauteurs.append(0)
+			_choix_resolution.add_item("Celle de l'écran (%d x %d)" % [ecran.x, ecran.y])
+		elif h <= ecran.y:
+			_hauteurs.append(h)
+			_choix_resolution.add_item("%d x %d" % [roundi(h * float(ecran.x) / float(ecran.y) / 2.0) * 2, h])
+	_case_fps = CheckBox.new()
+	_case_fps.text = "Afficher le nombre d'images par seconde"
+	boite.add_child(_case_fps)
+
+	var aide := Label.new()
+	aide.text = "Une résolution plus basse et une distance plus courte font gagner des images par seconde."
+	aide.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	aide.modulate.a = 0.65
+	aide.add_theme_font_size_override("font_size", 13)
+	boite.add_child(aide)
+	var fermer := Button.new()
+	fermer.text = "Fermer"
+	fermer.pressed.connect(fermer_menu)
+	boite.add_child(fermer)
+
+	_montrer_choix()
+	_choix_qualite.item_selected.connect(func(i: int) -> void:
+		qualite = i
+		_valider())
+	_choix_distance.item_selected.connect(func(i: int) -> void:
+		distance = DISTANCES[i][0]
+		_valider())
+	_choix_mode.item_selected.connect(func(i: int) -> void:
+		plein_ecran = i == 0
+		_mode_voulu = true
+		_valider())
+	_choix_resolution.item_selected.connect(func(i: int) -> void:
+		hauteur = _hauteurs[i]
+		_valider())
+	_case_fps.toggled.connect(func(coche: bool) -> void:
+		compteur = coche
+		_valider())
+	_fond.visible = false
+
+
+func _liste(boite: VBoxContainer, nom: String) -> OptionButton:
+	var ligne := HBoxContainer.new()
+	boite.add_child(ligne)
+	var l := Label.new()
+	l.text = nom
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ligne.add_child(l)
+	var choix := OptionButton.new()
+	choix.custom_minimum_size.x = 250
+	ligne.add_child(choix)
+	return choix
+
+
+func _montrer_choix() -> void:
+	_choix_qualite.selected = qualite
+	var i := 0
+	for k in DISTANCES.size():
+		if DISTANCES[k][0] == distance:
+			i = k
+	distance = DISTANCES[i][0]
+	_choix_distance.selected = i
+	_choix_mode.selected = 0 if plein_ecran else 1
+	var r := maxi(_hauteurs.find(hauteur), 0)
+	hauteur = _hauteurs[r]
+	_choix_resolution.selected = r
+	_case_fps.set_pressed_no_signal(compteur)
+
+
+func _valider() -> void:
+	_ecrire()
+	_appliquer_affichage()
+	change.emit()
+
+
+## Fenêtre, plein écran et résolution. En plein écran, une résolution plus basse que celle de
+## l'écran se traduit par une 3D calculée sur moins de points, puis agrandie : l'interface reste nette.
+func _appliquer_affichage() -> void:
+	_fps.visible = compteur
+	echelle = 1.0
+	if _sans_ecran:
+		return
+	var ecran := DisplayServer.screen_get_size()
+	if _mode_voulu:
+		var mode := DisplayServer.window_get_mode()
+		var en_plein := mode == DisplayServer.WINDOW_MODE_FULLSCREEN or mode == DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN
+		if plein_ecran and not en_plein:
+			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
+		elif not plein_ecran and en_plein:
+			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
+	var mode_actuel := DisplayServer.window_get_mode()
+	var plein := mode_actuel == DisplayServer.WINDOW_MODE_FULLSCREEN or mode_actuel == DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN
+	if plein:
+		if hauteur > 0 and ecran.y > 0:
+			echelle = clampf(float(hauteur) / float(ecran.y), 0.25, 1.0)
+	elif hauteur > 0 and _mode_voulu:
+		var taille := Vector2i(roundi(hauteur * float(ecran.x) / float(ecran.y) / 2.0) * 2, hauteur)
+		DisplayServer.window_set_size(taille)
+		DisplayServer.window_set_position(DisplayServer.screen_get_position() + (ecran - taille) / 2)
+
+
+func ouvrir() -> void:
+	_lire()   # la qualité a pu être changée en jeu avec F3
+	_montrer_choix()
+	_fond.visible = true
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+
+func fermer_menu() -> void:
+	_fond.visible = false
+	if Net.world != null:
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+func ouvert() -> bool:
+	return _fond.visible
+
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	var key := event as InputEventKey
+	if key == null or not key.pressed or key.echo or key.keycode != KEY_ESCAPE:
+		return
+	if ouvert():
+		fermer_menu()
+		get_viewport().set_input_as_handled()
+	elif Net.world != null:
+		ouvrir()
+		get_viewport().set_input_as_handled()
+
+
+func _process(delta: float) -> void:
+	if not compteur:
+		return
+	_chrono += delta
+	if _chrono >= 0.25:
+		_chrono = 0.0
+		_fps.text = "%d images/s" % roundi(Engine.get_frames_per_second())

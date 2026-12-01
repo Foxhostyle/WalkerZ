@@ -64,6 +64,9 @@ var _cout_ms := 0.0          # coût moyen d'une image (processeur + carte graph
 var _lent := 0.0             # secondes passées au-dessus du budget
 var _rapide := 0.0           # secondes passées largement en dessous
 var _echelle := 1.0          # dernier recours en automatique : calculer moins de points
+var _deja_charge := false
+var _distance := 2500.0      # distance de vue choisie dans les paramètres
+var _reglages: Node          # le menu des paramètres, quand il existe
 
 
 # --- Ce qui compte pour la partie : les obstacles ajoutés, identiques chez tous ---
@@ -530,10 +533,19 @@ func _voile() -> void:
 # --- Réglages d'image ---
 
 func _charger_reglages() -> void:
+	if _reglages == null:
+		_reglages = get_tree().get_first_node_in_group("reglages")
+		if _reglages != null:
+			_reglages.change.connect(_charger_reglages)
 	var cfg := ConfigFile.new()
 	cfg.load(REGLAGES)
 	var lumiere: String = cfg.get_value("image", "lumiere", "crepuscule")
+	if _deja_charge:
+		lumiere = ambiance.lumiere   # relecture en cours de partie : on garde la lumière du moment
+	_deja_charge = true
 	var qualite: int = cfg.get_value("image", "qualite", 0)
+	_distance = float(cfg.get_value("image", "distance", 2500))
+	_echelle = 1.0
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--lumiere="):
 			lumiere = arg.trim_prefix("--lumiere=")
@@ -557,12 +569,23 @@ func _appliquer(lumiere: String, qualite: int) -> void:
 	for l in _lampes:
 		l.shadow_enabled = q >= 2
 	for h in _herbe_fine:
-		h.visibility_range_end = [24.0, 40.0, 55.0][q - 1]
+		h.visibility_range_end = minf([24.0, 40.0, 55.0][q - 1], _distance)
+	ambiance.soleil.directional_shadow_max_distance = minf(ambiance.soleil.directional_shadow_max_distance, _distance)
+	_fixer_echelle()
 	_torche_voulue = ambiance.lampe_voulue()
+
+
+## Part de l'écran réellement calculée pour la 3D : la qualité basse, la résolution choisie
+## dans les paramètres et, en dernier recours, la qualité automatique la réduisent.
+func _fixer_echelle() -> void:
+	var base := 0.75 if ambiance.qualite() == 1 else 1.0
+	var choisie: float = _reglages.echelle if _reglages != null else 1.0
+	get_viewport().scaling_3d_scale = clampf(base * _echelle * choisie, 0.2, 1.0)
 
 
 func _enregistrer() -> void:
 	var cfg := ConfigFile.new()
+	cfg.load(REGLAGES)   # on garde ce que le menu des paramètres y a écrit
 	cfg.set_value("image", "lumiere", ambiance.lumiere)
 	cfg.set_value("image", "qualite", _choix_qualite)
 	cfg.save(REGLAGES)
@@ -625,8 +648,7 @@ func _tenir_la_cadence(delta: float) -> void:
 		elif q < 3:
 			_appliquer(ambiance.lumiere, q + 1)
 		_cout_ms = IMAGE_MS * 0.7
-	if q == 1:
-		get_viewport().scaling_3d_scale = 0.75 * _echelle
+	_fixer_echelle()
 
 
 func _process(delta: float) -> void:
@@ -635,6 +657,7 @@ func _process(delta: float) -> void:
 	var cam := get_viewport().get_camera_3d()
 	if cam == null or cam == _camera_fixe:
 		return
+	cam.far = _distance
 	if _torche == null or _torche.get_parent() != cam:
 		if _torche != null:
 			_torche.queue_free()

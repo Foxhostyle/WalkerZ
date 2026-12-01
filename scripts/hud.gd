@@ -80,7 +80,7 @@ func _ready() -> void:
 	_players.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	_players.position += Vector2(-16, 12)
 
-	var hint := _label("Tab : sac et état    Clic : frapper    E : prendre    Maj : courir    C : s'accroupir    F1 : aides    F2 : lumière    F3 : qualité    F4 : lampe", Control.PRESET_BOTTOM_RIGHT)
+	var hint := _label("Tab : sac et état    Clic : frapper    E : prendre    Maj : courir    C : s'accroupir    F1 : aides    F2 : lumière    F4 : lampe    Échap : paramètres", Control.PRESET_BOTTOM_RIGHT)
 	_aides.append(hint)
 	hint.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	hint.grow_vertical = Control.GROW_DIRECTION_BEGIN
