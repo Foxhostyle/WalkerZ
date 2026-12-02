@@ -120,6 +120,8 @@ L'arme à feu d'un village français : un fusil à deux coups.
 
 Sans fusil chargé, la seule réponse au coriace est de s'en aller.
 
+Pour en croiser un sans attendre : **`Jouer-jour-5.bat`** fait démarrer le monde au cinquième jour. La vague du jour peut en contenir un, selon le tirage.
+
 ### Vérifications
 
 - Les neuf scénarios passent. Le scénario « cerveau » vérifie en plus : une décharge à la tête tue à neuf mètres, un zombie à soixante mètres l'entend, au corps elle jette à terre, le fusil vide fait un clic sans tirer, la recharge consomme les cartouches ; le coriace n'est entamé par aucune arme blanche et tombe à la seconde décharge à la tête.
