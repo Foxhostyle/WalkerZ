@@ -140,3 +140,40 @@ faucher puis achever est toujours le meilleur choix (batte : 4 coups, sans risqu
 7. `aller abc def` part vers (0, 0) ; réponses décalées si un ordre est interrompu ; `revenir` absent de l'aide.
 
 Incident pendant le test : Alice a envoyé par erreur cinq ou six ordres au joueur David de l'autre partie.
+
+## Ce qui a été corrigé depuis
+
+### Dans le jeu
+
+| Avant | Maintenant |
+|---|---|
+| Le verrou ne changeait rien, une porte tenait 11 s | Verrouillée, une porte encaisse trois fois mieux ; au plus deux zombies y cognent vraiment à la fois |
+| Impossible de barricader une porte | Jusqu'à trois planches sur une porte fermée : elles encaissent avant elle, et il faut les arracher pour l'ouvrir. Dedans, marteau en main, la touche F cloue au lieu de verrouiller |
+| Barricader sans outil | Il faut une planche **et** un marteau (portes et fenêtres) |
+| Chaque mort se relevait en zombie rapide après 45 s, sans limite | Il se relève après deux minutes et demie (une heure de jeu), en rôdeur lent, et jamais au-delà du plafond de zombies du village |
+| Cinq zombies au même point | Ils se repoussent : deux zombies ne tiennent plus au même endroit |
+| Un zombie qui te voit donnait ta position exacte à tout le groupe | Son cri attire les autres vers **lui** ; à eux de te voir ensuite |
+| Fouiller et ramasser à travers une cloison | Refusé : « Tu n'arrives pas jusque-là. » |
+| Lampe visible à 32 m même en plein jour | Seulement la nuit |
+| Recharger mangeait deux cartouches pour une | On ne glisse que ce qui manque, le reste demeure dans le sac |
+| « Dormir dans un lit » sans être près du lit | Il faut être au lit pour le sommeil de lit |
+| On pouvait réapparaître déjà mordu | Corrigé |
+| Enjamber une vitre cassée sans risque | Une fois sur trois, on s'entaille la jambe sur les éclats |
+| Aucune soif en 16 h de jeu | « Bouche sèche » vers 8 h de jeu au repos, « soif » vers 16 h ; « petit creux » vers 20 h, « faim » vers 40 h — plus vite en courant |
+| Un coup de zombie : 20 points | 15 : sept coups au lieu de cinq, le temps de rompre |
+| Une vague arrivait à 8 m du point de retour des joueurs | Déplacée au nord-ouest |
+| « Alice est mort. », « Le corps de Alice » | « Alice n'a pas survécu. », « Le corps d'Alice » ; casser une vitre planchée dit pourquoi ça échoue |
+
+### Laissé tel quel, exprès
+
+- **Le couteau qui tue d'un coup de face** et **le claqueur qui meurt d'un coup de fusil à la tête** : c'est ce qu'on avait décidé à l'étape 4. À rediscuter si tu veux durcir.
+- **La durée du sommeil** (quelques minutes réelles pour une nuit) : dormir six heures de jeu, c'est vingt minutes d'écran noir à plusieurs.
+- **La vitesse de marche**, les collisions entre joueurs, la voix : choix de confort de jeu.
+- Soins sur un coéquipier, don direct, état « à terre », jambes cassées des zombies, zombies qui attaquent les fenêtres : ce sont de vraies nouvelles mécaniques, pas des corrections. À planifier.
+
+### Dans l'interface de pilotage
+
+Le monde ne tourne plus quand un joueur est sans ordre ; un ordre s'interrompt si on est blessé ou chargé ;
+la posture accroupie tient ; les réponses disent ce que le jeu a vraiment fait ; `frapper` compte les coups,
+recule quand le zombie arme et rompt quand on encaisse trop ; l'ouïe du robot est ramenée à des distances plausibles ;
+chaque demande porte un jeton pour qu'une réponse en retard ne soit pas prise pour une autre.
