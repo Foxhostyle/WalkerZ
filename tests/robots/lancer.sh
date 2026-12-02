@@ -16,7 +16,7 @@ premier=1
 for n in "${NOMS[@]}"; do
   mkdir -p "$D/$n"
   if [ $premier = 1 ]; then
-    "$G" --headless --path "$P" -- --host --new --name="$n" --save=user://robots.sav --port=$PORT --robot="$D/$n" "${EXTRA[@]}" > "$D/$n/journal.txt" 2>&1 &
+    "$G" --headless --path "$P" -- --host --new --name="$n" --save=user://robots-$PORT.sav --port=$PORT --robot="$D/$n" "${EXTRA[@]}" > "$D/$n/journal.txt" 2>&1 &
     echo $! > "$D/$n/pid"; premier=0; sleep 6
   else
     "$G" --headless --path "$P" -- --join=127.0.0.1 --name="$n" --port=$PORT --robot="$D/$n" > "$D/$n/journal.txt" 2>&1 &
