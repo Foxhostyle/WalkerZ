@@ -232,6 +232,12 @@ func save() -> void:
 func player_data(pname: String) -> Dictionary:
 	if not players.has(pname):
 		players[pname] = {"hp": MAX_HP, "items": [], "corps": Corps.neuf()}
+		# Pour les essais (--equipe) : chaque nouveau survivant part avec une batte en main et un couteau.
+		if OS.get_cmdline_user_args().has("--equipe"):
+			for type: String in ["batte", "couteau"]:
+				var entry := {"uid": next_id, "type": type, "slot": "main" if type == "batte" else "sac", "x": 0, "y": 0, "rot": false}
+				next_id += 1
+				(players[pname]["items"] as Array).append(entry)
 	if not players[pname].has("corps"):
 		players[pname]["corps"] = Corps.neuf()  # sauvegarde d'avant le corps
 	return players[pname]
