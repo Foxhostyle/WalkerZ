@@ -69,6 +69,7 @@ var _neuf := false
 var _sante_debut := 0
 var _chasseurs: Dictionary = {}    # les zombies déjà en chasse quand l'ordre a commencé
 var _coups := 0
+var _dernier_coup := 0.0
 var _cible_id := -1
 var _photo: Variant = null         # l'état d'avant le geste, pour dire ce qui a changé
 
@@ -261,7 +262,9 @@ func _danger(moi: CharacterBody3D) -> String:
 			_chasseurs.erase(id)
 			continue
 		var d := z.global_position.distance_to(moi.global_position)
-		if d < 12.0 and not _chasseurs.has(id):
+		# Seulement s'il vient vers moi : un zombie qui en poursuit un autre ne me regarde pas.
+		var vers_moi := (-z.global_transform.basis.z).dot((moi.global_position - z.global_position).normalized()) > 0.5
+		if d < 12.0 and vers_moi and not _chasseurs.has(id):
 			return "INTERROMPU : le zombie %d fonce par ici, à %.0f m." % [id, d]
 	return ""
 
@@ -287,7 +290,7 @@ func _physics_process(delta: float) -> void:
 		_chasseurs.clear()
 		for id: int in Net.world._zombies:
 			var z: Node3D = Net.world._zombies[id]
-			if not z.is_dead() and (z.mode == "chase" or z.mode == "attack") and z.global_position.distance_to(moi.global_position) < 12.0:
+			if not z.is_dead() and (z.mode == "chase" or z.mode == "attack") and z.global_position.distance_to(moi.global_position) < 35.0:
 				_chasseurs[id] = true
 	_sante_debut = maxi(_sante_debut, Net.health) if mots[0] == "dormir" else _sante_debut
 	if not mots[0] in ["frapper", "fuir", "revenir"]:
@@ -482,7 +485,7 @@ func _frapper(moi: CharacterBody3D, mots: PackedStringArray, delta: float) -> vo
 			_cible_id = proche.zombie_id
 	var cible: Node3D = Net.world._zombies.get(_cible_id)
 	if cible == null or cible.is_dead():
-		_terminer("Le zombie %d est mort (%d coup(s) ont porté)." % [_cible_id, _coups])
+		_terminer("Le zombie %d est mort." % _cible_id)
 		return
 	var en_main: String = Net.players[Net.my_id()]["weapon"]
 	var arme: Dictionary = Items.arme(en_main)
@@ -504,7 +507,7 @@ func _frapper(moi: CharacterBody3D, mots: PackedStringArray, delta: float) -> vo
 	moi._head.rotation.x = atan2(hauteur - 1.6, maxf(dist, 0.3))
 	var portee: float = arme["portee"]
 	if arme.get("feu", false):
-		portee = 12.0   # on tire de près pour être sûr de son coup
+		portee = 9.0   # on tire de près pour être sûr de son coup
 	Input.action_release("avancer")
 	Input.action_release("reculer")
 	if vise.mode == "attack" and dist < 2.3 and not arme.get("feu", false):
@@ -685,8 +688,9 @@ func _entendu(ev: String, position: Variant) -> void:
 		return
 	var d := (position as Vector3).distance_to(moi.global_position)
 	# Les coups portés pendant un assaut, sur la cible ou tout contre soi.
-	if ev == "coup_porte" and _en_cours and _ordre.begins_with("frapper") and d < 3.5:
+	if ev == "coup_porte" and _en_cours and _ordre.begins_with("frapper") and moi._next_attack > Net.clock and Net.clock - _dernier_coup > 0.25 and d < 3.5:
 		_coups += 1
+		_dernier_coup = Net.clock
 	# On n'entend pas un râle à 40 m : chaque bruit porte plus ou moins loin.
 	var loin: float = {"tir": 90.0, "verre": 35.0, "porte_force": 35.0, "porte_cogne": 30.0, "zombie_repos": 10.0, "zombie_alerte": 30.0, "claqueur": 30.0}.get(ev, 20.0)
 	if Net.rain:
@@ -791,7 +795,8 @@ func _voir(tout: bool) -> String:
 			continue
 		vus += 1
 		var traits: Array[String] = []
-		traits.append({"idle": "immobile", "walk": "erre", "chase": "TE POURSUIT ou poursuit quelqu'un", "attack": "FRAPPE", "stagger": "sonné", "down": "à terre"}.get(z.mode, z.mode))
+		var face0 := (-z.global_transform.basis.z).dot((ici - z.global_position).normalized())
+		traits.append({"idle": "immobile", "walk": "erre", "chase": "EN CHASSE, vers toi" if face0 > 0.5 else "en chasse, après quelqu'un d'autre", "attack": "FRAPPE", "stagger": "sonné", "down": "à terre"}.get(z.mode, z.mode))
 		if z._perso.casque:
 			traits.append("casqué")
 		if z.genre == "claqueur":
