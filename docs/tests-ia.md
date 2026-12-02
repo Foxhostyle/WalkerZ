@@ -177,3 +177,25 @@ Le monde ne tourne plus quand un joueur est sans ordre ; un ordre s'interrompt s
 la posture accroupie tient ; les réponses disent ce que le jeu a vraiment fait ; `frapper` compte les coups,
 recule quand le zombie arme et rompt quand on encaisse trop ; l'ouïe du robot est ramenée à des distances plausibles ;
 chaque demande porte un jeton pour qu'une réponse en retard ne soit pas prise pour une autre.
+
+## Deuxième passage : deux IA ont vérifié les corrections
+
+Partie lancée au jour 3, chaque survivant avec une batte et un couteau. Rapports : `docs/tests-ia/verif-Fanny.md` et `verif-Gael.md`.
+
+| Point | Résultat en jeu |
+|---|---|
+| Combat | 12 zombies tués pour 2 morts (Gael), contre 2 tués pour 12 morts au premier passage |
+| Mort au 7ᵉ coup de zombie | Confirmé deux fois |
+| Rompre et se soigner | Possible face à deux zombies ; pas face à trois ou plus |
+| Zombies superposés | Plus jamais : 0,6 à 1 m d'écart dans tous les groupes observés |
+| Casqué | Le casque saute au 3ᵉ coup de batte ; le couteau de face ripe |
+| Recharge du fusil | Une seule cartouche consommée, l'autre reste dans le sac |
+| Barricader une porte | Refus sans marteau ; avec, la porte ne s'ouvre plus tant qu'on n'a pas arraché la planche |
+| Fouille à travers une cloison | Refusée dans deux maisons, mais encore possible sur un buffet collé au mur : corrigé ensuite, revérifié à la main |
+| Corps qui se relève | Environ une heure de jeu après la mort |
+| Soif | « Bouche sèche » après un peu plus de 8 h de jeu au repos |
+| Coupure en enjambant | Jamais vue par Fanny en 11 passages ; revérifiée à la main ensuite : 5 coupures en 14 passages, hôte et invité |
+
+Pas vérifié en jeu, même au deuxième passage : le claqueur (aucun croisé), le coriace, la tenue d'une porte
+verrouillée sous un assaut prolongé (les zombies sont repartis avant), la lampe (aucune trouvée),
+les planches sur une porte **à l'image** (je ne les ai pas regardées en capture).
