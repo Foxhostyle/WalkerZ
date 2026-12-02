@@ -24,6 +24,7 @@ const HEAD_WIDTH := 0.34      # ... s'il ne passe pas à côté
 const LEGS_HIGH := 0.75
 const MAX_ZOMBIES := 28       # au-delà, les vagues n'ajoutent plus personne
 const HELMET := 100           # ce qu'un casque encaisse avant de sauter
+const GUN_NOISE := 90.0       # distance à laquelle un coup de feu s'entend : tout le village
 const ATTACK_NOISE := 10.0  # distance à laquelle un coup s'entend
 const COUGH_NOISE := 9.0    # distance à laquelle une toux s'entend
 
@@ -128,6 +129,12 @@ func new_world() -> void:
 		var contenu := []
 		for i in _rng.randi_range(table[1], table[2]):
 			contenu.append(possibles[_rng.randi() % possibles.size()])
+		# Un seul fusil de chasse dans le village : dans le buffet de la dernière maison de la ruelle.
+		# Et de quoi le recharger une fois, dans une armoire de la mairie.
+		if int(m["maison"]) == 20 and m["butin"] == "salon":
+			contenu.append("fusil")
+		if int(m["maison"]) == 16 and m["butin"] == "bureau" and not contenu.has("cartouches"):
+			contenu.append("cartouches")
 		hidden[int(m["id"])] = contenu
 	save()
 
@@ -296,6 +303,17 @@ func use_item(peer: int, uid: int) -> void:
 	if not info.has("effet"):
 		return
 	var effet: Array = info["effet"]
+	if effet[0] == "recharger":
+		for other in inv:
+			if Items.is_gun(other["type"]) and float(other.get("etat", 0.0)) < float(Items.TYPES[other["type"]]["arme"]["coups"]):
+				other["etat"] = float(Items.TYPES[other["type"]]["arme"]["coups"])
+				inv.erase(it)
+				if Net.states.has(peer):
+					Net.broadcast_sound("recharge", Net.states[peer]["pos"] + Vector3(0, 1.3, 0))
+				_changed(peer, pdata)
+				return
+		Net.notify(peer, "Tu n'as pas de fusil à recharger.")
+		return
 	if effet[0] == "purifier":
 		# Une pastille rend buvable une bouteille remplie au robinet.
 		for other in inv:
@@ -385,7 +403,9 @@ func drop_item(peer: int, uid: int) -> void:
 ## un objet périssable qui apparaît est frais : il lui reste entre un tiers et la totalité de sa durée.
 func _add_world_item(item_id: int, type: String, pos: Vector3, etat := -1.0) -> void:
 	items[item_id] = {"type": type, "pos": pos}
-	if Items.TYPES[type].has("perime"):
+	if Items.is_gun(type):
+		items[item_id]["etat"] = maxf(etat, 0.0)   # pour une arme à feu : les coups chargés
+	elif Items.TYPES[type].has("perime"):
 		if etat < 0.0:
 			etat = age + float(Items.TYPES[type]["perime"]) * Items.JOUR * _rng.randf_range(0.35, 1.0)
 		items[item_id]["etat"] = etat
@@ -408,11 +428,19 @@ func spawn_zombie(genre: String, pos: Vector3) -> int:
 	var id := 0
 	for existing: int in zombies:
 		id = maxi(id, existing + 1)
-	zombies[id] = {"pos": pos, "yaw": _rng.randf() * TAU, "hp": ZOMBIE_HP, "mode": "idle", "genre": genre}
+	zombies[id] = {"pos": pos, "yaw": _rng.randf() * TAU, "hp": ZOMBIE_HP * (3 if genre == "coriace" else 1), "mode": "idle", "genre": genre}
 	if genre == "casque":
 		zombies[id]["casque"] = HELMET
 	Net.broadcast_zombie_added(id, zombies[id])
 	return id
+
+
+func _count_genre(genre: String) -> int:
+	var n := 0
+	for id: int in zombies:
+		if zombies[id]["mode"] != "dead" and zombies[id].get("genre", "") == genre:
+			n += 1
+	return n
 
 
 ## Chaque nouveau jour amène une vague par les routes. Les claqueurs apparaissent le deuxième
@@ -430,6 +458,8 @@ func _arrivals(day: int) -> void:
 			genre = "casque"
 		elif day >= 1 and tirage < 0.5:
 			genre = "claqueur"
+		elif day >= 4 and tirage < 0.6 and _count_genre("coriace") < 2:
+			genre = "coriace"
 		elif tirage > 0.85:
 			genre = "vif"
 		var porte: Vector3 = Layout.ARRIVEES[_rng.randi() % Layout.ARRIVEES.size()]
@@ -607,7 +637,7 @@ func search(peer: int, container_id: int) -> void:
 		var ou := Vector3(ecart, taille.y + size.y / 2.0, 0.0)
 		if taille.y > 1.2:
 			ou = Vector3(ecart, size.y / 2.0, devant * (taille.z / 2.0 + 0.3))
-		_add_world_item(next_id, type, repere * ou)
+		_add_world_item(next_id, type, repere * ou, 1.0 if type == "fusil" else -1.0)   # le fusil : une cartouche dedans
 		next_id += 1
 	hidden[container_id] = []
 	_noise(repere.origin + Vector3(0, 1.0, 0), 3.0, "objet")
@@ -647,6 +677,9 @@ func attack(peer: int) -> void:
 	if now - float(_last_attack.get(peer, -10.0)) < float(weapon["delai"]) * 0.85:
 		return
 	_last_attack[peer] = now
+	if weapon.get("feu", false):
+		_shoot(peer, pdata, weapon)
+		return
 	Net.broadcast_player_attack(peer)
 
 	var state: Dictionary = Net.states[peer]
@@ -682,7 +715,7 @@ func attack(peer: int) -> void:
 		avance = maxf(le_long, 0.3)
 	if touche == null:
 		return
-	var hauteur: float = eye.y + tan(pitch) * avance - float(touche.global_position.y)
+	var hauteur: float = (eye.y + tan(pitch) * avance - float(touche.global_position.y)) / float(touche.stature)
 	var zone := "corps"
 	if touche.is_down():
 		zone = "tete"   # à terre, il n'y a plus qu'à achever
@@ -691,6 +724,55 @@ func attack(peer: int) -> void:
 	elif hauteur < LEGS_HIGH:
 		zone = "jambes"
 	touche.hurt(weapon, zone, feet, peer)
+
+
+## Un coup de feu : la décharge part droit devant le regard et touche le premier zombie sur
+## sa route, à la tête si on a visé juste. Tout le village l'entend.
+func _shoot(peer: int, pdata: Dictionary, weapon: Dictionary) -> void:
+	var state: Dictionary = Net.states[peer]
+	var feet: Vector3 = state["pos"]
+	var yaw: float = state["yaw"]
+	var pitch: float = state["pitch"]
+	var eye := feet + Vector3(0, 1.0 if state.get("crouched", false) else 1.6, 0)
+	var fusil := {}
+	for it in pdata["items"]:
+		if it["slot"] == "main":
+			fusil = it
+	if fusil.is_empty() or float(fusil.get("etat", 0.0)) < 1.0:
+		Net.broadcast_sound("arme_vide", eye)
+		return
+	fusil["etat"] = float(fusil["etat"]) - 1.0
+	Net.broadcast_player_attack(peer)
+	Net.broadcast_sound("tir", eye)
+	var dir := Vector3(-sin(yaw) * cos(pitch), sin(pitch), -cos(yaw) * cos(pitch))
+	var touche: Node = null
+	var plus_pres := float(weapon["portee"])
+	var a_la_tete := false
+	for zombie in Net.world.zombie_nodes():
+		if zombie.is_dead():
+			continue
+		zombie.hear(feet, GUN_NOISE)
+		var pied: Vector3 = zombie.global_position
+		# La gerbe de plombs s'élargit avec la distance, puis perd sa force.
+		var tete: Vector3 = pied + Vector3(0, 0.25 if zombie.is_down() else 1.62 * float(zombie.stature), 0)
+		var le_long := (tete - eye).dot(dir)
+		if le_long < 0.2 or le_long > plus_pres:
+			continue
+		var gerbe := 0.16 + 0.012 * le_long
+		var ecart_tete := (tete - (eye + dir * le_long)).length()
+		var torse: Vector3 = pied + Vector3(0, 0.2 if zombie.is_down() else 1.05 * float(zombie.stature), 0)
+		var le_long_torse := (torse - eye).dot(dir)
+		var ecart_torse := (torse - (eye + dir * le_long_torse)).length()
+		if ecart_tete > gerbe and ecart_torse > 0.38 + 0.012 * le_long:
+			continue
+		if not Net.world.line_clear(eye, torse):
+			continue
+		touche = zombie
+		plus_pres = le_long
+		a_la_tete = ecart_tete <= gerbe
+	if touche != null:
+		touche.hurt(weapon, "tete" if a_la_tete else "corps", feet, peer)
+	_changed(peer, pdata)
 
 
 ## "by_zombie" : le coup laisse une plaie (morsure ou entaille) en plus des dégâts.

@@ -1,6 +1,6 @@
 # Walker Z — étape 4 : les zombies et le combat
 
-*Inspiration : The Walking Dead. Un zombie ne meurt que par le cerveau. L'étape se fait en trois tranches ; les deux premières sont faites.*
+*Inspiration : The Walking Dead. Un zombie ne meurt que par le cerveau. L'étape s'est faite en trois tranches.*
 
 ## Tranche 1 : la règle du cerveau (faite)
 
@@ -94,9 +94,46 @@ Double-clique sur **`Jouer-jour-3.bat`** : le monde hébergé démarre au troisi
 - **Les vagues arrivent sans prévenir** et toujours par les mêmes cinq endroits.
 - **L'équilibrage** (taille des vagues, proportion de claqueurs, ouïe) est une première estimation.
 
-## Tranche 3 : le coriace et les armes à feu (à faire)
+## Tranche 3 : le fusil de chasse et le coriace (faite)
 
-Un zombie qu'aucune arme blanche ne tue. Les armes à feu : munitions comptées, bruit qui porte loin.
+![Le coriace, fusil en main](etape4/coriace.jpg)
+
+### Le fusil de chasse
+
+L'arme à feu d'un village français : un fusil à deux coups.
+
+- **Il n'y en a qu'un** dans le village, rangé dans le buffet de la dernière maison de la ruelle, avec une cartouche dedans.
+- **Les cartouches** vont par deux. On en trouve parfois dans les buffets et dans les armoires de la mairie (il y en a toujours au moins une paire à la mairie). Clic droit dans le sac, « Recharger le fusil » : les deux canons sont pleins.
+- **Le tir part là où on regarde**, comme les coups. La gerbe de plombs s'élargit avec la distance : de près, il faut viser ; de loin, elle touche plus large mais on vise moins bien la tête.
+- **À la tête** : mort immédiate pour un rôdeur, un vif ou un claqueur. **Au corps** : le zombie est jeté à terre, sans mourir.
+- **Le casque arrête la première décharge** (et saute) ; la seconde tue.
+- **Le bruit** : les zombies l'entendent à 90 m, c'est-à-dire tout le village. Un coup de fusil règle un problème et en appelle dix.
+- **Vide**, il fait un clic. Le sac montre ce qu'il reste dedans (« 1 / 2 »).
+
+### Le coriace
+
+- **Plus grand** que les autres, plus rapide qu'un rôdeur (2,6 m/s) mais on le distance en marchant.
+- **Aucune arme blanche n'y fait rien** : ni les coups, ni la lame, et il ne tombe pas.
+- **Deux décharges à la tête** le tuent. Au corps, elles ne font que le freiner un instant.
+- Il frappe à 45 (un rôdeur : 20) et **défonce une porte en trois coups**.
+- Il n'arrive qu'**à partir du cinquième jour**, et jamais plus de deux à la fois.
+
+Sans fusil chargé, la seule réponse au coriace est de s'en aller.
+
+### Vérifications
+
+- Les neuf scénarios passent. Le scénario « cerveau » vérifie en plus : une décharge à la tête tue à neuf mètres, un zombie à soixante mètres l'entend, au corps elle jette à terre, le fusil vide fait un clic sans tirer, la recharge consomme les cartouches ; le coriace n'est entamé par aucune arme blanche et tombe à la seconde décharge à la tête.
+- Une image a été regardée (ci-dessus).
+
+### Ce qui n'est pas fait dans cette tranche
+
+- **Pas de visée à l'épaule** : on tire au jugé, avec le petit point au centre.
+- **Le fusil est une simple barre sombre** à l'écran, sans flamme ni fumée au départ du coup.
+- **Recharger est instantané.**
+- **Un seul modèle d'arme à feu.** Pas de pistolet ni de carabine.
+- **Le coriace ne se distingue que par sa taille** : même corps que les autres, en plus grand.
+- **Je n'ai rien entendu** : la détonation est à choisir à l'oreille dans la fenêtre des sons.
+- **L'équilibrage** (une seule arme, rareté des cartouches, portée du bruit) est une première estimation.
 
 ## Reste du plan pour cette étape
 

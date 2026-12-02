@@ -325,6 +325,10 @@ func _draw() -> void:
 	for it in Net.inventory:
 		var moving: bool = dragging and int(it["uid"]) == int(_drag["uid"])
 		_draw_item(_item_rect(it), it["type"], 0.25 if moving else 1.0)
+		if Items.is_gun(it["type"]):
+			# Une arme à feu : ce qu'il reste dedans.
+			var rg := _item_rect(it).grow(-2.0)
+			_text("%d / %d" % [int(it.get("etat", 0.0)), int(Items.TYPES[it["type"]]["arme"]["coups"])], rg.position + Vector2(4.0, rg.size.y - 5.0), 10, Color(0.95, 0.85, 0.5))
 		if Items.avarie(it, Net.age):
 			# Avarié : la tuile vire au brun, avec une mention.
 			var r := _item_rect(it).grow(-2.0)

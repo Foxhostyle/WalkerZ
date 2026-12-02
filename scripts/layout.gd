@@ -368,7 +368,7 @@ static func etat_initial(o: Dictionary) -> Dictionary:
 
 ## Ce qu'on peut trouver dans un meuble, selon ce qu'il est : [objets possibles, minimum, maximum].
 const BUTINS := {
-	"salon": [["piles", "allumettes", "bandage", "planche", "marteau", "biscuits"], 0, 2],
+	"salon": [["piles", "allumettes", "bandage", "planche", "marteau", "biscuits", "cartouches"], 0, 2],
 	"cuisine": [["conserve", "biscuits", "pain", "couteau", "allumettes", "bouteille_vide", "fruits"], 1, 3],
 	"frigo": [["eau", "fruits", "fruits", "conserve"], 0, 2],
 	"reserve": [["conserve", "eau", "planche", "piles", "pied_de_biche", "marteau", "planche"], 1, 3],
@@ -376,7 +376,7 @@ const BUTINS := {
 	"pharmacie": [["bandage", "desinfectant", "antibiotiques", "attelle", "bandage", "pastilles"], 2, 4],
 	"epicerie": [["conserve", "eau", "biscuits", "eau", "piles", "allumettes", "fruits", "pastilles"], 2, 4],
 	"bar": [["eau", "eau", "allumettes", "biscuits", "bouteille_vide"], 1, 3],
-	"bureau": [["piles", "allumettes", "bandage", "pastilles"], 0, 2],
+	"bureau": [["piles", "allumettes", "bandage", "pastilles", "cartouches"], 0, 2],
 	"sacristie": [["allumettes", "bandage", "eau"], 1, 2],
 }
 

@@ -5,6 +5,9 @@ extends CharacterBody3D
 const WALK_SPEED := 0.9       # quand il erre
 const FAST_SPEED := 4.2       # un zombie vif : plus rapide qu'un joueur qui marche, moins qu'un joueur qui court
 const SLOW_SPEED := 1.7       # un zombie ordinaire : on le distance en marchant
+const BRUTE_SPEED := 2.6      # le coriace : plus vite qu'un rôdeur, moins qu'un joueur qui marche
+const BRUTE_DAMAGE := 45
+const BRUTE_DOOR := 34        # il défonce une porte en trois coups
 const CLICKER_SPEED := 5.0    # un claqueur : presque aussi vite qu'un joueur qui court
 const CLICKER_HEARING := 2.5  # ... et il entend deux fois et demie plus loin
 const CLICKER_DAMAGE := 35
@@ -58,6 +61,7 @@ var _balance := 0.0          # ce qu'il a encaissé au corps depuis sa dernière
 var _down := 0.0             # temps restant à terre
 var chase_speed := FAST_SPEED
 var genre := "rodeur"
+var stature := 1.0           # sa taille par rapport à un zombie ordinaire : la tête est plus haut
 var _bang := 0.0             # temps avant le prochain coup dans une porte
 
 # Animation (tout le monde) : le corps et la démarche viennent de scripts/vitrine/personnage.gd.
@@ -80,7 +84,10 @@ func _ready() -> void:
 	# Le genre décide de tout : rôdeur (lent), vif, casqué (lent, protégé), claqueur (aveugle,
 	# l'ouïe fine, rapide).
 	genre = _data.get("genre", "vif" if zombie_id % 5 == 0 else "rodeur")
-	chase_speed = {"rodeur": SLOW_SPEED, "vif": FAST_SPEED, "casque": SLOW_SPEED, "claqueur": CLICKER_SPEED}[genre]
+	chase_speed = {"rodeur": SLOW_SPEED, "vif": FAST_SPEED, "casque": SLOW_SPEED, "claqueur": CLICKER_SPEED, "coriace": BRUTE_SPEED}[genre]
+	if genre == "coriace":
+		stature = 1.22   # une tête de plus que les autres
+		_perso.scale = Vector3.ONE * stature
 	_perso.casque = genre == "casque" and int(_data.get("casque", 0)) > 0
 	_perso.champignon = genre == "claqueur"
 	_perso.tete_stade = head_stage(int(_data.get("hp", 100)))
@@ -157,7 +164,7 @@ func _door(delta: float, move: Vector3) -> void:
 	if door < 0:
 		return
 	_bang = DOOR_BANG_EVERY
-	Net.server.opening_hit(door, DOOR_BANG_DAMAGE)
+	Net.server.opening_hit(door, BRUTE_DOOR if genre == "coriace" else DOOR_BANG_DAMAGE)
 	Net.send_zombie_event(zombie_id, "bang")
 
 
@@ -259,7 +266,7 @@ func _strike() -> void:
 		return
 	var target_pos: Vector3 = Net.states[_target]["pos"]
 	if _flat(target_pos - global_position).length() <= ATTACK_REACH and _can_hit(target_pos):
-		Net.server.damage_player(_target, CLICKER_DAMAGE if genre == "claqueur" else ATTACK_DAMAGE, true)
+		Net.server.damage_player(_target, {"claqueur": CLICKER_DAMAGE, "coriace": BRUTE_DAMAGE}.get(genre, ATTACK_DAMAGE), true)
 
 
 ## Il reçoit un coup (appelé par l'hôte).
@@ -273,6 +280,35 @@ func hurt(arme: Dictionary, zone: String, from: Vector3, by_peer: int) -> void:
 	_target = by_peer
 	_goal = from
 	_memory = MEMORY
+	if arme.get("feu", false):
+		# Une décharge de fusil. À la tête, elle tue ; un casque arrête la première ; le coriace
+		# en encaisse une et tombe à la seconde. Au corps, elle jette à terre (sauf les plus solides).
+		if zone == "tete":
+			if genre == "casque" and int(_data.get("casque", 0)) > 0:
+				_data["casque"] = 0
+				_data["hp"] = int(_data["hp"]) - 50
+				Net.send_zombie_event(zombie_id, "helmet_off")
+			elif genre == "coriace":
+				_data["hp"] = int(_data["hp"]) - int(arme["tete"])
+				if int(_data["hp"]) > 0:
+					Net.send_zombie_event(zombie_id, "head%d" % head_stage(int(_data["hp"]) / 3))
+			else:
+				_data["hp"] = 0
+			if int(_data["hp"]) <= 0:
+				_die("die", by_peer)
+			return
+		if genre == "coriace" or genre == "claqueur":
+			Net.send_zombie_event(zombie_id, "hit")
+			_stagger = 0.3
+			mode = "stagger"
+			_knock = Vector3.ZERO
+			return
+		_balance = BALANCE
+		zone = "corps"
+	elif genre == "coriace":
+		# Aucune arme blanche n'en vient à bout : les coups ne le font même pas reculer.
+		Net.send_zombie_event(zombie_id, "hit")
+		return
 	var de_dos := (-global_transform.basis.z).dot(_flat(from - global_position).normalized()) < -0.3
 	if genre == "claqueur":
 		# Ni les coups ni une lame de face n'y font rien. Une lame plantée par derrière le tue.

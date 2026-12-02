@@ -1196,3 +1196,71 @@ func _cerveau() -> void:
 	for id: int in Net.server.zombies:
 		genres[Net.server.zombies[id]["genre"]] = true
 	_check("une vague arrive avec le jour (%d -> %d zombies)" % [avant_vague, Net.zombies.size()], Net.zombies.size() >= avant_vague + 4 and Net.world._zombies.size() == Net.zombies.size())
+
+	# --- Le fusil de chasse et le coriace.
+	var zombies_avant: int = Net.world._zombies.size()
+	for id: int in Net.server.zombies.keys():   # on fait place nette : seuls les zombies du test comptent
+		if Net.server.zombies[id]["mode"] != "dead" and id != 1:
+			Net.world._zombies[id]._die("die", Net.my_id())
+	await _wait(0.3)
+	var id_fusil: int = Net.server.next_id
+	Net.server._add_world_item(id_fusil, "fusil", moi.global_position + Vector3(0.3, 0.1, 0), 2.0)
+	Net.server.next_id += 1
+	Net.request_pickup(id_fusil)
+	var id_cart: int = Net.server.next_id
+	Net.server._add_world_item(id_cart, "cartouches", moi.global_position + Vector3(0.3, 0.1, 0))
+	Net.server.next_id += 1
+	Net.request_pickup(id_cart)
+	await _wait(0.3)
+	await prendre.call("fusil")
+	_check("fusil en main, deux cartouches dedans", Net.players[Net.my_id()]["weapon"] == "fusil" and int(_item("fusil")["etat"]) == 2)
+	# Un tir : on se place à distance, face à la cible, on vise la tête.
+	var tir := func(cible: Node3D, distance: float, hauteur_visee: float) -> void:
+		Net.server.player_data(Net.my_name)["hp"] = 100
+		Net.server.player_data(Net.my_name)["corps"]["plaies"].clear()
+		moi.global_position = cible.global_position + Vector3(-distance, 0.1, 0.0)
+		moi.rotation.y = -PI / 2.0
+		moi._head.rotation.x = atan2(hauteur_visee - 1.6, distance)
+		await _wait(0.25)
+		Net.request_attack()
+		await _wait(1.0)
+	var id_loin: int = Net.server.spawn_zombie("rodeur", Vector3(-100, 0, 80))
+	var id_cible: int = Net.server.spawn_zombie("rodeur", Vector3(-100, 0, 20))
+	await _wait(0.4)
+	var cible: Node3D = Net.world._zombies[id_cible]
+	var loin: Node3D = Net.world._zombies[id_loin]
+	var tirs_avant: int = Sons.compte["tir"]
+	await tir.call(cible, 9.0, 1.62)
+	_check("a neuf metres, une decharge a la tete tue", cible.is_dead() and int(_item("fusil")["etat"]) == 1 and Sons.compte["tir"] == tirs_avant + 1)
+	_check("un coup de feu s'entend a soixante metres", loin._memory > 0.0)
+	var id_corps: int = Net.server.spawn_zombie("rodeur", Vector3(-100, 0, -20))
+	await _wait(0.4)
+	var au_corps: Node3D = Net.world._zombies[id_corps]
+	await tir.call(au_corps, 6.0, 1.0)
+	_check("au corps, la decharge jette a terre sans tuer", au_corps.is_down() and not au_corps.is_dead() and int(_item("fusil")["etat"]) == 0)
+	var clics: int = Sons.compte["arme_vide"]
+	await tir.call(au_corps, 6.0, 1.0)
+	_check("fusil vide : un clic, pas de tir", Sons.compte["arme_vide"] == clics + 1 and Sons.compte["tir"] == tirs_avant + 2)
+	Net.request_use(int(_item("cartouches")["uid"]))
+	await _wait(0.3)
+	_check("recharge : deux cartouches, la boite est consommee", int(_item("fusil")["etat"]) == 2 and _item("cartouches").is_empty() and Sons.compte["recharge"] == 1)
+	var id_brute: int = Net.server.spawn_zombie("coriace", Vector3(-140, 0, 20))
+	await _wait(0.4)
+	var brute: Node3D = Net.world._zombies[id_brute]
+	var fiche_brute: Dictionary = Net.server.zombies[id_brute]
+	_check("le coriace : plus grand, crane triple", brute._perso.scale.y > 1.1 and int(fiche_brute["hp"]) == 300)
+	await prendre.call("batte")
+	for i in 3:
+		await coup.call(brute, 0.0)
+	await coup.call(brute, -0.6)
+	_check("aucune arme blanche n'entame le coriace, ni ne le fait tomber", int(fiche_brute["hp"]) == 300 and not brute.is_down() and not brute.is_dead())
+	await prendre.call("fusil")
+	moi.global_position = brute.global_position + Vector3(-3.2, 0.1, 0.0)
+	moi.rotation.y = -PI / 2.0
+	moi._head.rotation.x = 0.0
+	await _shot("coriace")
+	await tir.call(brute, 5.0, 1.62 * 1.22)
+	_check("une decharge a la tete l'entame (%d)" % fiche_brute["hp"], int(fiche_brute["hp"]) == 150 and not brute.is_dead())
+	await tir.call(brute, 5.0, 1.62 * 1.22)
+	_check("la seconde le tue", brute.is_dead())
+	_check("des zombies ont ete ajoutes pendant le test", Net.world._zombies.size() > zombies_avant)

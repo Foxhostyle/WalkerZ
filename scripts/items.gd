@@ -10,7 +10,8 @@ extends RefCounted
 ##   vide  : ce qu'il reste en main après usage (la bouteille vide)
 ##   arme  : dégâts au corps (ils déséquilibrent), portée (m), délai entre deux coups (s),
 ##           recul infligé au zombie (s), "tete" : ce qu'un coup enlève au crâne (sur 100),
-##           "pointe" : planté dans le crâne, il tue d'un coup
+##           "pointe" : planté dans le crâne, il tue d'un coup ;
+##           "feu" : arme à feu, qui tire à distance tant qu'elle est chargée ("coups" : sa contenance)
 
 const TYPES := {
 	"conserve": {"nom": "Boîte de conserve", "court": "Conserve", "couleur": Color(0.75, 0.75, 0.78),
@@ -63,6 +64,12 @@ const TYPES := {
 	"couteau": {"nom": "Couteau de cuisine", "court": "Couteau", "couleur": Color(0.75, 0.76, 0.78),
 		"taille": Vector3(0.04, 0.03, 0.3), "cases": Vector2i(1, 2), "allonge": true, "poids": 0.2,
 		"arme": {"degats": 20, "portee": 1.5, "delai": 0.5, "recul": 0.0, "tete": 20, "pointe": true}},
+	"fusil": {"nom": "Fusil de chasse", "court": "Fusil", "couleur": Color(0.25, 0.18, 0.12),
+		"taille": Vector3(0.06, 0.09, 1.1), "cases": Vector2i(1, 5), "allonge": true, "poids": 3.2,
+		"arme": {"degats": 60, "portee": 40.0, "delai": 1.0, "recul": 0.4, "tete": 150, "feu": true, "coups": 2}},
+	"cartouches": {"nom": "Deux cartouches", "court": "Cartouches", "couleur": Color(0.7, 0.15, 0.12),
+		"taille": Vector3(0.07, 0.06, 0.07), "cases": Vector2i(1, 1), "poids": 0.1,
+		"effet": ["recharger", 0.0], "usage": "Recharger le fusil"},
 	"batte": {"nom": "Batte de baseball", "court": "Batte", "couleur": Color(0.72, 0.55, 0.32),
 		"taille": Vector3(0.09, 0.09, 0.85), "cases": Vector2i(1, 4), "allonge": true, "poids": 0.9,
 		"arme": {"degats": 25, "portee": 2.2, "delai": 0.9, "recul": 0.3, "tete": 34}},
@@ -80,6 +87,10 @@ static func nom(type: String) -> String:
 
 static func is_weapon(type: String) -> bool:
 	return TYPES.has(type) and TYPES[type].has("arme")
+
+
+static func is_gun(type: String) -> bool:
+	return is_weapon(type) and TYPES[type]["arme"].get("feu", false)
 
 
 ## Caractéristiques de combat de l'objet tenu ("" = mains nues).

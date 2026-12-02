@@ -21,6 +21,7 @@ const MOUSE_SENSITIVITY := 0.0025
 const REACH := 3.0
 const EYE_HEIGHT := 1.6
 const HIT_DELAY := 0.15  # temps entre le début du geste et l'impact
+const GUN_REST := Vector3(-88, 0, 4)     # fusil épaulé : le canon pointe droit devant
 const BAT_REST := Vector3(-60, 0, 8)     # batte tenue au repos (degrés)
 const BAT_STRIKE := Vector3(-95, 55, 20)  # batte en fin de coup : elle balaie l'écran vers la gauche
 const FIST_VIEW := Vector3(0.3, -0.36, -0.55)    # position du poing à l'écran
@@ -141,6 +142,9 @@ func set_weapon(type: String) -> void:
 			# Les autres outils sont modelés couchés : on les redresse, tenus par un bout.
 			visual.rotation.x = -PI / 2.0
 			visual.position.y = float(Items.TYPES[type]["taille"].z) / 2.0
+		if type == "fusil":
+			_hand.rotation_degrees = GUN_REST
+			visual.position.y = 0.3
 		_hand.add_child(visual)
 
 
@@ -166,7 +170,8 @@ func set_dead(dead: bool) -> void:
 
 ## Geste d'attaque (coup de batte ou coup de poing).
 func play_attack() -> void:
-	Sons.jouer("coup_vide", null if is_local else global_position + Vector3(0, 1.3, 0))
+	if _weapon != "fusil":
+		Sons.jouer("coup_vide", null if is_local else global_position + Vector3(0, 1.3, 0))
 	if not is_local:
 		# L'annonce arrive au moment de l'impact : on prend le geste juste avant qu'il fouette.
 		_model.jouer("frappe", 0.42)
@@ -177,6 +182,12 @@ func play_attack() -> void:
 	if _weapon == "":
 		_swing.tween_property(_hand, "position", _hand_rest + Vector3(-0.08, 0.06, -0.35), 0.1)
 		_swing.tween_property(_hand, "position", _hand_rest, 0.25)
+	elif _weapon == "fusil":
+		# Le recul : le canon se cabre puis revient.
+		_swing.tween_property(_hand, "rotation_degrees", GUN_REST + Vector3(14, 0, 0), 0.05)
+		_swing.parallel().tween_property(_hand, "position", _hand_rest + Vector3(0, 0.03, 0.1), 0.05)
+		_swing.tween_property(_hand, "rotation_degrees", GUN_REST, 0.3)
+		_swing.parallel().tween_property(_hand, "position", _hand_rest, 0.3)
 	elif _weapon == "couteau":
 		# On plante : la lame part droit devant, puis revient.
 		_swing.tween_property(_hand, "rotation_degrees", Vector3(-98, 0, 0), 0.07)
@@ -240,7 +251,14 @@ func _try_attack() -> void:
 		delay *= 1.6
 	breath = maxf(0.0, breath - cost)
 	_next_attack = now + delay
-	play_attack()
+	# Fusil vide : pas de recul, juste le clic (c'est l'hôte qui le fait entendre).
+	var vide := false
+	if Items.is_gun(_weapon):
+		for it in Net.inventory:
+			if it["slot"] == "main" and float(it.get("etat", 0.0)) < 1.0:
+				vide = true
+	if not vide:
+		play_attack()
 	await get_tree().create_timer(HIT_DELAY).timeout
 	Net.request_attack()
 
