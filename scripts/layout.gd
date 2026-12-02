@@ -441,6 +441,11 @@ static func tous_meubles() -> Array:
 	return out
 
 
+## Où revient un joueur mort : en nouveau survivant, par la route, à l'ouest du village.
+static func respawn_point(id: int) -> Vector3:
+	return Vector3(-52.0, 0.2, float(id % 5) * 1.2 - 2.4)
+
+
 static func player_spawn(id: int) -> Vector3:
 	return Vector3(float(id % 5) * 1.5 - 3.0, 0.2, 0.0)
 

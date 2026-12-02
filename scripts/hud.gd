@@ -228,7 +228,7 @@ func _build_death_screen() -> void:
 	title.add_theme_font_size_override("font_size", 56)
 	box.add_child(title)
 	var sub := Label.new()
-	sub.text = "Tes objets sont restés là où tu es tombé.\nAppuie sur Entrée pour réapparaître."
+	sub.text = "Tes objets sont restés là où tu es tombé, et ton corps va se relever.\nEntrée : revenir en nouveau survivant, par la route, les mains vides."
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(sub)
 	_death.visible = false

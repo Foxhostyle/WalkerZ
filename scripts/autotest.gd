@@ -227,7 +227,7 @@ func _mort() -> void:
 	_check("reapparition : sante 100", Net.health == 100)
 	_check("reapparition : plus mort", Net.players[Net.my_id()]["dead"] == false)
 	var spawn: Vector3 = _me().global_position
-	_check("reapparition : au point de depart", absf(spawn.z) < 1.0 and absf(spawn.x) < 4.0)
+	_check("reapparition : par la route, a l'ouest du village %s" % spawn, spawn.x < -45.0 and absf(spawn.z) < 4.0)
 
 
 func _persistance() -> void:
@@ -1264,3 +1264,38 @@ func _cerveau() -> void:
 	await tir.call(brute, 5.0, 1.62 * 1.22)
 	_check("la seconde le tue", brute.is_dead())
 	_check("des zombies ont ete ajoutes pendant le test", Net.world._zombies.size() > zombies_avant)
+
+	# --- Les armes s'usent, les zombies s'ameutent, les morts se relèvent.
+	await prendre.call("batte")
+	var solidite_avant := float(_item("batte").get("etat", 45.0))
+	var id_use: int = Net.server.spawn_zombie("rodeur", Vector3(-150, 0, -60))
+	await _wait(0.4)
+	var souffre_douleur: Node3D = Net.world._zombies[id_use]
+	await coup.call(souffre_douleur, -0.5)
+	_check("un coup qui porte use la batte (%.0f -> %.0f)" % [solidite_avant, _item("batte")["etat"]], is_equal_approx(float(_item("batte")["etat"]), solidite_avant - 1.0))
+	Net.server.player_data(Net.my_name)["items"].filter(func(i: Dictionary) -> bool: return i["type"] == "batte")[0]["etat"] = 1.0
+	await coup.call(souffre_douleur, -0.5)
+	_check("au dernier coup, elle casse", _item("batte").is_empty() and Net.players[Net.my_id()]["weapon"] == "")
+	# Deux zombies proches : celui qui repère le joueur ameute l'autre.
+	var id_a: int = Net.server.spawn_zombie("rodeur", Vector3(150, 0, 100))
+	var id_b: int = Net.server.spawn_zombie("rodeur", Vector3(158, 0, 100))
+	await _wait(0.4)
+	var meneur: Node3D = Net.world._zombies[id_a]
+	var suiveur: Node3D = Net.world._zombies[id_b]
+	suiveur.rotation.y = -PI / 2.0   # il regarde ailleurs
+	meneur.rotation.y = PI / 2.0     # celui-ci regarde vers le joueur
+	moi.global_position = Vector3(144, 0.1, 100)
+	await _wait(0.8)
+	_check("un zombie qui repere quelqu'un ameute son voisin", meneur._memory > 0.0 and suiveur._memory > 0.0)
+	# La mort : le corps se relève en zombie, là où il est tombé.
+	Net.server.rise_delay = 1.5
+	var ou_mort := moi.global_position
+	var compte_avant := Net.zombies.size()
+	Net.server.damage_player(Net.my_id(), 1000)
+	await _wait(2.3)
+	var releve := false
+	for id: int in Net.server.zombies:
+		var z: Dictionary = Net.server.zombies[id]
+		if id >= compte_avant and (z["pos"] as Vector3).distance_to(ou_mort) < 3.0:
+			releve = true
+	_check("le corps d'un joueur mort se releve en zombie", Net.zombies.size() == compte_avant + 1 and releve)

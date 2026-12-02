@@ -40,6 +40,8 @@ var age := 0.0                # âge du monde, en secondes : il fait périmer la
 var searched: Dictionary = {} # id de meuble -> vrai s'il a été fouillé
 var hidden: Dictionary = {}   # id de meuble -> [types d'objets] qu'il contient encore
 
+var rise_delay := 45.0        # secondes avant qu'un joueur mort se relève en zombie
+var _bodies: Array = []       # corps de joueurs en attente : [{pos, reste, nom}]
 var _gestes: Dictionary = {}  # id de porte -> {cible, reste} : manœuvres douces en cours
 var _specs: Dictionary = {}   # id d'ouverture -> sa description fixe (mur, cotes)
 
@@ -60,6 +62,12 @@ func _process(delta: float) -> void:
 		if float(geste["reste"]) <= 0.0:
 			_gestes.erase(door)
 			_door_done(door, geste["cible"], false)
+	for body: Dictionary in _bodies.duplicate():
+		body["reste"] = float(body["reste"]) - delta
+		if float(body["reste"]) <= 0.0:
+			_bodies.erase(body)
+			spawn_zombie("vif", body["pos"])
+			Net.notify_all("Le corps de %s se relève." % body["nom"])
 	if int(age / Items.JOUR) > wave:
 		wave = int(age / Items.JOUR)
 		_arrivals(wave)
@@ -405,6 +413,11 @@ func _add_world_item(item_id: int, type: String, pos: Vector3, etat := -1.0) -> 
 	items[item_id] = {"type": type, "pos": pos}
 	if Items.is_gun(type):
 		items[item_id]["etat"] = maxf(etat, 0.0)   # pour une arme à feu : les coups chargés
+	elif Items.s_use(type):
+		# Une arme blanche trouvée a déjà servi : il lui reste entre la moitié et la totalité de sa solidité.
+		if etat < 0.0:
+			etat = float(Items.TYPES[type]["arme"]["solidite"]) * _rng.randf_range(0.5, 1.0)
+		items[item_id]["etat"] = etat
 	elif Items.TYPES[type].has("perime"):
 		if etat < 0.0:
 			etat = age + float(Items.TYPES[type]["perime"]) * Items.JOUR * _rng.randf_range(0.35, 1.0)
@@ -724,6 +737,25 @@ func attack(peer: int) -> void:
 	elif hauteur < LEGS_HIGH:
 		zone = "jambes"
 	touche.hurt(weapon, zone, feet, peer)
+	_wear(peer, pdata, 3.0 if touche.genre == "casque" and zone == "tete" else 1.0)
+
+
+## Une arme blanche s'use à chaque coup qui porte (plus vite contre un casque), puis casse.
+func _wear(peer: int, pdata: Dictionary, coups: float) -> void:
+	for it in pdata["items"]:
+		if it["slot"] != "main" or not Items.s_use(it["type"]):
+			continue
+		var plein := float(Items.TYPES[it["type"]]["arme"]["solidite"])
+		it["etat"] = float(it.get("etat", plein)) - coups
+		if float(it["etat"]) <= 0.0:
+			(pdata["items"] as Array).erase(it)
+			Net.notify(peer, "%s casse entre tes mains." % Items.nom(it["type"]))
+			if Net.states.has(peer):
+				Net.broadcast_sound("porte_force", Net.states[peer]["pos"] + Vector3(0, 1.2, 0))
+			_changed(peer, pdata)
+		else:
+			Net.send_inventory(peer, pdata["items"], int(pdata["hp"]))
+		return
 
 
 ## Un coup de feu : la décharge part droit devant le regard et touche le premier zombie sur
@@ -822,6 +854,9 @@ func _kill(peer: int, pdata: Dictionary, cause := "") -> void:
 		_add_world_item(int(it["uid"]), it["type"], _ground_spot(peer, it["type"], offset), it.get("etat", -1.0))
 	pdata["items"] = []
 	_changed(peer, pdata)
+	# Le corps reste là, et finira par se relever (plus vite si c'est la morsure qui l'a tué).
+	if Net.states.has(peer):
+		_bodies.append({"pos": Net.states[peer]["pos"], "reste": rise_delay * (0.25 if cause == "de sa morsure" else 1.0), "nom": Net.players[peer]["name"]})
 	if cause == "":
 		Net.notify_all("%s est mort." % Net.players[peer]["name"])
 	else:

@@ -12,6 +12,8 @@ const CLICKER_SPEED := 5.0    # un claqueur : presque aussi vite qu'un joueur qu
 const CLICKER_HEARING := 2.5  # ... et il entend deux fois et demie plus loin
 const CLICKER_DAMAGE := 35
 const TOUCH := 0.9            # à cette distance, même un aveugle vous sent
+const RALLY := 14.0           # le cri d'un zombie qui repère quelqu'un ameute ceux qui sont à cette distance
+const HERD := 35.0            # il rejoint un semblable s'il y en a un à moins que ça
 const BALANCE := 55.0         # coups au corps encaissés avant de tomber
 const DOWN_TIME := 3.5        # secondes passées à terre
 const SIGHT_RANGE := 20.0
@@ -203,6 +205,11 @@ func _perceive() -> void:
 			best_dist = dist
 	_perceives = best != -1
 	if best != -1:
+		# Il vient de repérer quelqu'un : son cri ameute ceux qui traînent autour.
+		if _memory <= 0.0 and Net.world != null:
+			for other in Net.world.zombie_nodes():
+				if other != self and other.global_position.distance_to(global_position) < RALLY:
+					other.hear(Net.states[best]["pos"], 1000.0)
 		_target = best
 		_goal = Net.states[best]["pos"]
 		_memory = MEMORY
@@ -253,6 +260,17 @@ func _wander(delta: float) -> Vector3:
 	if _wait <= 0.0:
 		var angle := randf() * TAU
 		_goal = global_position + Vector3(cos(angle), 0, sin(angle)) * randf_range(3.0, 8.0)
+		# Les zombies s'agglutinent : deux fois sur trois, il rejoint le plus proche de ses semblables.
+		if randf() < 0.66 and Net.world != null:
+			var voisin: Node3D = null
+			var plus_pres := HERD
+			for other in Net.world.zombie_nodes():
+				var d: float = other.global_position.distance_to(global_position)
+				if other != self and not other.is_dead() and d < plus_pres and d > 2.5:
+					voisin = other
+					plus_pres = d
+			if voisin != null:
+				_goal = voisin.global_position + Vector3(cos(angle), 0, sin(angle)) * 1.8
 		_walk_time = 0.0
 		mode = "walk"
 	return Vector3.ZERO

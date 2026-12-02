@@ -11,6 +11,7 @@ extends RefCounted
 ##   arme  : dégâts au corps (ils déséquilibrent), portée (m), délai entre deux coups (s),
 ##           recul infligé au zombie (s), "tete" : ce qu'un coup enlève au crâne (sur 100),
 ##           "pointe" : planté dans le crâne, il tue d'un coup ;
+##           "solidite" : nombre de coups portés avant qu'elle casse ;
 ##           "feu" : arme à feu, qui tire à distance tant qu'elle est chargée ("coups" : sa contenance)
 
 const TYPES := {
@@ -57,13 +58,13 @@ const TYPES := {
 		"taille": Vector3(0.14, 0.03, 0.9), "cases": Vector2i(1, 3), "poids": 1.5},
 	"pied_de_biche": {"nom": "Pied-de-biche", "court": "Pied-biche", "couleur": Color(0.5, 0.12, 0.1),
 		"taille": Vector3(0.06, 0.06, 0.7), "cases": Vector2i(1, 3), "allonge": true, "poids": 2.0,
-		"arme": {"degats": 30, "portee": 2.0, "delai": 1.1, "recul": 0.35, "tete": 50}},
+		"arme": {"degats": 30, "portee": 2.0, "delai": 1.1, "recul": 0.35, "tete": 50, "solidite": 150}},
 	"marteau": {"nom": "Marteau", "court": "Marteau", "couleur": Color(0.35, 0.3, 0.25),
 		"taille": Vector3(0.1, 0.05, 0.32), "cases": Vector2i(1, 2), "allonge": true, "poids": 0.8,
-		"arme": {"degats": 18, "portee": 1.7, "delai": 0.8, "recul": 0.2, "tete": 34}},
+		"arme": {"degats": 18, "portee": 1.7, "delai": 0.8, "recul": 0.2, "tete": 34, "solidite": 90}},
 	"couteau": {"nom": "Couteau de cuisine", "court": "Couteau", "couleur": Color(0.75, 0.76, 0.78),
 		"taille": Vector3(0.04, 0.03, 0.3), "cases": Vector2i(1, 2), "allonge": true, "poids": 0.2,
-		"arme": {"degats": 20, "portee": 1.5, "delai": 0.5, "recul": 0.0, "tete": 20, "pointe": true}},
+		"arme": {"degats": 20, "portee": 1.5, "delai": 0.5, "recul": 0.0, "tete": 20, "pointe": true, "solidite": 35}},
 	"fusil": {"nom": "Fusil de chasse", "court": "Fusil", "couleur": Color(0.25, 0.18, 0.12),
 		"taille": Vector3(0.06, 0.09, 1.1), "cases": Vector2i(1, 5), "allonge": true, "poids": 3.2,
 		"arme": {"degats": 60, "portee": 40.0, "delai": 1.0, "recul": 0.4, "tete": 150, "feu": true, "coups": 2}},
@@ -72,7 +73,7 @@ const TYPES := {
 		"effet": ["recharger", 0.0], "usage": "Recharger le fusil"},
 	"batte": {"nom": "Batte de baseball", "court": "Batte", "couleur": Color(0.72, 0.55, 0.32),
 		"taille": Vector3(0.09, 0.09, 0.85), "cases": Vector2i(1, 4), "allonge": true, "poids": 0.9,
-		"arme": {"degats": 25, "portee": 2.2, "delai": 0.9, "recul": 0.3, "tete": 34}},
+		"arme": {"degats": 25, "portee": 2.2, "delai": 0.9, "recul": 0.3, "tete": 34, "solidite": 45}},
 }
 
 ## Ce que vaut un coup à mains nues.
@@ -87,6 +88,26 @@ static func nom(type: String) -> String:
 
 static func is_weapon(type: String) -> bool:
 	return TYPES.has(type) and TYPES[type].has("arme")
+
+
+## Vrai si cette arme s'use (toutes les armes blanches).
+static func s_use(type: String) -> bool:
+	return is_weapon(type) and TYPES[type]["arme"].has("solidite")
+
+
+## Ce qu'il reste d'une arme blanche, en mots. "" pour ce qui ne s'use pas.
+static func usure(it: Dictionary) -> String:
+	if not s_use(it["type"]):
+		return ""
+	var plein := float(TYPES[it["type"]]["arme"]["solidite"])
+	var reste := float(it.get("etat", plein)) / plein
+	if reste > 0.75:
+		return "bon état"
+	if reste > 0.4:
+		return "usée"
+	if reste > 0.15:
+		return "abîmée"
+	return "près de casser"
 
 
 static func is_gun(type: String) -> bool:

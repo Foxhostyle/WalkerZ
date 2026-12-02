@@ -329,6 +329,10 @@ func _draw() -> void:
 			# Une arme à feu : ce qu'il reste dedans.
 			var rg := _item_rect(it).grow(-2.0)
 			_text("%d / %d" % [int(it.get("etat", 0.0)), int(Items.TYPES[it["type"]]["arme"]["coups"])], rg.position + Vector2(4.0, rg.size.y - 5.0), 10, Color(0.95, 0.85, 0.5))
+		var etat_arme := Items.usure(it)
+		if etat_arme != "" and etat_arme != "bon état":
+			var ru := _item_rect(it).grow(-2.0)
+			_text(etat_arme, ru.position + Vector2(4.0, ru.size.y - 5.0), 10, Color(0.95, 0.6, 0.35) if etat_arme != "usée" else Color(0.85, 0.8, 0.6))
 		if Items.avarie(it, Net.age):
 			# Avarié : la tuile vire au brun, avec une mention.
 			var r := _item_rect(it).grow(-2.0)

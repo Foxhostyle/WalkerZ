@@ -504,7 +504,7 @@ func _inventory_open() -> bool:
 
 
 func _on_respawned() -> void:
-	global_position = Layout.player_spawn(peer_id)
+	global_position = Layout.respawn_point(peer_id)
 	velocity = Vector3.ZERO
 	breath = 100.0
 	winded = false

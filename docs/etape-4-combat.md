@@ -137,6 +137,36 @@ Pour en croiser un sans attendre : **`Jouer-jour-5.bat`** fait démarrer le mond
 - **Je n'ai rien entendu** : la détonation est à choisir à l'oreille dans la fenêtre des sons.
 - **L'équilibrage** (une seule arme, rareté des cartouches, portée du bruit) est une première estimation.
 
-## Reste du plan pour cette étape
+## Pour finir l'étape : usure, meutes, mort qui pèse (fait)
 
-Armes qui s'usent ; groupes de zombies qui dérivent vers le bruit ; mort qui pèse (le corps se relève, retour en nouveau survivant).
+### Les armes s'usent
+
+- Chaque coup **qui porte** use l'arme ; un coup dans le vide, non. Contre un casque, elle s'use trois fois plus vite.
+- Une batte tient 45 coups, un couteau 35, un marteau 90, un pied-de-biche 150. Une arme trouvée a déjà servi : il lui reste entre la moitié et la totalité.
+- Le sac le dit en mots : « usée », « abîmée », « près de casser ». Puis elle **casse entre tes mains**, en plein combat.
+- Le fusil ne s'use pas.
+
+### Les zombies font meute
+
+- **Ils s'agglutinent** : un zombie qui erre rejoint deux fois sur trois le plus proche de ses semblables. Avec le temps, les isolés deviennent des groupes.
+- **Ils s'ameutent** : quand l'un d'eux repère quelqu'un, son cri fait venir tous ceux qui sont à moins de 14 m.
+
+Un zombie seul reste gérable ; se faire voir par un seul membre d'un groupe, c'est avoir le groupe sur le dos.
+
+### La mort pèse
+
+- Tes objets tombent là où tu meurs, comme avant.
+- **Ton corps se relève en zombie**, au bout de 45 secondes (une douzaine si c'est la maladie des morsures qui t'a tué). C'est un vif, à l'endroit même où tes affaires sont tombées : les récupérer n'est pas gratuit.
+- **Tu reviens en nouveau survivant** : par la route, à l'ouest du village, les mains vides, et plus au milieu du quartier.
+
+### Vérifications
+
+Les neuf scénarios passent. Ils vérifient en plus : un coup qui porte use la batte, elle casse au dernier ; un zombie qui repère le joueur ameute son voisin ; le corps d'un joueur mort se relève en zombie là où il est tombé ; la réapparition se fait par la route.
+
+### Ce qui n'est pas fait
+
+- **Le zombie qui se relève ne ressemble pas au joueur** : il n'a ni sa tenue ni son visage.
+- **Le corps du joueur reste visible** tant qu'il n'a pas appuyé sur Entrée, même après que « son » zombie s'est relevé.
+- **Les meutes ne se voient pas arriver de loin** autrement que par le nombre : pas de comportement de horde plus élaboré.
+- **Pas de réparation** des armes.
+- **Toujours pas de zombie qui rampe**, ni de jambe cassée.
