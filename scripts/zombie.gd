@@ -14,7 +14,7 @@ const CLICKER_HEARING := 2.5  # ... et il entend deux fois et demie plus loin
 const CLICKER_DAMAGE := 35
 const RAIN_HEARING := 0.6      # sous la pluie, tout s'entend de moins loin
 const NIGHT_SIGHT := 0.45      # la nuit, il voit à moins de la moitié de la distance
-const TORCH_SIGHT := 32.0      # une lampe allumée se voit de là, de jour comme de nuit
+const TORCH_SIGHT := 32.0      # la nuit, une lampe allumée se voit de là
 const TOUCH := 0.9            # à cette distance, même un aveugle vous sent
 const RALLY := 14.0           # le cri d'un zombie qui repère quelqu'un ameute ceux qui sont à cette distance
 const HERD := 35.0            # il rejoint un semblable s'il y en a un à moins que ça
@@ -30,7 +30,7 @@ const ATTACK_START := 1.5     # distance à laquelle il lance son coup
 const ATTACK_REACH := 2.0     # distance à laquelle le coup touche encore
 const ATTACK_WINDUP := 0.45   # temps d'armement : c'est le moment de reculer
 const ATTACK_COOLDOWN := 1.1
-const ATTACK_DAMAGE := 20
+const ATTACK_DAMAGE := 15
 const DOOR_BANG_EVERY := 1.1  # secondes entre deux coups dans une porte
 const DOOR_BANG_DAMAGE := 10  # une porte intacte (100) tient une douzaine de secondes face à un zombie
 const EYE := Vector3(0, 1.5, 0)
@@ -148,6 +148,18 @@ func _physics_process(delta: float) -> void:
 		_memory = maxf(0.0, _memory - delta)
 		move = _chase(delta) if _memory > 0.0 else _wander(delta)
 
+	# Ils se gênent : deux zombies ne tiennent pas au même endroit, encore moins dans une porte.
+	if Net.world != null:
+		for other: Node3D in Net.world.zombie_nodes():
+			if other == self or other.is_dead():
+				continue
+			var ecart := _flat(global_position - other.global_position)
+			var d := ecart.length()
+			if d < 0.75:
+				if d < 0.01:
+					ecart = Vector3(cos(float(zombie_id)), 0, sin(float(zombie_id)))
+					d = 1.0
+				move += ecart / d * (0.75 - d) * 4.0
 	if not is_on_floor():
 		velocity.y -= _gravity * delta
 	velocity.x = move.x
@@ -205,8 +217,8 @@ func _perceive() -> void:
 		# La nuit, il voit mal... sauf une lampe allumée, qui se repère de très loin.
 		if Layout.nuit(Layout.heure(Net.server.age)):
 			sight *= NIGHT_SIGHT
-		if Net.players[id].get("torch", false):
-			sight = TORCH_SIGHT
+			if Net.players[id].get("torch", false):
+				sight = TORCH_SIGHT
 		if dist <= sight and (dist <= CLOSE_RANGE or forward.dot(to / dist) >= SIGHT_DOT):
 			seen = Net.world.line_clear(global_position + EYE, player_pos + (CROUCH_HEAD if crouched else EYE))
 		if (seen or heard) and dist < best_dist:
@@ -218,7 +230,7 @@ func _perceive() -> void:
 		if _memory <= 0.0 and Net.world != null:
 			for other in Net.world.zombie_nodes():
 				if other != self and other.global_position.distance_to(global_position) < RALLY:
-					other.hear(Net.states[best]["pos"], 1000.0)
+					other.hear_cry(global_position)
 		_target = best
 		_goal = Net.states[best]["pos"]
 		_memory = MEMORY
@@ -229,6 +241,15 @@ func hear(pos: Vector3, radius: float) -> void:
 	if mode == "dead" or _flat(pos - global_position).length() > radius * (CLICKER_HEARING if genre == "claqueur" else 1.0) * (RAIN_HEARING if Net.server.rain else 1.0):
 		return
 	# Tant qu'il voit ou entend sa proie, un bruit ne le détourne pas ; s'il l'a perdue, il y va.
+	if _memory <= 0.0 or not _target_alive() or not _perceives:
+		_goal = pos
+	_memory = MEMORY
+
+
+## Le cri d'un semblable : il vient voir là où ça crie, sans savoir où est la proie.
+func hear_cry(pos: Vector3) -> void:
+	if mode == "dead":
+		return
 	if _memory <= 0.0 or not _target_alive() or not _perceives:
 		_goal = pos
 	_memory = MEMORY

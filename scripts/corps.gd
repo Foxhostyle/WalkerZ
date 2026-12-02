@@ -14,8 +14,8 @@ extends RefCounted
 ## Durées en secondes réelles. Un jour de jeu vaut une heure : boire devient pressant en
 ## quelques heures de jeu, la faim en quelques jours.
 
-const SOIF_VIDE := 9000.0     # au repos, la réserve d'eau se vide en 2 h 30
-const FAIM_VIDE := 24000.0    # la réserve de nourriture en 6 h 40
+const SOIF_VIDE := 4800.0     # au repos, la réserve d'eau se vide en 1 h 20 (un jour et huit heures de jeu)
+const FAIM_VIDE := 12000.0    # la réserve de nourriture en 3 h 20 (un peu plus de trois jours de jeu)
 const MORT_DE_SOIF := 1200.0  # une fois à sec : 20 minutes
 const MORT_DE_FAIM := 3600.0
 const INCUBATION := 3600.0    # de la morsure à la mort, sans soins
@@ -172,9 +172,11 @@ static func vivre(c: Dictionary, dt: float, effort: float, temperature := 12.0, 
 	if perte <= 0.0 and chaleur > 30.0 and intox <= 0.0 and c["eau"] > 40.0 and c["nourriture"] > 40.0 and c["sang"] > 80.0 and fievre < 0.1 and infection < 0.0:
 		perte -= dt * 100.0 / GUERISON
 
+	_seuil(c, messages, "soif0", c["eau"] < 75.0, "Tu as la bouche sèche.")
 	_seuil(c, messages, "soif1", c["eau"] < 50.0, "Tu as soif.")
 	_seuil(c, messages, "soif2", c["eau"] < 25.0, "Ta gorge est sèche et ta tête tourne.")
 	_seuil(c, messages, "soif3", c["eau"] < 8.0, "Il te faut de l'eau, tout de suite.")
+	_seuil(c, messages, "faim0", c["nourriture"] < 75.0, "Tu as un petit creux.")
 	_seuil(c, messages, "faim1", c["nourriture"] < 50.0, "Tu as faim.")
 	_seuil(c, messages, "faim2", c["nourriture"] < 25.0, "Ton ventre se tord. Tu manques de forces.")
 	_seuil(c, messages, "faim3", c["nourriture"] < 8.0, "Tu ne tiendras plus longtemps sans manger.")
@@ -371,12 +373,16 @@ static func ressenti(c: Dictionary) -> Array[String]:
 		out.append("Gorge sèche, tête qui tourne.")
 	elif c["eau"] < 50.0:
 		out.append("Tu as soif.")
+	elif c["eau"] < 75.0:
+		out.append("Bouche sèche.")
 	if c["nourriture"] < 8.0:
 		out.append("Tu es affamé.")
 	elif c["nourriture"] < 25.0:
 		out.append("Ton ventre se tord.")
 	elif c["nourriture"] < 50.0:
 		out.append("Tu as faim.")
+	elif c["nourriture"] < 75.0:
+		out.append("Un petit creux.")
 	if c["sang"] < 55.0:
 		out.append("Tu es livide, la vue brouillée.")
 	elif c["sang"] < 75.0:

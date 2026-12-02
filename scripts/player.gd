@@ -463,7 +463,14 @@ func _opening(id: int, delta: float) -> String:
 	var f_text := ""
 	var f_action := ""
 	if spec["type"] == "porte":
-		if int(Net.moving.get(id, 0)) > Time.get_ticks_msec():
+		var clouable := _has("planche") and _has("marteau") and int(state.get("planches", 0)) < Layout.PLANCHES_MAX and int(state["pv"]) > 0
+		if int(state.get("planches", 0)) > 0:
+			e_text = "Arracher une planche (%d)" % int(state["planches"])
+			e_action = "arracher"
+			if clouable:
+				f_text = "Clouer une planche"
+				f_action = "barricader"
+		elif int(Net.moving.get(id, 0)) > Time.get_ticks_msec():
 			e_text = "D'un coup (bruyant)"
 			e_action = "basculer"
 		elif state["ouverte"]:
@@ -478,6 +485,10 @@ func _opening(id: int, delta: float) -> String:
 			if inside:
 				f_text = "Déverrouiller" if state["verrou"] else "Verrouiller"
 				f_action = "verrouiller"
+			# Marteau en main : c'est qu'on veut clouer, pas tourner le verrou.
+			if clouable and (not inside or _weapon == "marteau"):
+				f_text = "Clouer une planche"
+				f_action = "barricader"
 	else:
 		var has_plank := false
 		for it in Net.inventory:
@@ -492,7 +503,7 @@ func _opening(id: int, delta: float) -> String:
 		else:
 			e_text = "Enjamber la fenêtre"
 			e_action = "franchir"
-		if has_plank and int(state["planches"]) < Layout.PLANCHES_MAX:
+		if has_plank and _has("marteau") and int(state["planches"]) < Layout.PLANCHES_MAX:
 			f_text = "Clouer une planche"
 			f_action = "barricader"
 

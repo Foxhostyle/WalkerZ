@@ -369,7 +369,17 @@ func _ouvrants() -> void:
 				g.boite(Vector3(0.13, 0.025, 0.05), Transform3D(Basis.IDENTITY, Vector3(lb - 0.1, 1.02, 0.045)), "fer", Color.WHITE, 0.006)
 				g.boite(Vector3(0.13, 0.025, 0.05), Transform3D(Basis.IDENTITY, Vector3(lb - 0.1, 1.02, -0.06)), "fer", Color.WHITE, 0.006)
 				_portee(g.poser(gond, "Battant"))
-				_pieces[id] = {"type": "porte", "gond": gond}
+				# Trois planches clouées en travers, d'un montant à l'autre, visibles des deux côtés.
+				var barres: Array[Node3D] = []
+				var milieu := repere * Vector3((float(o["u0"]) + float(o["u1"])) / 2.0, 0.0, 0.0)
+				for i in Layout.PLANCHES_MAX:
+					var gb := Geo.new(id * 10 + i)
+					var y := 0.5 + 0.55 * float(i) + r.randf_range(-0.06, 0.06)
+					for cote: float in [-1.0, 1.0]:
+						var xf := Transform3D(repere.basis, milieu) * Transform3D(Basis(Vector3.BACK, r.randf_range(-0.12, 0.12)), Vector3(r.randf_range(-0.05, 0.05), y, cote * (Layout.WALL / 2.0 + 0.03)))
+						gb.boite(Vector3(larg + r.randf_range(0.4, 0.6), r.randf_range(0.18, 0.24), 0.025), xf, "bois_gris", Color(1, 1, 1) * r.randf_range(0.75, 1.2), 0.004)
+					barres.append(_portee(gb.poser(groupe, "Barre%d_%d" % [id, i])))
+				_pieces[id] = {"type": "porte", "gond": gond, "planches": barres}
 			else:
 				var centre := repere * Vector3((float(o["u0"]) + float(o["u1"])) / 2.0, (float(o["v0"]) + float(o["v1"])) / 2.0, 0.0)
 				var gv := Geo.new(id)
@@ -470,6 +480,9 @@ func _suivre_ouverture(id: int, anime: bool) -> void:
 			piece["tween"] = tween
 		else:
 			gond.transform.basis = vers
+		var barres: Array = piece["planches"]
+		for i in barres.size():
+			(barres[i] as Node3D).visible = i < int(state.get("planches", 0))
 	else:
 		(piece["vitre"] as Node3D).visible = state["vitre"]
 		(piece["eclats"] as Node3D).visible = not state["vitre"]

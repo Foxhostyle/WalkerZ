@@ -82,6 +82,33 @@ func line_clear(from: Vector3, to: Vector3) -> bool:
 	return get_world_3d().direct_space_state.intersect_ray(query).is_empty()
 
 
+## Vrai si on peut tendre le bras jusque-là : rien du décor entre les deux, ou alors seulement
+## ce qu'on vise (le meuble lui-même, la table sous l'objet), à "marge" près.
+func reachable(from: Vector3, to: Vector3, marge: float) -> bool:
+	var query := PhysicsRayQueryParameters3D.create(from, to, 1)
+	var hit := get_world_3d().direct_space_state.intersect_ray(query)
+	if hit.is_empty():
+		return true
+	var p: Vector3 = hit["position"]
+	if Vector2(p.x - to.x, p.z - to.z).length() <= marge:
+		return true
+	# Ce qui gêne est peut-être simplement ce sur quoi la chose est posée (une table, une étagère).
+	var dessous := PhysicsRayQueryParameters3D.create(to + Vector3(0, 0.05, 0), to - Vector3(0, 2.5, 0), 1)
+	var support := get_world_3d().direct_space_state.intersect_ray(dessous)
+	return not support.is_empty() and support["collider"] == hit["collider"]
+
+
+## Vrai si ce lit existe et que le joueur est assez près pour s'y coucher.
+func bed_near(lit_id: int, pos: Vector3) -> bool:
+	if lit_id < 0:
+		return false
+	for m: Dictionary in Layout.meubles(lit_id / 20):
+		if int(m["id"]) == lit_id and m["genre"] == "lit":
+			var o: Vector3 = (m["monde"] as Transform3D).origin
+			return Vector2(pos.x - o.x, pos.z - o.z).length() <= 3.5
+	return false
+
+
 ## Où poser un objet près d'un joueur : devant un mur plutôt que derrière,
 ## et sur la surface qui se trouve en dessous (sol, table...).
 func place_on_ground(feet: Vector3, offset: Vector3, half_height: float) -> Vector3:

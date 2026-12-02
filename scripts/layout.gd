@@ -196,7 +196,7 @@ static func lumiere(h: float) -> Array:
 
 
 ## Par où arrivent les zombies en cours de partie : les bouts de route et de ruelle.
-const ARRIVEES := [Vector3(-44, 0, 0), Vector3(170, 0, 1), Vector3(47, 0, -44), Vector3(150, 0, 30), Vector3(70, 0, -70)]
+const ARRIVEES := [Vector3(-44, 0, 36), Vector3(170, 0, 1), Vector3(47, 0, -44), Vector3(150, 0, 30), Vector3(70, 0, -70)]
 
 
 static func table_pos(c: Vector3) -> Vector3:

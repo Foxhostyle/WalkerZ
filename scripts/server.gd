@@ -47,8 +47,10 @@ var age := 0.0                # âge du monde, en secondes : il fait périmer la
 var searched: Dictionary = {} # id de meuble -> vrai s'il a été fouillé
 var hidden: Dictionary = {}   # id de meuble -> [types d'objets] qu'il contient encore
 
-var rise_delay := 45.0        # secondes avant qu'un joueur mort se relève en zombie
+var rise_delay := 150.0       # secondes avant qu'un joueur mort se relève en zombie
 var _bodies: Array = []       # corps de joueurs en attente : [{pos, reste, nom}]
+const PLANK_HP := 120         # ce qu'une planche clouée sur une porte encaisse avant de céder
+var _door_hit: Dictionary = {}  # id de porte -> heure du dernier coup reçu
 var _beds: Dictionary = {}    # id réseau -> vrai s'il dort dans un lit
 var _gestes: Dictionary = {}  # id de porte -> {cible, reste} : manœuvres douces en cours
 var _specs: Dictionary = {}   # id d'ouverture -> sa description fixe (mur, cotes)
@@ -84,8 +86,10 @@ func _process(delta: float) -> void:
 		body["reste"] = float(body["reste"]) - delta
 		if float(body["reste"]) <= 0.0:
 			_bodies.erase(body)
-			spawn_zombie("vif", body["pos"])
-			Net.notify_all("Le corps de %s se relève." % body["nom"])
+			# Un mort récent se relève lent et maladroit ; et pas au-delà de ce que le village peut porter.
+			if _alive_zombies() < MAX_ZOMBIES:
+				spawn_zombie("rodeur", body["pos"])
+				Net.notify_all("Le corps %s se relève." % _de(body["nom"]))
 	if int(age / Items.JOUR) > wave:
 		wave = int(age / Items.JOUR)
 		_arrivals(wave)
@@ -287,6 +291,9 @@ func pickup(peer: int, item_id: int) -> void:
 	var item_pos: Vector3 = def["pos"]
 	if player_pos.distance_to(item_pos) > PICKUP_RANGE:
 		return
+	if Net.world != null and not Net.world.reachable(player_pos + Vector3(0, 1.2, 0), item_pos, 0.45):
+		Net.notify(peer, "Tu n'arrives pas jusque-là.")
+		return
 	var type: String = def["type"]
 	var inv: Array = pdata["items"]
 	var entry := {"uid": item_id, "type": type, "slot": "sac", "x": 0, "y": 0, "rot": false}
@@ -378,8 +385,15 @@ func use_item(peer: int, uid: int) -> void:
 	if effet[0] == "recharger":
 		for other in inv:
 			if Items.is_gun(other["type"]) and float(other.get("etat", 0.0)) < float(Items.TYPES[other["type"]]["arme"]["coups"]):
-				other["etat"] = float(Items.TYPES[other["type"]]["arme"]["coups"])
-				inv.erase(it)
+				# On ne glisse que ce qui manque : la cartouche en trop reste dans le sac.
+				var plein := int(Items.TYPES[other["type"]]["arme"]["coups"])
+				var reste := int(it.get("etat", 2.0)) if float(it.get("etat", 2.0)) >= 1.0 else 2
+				var mises := mini(reste, plein - int(other.get("etat", 0.0)))
+				other["etat"] = float(int(other.get("etat", 0.0)) + mises)
+				if reste - mises <= 0:
+					inv.erase(it)
+				else:
+					it["etat"] = float(reste - mises)
 				if Net.states.has(peer):
 					Net.broadcast_sound("recharge", Net.states[peer]["pos"] + Vector3(0, 1.3, 0))
 				_changed(peer, pdata)
@@ -498,7 +512,7 @@ func set_asleep(peer: int, asleep: bool, lit_id := -1) -> void:
 		if float(pdata["corps"].get("sommeil", 100.0)) > 75.0:
 			Net.notify(peer, "Tu n'as pas sommeil.")
 			return
-		_beds[peer] = lit_id >= 0
+		_beds[peer] = Net.world != null and Net.states.has(peer) and Net.world.bed_near(lit_id, Net.states[peer]["pos"])
 		Net.players[peer]["torch"] = false
 	Net.players[peer]["asleep"] = asleep
 	Net.broadcast_players()
@@ -629,6 +643,19 @@ func spawn_zombie(genre: String, pos: Vector3) -> int:
 	return id
 
 
+func _alive_zombies() -> int:
+	var n := 0
+	for id: int in zombies:
+		if zombies[id]["mode"] != "dead":
+			n += 1
+	return n
+
+
+## « de Bruno », « d'Alice ».
+static func _de(nom: String) -> String:
+	return ("d'" if nom.substr(0, 1).to_lower() in "aeiouyhéèêàâîïôù" else "de ") + nom
+
+
 func _count_genre(genre: String) -> int:
 	var n := 0
 	for id: int in zombies:
@@ -707,6 +734,9 @@ func opening_action(peer: int, opening_id: int, action: String) -> void:
 					_gestes.erase(opening_id)
 					_door_done(opening_id, cible, true)
 					return
+				if int(state.get("planches", 0)) > 0:
+					Net.notify(peer, "Elle est barricadée.")
+					return
 				if not state["ouverte"] and state["verrou"] and not inside:
 					Net.notify(peer, "C'est verrouillé.")
 					return
@@ -718,7 +748,19 @@ func opening_action(peer: int, opening_id: int, action: String) -> void:
 					return
 				state["verrou"] = not state["verrou"]
 				Net.notify(peer, "Porte verrouillée." if state["verrou"] else "Porte déverrouillée.")
+			"barricader":
+				if state["ouverte"] or _gestes.has(opening_id):
+					Net.notify(peer, "Ferme-la d'abord.")
+					return
+				if not _clouer(peer, pdata, state, centre):
+					return
+			"arracher":
+				if not _arracher(peer, pdata, state, centre, feet):
+					return
 			"forcer":
+				if int(state.get("planches", 0)) > 0:
+					Net.notify(peer, "Elle est barricadée.")
+					return
 				if state["ouverte"] or not state["verrou"]:
 					return
 				state["verrou"] = false
@@ -732,7 +774,10 @@ func opening_action(peer: int, opening_id: int, action: String) -> void:
 	else:
 		match action:
 			"casser":
-				if not state["vitre"] or int(state["planches"]) > 0:
+				if not state["vitre"]:
+					return
+				if int(state["planches"]) > 0:
+					Net.notify(peer, "Les planches gênent : arrache-les d'abord.")
 					return
 				state["vitre"] = false
 				_noise(centre, 18.0, "verre")
@@ -742,43 +787,70 @@ func opening_action(peer: int, opening_id: int, action: String) -> void:
 					Net.notify(peer, "Tu t'es ouvert la main sur le verre.")
 					Net.send_body(peer, pdata["corps"], int(pdata["hp"]), age)
 			"barricader":
-				if int(state["planches"]) >= Layout.PLANCHES_MAX:
+				if not _clouer(peer, pdata, state, centre):
 					return
-				var planche := {}
-				for it in pdata["items"]:
-					if it["type"] == "planche":
-						planche = it
-				if planche.is_empty():
-					Net.notify(peer, "Il te faut une planche.")
-					return
-				(pdata["items"] as Array).erase(planche)
-				state["planches"] = int(state["planches"]) + 1
-				_noise(centre, 10.0, "planche")
-				_changed(peer, pdata)
 			"arracher":
-				if int(state["planches"]) <= 0:
+				if not _arracher(peer, pdata, state, centre, feet):
 					return
-				state["planches"] = int(state["planches"]) - 1
-				_noise(centre, 8.0, "planche")
-				# La planche va dans le sac s'il y a la place, sinon elle tombe au sol.
-				var inv: Array = pdata["items"]
-				var spot := Grid.find_spot(inv, "planche")
-				if spot.is_empty():
-					_add_world_item(next_id, "planche", _ground_spot(peer, "planche", (feet - centre).normalized() * 0.3))
-				else:
-					var entry := {"uid": next_id, "type": "planche", "slot": "sac", "x": 0, "y": 0, "rot": false}
-					entry.merge(spot, true)
-					inv.append(entry)
-				next_id += 1
-				_changed(peer, pdata)
 			"franchir":
 				if state["vitre"] or int(state["planches"]) > 0:
 					return
 				_noise(centre, 5.0, "")
+				# Les éclats restés dans le cadre : une fois sur trois, on s'y entaille en passant.
+				if _rng.randf() < 0.33:
+					Corps.coupure(pdata["corps"], "jambe gauche" if _rng.randf() < 0.5 else "jambe droite", _rng)
+					Net.notify(peer, "Tu t'es entaillé la jambe sur les éclats.")
+					Net.send_body(peer, pdata["corps"], int(pdata["hp"]), age)
 				return
 			_:
 				return
 	_opening_changed(opening_id)
+
+
+## Cloue une planche sur une porte ou une fenêtre : il faut la planche et un marteau.
+func _clouer(peer: int, pdata: Dictionary, state: Dictionary, centre: Vector3) -> bool:
+	if int(state.get("planches", 0)) >= Layout.PLANCHES_MAX:
+		Net.notify(peer, "Il n'y a plus de place pour une planche.")
+		return false
+	var planche := {}
+	var marteau := false
+	for it in pdata["items"]:
+		if it["type"] == "planche":
+			planche = it
+		if it["type"] == "marteau":
+			marteau = true
+	if planche.is_empty():
+		Net.notify(peer, "Il te faut une planche.")
+		return false
+	if not marteau:
+		Net.notify(peer, "Il te faut un marteau pour la clouer.")
+		return false
+	(pdata["items"] as Array).erase(planche)
+	state["planches"] = int(state.get("planches", 0)) + 1
+	state["bois"] = PLANK_HP
+	_noise(centre, 14.0, "planche")
+	_changed(peer, pdata)
+	return true
+
+
+func _arracher(peer: int, pdata: Dictionary, state: Dictionary, centre: Vector3, feet: Vector3) -> bool:
+	if int(state.get("planches", 0)) <= 0:
+		return false
+	state["planches"] = int(state["planches"]) - 1
+	state["bois"] = PLANK_HP
+	_noise(centre, 8.0, "planche")
+	# La planche va dans le sac s'il y a la place, sinon elle tombe au sol.
+	var inv: Array = pdata["items"]
+	var spot := Grid.find_spot(inv, "planche")
+	if spot.is_empty():
+		_add_world_item(next_id, "planche", _ground_spot(peer, "planche", (feet - centre).normalized() * 0.3))
+	else:
+		var entry := {"uid": next_id, "type": "planche", "slot": "sac", "x": 0, "y": 0, "rot": false}
+		entry.merge(spot, true)
+		inv.append(entry)
+	next_id += 1
+	_changed(peer, pdata)
+	return true
 
 
 ## Fin d'une manœuvre de porte. "fort" : poussée ou claquée d'un coup. En douceur, elle ne
@@ -820,8 +892,11 @@ func search(peer: int, container_id: int) -> void:
 	var feet: Vector3 = Net.states[peer]["pos"]
 	if Vector2(feet.x - repere.origin.x, feet.z - repere.origin.z).length() > OPENING_RANGE:
 		return
-	searched[container_id] = true
 	var taille: Vector3 = meuble["taille"]
+	if Net.world != null and not Net.world.reachable(feet + Vector3(0, 1.2, 0), repere.origin + Vector3(0, minf(taille.y * 0.5, 1.0), 0), maxf(taille.x, taille.z) * 0.5 + 0.35):
+		Net.notify(peer, "Tu n'arrives pas jusque-là.")
+		return
+	searched[container_id] = true
 	var contenu: Array = hidden[container_id]
 	# Le devant du meuble : le côté où se tient celui qui fouille.
 	var devant := 1.0 if (repere.affine_inverse() * feet).z >= 0.0 else -1.0
@@ -851,6 +926,24 @@ func opening_hit(opening_id: int, damage: int) -> void:
 	if state["ouverte"] or int(state["pv"]) <= 0:
 		return
 	var centre := Layout.centre_ouverture(spec)
+	# Ils ne tiennent pas à dix devant une porte : au plus deux y cognent vraiment.
+	if Net.clock - float(_door_hit.get(opening_id, -10.0)) < 0.5:
+		return
+	_door_hit[opening_id] = Net.clock
+	# Les planches encaissent d'abord, une par une.
+	if int(state.get("planches", 0)) > 0:
+		state["bois"] = int(state.get("bois", PLANK_HP)) - damage
+		if int(state["bois"]) <= 0:
+			state["planches"] = int(state["planches"]) - 1
+			state["bois"] = PLANK_HP
+			Net.broadcast_sound("planche", centre)
+			_opening_changed(opening_id)
+		else:
+			Net.broadcast_sound("porte_cogne", centre)
+		return
+	# Le pêne tient la porte dans son cadre : verrouillée, elle encaisse trois fois mieux.
+	if state["verrou"]:
+		damage = maxi(1, int(round(float(damage) * 0.34)))
 	state["pv"] = maxi(0, int(state["pv"]) - damage)
 	if int(state["pv"]) == 0:
 		state["ouverte"] = true
@@ -1046,9 +1139,9 @@ func _kill(peer: int, pdata: Dictionary, cause := "") -> void:
 	if Net.states.has(peer):
 		_bodies.append({"pos": Net.states[peer]["pos"], "reste": rise_delay * (0.25 if cause == "de sa morsure" else 1.0), "nom": Net.players[peer]["name"]})
 	if cause == "":
-		Net.notify_all("%s est mort." % Net.players[peer]["name"])
+		Net.notify_all("%s n'a pas survécu." % Net.players[peer]["name"])
 	else:
-		Net.notify_all("%s est mort %s." % [Net.players[peer]["name"], cause])
+		Net.notify_all("%s n'a pas survécu : mort %s." % [Net.players[peer]["name"], cause])
 
 
 func respawn(peer: int) -> void:
@@ -1057,6 +1150,9 @@ func respawn(peer: int) -> void:
 		return
 	pdata["hp"] = MAX_HP
 	pdata["corps"] = Corps.neuf()
+	# Tant que le joueur n'a pas redonné sa position, il n'est plus là où il est tombé.
+	if Net.states.has(peer):
+		Net.states[peer]["pos"] = Layout.respawn_point(peer)
 	_changed(peer, pdata)
 	Net.send_respawn(peer)
 

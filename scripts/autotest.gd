@@ -684,9 +684,9 @@ func _survie() -> void:
 	await _wait(0.3)
 	_check("eau gardee si pas soif", not _item("eau").is_empty())
 
-	# Soif : le temps passe (près d'une heure et demie en 8,5 s), on a soif, on boit.
+	# Soif : le temps passe (trois quarts d'heure en 4,5 s), on a soif, on boit.
 	Corps.acceleration = 600.0
-	await _wait(8.5)
+	await _wait(4.5)
 	Corps.acceleration = 1.0
 	var eau_avant: float = Net.body["eau"]
 	_check("la soif vient avec le temps (eau %.0f)" % eau_avant, eau_avant < 50.0 and eau_avant > 25.0)
@@ -859,7 +859,39 @@ func _lieux() -> void:
 	await _wait(0.4)
 	Net.request_opening(2, "barricader")
 	await _wait(0.3)
+	_check("sans marteau, on ne cloue rien", Net.openings[2]["planches"] == 0 and _count("sac") == 3)
+	var fiche_moi: Dictionary = Net.server.player_data(Net.my_name)
+	var marteau := {"uid": Net.server.next_id, "type": "marteau", "slot": "sac", "x": 5, "y": 5, "rot": false}
+	Net.server.next_id += 1
+	(fiche_moi["items"] as Array).append(marteau)
+	Net.request_opening(2, "barricader")
+	await _wait(0.3)
+	(fiche_moi["items"] as Array).erase(marteau)
 	_check("une planche clouee : la fenetre est bouchee", Net.openings[2]["planches"] == 1 and _count("sac") == 2 and not monde.line_clear(c2 + n2 * 1.5, c2 - n2 * 1.5))
+	# Une porte : le verrou la tient trois fois mieux, et les planches encaissent avant elle.
+	var p1: Dictionary = Net.server.openings[1]
+	p1["ouverte"] = false
+	p1["verrou"] = false
+	p1["pv"] = 100
+	Net.server.opening_hit(1, 10)
+	Net.server.opening_hit(1, 10)   # un second coup dans la même demi-seconde ne compte pas
+	_check("porte fermee : un coup de zombie lui prend 10", int(p1["pv"]) == 90)
+	p1["verrou"] = true
+	Net.server._door_hit.clear()
+	Net.server.opening_hit(1, 10)
+	_check("porte verrouillee : le meme coup ne lui prend que 3", int(p1["pv"]) == 87)
+	p1["planches"] = 1
+	Net.server._door_hit.clear()
+	Net.server.opening_hit(1, 10)
+	_check("porte barricadee : la planche encaisse", int(p1["pv"]) == 87 and int(p1["bois"]) == Net.server.PLANK_HP - 10)
+	p1["bois"] = 5
+	Net.server._door_hit.clear()
+	Net.server.opening_hit(1, 10)
+	_check("la planche finit par ceder", int(p1["planches"]) == 0)
+	p1["verrou"] = false
+	p1["pv"] = 100
+	p1["ouverte"] = true
+	Net.server._opening_changed(1)
 	Net.request_opening(41, "basculer")
 	await _wait(0.3)
 	_check("une porte hors de portee ne bouge pas", Net.openings[41]["ouverte"])
