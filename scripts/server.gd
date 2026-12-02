@@ -868,7 +868,7 @@ func attack(peer: int) -> void:
 	if pdata.is_empty() or not Net.states.has(peer) or Net.world == null:
 		return
 	var weapon: Dictionary = Items.arme(Net.players[peer]["weapon"])
-	var now := Time.get_ticks_msec() / 1000.0
+	var now := Net.clock
 	if now - float(_last_attack.get(peer, -10.0)) < float(weapon["delai"]) * 0.85:
 		return
 	_last_attack[peer] = now

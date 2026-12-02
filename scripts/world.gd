@@ -31,7 +31,8 @@ func _ready() -> void:
 	_ouvrants.name = "Ouvrants"
 	add_child(_ouvrants)
 	_build_block()
-	if Net.server != null:
+	# L'hôte calcule les trajets des zombies ; un robot de test, ceux de son personnage.
+	if Net.server != null or Net.robot:
 		_bake_navigation()
 
 	hud = Hud.new()

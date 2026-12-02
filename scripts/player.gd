@@ -280,7 +280,7 @@ func _unhandled_input(event: InputEvent) -> void:
 func _try_attack() -> void:
 	if _dead:
 		return
-	var now := Time.get_ticks_msec() / 1000.0
+	var now := Net.clock
 	if now < _next_attack:
 		return
 	var weapon: Dictionary = Items.arme(_weapon)

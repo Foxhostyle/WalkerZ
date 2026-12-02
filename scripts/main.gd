@@ -9,6 +9,7 @@ extends Node
 ##   --tenue=a,b,c,d,e,f   tenue à utiliser : veste, pantalon, sac, coiffe, bonnet, silhouette (numéros)
 ##   --save=CHEMIN         fichier de sauvegarde de l'hôte
 ##   --jour=N              faire démarrer le monde au jour N (pour voir arriver claqueurs et casqués)
+##   --robot=DOSSIER       un programme pilote le joueur par fichiers (voir tests/robots/LISEZMOI.md)
 ##   --port=NUMERO         port réseau (pour tester sans gêner une partie déjà ouverte)
 ##   --test=SCENARIO       lance un scénario de scripts/autotest.gd, puis quitte
 ##   --screenshot=CHEMIN   enregistre une capture d'écran, puis quitte
@@ -367,6 +368,12 @@ func _handle_args() -> void:
 		Net.start_day = float(args["jour"])
 	if args.has("port"):
 		Net.port = int(args["port"])
+	if args.has("robot"):
+		# Un programme joue à la place du joueur (voir scripts/robot.gd et tests/robots/).
+		Net.robot = true
+		var robot: Node = load("res://scripts/robot.gd").new()
+		robot.dossier = args["robot"]
+		add_child(robot)
 	if args.has("test"):
 		var test: Node = load("res://scripts/autotest.gd").new()
 		test.scenario = args["test"]

@@ -9,6 +9,7 @@ extends Node
 ## ses sources, sans étape de préparation.
 
 signal reglages_changes
+signal joue(ev: String, position: Variant)   # un son vient d'être demandé (pour les robots de test)
 
 const Decor := preload("res://scripts/decor.gd")
 
@@ -127,6 +128,7 @@ func jouer(ev: String, position: Variant = null, gain := 0.0) -> void:
 	if not _choix.has(ev):
 		return
 	compte[ev] += 1
+	joue.emit(ev, position)
 	var flux := _un_flux(ev)
 	if flux == null:
 		return

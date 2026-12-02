@@ -40,6 +40,8 @@ var states: Dictionary = {}       # id réseau -> {pos, yaw, pitch, speed}
 var zombies: Dictionary = {}      # id de zombie -> {pos, yaw, mode}
 var rain := false                 # il pleut
 var fires: Dictionary = {}        # id de feu -> {pos, reste} : les feux de camp allumés
+var robot := false                # ce joueur est piloté par un programme (voir robot.gd)
+var clock := 0.0                  # temps de jeu écoulé (s) : il s'arrête quand la partie est figée
 var start_day := 0.0              # pour essayer : jour de jeu auquel faire démarrer le monde (option --jour)
 var age := 0.0                    # âge du monde (s), pour savoir ce qui est avarié
 var containers: Dictionary = {}   # id de meuble -> vrai s'il a déjà été fouillé
@@ -55,6 +57,10 @@ func _ready() -> void:
 	multiplayer.connection_failed.connect(_on_connection_failed)
 	multiplayer.server_disconnected.connect(_on_server_disconnected)
 	multiplayer.peer_disconnected.connect(_on_peer_disconnected)
+
+
+func _process(delta: float) -> void:
+	clock += delta
 
 
 func _notification(what: int) -> void:
