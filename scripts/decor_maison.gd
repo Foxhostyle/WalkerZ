@@ -485,6 +485,13 @@ func _meuble(m: Dictionary) -> void:
 			_g.boite(Vector3(t.x, t.y - 0.45, 0.05), xf * Transform3D(Basis.IDENTITY, Vector3(0, 0.45 + (t.y - 0.45) / 2.0, -t.z / 2.0 + 0.03)), "bois_meuble", bois * 0.9, 0.008)
 			for sx: float in [-1.0, 0.0, 1.0]:
 				_g.boite(Vector3(0.05, 0.45, t.z - 0.1), xf * Transform3D(Basis.IDENTITY, Vector3(sx * (t.x / 2.0 - 0.05), 0.225, 0.05)), "bois_meuble", bois * 0.85, 0.006)
+		"lit":
+			# Un sommier de bois, un matelas, un oreiller, une couverture défaite.
+			_g.boite(Vector3(t.x, 0.3, t.z), xf * Transform3D(Basis.IDENTITY, Vector3(0, 0.15, 0)), "bois_meuble", bois * 0.8, 0.012)
+			_g.boite(Vector3(t.x - 0.04, 0.16, t.z - 0.06), xf * Transform3D(Basis.IDENTITY, Vector3(0, 0.38, 0)), "tissu", Color(0.75, 0.72, 0.65), 0.04)
+			_g.boite(Vector3(t.x - 0.2, 0.1, 0.4), xf * Transform3D(Basis.IDENTITY, Vector3(0, 0.5, -t.z / 2.0 + 0.3)), "tissu", Color(0.85, 0.83, 0.78), 0.04)
+			_g.boite(Vector3(t.x + 0.02, 0.06, t.z * 0.55), xf * Transform3D(Basis(Vector3.BACK, 0.03), Vector3(0, 0.48, t.z * 0.2)), "tissu", Color(0.4, 0.28, 0.25), 0.02)
+			_g.boite(Vector3(t.x, 0.75, 0.05), xf * Transform3D(Basis.IDENTITY, Vector3(0, 0.375, -t.z / 2.0 + 0.025)), "bois_meuble", bois, 0.012)
 		"evier":
 			# Un meuble bas, une cuve d'inox et son robinet.
 			_g.boite(Vector3(t.x, t.y - 0.04, t.z - 0.02), xf * Transform3D(Basis.IDENTITY, Vector3(0, (t.y - 0.04) / 2.0, 0)), "bois_meuble", bois * 0.9, 0.01)

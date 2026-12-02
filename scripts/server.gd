@@ -49,6 +49,7 @@ var hidden: Dictionary = {}   # id de meuble -> [types d'objets] qu'il contient 
 
 var rise_delay := 45.0        # secondes avant qu'un joueur mort se relève en zombie
 var _bodies: Array = []       # corps de joueurs en attente : [{pos, reste, nom}]
+var _beds: Dictionary = {}    # id réseau -> vrai s'il dort dans un lit
 var _gestes: Dictionary = {}  # id de porte -> {cible, reste} : manœuvres douces en cours
 var _specs: Dictionary = {}   # id d'ouverture -> sa description fixe (mur, cotes)
 
@@ -114,7 +115,13 @@ func _live(dt: float) -> void:
 				Net.notify(peer, "Ta lampe s'éteint : les piles sont mortes.")
 				Net.send_inventory(peer, pdata["items"], int(pdata["hp"]))
 		var chez: Vector3 = Net.states[peer]["pos"] if Net.states.has(peer) else Vector3.ZERO
-		var bilan: Dictionary = Corps.vivre(pdata["corps"], dt, effort, temperature_at(chez))
+		var repos := 0
+		if Net.players[peer].get("asleep", false):
+			repos = 2 if _beds.get(peer, false) else 1
+		var bilan: Dictionary = Corps.vivre(pdata["corps"], dt, effort, temperature_at(chez), repos)
+		if repos > 0 and float(pdata["corps"]["sommeil"]) >= 99.5:
+			Net.notify(peer, "Tu te réveilles reposé.")
+			set_asleep(peer, false)
 		for texte: String in bilan["messages"]:
 			Net.notify(peer, texte)
 		# Malade, on tousse : tout le monde l'entend, les zombies aussi.
@@ -479,6 +486,32 @@ func fire_action(peer: int, fire_id: int, action: String) -> void:
 	Net.notify(peer, "Il te faut une planche." if action == "nourrir" else "Tu n'as pas d'eau du robinet à faire bouillir.")
 
 
+# --- Le sommeil ---
+
+## Se coucher ou se lever. Endormi, on ne voit rien et on ne peut rien faire : on récupère.
+## Un coup, ou un bruit fort tout près, réveille.
+func set_asleep(peer: int, asleep: bool, lit_id := -1) -> void:
+	var pdata := _alive(peer)
+	if pdata.is_empty() or not Net.players.has(peer) or Net.players[peer].get("asleep", false) == asleep:
+		return
+	if asleep:
+		if float(pdata["corps"].get("sommeil", 100.0)) > 75.0:
+			Net.notify(peer, "Tu n'as pas sommeil.")
+			return
+		_beds[peer] = lit_id >= 0
+		Net.players[peer]["torch"] = false
+	Net.players[peer]["asleep"] = asleep
+	Net.broadcast_players()
+
+
+## Réveille en sursaut ceux qui dorment près d'un bruit.
+func _wake_near(pos: Vector3, radius: float) -> void:
+	for peer: int in Net.players:
+		if Net.players[peer].get("asleep", false) and Net.states.has(peer) and (Net.states[peer]["pos"] as Vector3).distance_to(pos) <= radius:
+			Net.notify(peer, "Un bruit te réveille.")
+			set_asleep(peer, false)
+
+
 ## La lampe torche : il en faut une, avec des piles. Allumée, elle se voit de loin.
 func set_torch(peer: int, on: bool) -> void:
 	var pdata := _alive(peer)
@@ -640,6 +673,7 @@ func _spec(opening_id: int) -> Dictionary:
 func _noise(pos: Vector3, radius: float, sound: String) -> void:
 	if sound != "":
 		Net.broadcast_sound(sound, pos)
+	_wake_near(pos, radius * 1.2)
 	if Net.world != null:
 		for zombie in Net.world.zombie_nodes():
 			zombie.hear(pos, radius)
@@ -961,6 +995,9 @@ func damage_player(peer: int, amount: int, by_zombie := false) -> void:
 	if pdata.is_empty():
 		return
 	pdata["hp"] = maxi(0, int(pdata["hp"]) - amount)
+	if Net.players[peer].get("asleep", false):
+		Net.players[peer]["asleep"] = false
+		Net.broadcast_players()
 	if int(pdata["hp"]) == 0:
 		_kill(peer, pdata)
 		return
@@ -1002,6 +1039,7 @@ func _kill(peer: int, pdata: Dictionary, cause := "") -> void:
 		_add_world_item(int(it["uid"]), it["type"], _ground_spot(peer, it["type"], offset), it.get("etat", -1.0))
 	pdata["items"] = []
 	Net.players[peer]["torch"] = false
+	Net.players[peer]["asleep"] = false
 	_changed(peer, pdata)
 	Net.broadcast_players()
 	# Le corps reste là, et finira par se relever (plus vite si c'est la morsure qui l'a tué).

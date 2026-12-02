@@ -187,6 +187,14 @@ func request_opening(opening_id: int, action: String) -> void:
 		_req_opening.rpc_id(1, opening_id, action)
 
 
+## Se coucher (dans le lit visé, ou par terre avec -1), ou se relever.
+func request_sleep(asleep: bool, lit_id := -1) -> void:
+	if server != null:
+		server.set_asleep(1, asleep, lit_id)
+	else:
+		_req_sleep.rpc_id(1, asleep, lit_id)
+
+
 ## Allumer ou éteindre sa lampe torche.
 func request_torch(on: bool) -> void:
 	if server != null:
@@ -350,7 +358,7 @@ func _name_taken(pname: String) -> bool:
 func _add_player(id: int, pname: String, tenue: Dictionary) -> Dictionary:
 	var pdata: Dictionary = server.player_data(pname)
 	players[id] = {"name": pname, "weapon": server.weapon_of(pdata), "dead": int(pdata["hp"]) <= 0,
-			"tenue": Tenue.nettoyer(tenue, hash(pname)), "torch": false}
+			"tenue": Tenue.nettoyer(tenue, hash(pname)), "torch": false, "asleep": false}
 	if id == 1:
 		inventory = pdata["items"]
 		health = int(pdata["hp"])
@@ -453,6 +461,12 @@ func _fire(fire_id: int, pos: Vector3, reste: float) -> void:
 	else:
 		fires[fire_id] = {"pos": pos, "reste": reste}
 	fire_changed.emit(fire_id)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _req_sleep(asleep: bool, lit_id: int) -> void:
+	if server != null:
+		server.set_asleep(multiplayer.get_remote_sender_id(), asleep, lit_id)
 
 
 @rpc("any_peer", "call_remote", "reliable")

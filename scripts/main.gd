@@ -59,7 +59,7 @@ func _setup_inputs() -> void:
 	var keys := {
 		"avancer": [KEY_W], "reculer": [KEY_S], "gauche": [KEY_A], "droite": [KEY_D],
 		"sauter": [KEY_SPACE], "courir": [KEY_SHIFT], "interagir": [KEY_E],
-		"accroupir": [KEY_C, KEY_CTRL], "action2": [KEY_F],
+		"accroupir": [KEY_C, KEY_CTRL], "action2": [KEY_F], "dormir": [KEY_B],
 		"inventaire": [KEY_TAB, KEY_I],
 	}
 	for action in keys:

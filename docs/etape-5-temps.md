@@ -1,6 +1,6 @@
 # Walker Z — étape 5 : le temps qui passe
 
-*L'étape se fait en trois tranches : le jour et la nuit avec la lampe ; la météo, le froid et le feu ; la fatigue et le sommeil. Les deux premières sont faites.*
+*L'étape se fait en trois tranches : le jour et la nuit avec la lampe ; la météo, le froid et le feu ; la fatigue et le sommeil. Les trois sont faites.*
 
 ## Tranche 1 : le jour, la nuit, la lampe (faite)
 
@@ -48,7 +48,7 @@
 
 ### La pluie
 
-- **Le temps change** toutes les une à trois heures de jeu, pour tout le monde en même temps. Il pleut un peu moins d'un tiers du temps, et une averse a une chance sur deux de se prolonger.
+- **Le temps change** toutes les une à trois heures de jeu, pour tout le monde en même temps. Il pleut un peu plus d'un tiers du temps, et une averse a une chance sur deux de se prolonger.
 - À l'image : les gouttes, le sol trempé et ses flaques, une brume plus épaisse, un jour plus sombre. On l'entend, plus sourdement sous un toit.
 - **La pluie étouffe les bruits** : les zombies entendent à 60 % de la distance habituelle. C'est le bon moment pour bouger.
 - **Une bouteille vide se remplit sous la pluie** (clic droit, dehors). C'est de l'eau à purifier ou à faire bouillir, comme celle du robinet.
@@ -59,7 +59,7 @@ Il fait 12 degrés le jour, 7 à l'aube et au crépuscule, 3 la nuit. La pluie e
 
 - **En dessous de 8 degrés, on se refroidit**, d'autant plus vite qu'il fait froid. Au-dessus, on se réchauffe.
 - Une nuit dehors par temps sec vide la chaleur en un quart d'heure ; sous la pluie, en moins de huit minutes.
-- **À l'intérieur, la nuit, on ne se refroidit pas**, mais on ne se réchauffe pas non plus.
+- **À l'intérieur, la nuit, on ne se refroidit pas** et on se réchauffe, mais lentement : une demi-heure pour se refaire entièrement. Près d'un feu, quelques minutes suffisent.
 - On est prévenu (« Tu as froid. », « Tu grelottes. »). Transi, on a le souffle court, on marche et on frappe moins vite ; à zéro, la santé baisse et on meurt en vingt-cinq minutes.
 
 ### Le feu
@@ -85,6 +85,40 @@ Il fait 12 degrés le jour, 7 à l'aube et au crépuscule, 3 la nuit. La pluie e
 - **Je n'ai rien entendu** : la pluie et le crépitement sont à choisir à l'oreille dans la fenêtre des sons.
 - **L'équilibrage du froid** est une première estimation.
 
-## Tranche 3 : la fatigue et le sommeil (à faire)
+## Tranche 3 : la fatigue et le sommeil (faite)
 
-Dormir devient nécessaire et dangereux ; tours de garde à plusieurs.
+![Un lit dans la pièce du fond d'une maison du bourg](etape5/lit.jpg)
+
+### La fatigue
+
+- **Seize heures de jeu debout** (quarante minutes) vident la réserve de sommeil ; l'effort la vide plus vite.
+- On est prévenu : « Tu es fatigué. », puis « Tu tombes de sommeil. ». Fatigué, le souffle est plus court ; à bout, on marche et on frappe moins vite, et les paupières tombent par moments.
+- La fatigue ne tue pas, elle rend tout le reste plus dangereux.
+
+### Dormir
+
+- **Dans un lit** : chaque maison du bourg en a un, dans la pièce du fond. On le vise, **E**. Cinq minutes de sommeil remettent d'aplomb.
+- **Par terre**, n'importe où : touche **B**. On récupère deux fois moins vite.
+- On ne s'endort pas si on n'a pas sommeil.
+- **Endormi, on ne voit rien et on ne peut rien faire.** L'écran est noir ; Espace ou E pour se lever. On se réveille seul une fois reposé.
+- **Un coup réveille. Un bruit fort tout près aussi** : une porte forcée, une vitre brisée, un zombie qui cogne.
+- Les autres joueurs te voient couché. Le temps ne s'accélère pas : pendant que tu dors, la partie continue.
+
+C'est ce qui fait les tours de garde : cinq minutes sans défense, que quelqu'un d'autre doit surveiller. Seul, on dort porte fermée, verrouillée de l'intérieur, loin des fenêtres.
+
+### Vérifications
+
+- Les neuf scénarios passent. Ils vérifient en plus : on ne s'endort pas reposé ; rester éveillé fatigue et prévient ; on s'endort dans un lit, on n'y bouge plus et on y récupère ; un bruit proche réveille, un coup aussi.
+- Une image d'un lit a été regardée.
+
+### Ce qui n'est pas fait dans cette tranche
+
+- **Un joueur endormi a la même pose qu'un mort**, vu par les autres.
+- **Les zombies ne font pas la différence** entre un dormeur et un joueur éveillé.
+- **Pas de rêves, pas de réveil en plusieurs temps** : c'est noir, puis on voit.
+- **Les pavillons du départ n'ont pas de lit.**
+- **Dormir ne soigne rien** de plus que d'habitude.
+
+## L'étape 5 est terminée
+
+Avec ses trois tranches, le monde a maintenant une heure, une météo et une température, et le corps a besoin de lumière, de chaleur et de repos. La sauvegarde garde tout : l'heure, la pluie, les feux en cours, la fatigue.

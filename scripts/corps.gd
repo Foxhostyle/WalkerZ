@@ -19,6 +19,8 @@ const FAIM_VIDE := 24000.0    # la réserve de nourriture en 6 h 40
 const MORT_DE_SOIF := 1200.0  # une fois à sec : 20 minutes
 const MORT_DE_FAIM := 3600.0
 const INCUBATION := 3600.0    # de la morsure à la mort, sans soins
+const VEILLE := 2400.0        # seize heures de jeu sans dormir vident la réserve de sommeil
+const NUIT_AU_LIT := 300.0    # cinq minutes dans un lit la remplissent ; par terre, le double
 const MORT_DE_FROID := 1500.0 # une fois transi : 25 minutes
 const INTOXICATION := 900.0  # durée d'une intoxication alimentaire
 const CURE := 1200.0          # durée d'effet d'une boîte d'antibiotiques
@@ -29,6 +31,8 @@ const ZONES := ["bras gauche", "bras droit", "jambe gauche", "jambe droite", "to
 static var acceleration := 1.0
 ## Pour les tests : coupe le froid, le temps de vérifier autre chose.
 static var froid := true
+## Pour les tests : coupe la fatigue.
+static var fatigue := true
 
 
 static func neuf() -> Dictionary:
@@ -42,10 +46,19 @@ static func neuf() -> Dictionary:
 ## Fait passer "dt" secondes. "effort" : 0 immobile, 1 en pleine course.
 ## Renvoie {degats: points de santé perdus (négatif = rendus), messages, cause}.
 ## "temperature" : celle qu'il fait là où se tient le joueur, en degrés.
-static func vivre(c: Dictionary, dt: float, effort: float, temperature := 12.0) -> Dictionary:
+## "repos" : 0 éveillé, 1 endormi par terre, 2 endormi dans un lit.
+static func vivre(c: Dictionary, dt: float, effort: float, temperature := 12.0, repos := 0) -> Dictionary:
 	dt *= acceleration
 	var messages: Array[String] = []
 	var perte := 0.0
+	# Le sommeil : seize heures de jeu debout l'épuisent ; une nuit dans un lit le rend.
+	var sommeil: float = c.get("sommeil", 100.0)
+	if repos > 0:
+		sommeil += dt * 100.0 / (NUIT_AU_LIT if repos == 2 else NUIT_AU_LIT * 2.0)
+	elif fatigue:
+		sommeil -= dt * 100.0 / VEILLE * (1.0 + 0.5 * effort)
+	sommeil = clampf(sommeil, 0.0, 100.0)
+	c["sommeil"] = sommeil
 	# Le froid : en dessous de 8 degrés on se refroidit, d'autant plus vite qu'il fait froid ;
 	# au-dessus, on se réchauffe. Un abri suffit la nuit ; sous la pluie, il faut un feu.
 	var chaleur: float = c.get("chaleur", 100.0)
@@ -167,6 +180,8 @@ static func vivre(c: Dictionary, dt: float, effort: float, temperature := 12.0) 
 	_seuil(c, messages, "faim3", c["nourriture"] < 8.0, "Tu ne tiendras plus longtemps sans manger.")
 	_seuil(c, messages, "sang1", c["sang"] < 75.0, "Tu te sens faible : tu perds du sang.")
 	_seuil(c, messages, "sang2", c["sang"] < 55.0, "Ta vue se brouille. Tu as perdu beaucoup de sang.")
+	_seuil(c, messages, "sommeil1", sommeil < 30.0, "Tu es fatigué.")
+	_seuil(c, messages, "sommeil2", sommeil < 12.0, "Tu tombes de sommeil.")
 	_seuil(c, messages, "froid1", chaleur < 55.0, "Tu as froid.")
 	_seuil(c, messages, "froid2", chaleur < 25.0, "Tu grelottes. Il te faut un abri ou un feu.")
 	_seuil(c, messages, "froid3", chaleur <= 0.0, "Tu ne sens plus tes doigts.")
@@ -326,6 +341,13 @@ static func capacites(c: Dictionary) -> Dictionary:
 		vitesse = minf(vitesse, 0.9)
 	if c.get("intox", 0.0) > 0.0:
 		souffle = minf(souffle, 45.0)
+	var sommeil: float = c.get("sommeil", 100.0)
+	if sommeil < 30.0:
+		souffle = minf(souffle, 70.0)
+	if sommeil < 12.0:
+		souffle = minf(souffle, 45.0)
+		vitesse = minf(vitesse, 0.9)
+		force = minf(force, 0.8)
 	var chaleur: float = c.get("chaleur", 100.0)
 	if chaleur < 55.0:
 		souffle = minf(souffle, 80.0)
@@ -371,6 +393,10 @@ static func ressenti(c: Dictionary) -> Array[String]:
 		out.append("Tu tousses.")
 	if c.get("intox", 0.0) > 0.0:
 		out.append("Nausées, ventre retourné.")
+	if c.get("sommeil", 100.0) < 12.0:
+		out.append("Tu tombes de sommeil.")
+	elif c.get("sommeil", 100.0) < 30.0:
+		out.append("Tu es fatigué.")
 	if c.get("chaleur", 100.0) <= 0.0:
 		out.append("Transi, les doigts gourds.")
 	elif c.get("chaleur", 100.0) < 25.0:

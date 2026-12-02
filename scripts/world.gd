@@ -118,6 +118,7 @@ func _sync_players() -> void:
 		_players[id].set_weapon(info["weapon"])
 		_players[id].set_dead(info["dead"])
 		_players[id].set_torch(info.get("torch", false))
+		_players[id].set_asleep(info.get("asleep", false))
 	for id in _players.keys():
 		if not Net.players.has(id):
 			_players[id].queue_free()
@@ -229,6 +230,10 @@ func _build_house(index: int) -> void:
 		var taille: Vector3 = m["taille"]
 		var xf: Transform3D = m["monde"] * Transform3D(Basis.IDENTITY, Vector3(0, taille.y / 2.0, 0))
 		_box_xf(taille, xf, _decor)
+		if m["genre"] == "lit":
+			var couche := _box_xf(taille + Vector3(0.1, 0.4, 0.1), xf, _ouvrants)
+			couche.collision_layer = 2
+			couche.set_meta("lit_id", int(m["id"]))
 		if m["genre"] == "evier":
 			var robinet := _box_xf(taille + Vector3(0.1, 0.3, 0.1), xf, _ouvrants)
 			robinet.collision_layer = 2

@@ -26,7 +26,7 @@ void fragment(){
 	float l = dot(col, vec3(0.3, 0.59, 0.11));
 	col = mix(col, vec3(l), gris);
 	float bord = smoothstep(0.25, 0.8, length(c * vec2(1.0, 0.85)));
-	col *= 1.0 - bord * sombre;
+	col *= clamp(1.0 - bord * sombre - max(sombre - 1.0, 0.0), 0.0, 1.0);
 	col = mix(col, vec3(0.35, 0.0, 0.0), bord * rouge);
 	COLOR = vec4(col, 1.0);
 }
@@ -88,7 +88,7 @@ func _ready() -> void:
 	_players.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	_players.position += Vector2(-16, 12)
 
-	var hint := _label("Tab : sac et état    Clic : frapper    E : prendre, ouvrir    F : verrouiller, clouer    Maj : courir    C : s'accroupir    F1 : aides    F2 : lumière    F4 : lampe    Échap : paramètres", Control.PRESET_BOTTOM_RIGHT)
+	var hint := _label("Tab : sac et état    Clic : frapper    E : prendre, ouvrir, fouiller, dormir    F : verrouiller, clouer    B : dormir par terre    Maj : courir    C : s'accroupir    F1 : aides    F2 : lumière    F4 : lampe    Échap : paramètres", Control.PRESET_BOTTOM_RIGHT)
 	_aides.append(hint)
 	hint.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	hint.grow_vertical = Control.GROW_DIRECTION_BEGIN
@@ -144,10 +144,15 @@ func _process(delta: float) -> void:
 	var sombre := clampf(1.0 - souffle / 45.0, 0.0, 1.0) * 0.55 * respire + clampf((70.0 - sang) / 40.0, 0.0, 1.0) * 0.5
 	var rouge := clampf(saigne / 7.0, 0.0, 1.0) * 0.5 * coeur + clampf((45.0 - Net.health) / 45.0, 0.0, 1.0) * 0.35
 	var gris := maxf(clampf((80.0 - sang) / 45.0, 0.0, 1.0), clampf((25.0 - soif) / 25.0, 0.0, 1.0) * 0.6)
-	_sensations.set_shader_parameter("sombre", clampf(sombre, 0.0, 0.9))
+	_sensations.set_shader_parameter("sombre", clampf(sombre, 0.0, 3.0))
 	_sensations.set_shader_parameter("rouge", clampf(rouge, 0.0, 0.8))
 	_sensations.set_shader_parameter("gris", gris)
 	var trouble := clampf((mal - 0.2) / 0.6, 0.0, 1.0)
+	# Le sommeil : les paupières tombent quand on n'en peut plus ; endormi, tout est noir.
+	var sommeil: float = corps.get("sommeil", 100.0) if not corps.is_empty() else 100.0
+	sombre += clampf((14.0 - sommeil) / 14.0, 0.0, 1.0) * 0.45 * (0.6 + 0.4 * sin(_temps * 0.9))
+	if bool(Net.players.get(Net.my_id(), {}).get("asleep", false)):
+		sombre = 3.0
 	_sensations.set_shader_parameter("trouble", trouble)
 	# Quand tout va bien, ce voile ne coûte rien : il n'est pas dessiné.
 	_voile.visible = sombre + rouge + gris + trouble > 0.01

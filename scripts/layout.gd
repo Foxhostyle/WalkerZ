@@ -443,6 +443,7 @@ static func meubles(index: int) -> Array:
 				_meuble("placard", -w / 2.0 + 0.42, -d / 2.0 + 1.3, Vector3(1.8, 2.0, 0.45), "cuisine", PI / 2.0),
 				_meuble("frigo", -w / 2.0 + 0.55, zc - 0.55, Vector3(0.7, 1.8, 0.7), "frigo"),
 				_meuble("evier", -w / 2.0 + 1.9, -d / 2.0 + 0.4, Vector3(1.0, 0.9, 0.55)),
+				_meuble("lit", w / 2.0 - 0.75, zc - 1.2, Vector3(1.0, 0.5, 2.0)),
 			]
 		"mairie":
 			out = [

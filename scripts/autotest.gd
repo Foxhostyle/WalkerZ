@@ -624,6 +624,7 @@ func _survie() -> void:
 	var moi := _me()
 	# Le froid et la pluie sont coupés pendant que le temps est accéléré : ils ont leurs propres contrôles.
 	Corps.froid = false
+	Corps.fatigue = false
 	Net.server.rain = false
 	Net.server._weather_next = 1.0e12
 	var recus: Array[String] = []
@@ -1098,6 +1099,44 @@ func _objets(recus: Array[String]) -> void:
 	await _wait(1.0)
 	_check("un feu qui n'a plus rien a bruler s'eteint", Net.fires.is_empty() and serveur.temperature_at(moi.global_position) < 10.0)
 	Corps.froid = false
+
+	# --- La fatigue et le sommeil.
+	Corps.fatigue = true
+	Net.body["sommeil"] = 100.0
+	Net.request_sleep(true, -1)
+	await _wait(0.3)
+	_check("repose, on ne s'endort pas", not Net.players[Net.my_id()].get("asleep", false))
+	Corps.acceleration = 600.0
+	await _wait(3.2)
+	Corps.acceleration = 1.0
+	_check("rester eveille fatigue (sommeil %.0f) et on est prevenu" % Net.body["sommeil"], Net.body["sommeil"] < 30.0 and recus.has("Tu es fatigué.") and Corps.capacites(Net.body)["souffle"] <= 70.0)
+	Corps.fatigue = false
+	var lit := {}
+	for m: Dictionary in Layout.meubles(12):
+		if m["genre"] == "lit":
+			lit = m
+	var bord_du_lit: Vector3 = (lit["monde"] as Transform3D) * Vector3(-1.0, 0, 0)
+	moi.global_position = Vector3(bord_du_lit.x, 0.2, bord_du_lit.z)
+	await _wait(0.4)
+	var avant_sieste: float = Net.body["sommeil"]
+	Net.request_sleep(true, int(lit["id"]))
+	await _wait(0.4)
+	_check("on s'endort dans un lit", Net.players[Net.my_id()].get("asleep", false) and moi._asleep)
+	Input.action_press("avancer")
+	Corps.acceleration = 30.0
+	await _wait(2.2)
+	Corps.acceleration = 1.0
+	Input.action_release("avancer")
+	_check("endormi, on ne bouge pas et on recupere (%.0f -> %.0f)" % [avant_sieste, Net.body["sommeil"]], Net.body["sommeil"] > avant_sieste + 15.0 and moi.global_position.distance_to(Vector3(bord_du_lit.x, 0.0, bord_du_lit.z)) < 0.5)
+	serveur._noise(moi.global_position + Vector3(3, 0, 0), 6.0, "")
+	await _wait(0.3)
+	_check("un bruit tout pres reveille en sursaut", not Net.players[Net.my_id()].get("asleep", false) and recus.has("Un bruit te réveille."))
+	Net.request_sleep(true, -1)
+	await _wait(0.3)
+	serveur.damage_player(Net.my_id(), 5)
+	await _wait(0.3)
+	_check("un coup reveille aussi", not Net.players[Net.my_id()].get("asleep", false))
+	Net.body["sommeil"] = 100.0
 
 	# --- Le temps qui passe : l'heure du monde, la nuit, la lampe et ses piles.
 	_check("le monde commence a 14 h, la nuit tombe a 21 h", is_equal_approx(Layout.heure(0.0), 14.0) and not Layout.nuit(Layout.heure(0.0)) and Layout.nuit(Layout.heure(7.5 * 150.0)))

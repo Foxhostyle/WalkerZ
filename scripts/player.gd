@@ -51,6 +51,7 @@ var _hold := ""             # geste long en cours sur une ouverture ("forcer", "
 var _hold_id := -1
 var _hold_time := 0.0
 var _search_time := 0.0
+var _asleep := false
 var _boil_time := 0.0
 var _puppet_torch: SpotLight3D
 var _vaulting := false     # en train d'enjamber une fenêtre
@@ -149,6 +150,20 @@ func set_weapon(type: String) -> void:
 			_hand.rotation_degrees = GUN_REST
 			visual.position.y = 0.3
 		_hand.add_child(visual)
+
+
+## Endormi : le joueur local ne voit plus rien (voir hud.gd) ; les autres le voient couché.
+func set_asleep(asleep: bool) -> void:
+	if asleep == _asleep:
+		return
+	_asleep = asleep
+	if is_local or _dead:
+		return
+	if asleep:
+		_model.direction_coup = Vector3.ZERO
+		_model.jouer("chute")
+	else:
+		_model.relever(global_position, rotation.y)
 
 
 ## La lampe torche des autres joueurs : un faisceau qui part de leur tête, visible de loin.
@@ -289,6 +304,17 @@ func _try_attack() -> void:
 
 
 func _physics_process(delta: float) -> void:
+	if _asleep and not _dead:
+		# Endormi : on ne bouge pas, on ne voit rien. Espace ou E pour se lever.
+		velocity = Vector3.ZERO
+		_head.position.y = lerpf(_head.position.y, 0.35, minf(1.0, 6.0 * delta))
+		Net.send_state(global_position, rotation.y, _head.rotation.x, 0.0, true)
+		if Input.is_action_just_pressed("sauter") or Input.is_action_just_pressed("interagir"):
+			Net.request_sleep(false)
+		if hud != null:
+			hud.show_prompt(-1, "Tu dors.   [Espace] Te lever")
+		_body_sounds()
+		return
 	if _vaulting:
 		Net.send_state(global_position, rotation.y, _head.rotation.x, 1.5, true)
 		return
@@ -349,6 +375,7 @@ func _physics_process(delta: float) -> void:
 	var container_id := -1
 	var looked_tap := -1
 	var looked_fire := -1
+	var bed_prompt := ""
 	if not _dead and not _inventory_open():
 		var looked := _looked()
 		item_id = looked[0]
@@ -356,7 +383,16 @@ func _physics_process(delta: float) -> void:
 		container_id = looked[2]
 		looked_tap = looked[3]
 		looked_fire = looked[4]
+		if looked[5] >= 0:
+			bed_prompt = "[E] Dormir"
+			if Input.is_action_just_pressed("interagir"):
+				Net.request_sleep(true, looked[5])
+	# Faute de lit, on peut dormir par terre (B) : on récupère deux fois moins vite.
+	if not _dead and not _inventory_open() and Input.is_action_just_pressed("dormir"):
+		Net.request_sleep(true, -1)
 	var action := _opening(opening_id, delta)
+	if bed_prompt != "":
+		action = bed_prompt
 	if looked_fire >= 0:
 		# Un feu : y faire bouillir l'eau du robinet (E maintenu), y remettre une planche (F).
 		var parts: Array[String] = []
@@ -573,11 +609,11 @@ func _looked() -> Array:
 	var query := PhysicsRayQueryParameters3D.create(from, to, 3)
 	query.exclude = [get_rid()]
 	var hit := get_world_3d().direct_space_state.intersect_ray(query)
-	var out := [-1, -1, -1, -1, -1]
+	var out := [-1, -1, -1, -1, -1, -1]
 	if hit.is_empty():
 		return out
 	var collider: Object = hit["collider"]
-	var metas := ["item_id", "ouverture_id", "meuble_id", "robinet_id", "feu_id"]
+	var metas := ["item_id", "ouverture_id", "meuble_id", "robinet_id", "feu_id", "lit_id"]
 	for k in metas.size():
 		if collider.has_meta(metas[k]):
 			out[k] = int(collider.get_meta(metas[k]))
