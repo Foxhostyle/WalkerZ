@@ -44,7 +44,10 @@ var _veg: RefCounted
 var _lampes: Array[OmniLight3D] = []
 var _herbe_fine: Array[MultiMeshInstance3D] = []
 var _torche: SpotLight3D
-var _torche_voulue := false
+var _lumiere_forcee := ""    # "" : la lumière suit l'heure du monde
+var _etat_lumiere := ""      # ce qui est affiché, pour ne rien refaire quand rien ne change
+var _chrono_lumiere := 0.0
+var _heure_forcee := -1.0
 var _camera_fixe: Camera3D
 var _pieces: Dictionary = {}  # id d'ouverture -> ses pièces mobiles (battant, vitre, planches)
 var _choix_qualite := 0      # 0 = automatique, sinon 1 à 3 imposé par le joueur
@@ -772,20 +775,41 @@ func _charger_reglages() -> void:
 			lumiere = arg.trim_prefix("--lumiere=")
 		elif arg.begins_with("--qualite="):
 			qualite = int(arg.trim_prefix("--qualite="))
-	if not Ambiance.LUMIERES.has(lumiere):
-		lumiere = "crepuscule"
+	_lumiere_forcee = ""
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--lumiere=") and Ambiance.LUMIERES.has(arg.trim_prefix("--lumiere=")):
+			_lumiere_forcee = arg.trim_prefix("--lumiere=")
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--heure="):   # pour les captures : fige l'heure du monde, à l'image seulement
+			_heure_forcee = float(arg.trim_prefix("--heure="))
+	ambiance.env.sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL
 	_choix_qualite = clampi(qualite, 0, 3)
 	RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
 	# En automatique, on part de la qualité moyenne et la mesure ajuste ensuite.
 	_appliquer(lumiere, _choix_qualite if _choix_qualite > 0 else 2)
 
 
-func _appliquer(lumiere: String, qualite: int) -> void:
-	ambiance.appliquer(lumiere)
-	ambiance.regler_qualite(qualite)
+## Règle la lumière sur l'heure du monde (ou sur celle qu'on a forcée avec F2). Le passage d'une
+## lumière à l'autre se fait par petits pas, pour ne pas recalculer le ciel à chaque image.
+func _eclairer() -> void:
+	var etat := _lumiere_forcee
+	var melange := [_lumiere_forcee, _lumiere_forcee, 0.0]
+	if _lumiere_forcee == "":
+		melange = Layout.lumiere(_heure_forcee if _heure_forcee >= 0.0 else Layout.heure(Net.age))
+		etat = "%s>%s:%d" % [melange[0], melange[1], int(float(melange[2]) * 60.0)]
+	if etat == _etat_lumiere:
+		return
+	_etat_lumiere = etat
+	ambiance.melanger(melange[0], melange[1], melange[2])
 	# Le jeu demande d'y voir un peu plus clair que le tableau de la vitrine.
 	ambiance.env.ambient_light_energy *= 1.3
 	ambiance.env.tonemap_exposure *= 1.1
+
+
+func _appliquer(_lumiere: String, qualite: int) -> void:
+	_etat_lumiere = ""
+	_eclairer()
+	ambiance.regler_qualite(qualite)
 	var q: int = ambiance.qualite()
 	for l in _lampes:
 		l.shadow_enabled = q >= 3
@@ -793,7 +817,6 @@ func _appliquer(lumiere: String, qualite: int) -> void:
 		h.visibility_range_end = minf([24.0, 40.0, 55.0][q - 1], _distance)
 	ambiance.soleil.directional_shadow_max_distance = minf(ambiance.soleil.directional_shadow_max_distance, _distance)
 	_fixer_echelle()
-	_torche_voulue = ambiance.lampe_voulue()
 
 
 ## Part de l'écran réellement calculée pour la 3D : la qualité basse, la résolution choisie
@@ -818,10 +841,12 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		return
 	match key.keycode:
 		KEY_F2:
-			var noms: Array = Ambiance.NOMS
-			_appliquer(noms[(noms.find(ambiance.lumiere) + 1) % noms.size()], ambiance.qualite())
-			_enregistrer()
-			Net.notice.emit("Lumière : %s" % NOMS_LUMIERE[ambiance.lumiere])
+			# Pour voir : force une lumière, puis rend la main à l'heure du monde.
+			var tour: Array = ["", "crepuscule", "jour", "nuit"]
+			_lumiere_forcee = tour[(tour.find(_lumiere_forcee) + 1) % tour.size()]
+			_etat_lumiere = ""
+			_eclairer()
+			Net.notice.emit("Lumière : %s" % (NOMS_LUMIERE[_lumiere_forcee] + " (forcée)" if _lumiere_forcee != "" else "l'heure du monde"))
 		KEY_F3:
 			_choix_qualite = (_choix_qualite + 1) % 4
 			_echelle = 1.0
@@ -830,8 +855,6 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			_appliquer(ambiance.lumiere, _choix_qualite if _choix_qualite > 0 else 2)
 			_enregistrer()
 			Net.notice.emit("Qualité d'image : %s" % NOMS_QUALITE[_choix_qualite])
-		KEY_F4:
-			_torche_voulue = not _torche_voulue
 
 
 ## Qualité automatique : on mesure ce que coûte réellement chaque image (et non le nombre
@@ -874,6 +897,10 @@ func _tenir_la_cadence(delta: float) -> void:
 
 func _process(delta: float) -> void:
 	_tenir_la_cadence(delta)
+	_chrono_lumiere += delta
+	if _chrono_lumiere >= 1.0:
+		_chrono_lumiere = 0.0
+		_eclairer()
 	# La lampe torche suit la caméra du joueur (elle n'existe qu'une fois la partie lancée).
 	var cam := get_viewport().get_camera_3d()
 	if cam == null or cam == _camera_fixe:
@@ -894,7 +921,7 @@ func _process(delta: float) -> void:
 		_torche.shadow_bias = 0.04
 		_torche.light_volumetric_fog_energy = 2.2
 		cam.add_child(_torche)
-	_torche.visible = _torche_voulue
+	_torche.visible = bool(Net.players.get(Net.my_id(), {}).get("torch", false))
 
 
 ## Pour les captures : --cam=x,y,z,vx,vy,vz place une caméra fixe qui regarde le point v.

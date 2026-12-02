@@ -50,6 +50,7 @@ var _hold := ""             # geste long en cours sur une ouverture ("forcer", "
 var _hold_id := -1
 var _hold_time := 0.0
 var _search_time := 0.0
+var _puppet_torch: SpotLight3D
 var _vaulting := false     # en train d'enjamber une fenêtre
 var _stride := 0.0          # distance parcourue depuis le dernier pas entendu
 var _next_attack := 0.0
@@ -148,6 +149,25 @@ func set_weapon(type: String) -> void:
 		_hand.add_child(visual)
 
 
+## La lampe torche des autres joueurs : un faisceau qui part de leur tête, visible de loin.
+## (Celle du joueur local est posée sur sa caméra par decor.gd.)
+func set_torch(on: bool) -> void:
+	if is_local:
+		return
+	if _puppet_torch == null:
+		if not on:
+			return
+		_puppet_torch = SpotLight3D.new()
+		_puppet_torch.light_color = Color(1.0, 0.93, 0.8)
+		_puppet_torch.light_energy = 6.0
+		_puppet_torch.spot_range = 28.0
+		_puppet_torch.spot_angle = 26.0
+		_puppet_torch.light_volumetric_fog_energy = 2.0
+		_puppet_torch.position = Vector3(0.2, -0.3, -0.25)
+		_head.add_child(_puppet_torch)
+	_puppet_torch.visible = on
+
+
 func set_dead(dead: bool) -> void:
 	if dead == _dead:
 		return
@@ -221,6 +241,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	if not is_local:
 		return
 	var captured := Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F4 and not _dead:
+		Net.request_torch(not bool(Net.players.get(Net.my_id(), {}).get("torch", false)))
+		return
 	if event is InputEventMouseMotion:
 		if captured and not _dead:
 			rotate_y(-event.relative.x * MOUSE_SENSITIVITY)

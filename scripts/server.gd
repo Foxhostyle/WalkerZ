@@ -86,6 +86,16 @@ func _live(dt: float) -> void:
 		var effort := 0.0
 		if Net.states.has(peer):
 			effort = clampf(float(Net.states[peer]["speed"]) / 6.0, 0.0, 1.0)
+		# La lampe allumée vide ses piles.
+		if Net.players[peer].get("torch", false):
+			var lampe := _lampe(pdata)
+			if not lampe.is_empty():
+				lampe["etat"] = float(lampe.get("etat", Items.TYPES["lampe"]["charge"])) - dt
+			if _lampe(pdata).is_empty():
+				Net.players[peer]["torch"] = false
+				Net.broadcast_players()
+				Net.notify(peer, "Ta lampe s'éteint : les piles sont mortes.")
+				Net.send_inventory(peer, pdata["items"], int(pdata["hp"]))
 		var bilan: Dictionary = Corps.vivre(pdata["corps"], dt, effort)
 		for texte: String in bilan["messages"]:
 			Net.notify(peer, texte)
@@ -311,6 +321,16 @@ func use_item(peer: int, uid: int) -> void:
 	if not info.has("effet"):
 		return
 	var effet: Array = info["effet"]
+	if effet[0] == "piles":
+		for other in inv:
+			if other["type"] == "lampe" and float(other.get("etat", Items.TYPES["lampe"]["charge"])) < float(Items.TYPES["lampe"]["charge"]) * 0.9:
+				other["etat"] = Items.TYPES["lampe"]["charge"]
+				inv.erase(it)
+				Net.notify(peer, "Piles changées.")
+				_changed(peer, pdata)
+				return
+		Net.notify(peer, "Tu n'as pas de lampe à recharger.")
+		return
 	if effet[0] == "recharger":
 		for other in inv:
 			if Items.is_gun(other["type"]) and float(other.get("etat", 0.0)) < float(Items.TYPES[other["type"]]["arme"]["coups"]):
@@ -353,6 +373,27 @@ func use_item(peer: int, uid: int) -> void:
 	else:
 		inv.erase(it)
 	_changed(peer, pdata)
+
+
+## La lampe torche : il en faut une, avec des piles. Allumée, elle se voit de loin.
+func set_torch(peer: int, on: bool) -> void:
+	var pdata := _alive(peer)
+	if pdata.is_empty() or not Net.players.has(peer):
+		return
+	if on and _lampe(pdata).is_empty():
+		Net.notify(peer, "Tu n'as pas de lampe qui marche.")
+		return
+	if Net.players[peer].get("torch", false) != on:
+		Net.players[peer]["torch"] = on
+		Net.broadcast_players()
+
+
+## La lampe du joueur qui a encore des piles, ou {}.
+func _lampe(pdata: Dictionary) -> Dictionary:
+	for it in pdata["items"]:
+		if it["type"] == "lampe" and float(it.get("etat", Items.TYPES["lampe"]["charge"])) > 0.0:
+			return it
+	return {}
 
 
 ## Un robinet : on y remplit une bouteille vide, sinon on boit à même le jet. L'eau n'est pas
@@ -413,6 +454,9 @@ func _add_world_item(item_id: int, type: String, pos: Vector3, etat := -1.0) -> 
 	items[item_id] = {"type": type, "pos": pos}
 	if Items.is_gun(type):
 		items[item_id]["etat"] = maxf(etat, 0.0)   # pour une arme à feu : les coups chargés
+	elif type == "lampe":
+		# Une lampe trouvée a des piles entamées.
+		items[item_id]["etat"] = etat if etat >= 0.0 else float(Items.TYPES["lampe"]["charge"]) * _rng.randf_range(0.3, 1.0)
 	elif Items.s_use(type):
 		# Une arme blanche trouvée a déjà servi : il lui reste entre la moitié et la totalité de sa solidité.
 		if etat < 0.0:
@@ -853,7 +897,9 @@ func _kill(peer: int, pdata: Dictionary, cause := "") -> void:
 		var offset := Vector3(cos(angle), 0, sin(angle)) * 0.6
 		_add_world_item(int(it["uid"]), it["type"], _ground_spot(peer, it["type"], offset), it.get("etat", -1.0))
 	pdata["items"] = []
+	Net.players[peer]["torch"] = false
 	_changed(peer, pdata)
+	Net.broadcast_players()
 	# Le corps reste là, et finira par se relever (plus vite si c'est la morsure qui l'a tué).
 	if Net.states.has(peer):
 		_bodies.append({"pos": Net.states[peer]["pos"], "reste": rise_delay * (0.25 if cause == "de sa morsure" else 1.0), "nom": Net.players[peer]["name"]})

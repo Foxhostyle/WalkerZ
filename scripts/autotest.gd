@@ -1041,6 +1041,31 @@ func _objets(recus: Array[String]) -> void:
 	Net.request_tap(int(evier["id"]))
 	await _wait(0.3)
 	_check("apres trois jours, le robinet ne coule plus", recus.has("Le robinet crache un peu d'air. Plus une goutte.") and Net.body["eau"] < 41.0)
+	# --- Le temps qui passe : l'heure du monde, la nuit, la lampe et ses piles.
+	_check("le monde commence a 14 h, la nuit tombe a 21 h", is_equal_approx(Layout.heure(0.0), 14.0) and not Layout.nuit(Layout.heure(0.0)) and Layout.nuit(Layout.heure(7.5 * 150.0)))
+	var a_minuit: Array = Layout.lumiere(0.0)
+	var au_soir: Array = Layout.lumiere(18.5)
+	_check("la lumiere suit l'heure : nuit a minuit, entre jour et crepuscule a 18 h 30", a_minuit[0] == "nuit" and au_soir[0] == "jour" and au_soir[1] == "crepuscule" and is_equal_approx(au_soir[2], 0.5))
+	Net.request_torch(true)
+	await _wait(0.3)
+	_check("sans lampe, rien ne s'allume", not Net.players[Net.my_id()].get("torch", false))
+	for type: String in ["lampe", "piles"]:
+		var id_objet: int = serveur.next_id
+		serveur._add_world_item(id_objet, type, moi.global_position + Vector3(0.4, 0.1, 0.0), 2.0 if type == "lampe" else -1.0)
+		serveur.next_id += 1
+		Net.request_pickup(id_objet)
+	await _wait(0.3)
+	Net.request_torch(true)
+	await _wait(0.3)
+	_check("avec une lampe, elle s'allume et les autres le savent", Net.players[Net.my_id()].get("torch", false))
+	await _wait(2.6)
+	_check("piles mortes : la lampe s'eteint toute seule", not Net.players[Net.my_id()].get("torch", false) and recus.has("Ta lampe s'éteint : les piles sont mortes."))
+	Net.request_use(int(_item("piles")["uid"]))
+	await _wait(0.3)
+	Net.request_torch(true)
+	await _wait(0.3)
+	_check("des piles neuves la rallument", _item("piles").is_empty() and float(_item("lampe")["etat"]) > 800.0 and Net.players[Net.my_id()].get("torch", false))
+	Net.request_torch(false)
 	moi.global_position = Vector3(-150.0, 0.2, 150.0)
 	await _wait(0.3)
 
@@ -1174,7 +1199,9 @@ func _cerveau() -> void:
 	moi.global_position = claqueur.global_position + Vector3(-6.0, 0.1, 0.0)
 	await _wait(0.5)
 	_check("immobile a six metres, il ne remarque rien", claqueur.mode == "idle" or claqueur.mode == "walk")
-	claqueur.rotation.y = PI / 2.0   # il fait face au joueur
+	claqueur._wait = 100.0           # il reste planté là, face au joueur
+	claqueur.mode = "idle"
+	claqueur.rotation.y = PI / 2.0
 	await coup.call(claqueur, 0.0)
 	_check("de face, la lame n'y fait rien", not claqueur.is_dead() and int(fiche_claqueur["hp"]) == 100)
 	await prendre.call("batte")

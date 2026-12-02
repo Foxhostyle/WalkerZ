@@ -8,6 +8,7 @@ extends RefCounted
 ##            l'objet est avarié et peut rendre malade
 ##   risque : chance de tomber malade en le consommant, même frais (l'eau du robinet)
 ##   vide  : ce qu'il reste en main après usage (la bouteille vide)
+##   charge : pour la lampe, l'autonomie de piles neuves, en secondes
 ##   arme  : dégâts au corps (ils déséquilibrent), portée (m), délai entre deux coups (s),
 ##           recul infligé au zombie (s), "tete" : ce qu'un coup enlève au crâne (sur 100),
 ##           "pointe" : planté dans le crâne, il tue d'un coup ;
@@ -42,7 +43,10 @@ const TYPES := {
 		"taille": Vector3(0.16, 0.1, 0.16), "cases": Vector2i(1, 1), "poids": 0.1,
 		"effet": ["bande", 0.0], "usage": "Bander une plaie"},
 	"piles": {"nom": "Piles", "court": "Piles", "couleur": Color(0.9, 0.7, 0.1),
-		"taille": Vector3(0.12, 0.08, 0.08), "cases": Vector2i(1, 1), "poids": 0.1},
+		"taille": Vector3(0.12, 0.08, 0.08), "cases": Vector2i(1, 1), "poids": 0.1,
+		"effet": ["piles", 0.0], "usage": "Changer les piles de la lampe"},
+	"lampe": {"nom": "Lampe torche", "court": "Lampe", "couleur": Color(0.15, 0.15, 0.17),
+		"taille": Vector3(0.06, 0.06, 0.2), "cases": Vector2i(1, 2), "poids": 0.3, "allonge": true, "charge": 900.0},
 	"antibiotiques": {"nom": "Antibiotiques", "court": "Antibio.", "couleur": Color(0.9, 0.3, 0.3),
 		"taille": Vector3(0.1, 0.14, 0.1), "cases": Vector2i(1, 1), "poids": 0.05,
 		"effet": ["antibio", 0.0], "usage": "Avaler"},

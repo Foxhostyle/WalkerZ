@@ -181,6 +181,14 @@ func request_opening(opening_id: int, action: String) -> void:
 		_req_opening.rpc_id(1, opening_id, action)
 
 
+## Allumer ou éteindre sa lampe torche.
+func request_torch(on: bool) -> void:
+	if server != null:
+		server.set_torch(1, on)
+	else:
+		_req_torch.rpc_id(1, on)
+
+
 ## Se servir d'un robinet : remplir une bouteille vide, ou boire.
 func request_tap(meuble_id: int) -> void:
 	if server != null:
@@ -323,7 +331,7 @@ func _name_taken(pname: String) -> bool:
 func _add_player(id: int, pname: String, tenue: Dictionary) -> Dictionary:
 	var pdata: Dictionary = server.player_data(pname)
 	players[id] = {"name": pname, "weapon": server.weapon_of(pdata), "dead": int(pdata["hp"]) <= 0,
-			"tenue": Tenue.nettoyer(tenue, hash(pname))}
+			"tenue": Tenue.nettoyer(tenue, hash(pname)), "torch": false}
 	if id == 1:
 		inventory = pdata["items"]
 		health = int(pdata["hp"])
@@ -409,6 +417,12 @@ func _req_attack() -> void:
 func _req_opening(opening_id: int, action: String) -> void:
 	if server != null:
 		server.opening_action(multiplayer.get_remote_sender_id(), opening_id, action)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _req_torch(on: bool) -> void:
+	if server != null:
+		server.set_torch(multiplayer.get_remote_sender_id(), on)
 
 
 @rpc("any_peer", "call_remote", "reliable")

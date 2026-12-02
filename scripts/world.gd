@@ -113,6 +113,7 @@ func _sync_players() -> void:
 		_players[id].set_display_name(info["name"])
 		_players[id].set_weapon(info["weapon"])
 		_players[id].set_dead(info["dead"])
+		_players[id].set_torch(info.get("torch", false))
 	for id in _players.keys():
 		if not Net.players.has(id):
 			_players[id].queue_free()

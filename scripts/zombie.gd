@@ -2,6 +2,7 @@ extends CharacterBody3D
 ## Un zombie. Chez l'hôte, il perçoit, se déplace et attaque.
 ## Chez les autres joueurs, il se contente de suivre ce que l'hôte envoie.
 
+const Layout := preload("res://scripts/layout.gd")
 const WALK_SPEED := 0.9       # quand il erre
 const FAST_SPEED := 4.2       # un zombie vif : plus rapide qu'un joueur qui marche, moins qu'un joueur qui court
 const SLOW_SPEED := 1.7       # un zombie ordinaire : on le distance en marchant
@@ -11,6 +12,8 @@ const BRUTE_DOOR := 34        # il défonce une porte en trois coups
 const CLICKER_SPEED := 5.0    # un claqueur : presque aussi vite qu'un joueur qui court
 const CLICKER_HEARING := 2.5  # ... et il entend deux fois et demie plus loin
 const CLICKER_DAMAGE := 35
+const NIGHT_SIGHT := 0.45      # la nuit, il voit à moins de la moitié de la distance
+const TORCH_SIGHT := 32.0      # une lampe allumée se voit de là, de jour comme de nuit
 const TOUCH := 0.9            # à cette distance, même un aveugle vous sent
 const RALLY := 14.0           # le cri d'un zombie qui repère quelqu'un ameute ceux qui sont à cette distance
 const HERD := 35.0            # il rejoint un semblable s'il y en a un à moins que ça
@@ -198,6 +201,11 @@ func _perceive() -> void:
 		# Accroupi, on est plus bas (une voiture suffit à cacher) et on se remarque de moins loin.
 		var crouched: bool = state.get("crouched", false)
 		var sight := SIGHT_RANGE * (CROUCH_SIGHT if crouched else 1.0)
+		# La nuit, il voit mal... sauf une lampe allumée, qui se repère de très loin.
+		if Layout.nuit(Layout.heure(Net.server.age)):
+			sight *= NIGHT_SIGHT
+		if Net.players[id].get("torch", false):
+			sight = TORCH_SIGHT
 		if dist <= sight and (dist <= CLOSE_RANGE or forward.dot(to / dist) >= SIGHT_DOT):
 			seen = Net.world.line_clear(global_position + EYE, player_pos + (CROUCH_HEAD if crouched else EYE))
 		if (seen or heard) and dist < best_dist:

@@ -159,6 +159,42 @@ static func zombie_spawns() -> Array[Vector3]:
 	]
 
 
+# --- L'heure qu'il est ---
+# Un jour de jeu dure une heure. Le monde commence à 14 h : quelques minutes de jour, un long
+# crépuscule, puis la première nuit.
+
+const HEURE_DEPART := 14.0
+## Le déroulé d'une journée : [heure de début, lumière de départ, lumière d'arrivée, durée du passage en heures].
+const JOURNEE := [
+	[5.0, "nuit", "aube", 1.5],
+	[6.5, "aube", "jour", 2.0],
+	[17.5, "jour", "crepuscule", 2.0],
+	[19.5, "crepuscule", "nuit", 2.0],
+]
+
+
+static func heure(age: float) -> float:
+	return fposmod(HEURE_DEPART + age / 3600.0 * 24.0, 24.0)
+
+
+## Vrai quand il fait nuit noire.
+static func nuit(h: float) -> bool:
+	return h >= 21.0 or h < 5.5
+
+
+## La lumière à cette heure : [lumière a, lumière b, mélange de 0 à 1].
+static func lumiere(h: float) -> Array:
+	var avant := "nuit"   # avant 5 h : la nuit de la veille
+	for etape: Array in JOURNEE:
+		var debut: float = etape[0]
+		if h < debut:
+			break
+		if h < debut + float(etape[3]):
+			return [etape[1], etape[2], (h - debut) / float(etape[3])]
+		avant = etape[2]
+	return [avant, avant, 0.0]
+
+
 ## Par où arrivent les zombies en cours de partie : les bouts de route et de ruelle.
 const ARRIVEES := [Vector3(-44, 0, 0), Vector3(170, 0, 1), Vector3(47, 0, -44), Vector3(150, 0, 30), Vector3(70, 0, -70)]
 
@@ -188,6 +224,9 @@ static func initial_items() -> Array:
 		for slot in spots.size():
 			var type: String = LOOT_TYPES[(index * 3 + slot * 5) % LOOT_TYPES.size()]
 			out.append({"type": type, "pos": _resting(type, spots[slot])})
+	# Une lampe torche sur la table de cette même maison : la première nuit arrive vite.
+	var c4: Vector3 = batiments()[4]["c"]
+	out.append({"type": "lampe", "pos": _resting("lampe", Vector3(table_pos(c4).x, 0.8, table_pos(c4).z + 0.25))})
 	# La batte : par terre, juste à droite en entrant dans la maison en face du point de départ.
 	out.append({"type": "batte", "pos": _resting("batte", Vector3(1.3, 0.0, -6.7))})
 	return out
@@ -368,10 +407,10 @@ static func etat_initial(o: Dictionary) -> Dictionary:
 
 ## Ce qu'on peut trouver dans un meuble, selon ce qu'il est : [objets possibles, minimum, maximum].
 const BUTINS := {
-	"salon": [["piles", "allumettes", "bandage", "planche", "marteau", "biscuits", "cartouches"], 0, 2],
+	"salon": [["piles", "allumettes", "bandage", "planche", "marteau", "biscuits", "cartouches", "lampe"], 0, 2],
 	"cuisine": [["conserve", "biscuits", "pain", "couteau", "allumettes", "bouteille_vide", "fruits"], 1, 3],
 	"frigo": [["eau", "fruits", "fruits", "conserve"], 0, 2],
-	"reserve": [["conserve", "eau", "planche", "piles", "pied_de_biche", "marteau", "planche"], 1, 3],
+	"reserve": [["conserve", "eau", "planche", "piles", "pied_de_biche", "marteau", "planche", "lampe"], 1, 3],
 	"pain": [["pain", "pain", "biscuits", "pain"], 1, 3],
 	"pharmacie": [["bandage", "desinfectant", "antibiotiques", "attelle", "bandage", "pastilles"], 2, 4],
 	"epicerie": [["conserve", "eau", "biscuits", "eau", "piles", "allumettes", "fruits", "pastilles"], 2, 4],
