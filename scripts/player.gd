@@ -13,6 +13,7 @@ const CROUCH_EYE := 1.0
 const BREATH_SPRINT := 5.5    # souffle dépensé par seconde de course (18 s à vide, sac léger)
 const BREATH_JUMP := 6.0
 const HOLD_TIMES := {"forcer": 4.0, "arracher": 3.0, "barricader": 3.0}
+const BOIL_TIME := 4.0       # secondes pour faire bouillir une bouteille
 const SEARCH_TIME := 2.0     # secondes pour fouiller un meuble  # gestes longs (s)
 const LIGHT_LOAD := 8.0       # kilos portés sans gêne
 const HEAVY_LOAD := 30.0      # au-delà, on ne peut pas faire pire
@@ -50,6 +51,7 @@ var _hold := ""             # geste long en cours sur une ouverture ("forcer", "
 var _hold_id := -1
 var _hold_time := 0.0
 var _search_time := 0.0
+var _boil_time := 0.0
 var _puppet_torch: SpotLight3D
 var _vaulting := false     # en train d'enjamber une fenêtre
 var _stride := 0.0          # distance parcourue depuis le dernier pas entendu
@@ -346,13 +348,35 @@ func _physics_process(delta: float) -> void:
 	var opening_id := -1
 	var container_id := -1
 	var looked_tap := -1
+	var looked_fire := -1
 	if not _dead and not _inventory_open():
 		var looked := _looked()
 		item_id = looked[0]
 		opening_id = looked[1]
 		container_id = looked[2]
 		looked_tap = looked[3]
+		looked_fire = looked[4]
 	var action := _opening(opening_id, delta)
+	if looked_fire >= 0:
+		# Un feu : y faire bouillir l'eau du robinet (E maintenu), y remettre une planche (F).
+		var parts: Array[String] = []
+		if _has("eau_robinet"):
+			parts.append("[E maintenu] Faire bouillir une bouteille")
+			if Input.is_action_pressed("interagir"):
+				_boil_time += delta
+				parts[0] = "L'eau chauffe… %d %%" % int(100.0 * _boil_time / BOIL_TIME)
+				if _boil_time >= BOIL_TIME:
+					_boil_time = 0.0
+					Net.request_fire(looked_fire, "bouillir")
+			else:
+				_boil_time = 0.0
+		if _has("planche"):
+			parts.append("[F] Remettre une planche")
+			if Input.is_action_just_pressed("action2"):
+				Net.request_fire(looked_fire, "nourrir")
+		action = "      ".join(parts)
+	else:
+		_boil_time = 0.0
 	if looked_tap >= 0:
 		action = "[E] Remplir une bouteille" if _has("bouteille_vide") else "[E] Boire au robinet"
 		if Input.is_action_just_pressed("interagir"):
@@ -519,7 +543,14 @@ func _body_sounds() -> void:
 	else:
 		Sons.boucle("souffle", clampf(1.0 - breath / 55.0, 0.0, 1.0))
 		Sons.boucle("coeur", maxf(clampf(bleeding / 6.0, 0.0, 1.0), clampf((50.0 - Net.health) / 40.0, 0.0, 1.0)))
-	Sons.boucle("vent", 0.35 if Sons.a_l_interieur(global_position) else 1.0)
+	var dedans := Sons.a_l_interieur(global_position)
+	Sons.boucle("vent", 0.35 if dedans else 1.0)
+	Sons.boucle("pluie", 0.0 if not Net.rain else (0.4 if dedans else 1.0))
+	# Le feu le plus proche crépite, de plus en plus fort à mesure qu'on s'en approche.
+	var feu := 0.0
+	for fire_id: int in Net.fires:
+		feu = maxf(feu, 1.0 - (Net.fires[fire_id]["pos"] as Vector3).distance_to(global_position) / 12.0)
+	Sons.boucle("feu", feu)
 
 
 func _inventory_open() -> bool:
@@ -542,15 +573,13 @@ func _looked() -> Array:
 	var query := PhysicsRayQueryParameters3D.create(from, to, 3)
 	query.exclude = [get_rid()]
 	var hit := get_world_3d().direct_space_state.intersect_ray(query)
+	var out := [-1, -1, -1, -1, -1]
 	if hit.is_empty():
-		return [-1, -1, -1, -1]
+		return out
 	var collider: Object = hit["collider"]
-	if collider.has_meta("item_id"):
-		return [int(collider.get_meta("item_id")), -1, -1, -1]
-	if collider.has_meta("ouverture_id"):
-		return [-1, int(collider.get_meta("ouverture_id")), -1, -1]
-	if collider.has_meta("meuble_id"):
-		return [-1, -1, int(collider.get_meta("meuble_id")), -1]
-	if collider.has_meta("robinet_id"):
-		return [-1, -1, -1, int(collider.get_meta("robinet_id"))]
-	return [-1, -1, -1, -1]
+	var metas := ["item_id", "ouverture_id", "meuble_id", "robinet_id", "feu_id"]
+	for k in metas.size():
+		if collider.has_meta(metas[k]):
+			out[k] = int(collider.get_meta(metas[k]))
+			break
+	return out

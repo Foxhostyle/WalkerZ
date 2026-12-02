@@ -12,6 +12,7 @@ const BRUTE_DOOR := 34        # il défonce une porte en trois coups
 const CLICKER_SPEED := 5.0    # un claqueur : presque aussi vite qu'un joueur qui court
 const CLICKER_HEARING := 2.5  # ... et il entend deux fois et demie plus loin
 const CLICKER_DAMAGE := 35
+const RAIN_HEARING := 0.6      # sous la pluie, tout s'entend de moins loin
 const NIGHT_SIGHT := 0.45      # la nuit, il voit à moins de la moitié de la distance
 const TORCH_SIGHT := 32.0      # une lampe allumée se voit de là, de jour comme de nuit
 const TOUCH := 0.9            # à cette distance, même un aveugle vous sent
@@ -189,7 +190,7 @@ func _perceive() -> void:
 		var to := _flat(player_pos - global_position)
 		var dist := to.length()
 		var speed: float = state["speed"]
-		var ouie := CLICKER_HEARING if genre == "claqueur" else 1.0
+		var ouie := (CLICKER_HEARING if genre == "claqueur" else 1.0) * (RAIN_HEARING if Net.server.rain else 1.0)
 		var heard := (speed > 4.5 and dist <= NOISE_RUN * ouie) or (speed > 1.0 and dist <= NOISE_WALK * ouie)
 		var seen := false
 		if genre == "claqueur":
@@ -225,7 +226,7 @@ func _perceive() -> void:
 
 ## Un bruit (un coup, par exemple) l'attire même s'il ne voit personne.
 func hear(pos: Vector3, radius: float) -> void:
-	if mode == "dead" or _flat(pos - global_position).length() > radius * (CLICKER_HEARING if genre == "claqueur" else 1.0):
+	if mode == "dead" or _flat(pos - global_position).length() > radius * (CLICKER_HEARING if genre == "claqueur" else 1.0) * (RAIN_HEARING if Net.server.rain else 1.0):
 		return
 	# Tant qu'il voit ou entend sa proie, un bruit ne le détourne pas ; s'il l'a perdue, il y va.
 	if _memory <= 0.0 or not _target_alive() or not _perceives:

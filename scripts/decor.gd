@@ -48,6 +48,10 @@ var _lumiere_forcee := ""    # "" : la lumière suit l'heure du monde
 var _etat_lumiere := ""      # ce qui est affiché, pour ne rien refaire quand rien ne change
 var _chrono_lumiere := 0.0
 var _heure_forcee := -1.0
+var _pluie: GPUParticles3D
+var _pluie_forcee := false   # pour les captures (--pluie)
+var _feux: Dictionary = {}    # id de feu -> son noeud
+var _temps_feu := 0.0
 var _camera_fixe: Camera3D
 var _pieces: Dictionary = {}  # id d'ouverture -> ses pièces mobiles (battant, vitre, planches)
 var _choix_qualite := 0      # 0 = automatique, sinon 1 à 3 imposé par le joueur
@@ -197,6 +201,7 @@ func _ready() -> void:
 	_herbe()
 	_feuilles()
 	_voile()
+	_pluie_et_feux()
 	_charger_reglages()
 	_camera_de_prise()
 
@@ -738,6 +743,74 @@ func _feuilles() -> void:
 	_dalles("Feuilles", _veg._feuille(), xfs, cols, 20.0, 46.0)
 
 
+## La pluie tombe autour de la caméra ; les feux de camp brûlent là où l'hôte les annonce.
+func _pluie_et_feux() -> void:
+	_pluie = GPUParticles3D.new()
+	_pluie.amount = 2200
+	_pluie.lifetime = 0.9
+	_pluie.visibility_aabb = AABB(Vector3(-16, -14, -16), Vector3(32, 22, 32))
+	_pluie.local_coords = false
+	var chute := ParticleProcessMaterial.new()
+	chute.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	chute.emission_box_extents = Vector3(14, 0.5, 14)
+	chute.direction = Vector3(0.12, -1, 0.04)
+	chute.spread = 2.0
+	chute.initial_velocity_min = 13.0
+	chute.initial_velocity_max = 16.0
+	chute.gravity = Vector3(0, -6, 0)
+	_pluie.process_material = chute
+	var goutte := QuadMesh.new()
+	goutte.size = Vector2(0.012, 0.55)
+	var eau := StandardMaterial3D.new()
+	eau.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	eau.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	eau.albedo_color = Color(0.75, 0.8, 0.85, 0.28)
+	eau.billboard_mode = BaseMaterial3D.BILLBOARD_FIXED_Y
+	eau.cull_mode = BaseMaterial3D.CULL_DISABLED
+	goutte.material = eau
+	_pluie.draw_pass_1 = goutte
+	_pluie.emitting = false
+	add_child(_pluie)
+	Net.fire_changed.connect(_suivre_feu)
+	for fire_id: int in Net.fires:
+		_suivre_feu(fire_id)
+
+
+## Un feu de camp : quelques bûches en étoile, des braises, une flamme, et sa lueur.
+func _suivre_feu(id: int) -> void:
+	if _feux.has(id):
+		(_feux[id] as Node).queue_free()
+		_feux.erase(id)
+	if not Net.fires.has(id):
+		return
+	var noeud := Node3D.new()
+	noeud.position = Net.fires[id]["pos"]
+	add_child(noeud)
+	var g := Geo.new(id)
+	for k in 5:
+		var a := TAU * float(k) / 5.0 + 0.3
+		g.boite(Vector3(0.09, 0.09, 0.55), Transform3D(Basis(Vector3.UP, a) * Basis(Vector3.RIGHT, 0.25), Vector3(sin(a) * 0.2, 0.09, cos(a) * 0.2)), "buche", Color(0.6, 0.5, 0.45), 0.02)
+	for k in 7:
+		var a := TAU * float(k) / 7.0
+		g.boite(Vector3(0.16, 0.12, 0.14), Transform3D(Basis(Vector3.UP, a), Vector3(sin(a) * 0.42, 0.05, cos(a) * 0.42)), "pierre", Color(1.1, 1.1, 1.05), 0.03)
+	for flamme: Array in [[0.0, 0.22, 0.0, 0.16, 0.42], [0.08, 0.16, 0.05, 0.1, 0.28], [-0.07, 0.15, -0.06, 0.1, 0.24]]:
+		g.tube(PackedVector3Array([Vector3(flamme[0], 0.06, flamme[2]), Vector3(flamme[0], flamme[1], flamme[2]), Vector3(flamme[0] * 0.5, 0.06 + flamme[4], flamme[2] * 0.5)]), PackedFloat32Array([flamme[3], flamme[3] * 0.8, 0.01]), 6, "flamme")
+	g.poser(noeud, "Feu", false)
+	var lueur := OmniLight3D.new()
+	lueur.position = Vector3(0, 0.45, 0)
+	lueur.light_color = Color(1.0, 0.55, 0.22)
+	lueur.light_energy = 4.5
+	lueur.omni_range = 9.0
+	lueur.omni_attenuation = 1.2
+	lueur.shadow_enabled = true
+	lueur.light_volumetric_fog_energy = 1.5
+	lueur.distance_fade_enabled = true
+	lueur.distance_fade_begin = 50.0
+	noeud.add_child(lueur)
+	noeud.set_meta("lueur", lueur)
+	_feux[id] = noeud
+
+
 ## Grain léger et bords à peine assombris, sous l'affichage du jeu.
 func _voile() -> void:
 	var couche := CanvasLayer.new()
@@ -780,6 +853,8 @@ func _charger_reglages() -> void:
 		if arg.begins_with("--lumiere=") and Ambiance.LUMIERES.has(arg.trim_prefix("--lumiere=")):
 			_lumiere_forcee = arg.trim_prefix("--lumiere=")
 	for arg in OS.get_cmdline_user_args():
+		if arg == "--pluie":
+			_pluie_forcee = true
 		if arg.begins_with("--heure="):   # pour les captures : fige l'heure du monde, à l'image seulement
 			_heure_forcee = float(arg.trim_prefix("--heure="))
 	ambiance.env.sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL
@@ -797,6 +872,7 @@ func _eclairer() -> void:
 	if _lumiere_forcee == "":
 		melange = Layout.lumiere(_heure_forcee if _heure_forcee >= 0.0 else Layout.heure(Net.age))
 		etat = "%s>%s:%d" % [melange[0], melange[1], int(float(melange[2]) * 60.0)]
+	etat += " pluie" if (Net.rain or _pluie_forcee) else ""
 	if etat == _etat_lumiere:
 		return
 	_etat_lumiere = etat
@@ -804,6 +880,12 @@ func _eclairer() -> void:
 	# Le jeu demande d'y voir un peu plus clair que le tableau de la vitrine.
 	ambiance.env.ambient_light_energy *= 1.3
 	ambiance.env.tonemap_exposure *= 1.1
+	if Net.rain or _pluie_forcee:
+		# Sous la pluie : tout est trempé, la brume s'épaissit, le jour baisse.
+		Matieres.regler("humidite", 1.0)
+		ambiance.env.fog_density *= 1.5
+		ambiance.env.volumetric_fog_density *= 1.35
+		ambiance.env.ambient_light_energy *= 0.85
 
 
 func _appliquer(_lumiere: String, qualite: int) -> void:
@@ -903,6 +985,16 @@ func _process(delta: float) -> void:
 		_eclairer()
 	# La lampe torche suit la caméra du joueur (elle n'existe qu'une fois la partie lancée).
 	var cam := get_viewport().get_camera_3d()
+	# La pluie suit la caméra, et ne tombe pas quand on est sous un toit.
+	if cam != null:
+		var ici := cam.global_position
+		_pluie.global_position = ici + Vector3(0, 9.0, 0)
+		_pluie.emitting = (Net.rain or _pluie_forcee) and Layout.batiment_ici(ici.x, ici.z).is_empty()
+	# Les feux vacillent.
+	_temps_feu += delta
+	for fire_id: int in _feux:
+		var lueur: OmniLight3D = (_feux[fire_id] as Node).get_meta("lueur")
+		lueur.light_energy = 4.5 * (0.85 + 0.12 * sin(_temps_feu * 9.0 + float(fire_id)) + 0.08 * sin(_temps_feu * 23.0))
 	if cam == null or cam == _camera_fixe:
 		return
 	cam.far = _distance

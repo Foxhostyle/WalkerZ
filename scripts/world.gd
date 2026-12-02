@@ -16,6 +16,7 @@ var _players: Dictionary = {}     # id réseau -> noeud joueur
 var _zombies: Dictionary = {}     # id de zombie -> noeud zombie
 var _item_nodes: Dictionary = {}  # id d'objet -> noeud
 var _ouvrants: Node3D             # battants et planches : hors des trajets des zombies
+var _feux: Dictionary = {}        # id de feu -> la zone qu'on vise
 var _meubles: Dictionary = {}     # id de meuble à fouiller -> la zone qu'on vise
 var _ouvertures: Dictionary = {}  # id d'ouverture -> {spec, plein, vise, repere, centre}
 
@@ -45,6 +46,9 @@ func _ready() -> void:
 	Net.item_removed.connect(_remove_item)
 	Net.opening_changed.connect(_refresh_opening)
 	Net.container_changed.connect(_refresh_container)
+	Net.fire_changed.connect(_refresh_fire)
+	for fire_id: int in Net.fires:
+		_refresh_fire(fire_id)
 	Net.players_changed.connect(_sync_players)
 	Net.player_attacked.connect(_on_player_attacked)
 	Net.zombie_event.connect(_on_zombie_event)
@@ -236,6 +240,20 @@ func _build_house(index: int) -> void:
 			vise.set_meta("meuble_id", int(m["id"]))
 			_meubles[int(m["id"])] = vise
 			_refresh_container(int(m["id"]))
+
+
+## Un feu de camp : la zone que le joueur vise pour y mettre une planche ou faire bouillir de l'eau.
+func _refresh_fire(id: int) -> void:
+	if _feux.has(id):
+		(_feux[id] as Node).queue_free()
+		_feux.erase(id)
+	if not Net.fires.has(id):
+		return
+	var pos: Vector3 = Net.fires[id]["pos"]
+	var vise := _box_xf(Vector3(0.9, 0.8, 0.9), Transform3D(Basis.IDENTITY, pos + Vector3(0, 0.4, 0)), _ouvrants)
+	vise.collision_layer = 2
+	vise.set_meta("feu_id", id)
+	_feux[id] = vise
 
 
 ## Un meuble déjà fouillé ne se vise plus.

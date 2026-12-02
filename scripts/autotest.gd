@@ -622,6 +622,10 @@ func _survie() -> void:
 		_check("scenario reserve a l'hote", false)
 		return
 	var moi := _me()
+	# Le froid et la pluie sont coupés pendant que le temps est accéléré : ils ont leurs propres contrôles.
+	Corps.froid = false
+	Net.server.rain = false
+	Net.server._weather_next = 1.0e12
 	var recus: Array[String] = []
 	Net.notice.connect(func(texte: String) -> void: recus.append(texte))
 	_check("corps neuf au depart", Net.body["eau"] > 99.0 and Net.body["plaies"].is_empty() and Net.body["infection"] < 0.0)
@@ -898,7 +902,7 @@ func _lieux() -> void:
 		zombie.hear(moi.global_position, 100.0)
 		if premier_coup < 0.0 and Net.openings[41]["pv"] < 100:
 			premier_coup = (Time.get_ticks_msec() - debut) / 1000.0
-			_check("tant que la porte tient, le zombie reste dehors", zombie.global_position.z > -6.2 and Net.health == sante_enferme)
+			_check("tant que la porte tient, le zombie reste dehors", zombie.global_position.z > -6.2 and Net.health >= sante_enferme)
 		await _wait(0.25)
 	var duree := (Time.get_ticks_msec() - debut) / 1000.0
 	print("TEST lieux : premier coup dans la porte a %.1f s, porte defoncee a %.1f s" % [premier_coup, duree])
@@ -906,9 +910,11 @@ func _lieux() -> void:
 	_check("une porte tient au moins 8 secondes", duree - premier_coup >= 8.0)
 	_check("les coups dans la porte s'entendent (%d)" % Sons.compte["porte_cogne"], Sons.compte["porte_cogne"] >= 5)
 	debut = Time.get_ticks_msec()
-	while Net.health == sante_enferme and Time.get_ticks_msec() - debut < 12000:
+	while Net.health >= sante_enferme and Time.get_ticks_msec() - debut < 12000:
 		zombie.hear(moi.global_position, 100.0)
 		await _wait(0.25)
+	if not (Net.health < sante_enferme and zombie.global_position.z < -6.0):
+		print("TEST lieux : zombie en %s, mode %s, a terre %s, crane %s, sante %d -> %d, joueur en %s" % [zombie.global_position, zombie.mode, zombie.is_down(), Net.server.zombies[0]["hp"], sante_enferme, Net.health, moi.global_position])
 	_check("la porte tombee, le zombie entre et frappe", Net.health < sante_enferme and zombie.global_position.z < -6.0)
 	Net.request_opening(41, "basculer")
 	await _wait(0.3)
@@ -1041,6 +1047,58 @@ func _objets(recus: Array[String]) -> void:
 	Net.request_tap(int(evier["id"]))
 	await _wait(0.3)
 	_check("apres trois jours, le robinet ne coule plus", recus.has("Le robinet crache un peu d'air. Plus une goutte.") and Net.body["eau"] < 41.0)
+	# --- Le froid, le feu, la pluie.
+	Corps.froid = true
+	var dehors := Vector3(-150.0, 0.2, 150.0)
+	var dedans: Vector3 = Layout.batiments()[4]["c"]
+	serveur.age = 10.0 * Items.JOUR / 24.0   # il est minuit
+	_check("la nuit, il fait froid dehors et supportable a l'abri (%.0f / %.0f degres)" % [serveur.temperature_at(dehors), serveur.temperature_at(dedans)], serveur.temperature_at(dehors) < 5.0 and serveur.temperature_at(dedans) >= 8.0)
+	serveur.rain = true
+	_check("sous la pluie, c'est pire dehors, pareil dedans", serveur.temperature_at(dehors) < 0.0 and serveur.temperature_at(dedans) >= 8.0)
+	moi.global_position = dehors
+	await _wait(0.4)
+	Net.body["chaleur"] = 60.0
+	Corps.acceleration = 60.0
+	await _wait(2.2)
+	Corps.acceleration = 1.0
+	_check("dehors la nuit sous la pluie, on se refroidit (chaleur %.0f) et on est prevenu" % Net.body["chaleur"], Net.body["chaleur"] < 50.0 and recus.has("Tu as froid.") and Corps.capacites(Net.body)["souffle"] <= 80.0)
+	# Une bouteille vide se remplit sous la pluie, dehors seulement.
+	for type: String in ["bouteille_vide", "allumettes", "planche", "planche"]:
+		var id_objet: int = serveur.next_id
+		serveur._add_world_item(id_objet, type, moi.global_position + Vector3(0.4, 0.1, 0.0))
+		serveur.next_id += 1
+		Net.request_pickup(id_objet)
+	await _wait(0.3)
+	Net.request_use(int(_item("bouteille_vide")["uid"]))
+	await _wait(0.3)
+	_check("une bouteille vide se remplit sous la pluie", not _item("eau_robinet").is_empty())
+	# Le feu : une allumette et une planche ; il réchauffe, on y fait bouillir l'eau, on le nourrit.
+	serveur.rain = false
+	Net.request_use(int(_item("allumettes")["uid"]))
+	await _wait(0.3)
+	_check("le feu prend : une planche brulee, une allumette en moins", Net.fires.size() == 1 and _count("sac") >= 1 and is_equal_approx(float(_item("allumettes")["etat"]), 4.0))
+	var id_feu: int = Net.fires.keys()[0]
+	moi._head.rotation.x = -0.45
+	await _wait(0.4)
+	await _shot("feu")
+	moi._head.rotation.x = 0.0
+	_check("pres du feu, il fait bon (%.0f degres)" % serveur.temperature_at(moi.global_position), serveur.temperature_at(moi.global_position) > 15.0)
+	Corps.acceleration = 60.0
+	await _wait(1.6)
+	Corps.acceleration = 1.0
+	_check("pres du feu, on se rechauffe (chaleur %.0f)" % Net.body["chaleur"], Net.body["chaleur"] > 55.0)
+	Net.request_fire(id_feu, "bouillir")
+	await _wait(0.3)
+	_check("l'eau de pluie bouillie devient potable", _item("eau_robinet").is_empty() and not _item("eau").is_empty())
+	var reste_avant: float = Net.fires[id_feu]["reste"]
+	Net.request_fire(id_feu, "nourrir")
+	await _wait(0.3)
+	_check("une planche de plus le fait durer", float(Net.fires[id_feu]["reste"]) > reste_avant + 200.0 and _item("planche").is_empty())
+	serveur.fires[id_feu]["reste"] = 0.5
+	await _wait(1.0)
+	_check("un feu qui n'a plus rien a bruler s'eteint", Net.fires.is_empty() and serveur.temperature_at(moi.global_position) < 10.0)
+	Corps.froid = false
+
 	# --- Le temps qui passe : l'heure du monde, la nuit, la lampe et ses piles.
 	_check("le monde commence a 14 h, la nuit tombe a 21 h", is_equal_approx(Layout.heure(0.0), 14.0) and not Layout.nuit(Layout.heure(0.0)) and Layout.nuit(Layout.heure(7.5 * 150.0)))
 	var a_minuit: Array = Layout.lumiere(0.0)
@@ -1080,6 +1138,8 @@ func _cerveau() -> void:
 	var moi := _me()
 	var zombie: Node3D = Net.world._zombies[0]
 	var fiche: Dictionary = Net.server.zombies[0]
+	Net.server.rain = false          # la pluie étouffe les bruits : on la coupe pour ces contrôles
+	Net.server._weather_next = 1.0e12
 	_check("la plupart des zombies sont lents, un sur cinq est vif", zombie.chase_speed > 4.0 and Net.world._zombies[1].chase_speed < 2.0 and Net.world._zombies[5].chase_speed > 4.0)
 	_check("batte ramassee", await _take("batte"))
 	# Un coup : on se place devant le zombie, on vise à la hauteur voulue, on frappe.

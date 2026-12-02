@@ -47,9 +47,11 @@ const EVENEMENTS := [
 	["porte_cogne", "Zombie qui cogne à une porte", "coups_c", -3.0],
 	["verre", "Vitre brisée", "verre_a", -2.0],
 	["planche", "Planche clouée ou arrachée", "marteau", -5.0],
+	["pluie", "Pluie", "averse_a", -10.0],
+	["feu", "Feu qui crépite", "crepitement", -6.0],
 	["vent", "Vent", "synthese", -16.0],
 ]
-const BOUCLES := ["souffle", "coeur", "vent"]
+const BOUCLES := ["souffle", "coeur", "vent", "pluie", "feu"]
 const SYNTHESES := ["pas_route", "pas_herbe", "pas_bois", "souffle", "coeur", "coup_vide", "coup_porte", "vent"]
 
 var general := 1.0

@@ -19,6 +19,7 @@ const FAIM_VIDE := 24000.0    # la réserve de nourriture en 6 h 40
 const MORT_DE_SOIF := 1200.0  # une fois à sec : 20 minutes
 const MORT_DE_FAIM := 3600.0
 const INCUBATION := 3600.0    # de la morsure à la mort, sans soins
+const MORT_DE_FROID := 1500.0 # une fois transi : 25 minutes
 const INTOXICATION := 900.0  # durée d'une intoxication alimentaire
 const CURE := 1200.0          # durée d'effet d'une boîte d'antibiotiques
 const GUERISON := 1800.0      # santé rendue de 0 à 100 quand tout va bien
@@ -26,6 +27,8 @@ const ZONES := ["bras gauche", "bras droit", "jambe gauche", "jambe droite", "to
 
 ## Pour les tests : fait passer le temps du corps plus vite.
 static var acceleration := 1.0
+## Pour les tests : coupe le froid, le temps de vérifier autre chose.
+static var froid := true
 
 
 static func neuf() -> Dictionary:
@@ -38,10 +41,22 @@ static func neuf() -> Dictionary:
 
 ## Fait passer "dt" secondes. "effort" : 0 immobile, 1 en pleine course.
 ## Renvoie {degats: points de santé perdus (négatif = rendus), messages, cause}.
-static func vivre(c: Dictionary, dt: float, effort: float) -> Dictionary:
+## "temperature" : celle qu'il fait là où se tient le joueur, en degrés.
+static func vivre(c: Dictionary, dt: float, effort: float, temperature := 12.0) -> Dictionary:
 	dt *= acceleration
 	var messages: Array[String] = []
 	var perte := 0.0
+	# Le froid : en dessous de 8 degrés on se refroidit, d'autant plus vite qu'il fait froid ;
+	# au-dessus, on se réchauffe. Un abri suffit la nuit ; sous la pluie, il faut un feu.
+	var chaleur: float = c.get("chaleur", 100.0)
+	if not froid:
+		temperature = 12.0
+	if temperature < 8.0:
+		chaleur -= (8.0 - temperature) * 0.022 * dt
+	else:
+		chaleur += (temperature - 8.0) * 0.05 * dt
+	chaleur = clampf(chaleur, 0.0, 100.0)
+	c["chaleur"] = chaleur
 	var cause := ""
 	var fievre: float = c["fievre"]
 
@@ -136,8 +151,12 @@ static func vivre(c: Dictionary, dt: float, effort: float) -> Dictionary:
 	if infection >= 1.0:
 		perte += 1000.0
 		cause = "de sa morsure"
-	# Ce qui remet sur pied : boire, manger, ne plus saigner, ne pas être malade.
-	if perte <= 0.0 and intox <= 0.0 and c["eau"] > 40.0 and c["nourriture"] > 40.0 and c["sang"] > 80.0 and fievre < 0.1 and infection < 0.0:
+	if chaleur <= 0.0:
+		perte += dt * 100.0 / MORT_DE_FROID
+		if cause == "":
+			cause = "de froid"
+	# Ce qui remet sur pied : boire, manger, ne plus saigner, ne pas être malade, ne pas geler.
+	if perte <= 0.0 and chaleur > 30.0 and intox <= 0.0 and c["eau"] > 40.0 and c["nourriture"] > 40.0 and c["sang"] > 80.0 and fievre < 0.1 and infection < 0.0:
 		perte -= dt * 100.0 / GUERISON
 
 	_seuil(c, messages, "soif1", c["eau"] < 50.0, "Tu as soif.")
@@ -148,6 +167,9 @@ static func vivre(c: Dictionary, dt: float, effort: float) -> Dictionary:
 	_seuil(c, messages, "faim3", c["nourriture"] < 8.0, "Tu ne tiendras plus longtemps sans manger.")
 	_seuil(c, messages, "sang1", c["sang"] < 75.0, "Tu te sens faible : tu perds du sang.")
 	_seuil(c, messages, "sang2", c["sang"] < 55.0, "Ta vue se brouille. Tu as perdu beaucoup de sang.")
+	_seuil(c, messages, "froid1", chaleur < 55.0, "Tu as froid.")
+	_seuil(c, messages, "froid2", chaleur < 25.0, "Tu grelottes. Il te faut un abri ou un feu.")
+	_seuil(c, messages, "froid3", chaleur <= 0.0, "Tu ne sens plus tes doigts.")
 	_seuil(c, messages, "intox", intox > 0.0, "Ton ventre se retourne. Tu vomis.")
 	_seuil(c, messages, "fievre1", fievre > 0.2, "Tu as des frissons.")
 	_seuil(c, messages, "fievre2", fievre > 0.5, "La fièvre monte, tu trembles.")
@@ -304,6 +326,13 @@ static func capacites(c: Dictionary) -> Dictionary:
 		vitesse = minf(vitesse, 0.9)
 	if c.get("intox", 0.0) > 0.0:
 		souffle = minf(souffle, 45.0)
+	var chaleur: float = c.get("chaleur", 100.0)
+	if chaleur < 55.0:
+		souffle = minf(souffle, 80.0)
+	if chaleur < 25.0:
+		souffle = minf(souffle, 60.0)
+		vitesse = minf(vitesse, 0.9)
+		force = minf(force, 0.8)
 	if c["eau"] < 8.0 or c["nourriture"] < 8.0 or c["sang"] < 50.0:
 		course = false
 	return {"vitesse": vitesse, "course": course, "souffle": maxf(souffle, 15.0), "force": force}
@@ -342,6 +371,12 @@ static func ressenti(c: Dictionary) -> Array[String]:
 		out.append("Tu tousses.")
 	if c.get("intox", 0.0) > 0.0:
 		out.append("Nausées, ventre retourné.")
+	if c.get("chaleur", 100.0) <= 0.0:
+		out.append("Transi, les doigts gourds.")
+	elif c.get("chaleur", 100.0) < 25.0:
+		out.append("Tu grelottes.")
+	elif c.get("chaleur", 100.0) < 55.0:
+		out.append("Tu as froid.")
 	if float(c["antibio"]) > 0.0:
 		out.append("Sous antibiotiques.")
 	for p: Dictionary in c["plaies"]:

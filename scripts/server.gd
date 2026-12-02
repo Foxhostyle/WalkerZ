@@ -8,6 +8,10 @@ const Layout := preload("res://scripts/layout.gd")
 const Corps := preload("res://scripts/corps.gd")
 
 const SAVE_VERSION := 4
+const FIRE_TIME := 600.0      # un feu allumé brûle dix minutes
+const FIRE_PLANK := 300.0     # une planche de plus : cinq minutes
+const FIRE_MAX := 1200.0
+const FIRE_WARMTH := 4.0      # à cette distance d'un feu, on se réchauffe
 const WATER_DAYS := 3.0       # jours de jeu pendant lesquels l'eau coule encore au robinet
 const DOOR_SLOW := 1.5        # secondes pour ouvrir ou fermer une porte en douceur
 const DOOR_QUIET := 2.0       # distance à laquelle une porte manœuvrée doucement s'entend
@@ -35,6 +39,9 @@ var players: Dictionary = {}  # pseudo -> {hp, items, corps} ; corps : voir corp
 var zombies: Dictionary = {}  # id de zombie -> {pos, yaw, hp, mode}
 var openings: Dictionary = {} # id d'ouverture -> état (voir layout.gd, "etat_initial")
 
+var rain := false             # il pleut
+var fires: Dictionary = {}    # id de feu -> {pos, reste (s)} : les feux de camp allumés
+var _weather_next := 0.0      # âge du monde auquel le temps se décide à nouveau
 var wave := 0                 # dernier jour dont la vague de zombies est arrivée
 var age := 0.0                # âge du monde, en secondes : il fait périmer la nourriture et tarir les robinets
 var searched: Dictionary = {} # id de meuble -> vrai s'il a été fouillé
@@ -62,6 +69,16 @@ func _process(delta: float) -> void:
 		if float(geste["reste"]) <= 0.0:
 			_gestes.erase(door)
 			_door_done(door, geste["cible"], false)
+	# Le temps qu'il fait : toutes les une à trois heures de jeu, il se remet à pleuvoir ou s'arrête.
+	if age >= _weather_next:
+		_weather_next = age + Items.JOUR / 24.0 * _rng.randf_range(1.0, 3.0)
+		rain = _rng.randf() < (0.55 if rain else 0.28)
+	for fire_id: int in fires.keys():
+		var feu: Dictionary = fires[fire_id]
+		feu["reste"] = float(feu["reste"]) - delta * (2.0 if rain and Layout.batiment_ici((feu["pos"] as Vector3).x, (feu["pos"] as Vector3).z).is_empty() else 1.0)
+		if float(feu["reste"]) <= 0.0:
+			fires.erase(fire_id)
+			Net.broadcast_fire(fire_id, feu["pos"], 0.0)
 	for body: Dictionary in _bodies.duplicate():
 		body["reste"] = float(body["reste"]) - delta
 		if float(body["reste"]) <= 0.0:
@@ -96,7 +113,8 @@ func _live(dt: float) -> void:
 				Net.broadcast_players()
 				Net.notify(peer, "Ta lampe s'éteint : les piles sont mortes.")
 				Net.send_inventory(peer, pdata["items"], int(pdata["hp"]))
-		var bilan: Dictionary = Corps.vivre(pdata["corps"], dt, effort)
+		var chez: Vector3 = Net.states[peer]["pos"] if Net.states.has(peer) else Vector3.ZERO
+		var bilan: Dictionary = Corps.vivre(pdata["corps"], dt, effort, temperature_at(chez))
 		for texte: String in bilan["messages"]:
 			Net.notify(peer, texte)
 		# Malade, on tousse : tout le monde l'entend, les zombies aussi.
@@ -175,6 +193,8 @@ func load_world() -> bool:
 	openings = data["openings"]
 	age = data.get("age", 0.0)
 	wave = data.get("wave", 0)
+	rain = data.get("rain", false)
+	fires = data.get("fires", {})
 	searched = data["searched"]
 	hidden = data["hidden"]
 	for id in zombies:
@@ -192,7 +212,7 @@ func save() -> void:
 	f.store_string(var_to_str({
 		"version": SAVE_VERSION, "next_id": next_id,
 		"items": items, "players": players, "zombies": zombies, "openings": openings,
-		"searched": searched, "hidden": hidden, "age": age, "wave": wave,
+		"searched": searched, "hidden": hidden, "age": age, "wave": wave, "rain": rain, "fires": fires,
 	}))
 
 
@@ -321,6 +341,23 @@ func use_item(peer: int, uid: int) -> void:
 	if not info.has("effet"):
 		return
 	var effet: Array = info["effet"]
+	if effet[0] == "feu":
+		if not Net.states.has(peer) or not _light_fire(peer, pdata):
+			return
+		# Une boîte d'allumettes en contient cinq.
+		it["etat"] = float(it.get("etat", info["coups"])) - 1.0
+		if float(it["etat"]) <= 0.0:
+			inv.erase(it)
+		_changed(peer, pdata)
+		return
+	if effet[0] == "pluie":
+		if not rain or not Net.states.has(peer) or not Layout.batiment_ici(Net.states[peer]["pos"].x, Net.states[peer]["pos"].z).is_empty():
+			Net.notify(peer, "Il faut être dehors, sous la pluie.")
+			return
+		it["type"] = "eau_robinet"   # de l'eau à purifier ou à faire bouillir, comme celle du robinet
+		Net.notify(peer, "La bouteille se remplit sous la pluie.")
+		_changed(peer, pdata)
+		return
 	if effet[0] == "piles":
 		for other in inv:
 			if other["type"] == "lampe" and float(other.get("etat", Items.TYPES["lampe"]["charge"])) < float(Items.TYPES["lampe"]["charge"]) * 0.9:
@@ -373,6 +410,73 @@ func use_item(peer: int, uid: int) -> void:
 	else:
 		inv.erase(it)
 	_changed(peer, pdata)
+
+
+# --- Le temps qu'il fait, le froid, le feu ---
+
+## La température à cet endroit : selon l'heure, la pluie, l'abri d'un toit et la chaleur d'un feu.
+func temperature_at(pos: Vector3) -> float:
+	var h := Layout.heure(age)
+	var t := 12.0 if h >= 8.5 and h < 18.5 else (3.0 if Layout.nuit(h) else 7.0)
+	var abrite := not Layout.batiment_ici(pos.x, pos.z).is_empty()
+	if abrite:
+		t += 6.0
+	elif rain:
+		t -= 5.0
+	for fire_id: int in fires:
+		if (fires[fire_id]["pos"] as Vector3).distance_to(pos) <= FIRE_WARMTH:
+			t += 20.0
+			break
+	return t
+
+
+## Allume un feu devant le joueur : il faut une planche. Renvoie vrai si le feu a pris.
+func _light_fire(peer: int, pdata: Dictionary) -> bool:
+	var planche := {}
+	for it in pdata["items"]:
+		if it["type"] == "planche":
+			planche = it
+	if planche.is_empty():
+		Net.notify(peer, "Il te faut une planche à brûler.")
+		return false
+	var feet: Vector3 = Net.states[peer]["pos"]
+	var yaw: float = Net.states[peer]["yaw"]
+	var ou := feet + Vector3(-sin(yaw), 0, -cos(yaw)) * 1.1
+	ou.y = 0.0
+	if rain and Layout.batiment_ici(ou.x, ou.z).is_empty() and _rng.randf() < 0.5:
+		Net.notify(peer, "L'allumette s'éteint sous la pluie.")
+		return true   # l'allumette est quand même perdue
+	(pdata["items"] as Array).erase(planche)
+	fires[next_id] = {"pos": ou, "reste": FIRE_TIME}
+	Net.broadcast_fire(next_id, ou, FIRE_TIME)
+	next_id += 1
+	Net.notify(peer, "Le feu prend.")
+	return true
+
+
+func fire_action(peer: int, fire_id: int, action: String) -> void:
+	var pdata := _alive(peer)
+	if pdata.is_empty() or not fires.has(fire_id) or not Net.states.has(peer):
+		return
+	var feu: Dictionary = fires[fire_id]
+	if (feu["pos"] as Vector3).distance_to(Net.states[peer]["pos"]) > OPENING_RANGE:
+		return
+	var voulu := "planche" if action == "nourrir" else "eau_robinet"
+	for it in pdata["items"]:
+		if it["type"] != voulu:
+			continue
+		if action == "nourrir":
+			(pdata["items"] as Array).erase(it)
+			feu["reste"] = minf(FIRE_MAX, float(feu["reste"]) + FIRE_PLANK)
+			Net.broadcast_fire(fire_id, feu["pos"], feu["reste"])
+		elif action == "bouillir":
+			it["type"] = "eau"
+			Net.notify(peer, "L'eau a bouilli : elle est sûre.")
+		else:
+			return
+		_changed(peer, pdata)
+		return
+	Net.notify(peer, "Il te faut une planche." if action == "nourrir" else "Tu n'as pas d'eau du robinet à faire bouillir.")
 
 
 ## La lampe torche : il en faut une, avec des piles. Allumée, elle se voit de loin.

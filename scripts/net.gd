@@ -16,6 +16,7 @@ signal health_changed(previous: int)
 signal body_changed
 signal opening_changed(opening_id: int)
 signal container_changed(container_id: int)
+signal fire_changed(fire_id: int)
 signal opening_moving(opening_id: int, to_open: bool, seconds: float)  # une porte qu'on manœuvre doucement
 signal notice(text: String)
 signal player_attacked(peer: int)
@@ -37,6 +38,8 @@ var health := 100
 var body: Dictionary = {}       # mon corps : soif, faim, sang, plaies (voir corps.gd)
 var states: Dictionary = {}       # id réseau -> {pos, yaw, pitch, speed}
 var zombies: Dictionary = {}      # id de zombie -> {pos, yaw, mode}
+var rain := false                 # il pleut
+var fires: Dictionary = {}        # id de feu -> {pos, reste} : les feux de camp allumés
 var start_day := 0.0              # pour essayer : jour de jeu auquel faire démarrer le monde (option --jour)
 var age := 0.0                    # âge du monde (s), pour savoir ce qui est avarié
 var containers: Dictionary = {}   # id de meuble -> vrai s'il a déjà été fouillé
@@ -86,6 +89,7 @@ func host(new_world := false) -> String:
 	zombies = server.zombies
 	openings = server.openings
 	containers = server.searched
+	fires = server.fires
 	my_name = _clean_name(my_name)
 	_add_player(1, my_name, my_tenue)
 	started.emit()
@@ -118,6 +122,8 @@ func leave() -> void:
 	zombies = {}
 	openings = {}
 	containers = {}
+	fires = {}
+	rain = false
 
 
 # --- Ce que chaque joueur envoie ---
@@ -236,7 +242,20 @@ func send_inventory(peer: int, items: Array, hp: int) -> void:
 
 ## L'état du corps d'un joueur, envoyé à lui seul.
 func send_body(peer: int, corps: Dictionary, hp: int, world_age := -1.0) -> void:
-	_to_peer(peer, "_body", [corps, hp, world_age])
+	_to_peer(peer, "_body", [corps, hp, world_age, server.rain if server != null else false])
+
+
+## Un feu de camp s'allume, change ou s'éteint (reste à 0).
+func broadcast_fire(fire_id: int, pos: Vector3, reste: float) -> void:
+	_fire.rpc(fire_id, pos, reste)
+
+
+## Agir sur un feu : "nourrir" (y mettre une planche) ou "bouillir" (une bouteille d'eau du robinet).
+func request_fire(fire_id: int, action: String) -> void:
+	if server != null:
+		server.fire_action(1, fire_id, action)
+	else:
+		_req_fire.rpc_id(1, fire_id, action)
 
 
 func send_respawn(peer: int) -> void:
@@ -352,6 +371,8 @@ func _register(pname: String, tenue: Dictionary) -> void:
 	var pdata := _add_player(id, pname, tenue)
 	_welcome.rpc_id(id, players, world_items, zombies, openings, containers, pdata["items"], int(pdata["hp"]))
 	send_body(id, pdata["corps"], int(pdata["hp"]))
+	for fire_id: int in fires:
+		_fire.rpc_id(id, fire_id, fires[fire_id]["pos"], fires[fire_id]["reste"])
 	broadcast_players()
 
 
@@ -420,6 +441,21 @@ func _req_opening(opening_id: int, action: String) -> void:
 
 
 @rpc("any_peer", "call_remote", "reliable")
+func _req_fire(fire_id: int, action: String) -> void:
+	if server != null:
+		server.fire_action(multiplayer.get_remote_sender_id(), fire_id, action)
+
+
+@rpc("authority", "call_local", "reliable")
+func _fire(fire_id: int, pos: Vector3, reste: float) -> void:
+	if reste <= 0.0:
+		fires.erase(fire_id)
+	else:
+		fires[fire_id] = {"pos": pos, "reste": reste}
+	fire_changed.emit(fire_id)
+
+
+@rpc("any_peer", "call_remote", "reliable")
 func _req_torch(on: bool) -> void:
 	if server != null:
 		server.set_torch(multiplayer.get_remote_sender_id(), on)
@@ -476,7 +512,8 @@ func _inventory(items: Array, hp: int) -> void:
 
 
 @rpc("authority", "call_remote", "reliable")
-func _body(corps: Dictionary, hp: int, world_age: float) -> void:
+func _body(corps: Dictionary, hp: int, world_age: float, raining: bool) -> void:
+	rain = raining
 	if world_age >= 0.0:
 		age = world_age
 	var previous := health
