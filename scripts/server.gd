@@ -899,9 +899,14 @@ func search(peer: int, container_id: int) -> void:
 	if Vector2(feet.x - repere.origin.x, feet.z - repere.origin.z).length() > OPENING_RANGE:
 		return
 	var taille: Vector3 = meuble["taille"]
-	if Net.world != null and not Net.world.reachable(feet + Vector3(0, 1.2, 0), repere.origin + Vector3(0, minf(taille.y * 0.5, 1.0), 0), maxf(taille.x, taille.z) * 0.5 + 0.35):
-		Net.notify(peer, "Tu n'arrives pas jusque-là.")
-		return
+	# Pas à travers un mur : si quelque chose arrête le bras, ce doit être le meuble lui-même.
+	if Net.world != null:
+		var touche: Variant = Net.world.first_hit(feet + Vector3(0, 1.2, 0), repere.origin + Vector3(0, minf(taille.y * 0.5, 1.0), 0))
+		if touche != null:
+			var loc: Vector3 = repere.affine_inverse() * (touche as Vector3)
+			if absf(loc.x) > taille.x / 2.0 + 0.06 or absf(loc.z) > taille.z / 2.0 + 0.06:
+				Net.notify(peer, "Tu n'arrives pas jusque-là.")
+				return
 	searched[container_id] = true
 	var contenu: Array = hidden[container_id]
 	# Le devant du meuble : le côté où se tient celui qui fouille.

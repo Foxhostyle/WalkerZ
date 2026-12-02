@@ -98,6 +98,12 @@ func reachable(from: Vector3, to: Vector3, marge: float) -> bool:
 	return not support.is_empty() and support["collider"] == hit["collider"]
 
 
+## Le premier obstacle du décor entre deux points (sa position), ou null si la voie est libre.
+func first_hit(from: Vector3, to: Vector3) -> Variant:
+	var hit := get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(from, to, 1))
+	return null if hit.is_empty() else hit["position"]
+
+
 ## Vrai si ce lit existe et que le joueur est assez près pour s'y coucher.
 func bed_near(lit_id: int, pos: Vector3) -> bool:
 	if lit_id < 0:

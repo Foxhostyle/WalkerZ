@@ -88,7 +88,12 @@ func _ready() -> void:
 			DirAccess.remove_absolute(dossier + "/" + f)
 	Net.notice.connect(func(texte: String) -> void:
 		_journal.append("message : " + texte)
-		_notes.append(texte))
+		# Les annonces faites à tout le monde ne sont pas la réponse à mon geste.
+		var annonce := false
+		for bout: String in [" a pris : ", " a tué un zombie", " n'a pas survécu", " se relève", " dit : "]:
+			annonce = annonce or texte.contains(bout)
+		if not annonce and not _notes.has(texte):
+			_notes.append(texte))
 	Sons.joue.connect(_entendu)
 	multiplayer.peer_disconnected.connect(func(id: int) -> void: _robots.erase(id))
 	await Net.started
@@ -254,7 +259,8 @@ func _bilan(defaut: String) -> String:
 
 ## Vrai si l'ordre en cours doit s'arrêter : une blessure, ou un zombie qui se met à foncer par ici.
 func _danger(moi: CharacterBody3D) -> String:
-	if Net.health < _sante_debut:
+	# Une blessure coupe ce qu'on faisait sur place ; en marche, on continue (on fuit peut-être).
+	if Net.health < _sante_debut and not _ordre.begins_with("aller"):
 		return "INTERROMPU : tu viens d'être blessé."
 	for id: int in Net.world._zombies:
 		var z: Node3D = Net.world._zombies[id]
@@ -264,8 +270,10 @@ func _danger(moi: CharacterBody3D) -> String:
 		var d := z.global_position.distance_to(moi.global_position)
 		# Seulement s'il vient vers moi : un zombie qui en poursuit un autre ne me regarde pas.
 		var vers_moi := (-z.global_transform.basis.z).dot((moi.global_position - z.global_position).normalized()) > 0.5
-		if d < 12.0 and vers_moi and not _chasseurs.has(id):
-			return "INTERROMPU : le zombie %d fonce par ici, à %.0f m." % [id, d]
+		# Il faut le voir venir, ou qu'il soit tout près.
+		var visible: bool = d < 4.0 or Net.world.line_clear(moi.global_position + Vector3(0, 1.6, 0), z.global_position + Vector3(0, 1.3, 0))
+		if d < 12.0 and vers_moi and visible and not _chasseurs.has(id):
+			return "INTERROMPU : le zombie %d fonce sur toi, à %.0f m, en (%.0f, %.0f)." % [id, d, z.global_position.x, z.global_position.z]
 	return ""
 
 
