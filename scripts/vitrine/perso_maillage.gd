@@ -21,6 +21,7 @@ const COTES := 14
 enum { TISSU, PEAU, CUIR, CHEVEUX, BOIS, JEAN, LAINE, OEIL, VISAGE }
 
 const Tenue := preload("res://scripts/tenue.gd")
+const Ref := preload("res://scripts/vitrine/tete_ref.gd")
 
 const AVANT := -PI / 2.0   # angle du milieu du devant sur un anneau du tronc
 
@@ -1055,24 +1056,16 @@ func _main(k: int, couleur: Color, pose: String) -> void:
 
 ## Le crâne et le visage : une direction (depuis le centre de la tête) donne un point de la surface.
 ## Tout est en mètres pour une taille de référence ; le visage regarde vers -Z.
-## On sculpte d'abord un visage type (les yeux, le nez, la bouche y sont toujours au même
+## On part d'un visage type (les yeux, le nez, la bouche y sont toujours au même
 ## endroit : l'affichage s'y repère), puis on le déforme selon les traits du personnage.
 func _forme_tete(d: Vector3) -> Vector3:
-	var lx := 0.077
-	var ly := 0.114
-	var lz := 0.097
-	var p := Vector3(d.x * lx, d.y * ly, d.z * lz)
-	# La mâchoire : la moitié basse se resserre vers le menton, mais l'angle reste marqué.
-	p.x *= 1.0 - 0.2 * smoothstep(0.0, -0.9, d.y)
-	p.x *= 1.0 + 0.1 * smoothstep(-0.25, -0.6, d.y) * smoothstep(-0.95, -0.7, d.y)
-	if d.z > 0.0:
-		# L'arrière du bas rentre vers la nuque ; l'occiput ressort.
-		p.z *= 1.0 - 0.4 * smoothstep(-0.05, -0.8, d.y)
-		p.z += 0.007 * smoothstep(0.2, 0.9, d.z) * smoothstep(-0.3, 0.3, d.y)
-	else:
-		p.z *= 0.96
-	# Le dessous du menton est plat ; une mâchoire morte pend un peu.
-	p.y = maxf(p.y, -ly * (0.93 if _mort else 0.89))
+	# La forme générale vient d'une tête de référence (voir tete_ref.gd) : un crâne plus long que
+	# large, des tempes plates, des pommettes, une mâchoire à angle, un menton. Un rang de sommets
+	# reste à hauteur constante : la ligne de la bouche est un rang.
+	var rho := Ref.rayon(d)
+	var plat := Vector2(d.x, d.z)
+	plat = plat.normalized() if plat.length_squared() > 1e-12 else Vector2.ZERO
+	var p := Vector3(plat.x * rho, Ref.hauteur(d), plat.y * rho)
 	var face := smoothstep(-0.2, -0.62, d.z)
 	var fx := p.x
 	var fy := p.y
@@ -1080,37 +1073,25 @@ func _forme_tete(d: Vector3) -> Vector3:
 	if face > 0.0:
 		var ax := absf(fx)
 		var out := 0.0
-		# Front bombé, arcades.
-		out += 0.003 * exp(-pow((fy - 0.06) / 0.025, 2.0) - pow(fx / 0.05, 2.0))
-		out += 0.0055 * (1.0 + 0.5 * float(_vis["arcade"])) * exp(-pow((fy - 0.032) / 0.009, 2.0) - pow(fx / 0.052, 2.0)) * (0.7 + 0.3 * smoothstep(0.0, 0.02, ax))
-		# L'oeil : une orbite creuse, le globe qui la remplit, la paupière qui le couvre.
+		# Par-dessus la référence : ce qui distingue un visage d'un autre, et un mort d'un vivant.
+		# Arcades plus ou moins fortes.
+		out += 0.003 * (0.35 + float(_vis["arcade"])) * exp(-pow((fy - 0.032) / 0.009, 2.0) - pow(fx / 0.052, 2.0)) * (0.7 + 0.3 * smoothstep(0.0, 0.02, ax))
+		# L'oeil : l'orbite se creuse chez le mort ; la paupière bombe sur le globe.
 		var ex := ax - 0.031
 		var ey := fy - 0.013
-		out -= (0.0125 if _mort else 0.0095) * exp(-pow(ex / 0.0155, 2.0) - pow(ey / 0.011, 2.0))
-		out += 0.0056 * exp(-pow(ex / 0.0105, 2.0) - pow(ey / 0.0075, 2.0))
-		out += 0.0022 * exp(-pow(ex / 0.014, 2.0) - pow((ey - 0.0085) / 0.003, 2.0))
-		# Le nez : une arête étroite qui s'élargit, une pointe ronde, deux ailes, et le dessous qui tombe net.
-		var arete := smoothstep(0.034, -0.02, fy) * smoothstep(-0.04, -0.03, fy)
-		var large := lerpf(0.0065, 0.0105, smoothstep(0.02, -0.03, fy))
-		var nez := 0.019 * exp(-pow(fx / large, 2.0)) * arete
-		nez += 0.006 * exp(-pow(fx / 0.009, 2.0) - pow((fy + 0.027) / 0.007, 2.0))
-		nez += 0.0055 * exp(-pow((ax - 0.0125) / 0.0055, 2.0) - pow((fy + 0.031) / 0.0055, 2.0))
-		out += nez * (1.0 + 0.25 * float(_vis["nez"]))
-		# Pommettes, joues, tempes.
-		out += 0.0045 * exp(-pow((ax - 0.046) / 0.016, 2.0) - pow((fy + 0.01) / 0.013, 2.0))
+		if _mort:
+			out -= 0.0035 * exp(-pow(ex / 0.0155, 2.0) - pow(ey / 0.011, 2.0))
+		out += 0.0012 * exp(-pow(ex / 0.0105, 2.0) - pow(ey / 0.0065, 2.0))
+		# Le nez : plus ou moins long.
+		out += 0.0045 * float(_vis["nez"]) * exp(-pow(fx / 0.011, 2.0) - pow((fy + 0.018) / 0.02, 2.0))
+		# Joues pleines ou creuses.
 		out += 0.004 * (float(_vis["joues"]) - (1.6 if _mort else 0.0)) * exp(-pow((ax - 0.039) / 0.02, 2.0) - pow((fy + 0.045) / 0.022, 2.0))
-		out -= 0.003 * exp(-pow((ax - 0.06) / 0.012, 2.0) - pow((fy - 0.035) / 0.02, 2.0))
-		# Le pli qui descend de l'aile du nez au coin de la bouche.
-		out -= 0.0018 * exp(-pow((ax - 0.0135 + (fy + 0.034) * 0.48) / 0.004, 2.0)) * smoothstep(-0.03, -0.036, fy) * smoothstep(-0.066, -0.056, fy)
-		# La bouche : un museau, deux lèvres, la fente entre elles, le creux sous la lèvre, le menton.
+		# La bouche : deux lèvres plus ou moins charnues, et la fente entre elles.
 		var bx := exp(-pow(fx / 0.026, 2.0))
-		var charnu := 1.0 + 0.35 * float(_vis["levres"])
-		out += 0.005 * exp(-pow(fx / 0.03, 2.0) - pow((fy + 0.058) / 0.017, 2.0))
-		out += 0.0026 * charnu * bx * exp(-pow((fy + 0.0545) / 0.0035, 2.0))
-		out += 0.0032 * charnu * bx * exp(-pow((fy + 0.0645) / 0.0042, 2.0))
+		var charnu := 0.6 + 0.5 * float(_vis["levres"])
+		out += 0.0016 * charnu * bx * exp(-pow((fy + 0.0545) / 0.0035, 2.0))
+		out += 0.002 * charnu * bx * exp(-pow((fy + 0.0645) / 0.0042, 2.0))
 		out -= (0.004 if _mort else 0.0022) * exp(-pow(fx / 0.02, 2.0) - pow((fy + 0.0592) / 0.002, 2.0))
-		out -= 0.003 * exp(-pow(fx / 0.022, 2.0) - pow((fy + 0.075) / 0.005, 2.0))
-		out += 0.007 * exp(-pow(fx / 0.02, 2.0) - pow((fy + 0.09) / 0.012, 2.0))
 		p.z -= out * face
 	# Les traits propres au personnage déforment le visage type.
 	p.x *= (1.0 + 0.11 * float(_vis["machoire"]) * smoothstep(-0.01, -0.07, fy)) * (1.0 + 0.035 * float(_vis["crane"]))

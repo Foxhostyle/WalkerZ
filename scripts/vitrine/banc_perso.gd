@@ -2,7 +2,7 @@ extends Node3D
 ## Banc d'essai des personnages de la vitrine : un trajet réel (départ, arrêt, virage,
 ## changement d'allure), les actions, et l'export des positions d'articulations image par image.
 ## Options (après "--") : --perso=zombie|survivant|duo  --scenario=trajet|ligne|actions|chute|repos
-##   --vue=profil|face|trois|silhouette|large|portrait|rang  --csv=CHEMIN  --sol=plat|bosses  --graine=N
+##   --vue=profil|face|trois|silhouette|large|portrait|rang|tete --photo=CHEMIN  --csv=CHEMIN  --sol=plat|bosses  --graine=N
 ##   --rang=N : N personnages côte à côte, graines successives (pour comparer les apparences)
 ##   --ecart=M : distance entre deux personnages du rang
 ##   --tour=ANGLE : tourne les personnages du rang (degrés), pour les voir de dos ou de profil
@@ -39,6 +39,9 @@ func _ready() -> void:
 		var p: Node3D = Personnage.new()
 		p.type = types[k]
 		p.graine = int(_args.get("graine", "0")) + (k if rang > 0 else 0)
+		p.casque = _args.has("casque")
+		p.champignon = _args.has("champignon")
+		p.tete_stade = int(_args.get("crane", "0"))
 		if _args.get("sol", "plat") == "bosses":
 			p.sol = _bosses
 		add_child(p)
@@ -100,6 +103,11 @@ func _process(delta: float) -> void:
 	_placer_camera()
 	if _csv != null:
 		_exporter()
+	# --photo=CHEMIN : enregistre l'image (après --attente images, 40 par défaut) et quitte.
+	if _args.has("photo") and _image == int(_args.get("attente", "40")):
+		await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png(_args["photo"])
+		get_tree().quit()
 
 
 func _avancer(k: int, delta: float) -> void:
@@ -166,6 +174,15 @@ func _placer_camera() -> void:
 			var haut := float(_args.get("haut", "1.55"))
 			_cam.position = centre + Vector3(0.5, haut + 0.05, float(_args.get("recul", "2.4")))
 			_cam.look_at(centre + Vector3(0, haut, 0))
+		"tete":
+			# La tête en gros plan, sans perspective : pour juger sa forme (avec --rang=1 --tour=ANGLE).
+			_cam.projection = Camera3D.PROJECTION_ORTHOGONAL
+			_cam.size = float(_args.get("taille", "0.46"))
+			# On vise l'os de la tête : un zombie voûté la porte plus bas et plus en avant.
+			var sq: Skeleton3D = _persos[0]._sq
+			var os_tete := sq.global_transform * sq.get_bone_global_pose(sq.find_bone("tete")).origin
+			_cam.position = Vector3(centre.x, os_tete.y + float(_args.get("haut", "0.07")), os_tete.z + 3.0)
+			_cam.rotation = Vector3.ZERO
 		"rang":
 			_cam.fov = 30
 			_cam.position = centre + Vector3(0.0, 1.25, float(_args.get("recul", "5.2")))
