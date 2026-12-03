@@ -22,6 +22,7 @@ signal notice(text: String)
 signal player_attacked(peer: int)
 signal zombie_event(zombie_id: int, kind: String)
 signal zombie_added(zombie_id: int)
+signal zombie_removed(zombie_id: int)
 signal respawned
 
 const MAX_CLIENTS := 5  # 6 joueurs avec l'hôte
@@ -311,6 +312,12 @@ func broadcast_zombie_added(zombie_id: int, data: Dictionary) -> void:
 	zombie_added.emit(zombie_id)
 
 
+## Un zombie sort du monde visible : trop loin de tous, l'hôte ne le suit plus que de loin.
+func broadcast_zombie_removed(zombie_id: int) -> void:
+	_zombie_removed.rpc(zombie_id)
+	zombie_removed.emit(zombie_id)
+
+
 func send_zombie_event(zombie_id: int, kind: String) -> void:
 	_zombie_event.rpc(zombie_id, kind)
 
@@ -594,6 +601,12 @@ func _zombie_state(zombie_id: int, pos: Vector3, yaw: float, mode: String) -> vo
 func _zombie_added(zombie_id: int, data: Dictionary) -> void:
 	zombies[zombie_id] = data
 	zombie_added.emit(zombie_id)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _zombie_removed(zombie_id: int) -> void:
+	zombies.erase(zombie_id)
+	zombie_removed.emit(zombie_id)
 
 
 @rpc("authority", "call_local", "reliable")

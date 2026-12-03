@@ -36,7 +36,8 @@ var save_file := "user://monde.sav"
 var next_id := 0
 var items: Dictionary = {}    # id d'objet -> {type, pos} : objets posés dans le monde
 var players: Dictionary = {}  # pseudo -> {hp, items, corps} ; corps : voir corps.gd ; items : [{uid, type, slot, x, y, rot}]
-var zombies: Dictionary = {}  # id de zombie -> {pos, yaw, hp, mode}
+var zombies: Dictionary = {}  # id de zombie -> {pos, yaw, hp, mode} : ceux qui ont un corps, près des joueurs
+var dormants: Dictionary = {} # les autres, loin de tous : même fiche, suivis de loin (voir "_veiller")
 var openings: Dictionary = {} # id d'ouverture -> état (voir layout.gd, "etat_initial")
 
 var rain := false             # il pleut
@@ -87,9 +88,13 @@ func _process(delta: float) -> void:
 		if float(body["reste"]) <= 0.0:
 			_bodies.erase(body)
 			# Un mort récent se relève lent et maladroit ; et pas au-delà de ce que le village peut porter.
-			if _alive_zombies() < MAX_ZOMBIES:
+			if _alive_zombies(body["pos"]) < MAX_ZOMBIES:
 				spawn_zombie("rodeur", body["pos"])
 				Net.notify_all("Le corps %s se relève." % _de(body["nom"]))
+	_veille += delta
+	if _veille >= 0.5:
+		_veiller(_veille)
+		_veille = 0.0
 	if int(age / Items.JOUR) > wave:
 		wave = int(age / Items.JOUR)
 		_arrivals(wave)
@@ -153,6 +158,7 @@ func new_world() -> void:
 	items = {}
 	players = {}
 	zombies = {}
+	dormants = {}
 	for def in Layout.initial_items():
 		items[next_id] = def
 		next_id += 1
@@ -160,6 +166,9 @@ func new_world() -> void:
 	for i in spawns.size():
 		# Au premier jour : des rôdeurs, lents, et un vif sur cinq.
 		zombies[i] = {"pos": spawns[i], "yaw": float(i) * 1.7, "hp": ZOMBIE_HP, "mode": "idle", "genre": "vif" if i % 5 == 0 else "rodeur"}
+	var campagne := Layout.zombies_campagne()
+	for i in campagne.size():
+		zombies[spawns.size() + i] = {"pos": campagne[i][0], "yaw": float(i) * 2.3, "hp": ZOMBIE_HP, "mode": "idle", "genre": campagne[i][1]}
 	wave = 0
 	openings = {}
 	for o: Dictionary in Layout.toutes_ouvertures():
@@ -206,6 +215,15 @@ func load_world() -> bool:
 	items = data["items"]
 	players = data["players"]
 	zombies = data["zombies"]
+	zombies.merge(data.get("dormants", {}))
+	dormants = {}
+	if not data.has("dormants"):
+		# Une sauvegarde d'avant les zombies de la campagne : ils arrivent maintenant.
+		for z: Array in Layout.zombies_campagne():
+			var id := 0
+			for existing: int in zombies:
+				id = maxi(id, existing + 1)
+			zombies[id] = {"pos": z[0], "yaw": float(id) * 2.3, "hp": ZOMBIE_HP, "mode": "idle", "genre": z[1]}
 	openings = data["openings"]
 	age = data.get("age", 0.0)
 	wave = data.get("wave", 0)
@@ -234,7 +252,7 @@ func save() -> void:
 		return
 	f.store_string(var_to_str({
 		"version": SAVE_VERSION, "next_id": next_id,
-		"items": items, "players": players, "zombies": zombies, "openings": openings,
+		"items": items, "players": players, "zombies": zombies, "dormants": dormants, "openings": openings,
 		"searched": searched, "hidden": hidden, "age": age, "wave": wave, "rain": rain, "fires": fires,
 	}))
 
@@ -654,19 +672,95 @@ func spawn_zombie(genre: String, pos: Vector3) -> int:
 	var id := 0
 	for existing: int in zombies:
 		id = maxi(id, existing + 1)
+	for existing: int in dormants:
+		id = maxi(id, existing + 1)
 	zombies[id] = {"pos": pos, "yaw": _rng.randf() * TAU, "hp": ZOMBIE_HP * (3 if genre == "coriace" else 1), "mode": "idle", "genre": genre}
 	if genre == "casque":
 		zombies[id]["casque"] = HELMET
+	_arrives[id] = Time.get_ticks_msec()
 	Net.broadcast_zombie_added(id, zombies[id])
 	return id
 
 
-func _alive_zombies() -> int:
+## Les zombies debout à moins de "rayon" de ce point, éveillés ou non.
+func _alive_zombies(pos: Vector3, rayon := 300.0) -> int:
 	var n := 0
-	for id: int in zombies:
-		if zombies[id]["mode"] != "dead":
-			n += 1
+	for fiches: Dictionary in [zombies, dormants]:
+		for id: int in fiches:
+			if fiches[id]["mode"] != "dead" and (fiches[id]["pos"] as Vector3).distance_to(pos) < rayon:
+				n += 1
 	return n
+
+
+# --- Les zombies loin de tout le monde ---
+# Un zombie n'a un corps (qui voit, entend, marche, se cogne aux murs) que près d'un joueur.
+# Plus loin, il n'est plus qu'une fiche : il dérive lentement, et marche vers les grands bruits.
+
+const EVEIL := 150.0          # à moins de ça d'un joueur, il reprend corps
+const SOMMEIL := 185.0        # au-delà de ça de tous les joueurs, il le perd
+const PAS_LOINTAIN := 1.3     # mètres par seconde, quand il va quelque part sans qu'on le voie
+var _veille := 0.0
+var _arrives: Dictionary = {}   # id -> l'instant où il est apparu : il garde son corps quelques secondes
+
+
+func _veiller(dt: float) -> void:
+	var joueurs: Array[Vector3] = []
+	for peer: int in Net.states:
+		if Net.states[peer].has("pos"):
+			joueurs.append(Net.states[peer]["pos"])
+	if joueurs.is_empty():
+		return
+	for id: int in zombies.keys():
+		if _au_plus_pres(zombies[id]["pos"], joueurs) > SOMMEIL and Time.get_ticks_msec() - int(_arrives.get(id, -10000)) > 3000:
+			_arrives.erase(id)
+			var fiche: Dictionary = zombies[id]
+			if Net.world != null:
+				var but: Variant = Net.world.zombie_goal(id)
+				if but != null:
+					fiche["but"] = but
+			zombies.erase(id)
+			dormants[id] = fiche
+			Net.broadcast_zombie_removed(id)
+	for id: int in dormants.keys():
+		var fiche: Dictionary = dormants[id]
+		if _au_plus_pres(fiche["pos"], joueurs) < EVEIL:
+			dormants.erase(id)
+			zombies[id] = fiche
+			Net.broadcast_zombie_added(id, fiche)
+			continue
+		if fiche["mode"] == "dead":
+			continue
+		var ici: Vector3 = fiche["pos"]
+		if not fiche.has("but"):
+			# De temps en temps, il change de place.
+			if _rng.randf() < 0.01 * dt:
+				var angle := _rng.randf() * TAU
+				fiche["but"] = ici + Vector3(cos(angle), 0, sin(angle)) * _rng.randf_range(4.0, 14.0)
+			continue
+		var vers: Vector3 = (fiche["but"] as Vector3) - ici
+		vers.y = 0.0
+		if vers.length() < 1.5:
+			fiche.erase("but")
+			continue
+		var pas := vers.normalized() * minf(PAS_LOINTAIN * dt, vers.length())
+		var la := ici + pas
+		# Il ne traverse pas les murs : devant une maison, il la longe, ou renonce.
+		if Layout.batiment_ici(ici.x, ici.z, 0.4).is_empty() and not Layout.batiment_ici(la.x, la.z, 0.4).is_empty():
+			la = ici + Vector3(-pas.z, 0, pas.x)
+			if not Layout.batiment_ici(la.x, la.z, 0.4).is_empty():
+				fiche.erase("but")
+				continue
+		la.x = clampf(la.x, -Layout.LONG + 2.0, Layout.LONG - 2.0)
+		la.z = clampf(la.z, -Layout.TERRAIN + 2.0, Layout.TERRAIN - 2.0)
+		fiche["pos"] = la
+		fiche["yaw"] = atan2(-pas.x, -pas.z)
+
+
+func _au_plus_pres(pos: Vector3, points: Array[Vector3]) -> float:
+	var d := INF
+	for p in points:
+		d = minf(d, p.distance_to(pos))
+	return d
 
 
 ## « de Bruno », « d'Alice ».
@@ -676,20 +770,24 @@ static func _de(nom: String) -> String:
 
 func _count_genre(genre: String) -> int:
 	var n := 0
-	for id: int in zombies:
-		if zombies[id]["mode"] != "dead" and zombies[id].get("genre", "") == genre:
-			n += 1
+	for fiches: Dictionary in [zombies, dormants]:
+		for id: int in fiches:
+			if fiches[id]["mode"] != "dead" and fiches[id].get("genre", "") == genre:
+				n += 1
 	return n
 
 
 ## Chaque nouveau jour amène une vague par les routes. Les claqueurs apparaissent le deuxième
 ## jour, les casqués le troisième : l'épidémie a eu le temps de gagner les casernes.
 func _arrivals(day: int) -> void:
-	var alive := 0
-	for id: int in zombies:
-		if zombies[id]["mode"] != "dead":
-			alive += 1
-	var count := mini(3 + day, MAX_ZOMBIES - alive)
+	# La vague vient vers un des survivants, par la route, des deux côtés.
+	var vivants: Array[Vector3] = []
+	for peer: int in Net.states:
+		if Net.players.has(peer) and not Net.players[peer]["dead"] and Net.states[peer].has("pos"):
+			vivants.append(Net.states[peer]["pos"])
+	var chez: Vector3 = vivants[_rng.randi() % vivants.size()] if not vivants.is_empty() else Vector3.ZERO
+	var au_village := Layout.ZONE.grow(30.0).has_point(Vector2(chez.x, chez.z))
+	var count := mini(3 + day, MAX_ZOMBIES - _alive_zombies(chez))
 	for i in count:
 		var tirage := _rng.randf()
 		var genre := "rodeur"
@@ -701,8 +799,23 @@ func _arrivals(day: int) -> void:
 			genre = "coriace"
 		elif tirage > 0.85:
 			genre = "vif"
-		var porte: Vector3 = Layout.ARRIVEES[_rng.randi() % Layout.ARRIVEES.size()]
-		spawn_zombie(genre, porte + Vector3(_rng.randf_range(-2.0, 2.0), 0, _rng.randf_range(-2.0, 2.0)))
+		if au_village:
+			var porte: Vector3 = Layout.ARRIVEES[_rng.randi() % Layout.ARRIVEES.size()]
+			spawn_zombie(genre, porte + Vector3(_rng.randf_range(-2.0, 2.0), 0, _rng.randf_range(-2.0, 2.0)))
+			continue
+		# Hors du village : ils arrivent de loin sur la route, et marchent vers là où l'on se trouvait.
+		var x := clampf(chez.x + (1.0 if _rng.randf() < 0.5 else -1.0) * _rng.randf_range(190.0, 260.0), -Layout.LONG + 10.0, Layout.LONG - 10.0)
+		var id := spawn_zombie(genre, Vector3(x, 0, Layout.z_route(x) + _rng.randf_range(-2.5, 2.5)))
+		var angle := _rng.randf() * TAU
+		zombies[id]["but"] = chez + Vector3(cos(angle), 0, sin(angle)) * _rng.randf_range(5.0, 30.0)
+
+
+## Un grand bruit porte loin : les zombies sans corps, au-delà de la vue, se mettent en route.
+func _alerter_lointains(pos: Vector3, rayon: float) -> void:
+	for id: int in dormants:
+		var fiche: Dictionary = dormants[id]
+		if fiche["mode"] != "dead" and (fiche["pos"] as Vector3).distance_to(pos) < rayon * (0.6 if rain else 1.0):
+			fiche["but"] = pos
 
 
 # --- Portes et fenêtres ---
@@ -722,6 +835,7 @@ func _noise(pos: Vector3, radius: float, sound: String) -> void:
 	if Net.world != null:
 		for zombie in Net.world.zombie_nodes():
 			zombie.hear(pos, radius)
+	_alerter_lointains(pos, radius)
 
 
 func _opening_changed(opening_id: int) -> void:
@@ -1078,6 +1192,7 @@ func _shoot(peer: int, pdata: Dictionary, weapon: Dictionary) -> void:
 	var touche: Node = null
 	var plus_pres := float(weapon["portee"])
 	var a_la_tete := false
+	_alerter_lointains(feet, GUN_NOISE * 2.8)
 	for zombie in Net.world.zombie_nodes():
 		if zombie.is_dead():
 			continue

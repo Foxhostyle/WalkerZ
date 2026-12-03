@@ -11,7 +11,7 @@ const Decor := preload("res://scripts/decor.gd")
 
 var hud: CanvasLayer
 
-var _decor: NavigationRegion3D
+var _decor: Node3D
 var _players: Dictionary = {}     # id réseau -> noeud joueur
 var _zombies: Dictionary = {}     # id de zombie -> noeud zombie
 var _item_nodes: Dictionary = {}  # id d'objet -> noeud
@@ -24,6 +24,11 @@ var _ouvertures: Dictionary = {}  # id d'ouverture -> {spec, plein, vise, repere
 # des joueurs, dalle par dalle. L'hôte garde en plus le village, où vivent les zombies.
 const PORTEE_CHARGE := 130.0      # on monte les dalles à moins de cette distance d'un joueur
 const PORTEE_GARDE := 190.0       # on les démonte au-delà de celle-ci
+const PORTEE_HOTE := 60.0         # l'hôte voit plus large : les zombies éveillés ont besoin de murs
+var _trajets: Dictionary = {}     # dalle -> la région où les zombies trouvent leur chemin (null : en calcul)
+var _calculs: Dictionary = {}     # dalle -> [numéro de tâche, la carte en cours de calcul]
+var trajets_prets := 0            # nombre de dalles dont les trajets sont calculés
+var _trajets_voulus: Array = []   # [distance, dalle] : celles qui attendent leur calcul, les plus proches d'abord
 var _batis: Dictionary = {}       # numéro de bâtiment -> [ses murs et meubles, ses ouvrants]
 var _dalles: Dictionary = {}      # dalle chargée -> vrai
 var _a_monter: Array[int] = []    # bâtiments qui attendent leur tour
@@ -35,16 +40,14 @@ var _ouvrants_ici: Node3D
 func _ready() -> void:
 	Net.world = self
 	_build_environment()
-	_decor = NavigationRegion3D.new()
+	_decor = Node3D.new()
 	_decor.name = "Decor"
 	add_child(_decor)
 	_ouvrants = Node3D.new()
 	_ouvrants.name = "Ouvrants"
 	add_child(_ouvrants)
+	NavigationServer3D.map_set_edge_connection_margin(get_world_3d().navigation_map, 0.6)
 	_build_block()
-	# L'hôte calcule les trajets des zombies ; un robot de test, ceux de son personnage.
-	if Net.server != null or Net.robot:
-		_bake_navigation()
 
 	hud = Hud.new()
 	add_child(hud)
@@ -65,10 +68,14 @@ func _ready() -> void:
 	Net.player_attacked.connect(_on_player_attacked)
 	Net.zombie_event.connect(_on_zombie_event)
 	Net.zombie_added.connect(_spawn_zombie)
+	Net.zombie_removed.connect(_remove_zombie)
 	_sync_players()
 
 
 func _exit_tree() -> void:
+	for dalle: Vector2i in _calculs:
+		WorkerThreadPool.wait_for_task_completion(_calculs[dalle][0])
+	_calculs.clear()
 	if Net.world == self:
 		Net.world = null
 	for ev: String in Sons.BOUCLES:
@@ -83,6 +90,13 @@ func _process(delta: float) -> void:
 	if _chrono_dalles <= 0.0:
 		_chrono_dalles = 0.4
 		_suivre_dalles()
+	# Les trajets : on relève les calculs finis, et on lance les suivants, les plus proches d'abord.
+	if not _calculs.is_empty() or not _trajets_voulus.is_empty():
+		_relever_trajets()
+		while not _trajets_voulus.is_empty() and _calculs.size() < maxi(1, OS.get_processor_count() - 2):
+			var dalle: Vector2i = (_trajets_voulus.pop_front() as Array)[1]
+			if not _trajets.has(dalle):
+				_calculer_trajets(dalle, false)
 	# Les bâtiments en attente : quelques-uns par image, pour ne pas faire sauter l'affichage.
 	var debut := Time.get_ticks_usec()
 	while not _a_monter.is_empty() and Time.get_ticks_usec() - debut < 1500:
@@ -107,7 +121,8 @@ func _foyers() -> Array[Vector3]:
 	return out
 
 
-func _garde_village() -> bool:
+## L'hôte calcule les trajets des zombies ; un robot de test, ceux de son personnage.
+func _calcule_trajets() -> bool:
 	return Net.server != null or Net.robot
 
 
@@ -115,23 +130,128 @@ func _garde_village() -> bool:
 ## "tout_de_suite" : sans attendre (au lancement, ou quand un joueur est déjà sur place).
 func _suivre_dalles(tout_de_suite := false) -> void:
 	var foyers := _foyers()
-	for dalle: Vector2i in Layout.dalles_baties():
+	var plus := PORTEE_HOTE if Net.server != null else 0.0
+	var voulus: Array = []
+	for dalle: Vector2i in Layout.dalles():
 		var d := 1e9
 		for f in foyers:
 			d = minf(d, Layout.distance_dalle(dalle, f))
-		var village := _garde_village() and Layout.rect_dalle(dalle).intersects(Layout.ZONE)
+		if _calcule_trajets():
+			if _trajets.has(dalle):
+				if d > PORTEE_GARDE + plus:
+					_oublier_trajets(dalle)
+			elif d < PORTEE_CHARGE + plus:
+				if tout_de_suite and d < 45.0:
+					_calculer_trajets(dalle, true)
+				else:
+					voulus.append([d, dalle])
+		if Layout.batiments_dalle(dalle).is_empty():
+			continue
 		if _dalles.has(dalle):
-			if d > PORTEE_GARDE and not village:
+			if d > PORTEE_GARDE + plus:
 				_dalles.erase(dalle)
 				for index: int in Layout.batiments_dalle(dalle):
 					_demonter(index)
-		elif d < PORTEE_CHARGE or village:
+		elif d < PORTEE_CHARGE + plus:
 			_dalles[dalle] = true
 			for index: int in Layout.batiments_dalle(dalle):
 				if tout_de_suite or d < 45.0:
 					_monter(index)
 				elif not _a_monter.has(index):
 					_a_monter.append(index)
+	voulus.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
+	_trajets_voulus = voulus
+
+
+# --- Les trajets des zombies, dalle par dalle ---
+
+static var _fixes: Array = []
+
+
+## Les volumes fixes hors des bâtiments : épaves, poteaux, troncs, mobilier de la place.
+static func volumes_fixes() -> Array:
+	if _fixes.is_empty():
+		for epave: Array in Layout.EPAVES:
+			_fixes.append([Vector3(4.2, 1.4, 1.8), Transform3D(Basis.IDENTITY, (epave[0] as Vector3) + Vector3(0, 0.7, 0))])
+		for solide: Array in Decor.solides():
+			_fixes.append([solide[0], Transform3D(Basis.IDENTITY, solide[1])])
+	return _fixes
+
+
+## (fil de travail) Calcule où l'on peut marcher dans une dalle. Le calcul déborde d'un mètre
+## sur les voisines puis rogne ce mètre : ainsi deux dalles voisines se rejoignent bord à bord.
+static func _tache_trajets(dalle: Vector2i, nav: NavigationMesh) -> void:
+	var r := Layout.rect_dalle(dalle)
+	var source := NavigationMeshSourceGeometryData3D.new()
+	var large := r.grow(3.0)
+	source.add_faces(PackedVector3Array([
+		Vector3(large.position.x, 0, large.position.y), Vector3(large.end.x, 0, large.position.y), Vector3(large.end.x, 0, large.end.y),
+		Vector3(large.position.x, 0, large.position.y), Vector3(large.end.x, 0, large.end.y), Vector3(large.position.x, 0, large.end.y)]), Transform3D.IDENTITY)
+	var boites: Array = []
+	for dx in [-1, 0, 1]:
+		for dz in [-1, 0, 1]:
+			for index: int in Layout.batiments_dalle(dalle + Vector2i(dx, dz)):
+				boites.append_array(volumes(index))
+	boites.append_array(volumes_fixes())
+	for boite: Array in boites:
+		var t: Vector3 = boite[0]
+		var xf: Transform3D = boite[1]
+		if not large.grow(t.length()).has_point(Vector2(xf.origin.x, xf.origin.z)):
+			continue
+		var c: Array[Vector3] = []
+		for i in 8:
+			c.append(Vector3(t.x * (0.5 if i & 1 else -0.5), t.y * (0.5 if i & 2 else -0.5), t.z * (0.5 if i & 4 else -0.5)))
+		var faces := PackedVector3Array()
+		for q: Array in [[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]]:
+			for k: int in [0, 1, 2, 0, 2, 3]:
+				faces.append(c[q[k]])
+		source.add_faces(faces, xf)
+	NavigationServer3D.bake_from_source_geometry_data(nav, source)
+
+
+func _calculer_trajets(dalle: Vector2i, attendre: bool) -> void:
+	var nav := NavigationMesh.new()
+	nav.cell_size = 0.1
+	nav.agent_radius = 0.3
+	nav.agent_height = 1.75
+	nav.border_size = 1.2
+	var r := Layout.rect_dalle(dalle)
+	# Sous le niveau des toits, pour qu'ils ne comptent pas comme un sol.
+	nav.filter_baking_aabb = AABB(Vector3(r.position.x - 1.2, -1, r.position.y - 1.2), Vector3(r.size.x + 2.4, 3.4, r.size.y + 2.4))
+	_trajets[dalle] = null
+	_calculs[dalle] = [WorkerThreadPool.add_task(_tache_trajets.bind(dalle, nav)), nav]
+	if attendre:
+		_relever_trajets(dalle)
+
+
+## Met en service les dalles dont le calcul est fini ("attendue" : sans attendre son tour).
+func _relever_trajets(attendue := Vector2i(9999, 9999)) -> void:
+	for dalle: Vector2i in _calculs.keys():
+		var calcul: Array = _calculs[dalle]
+		if dalle != attendue and not WorkerThreadPool.is_task_completed(calcul[0]):
+			continue
+		WorkerThreadPool.wait_for_task_completion(calcul[0])
+		_calculs.erase(dalle)
+		if not _trajets.has(dalle):
+			continue   # on s'est éloigné entre-temps
+		var region := NavigationRegion3D.new()
+		region.name = "Trajets_%d_%d" % [dalle.x, dalle.y]
+		region.navigation_mesh = calcul[1]
+		add_child(region)
+		_trajets[dalle] = region
+		trajets_prets += 1
+
+
+func _oublier_trajets(dalle: Vector2i) -> void:
+	if _trajets[dalle] != null:
+		(_trajets[dalle] as Node).queue_free()
+		trajets_prets -= 1
+	_trajets.erase(dalle)
+
+
+## Vrai si les zombies savent déjà trouver leur chemin dans la dalle de ce point.
+func trajets_ici(p: Vector3) -> bool:
+	return _trajets.get(Layout.dalle_de(p.x, p.z)) != null
 
 
 func _monter(index: int) -> void:
@@ -169,6 +289,11 @@ func bati(index: int) -> bool:
 
 func zombie_nodes() -> Array:
 	return _zombies.values()
+
+
+## Là où ce zombie se rend, s'il a une idée en tête (sinon null).
+func zombie_goal(id: int) -> Variant:
+	return (_zombies[id] as Node).but() if _zombies.has(id) else null
 
 
 ## Vrai si rien du décor ne se trouve entre les deux points.
@@ -274,6 +399,12 @@ func _spawn_zombie(id: int) -> void:
 	_zombies[id] = z
 
 
+func _remove_zombie(id: int) -> void:
+	if _zombies.has(id):
+		(_zombies[id] as Node).queue_free()
+		_zombies.erase(id)
+
+
 func _on_zombie_event(zombie_id: int, kind: String) -> void:
 	if _zombies.has(zombie_id):
 		_zombies[zombie_id].play_event(kind)
@@ -324,19 +455,21 @@ func _build_environment() -> void:
 ## Les volumes qu'on ne traverse pas. Ils sont invisibles : l'habillage les recouvre.
 func _build_block() -> void:
 	_box(Vector3(Layout.LONG * 2.0, 1, Layout.TERRAIN * 2.0), Vector3(0, -0.5, 0))  # terrain
-	for epave: Array in Layout.EPAVES:
-		var ou: Vector3 = epave[0]
-		_box(Vector3(4.2, 1.4, 1.8), ou + Vector3(0, 0.7, 0))
+	for fixe: Array in volumes_fixes():                    # épaves, poteaux et troncs
+		_box_xf(fixe[0], fixe[1], _decor)
 	_suivre_dalles(true)
-	for solide: Array in Decor.solides():                  # poteaux et troncs
-		_box(solide[0], solide[1])
 
 
-## Un bâtiment : ses murs percés de portes et de fenêtres, sa cloison, son plafond, ses meubles.
-func _build_house(index: int) -> void:
+## Les volumes pleins d'un bâtiment : pans de mur autour des portes et des fenêtres, cloison,
+## plafond, meubles. [[taille, repère du centre], ...]. Les mêmes servent aux pas et aux trajets.
+static func volumes(index: int) -> Array:
 	var b: Dictionary = Layout.batiments()[index]
 	var h: float = b["h"]
 	var c: Vector3 = b["c"]
+	var out: Array = []
+	var pan := func(repere: Transform3D, u0: float, u1: float, v0: float, v1: float) -> void:
+		if u1 - u0 >= 0.01 and v1 - v0 >= 0.01:
+			out.append([Vector3(u1 - u0, v1 - v0, Layout.WALL), repere * Transform3D(Basis.IDENTITY, Vector3((u0 + u1) / 2.0, (v0 + v1) / 2.0, 0.0))])
 	var ouvertures := Layout.ouvertures(index)
 	for mur: String in Layout.murs(index):
 		var repere := Layout.repere_mur(index, mur)
@@ -344,20 +477,30 @@ func _build_house(index: int) -> void:
 		for o: Dictionary in ouvertures:
 			if o["mur"] != mur:
 				continue
-			_pan(repere, u, o["u0"], 0.0, h)
-			_pan(repere, o["u0"], o["u1"], 0.0, o["v0"])   # allège d'une fenêtre
-			_pan(repere, o["u0"], o["u1"], o["v1"], h)     # linteau
+			pan.call(repere, u, o["u0"], 0.0, h)
+			pan.call(repere, o["u0"], o["u1"], 0.0, o["v0"])   # allège d'une fenêtre
+			pan.call(repere, o["u0"], o["u1"], o["v1"], h)     # linteau
 			u = o["u1"]
-			_build_opening(repere, o)
-		_pan(repere, u, Layout.longueur_mur(index, mur), 0.0, h)
-	_box_xf(Vector3(float(b["w"]) + 0.6, 0.2, float(b["d"]) + 0.6), Layout.repere_bat(index) * Transform3D(Basis.IDENTITY, Vector3(0, h + 0.1, 0)), _murs_ici)  # plafond
+		pan.call(repere, u, Layout.longueur_mur(index, mur), 0.0, h)
+	out.append([Vector3(float(b["w"]) + 0.6, 0.2, float(b["d"]) + 0.6), Layout.repere_bat(index) * Transform3D(Basis.IDENTITY, Vector3(0, h + 0.1, 0))])  # plafond
 	if b["genre"] == "pavillon":
-		_box_xf(Vector3(1.6, 0.8, 0.8), Transform3D(Basis.IDENTITY, Layout.table_pos(c)), _murs_ici)
-		_box_xf(Vector3(2.0, 1.8, 0.4), Transform3D(Basis.IDENTITY, Layout.shelf_pos(c)), _murs_ici)
+		out.append([Vector3(1.6, 0.8, 0.8), Transform3D(Basis.IDENTITY, Layout.table_pos(c))])
+		out.append([Vector3(2.0, 1.8, 0.4), Transform3D(Basis.IDENTITY, Layout.shelf_pos(c))])
+	for m: Dictionary in Layout.meubles(index):
+		var taille: Vector3 = m["taille"]
+		out.append([taille, (m["monde"] as Transform3D) * Transform3D(Basis.IDENTITY, Vector3(0, taille.y / 2.0, 0))])
+	return out
+
+
+## Un bâtiment : ses murs, sa cloison, son plafond, ses meubles, et ce qu'on y vise.
+func _build_house(index: int) -> void:
+	for v: Array in volumes(index):
+		_box_xf(v[0], v[1], _murs_ici)
+	for o: Dictionary in Layout.ouvertures(index):
+		_build_opening(Layout.repere_mur(index, o["mur"]), o)
 	for m: Dictionary in Layout.meubles(index):
 		var taille: Vector3 = m["taille"]
 		var xf: Transform3D = m["monde"] * Transform3D(Basis.IDENTITY, Vector3(0, taille.y / 2.0, 0))
-		_box_xf(taille, xf, _murs_ici)
 		if m["genre"] == "lit":
 			var couche := _box_xf(taille + Vector3(0.1, 0.4, 0.1), xf, _ouvrants_ici)
 			couche.collision_layer = 2
@@ -393,13 +536,6 @@ func _refresh_fire(id: int) -> void:
 func _refresh_container(id: int) -> void:
 	if _meubles.has(id):
 		(_meubles[id] as StaticBody3D).collision_layer = 0 if Net.containers.get(id, false) else 2
-
-
-## Un pan de mur plein, dans le repère du mur (u le long, v vers le haut).
-func _pan(repere: Transform3D, u0: float, u1: float, v0: float, v1: float) -> void:
-	if u1 - u0 < 0.01 or v1 - v0 < 0.01:
-		return
-	_box_xf(Vector3(u1 - u0, v1 - v0, Layout.WALL), repere * Transform3D(Basis.IDENTITY, Vector3((u0 + u1) / 2.0, (v0 + v1) / 2.0, 0.0)), _murs_ici)
 
 
 ## Ce qui bouge dans une ouverture : le battant d'une porte (il arrête le regard et le passage
@@ -479,22 +615,3 @@ func _box_xf(size: Vector3, xf: Transform3D, parent: Node3D) -> StaticBody3D:
 	body.add_child(col)
 	parent.add_child(body)
 	return body
-
-
-## Calcule où un zombie peut marcher, à partir des murs et des meubles (hôte uniquement).
-func _bake_navigation() -> void:
-	var nav := NavigationMesh.new()
-	nav.geometry_parsed_geometry_type = NavigationMesh.PARSED_GEOMETRY_STATIC_COLLIDERS
-	nav.geometry_collision_mask = 1
-	nav.cell_size = 0.1
-	nav.agent_radius = 0.3
-	nav.agent_height = 1.75
-	# Seulement le village, et sous le niveau des toits pour qu'ils ne comptent pas comme un sol.
-	var zone := Layout.ZONE
-	nav.filter_baking_aabb = AABB(Vector3(zone.position.x, -1, zone.position.y), Vector3(zone.size.x, 3.4, zone.size.y))
-	var debut := Time.get_ticks_msec()
-	var source := NavigationMeshSourceGeometryData3D.new()
-	NavigationServer3D.parse_source_geometry_data(nav, source, _decor)
-	NavigationServer3D.bake_from_source_geometry_data(nav, source)
-	_decor.navigation_mesh = nav
-	print("Trajets des zombies calculés en %.1f s (%d polygones)." % [(Time.get_ticks_msec() - debut) / 1000.0, nav.get_polygon_count()])

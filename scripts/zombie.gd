@@ -104,6 +104,16 @@ func _ready() -> void:
 		_perso.coucher()
 	if not _host:
 		set_physics_process(false)
+	elif _data.has("but"):
+		# Il sort d'un long trajet fait loin des regards : il le poursuit.
+		_goal = _data["but"]
+		_memory = MEMORY * 3.0
+		_data.erase("but")
+
+
+## Là où il se rend en ce moment, s'il a une idée en tête (sinon null).
+func but() -> Variant:
+	return _goal if _memory > 0.0 and mode != "dead" else null
 
 
 func is_dead() -> bool:

@@ -64,8 +64,7 @@ func _ready() -> void:
 
 func _combat() -> void:
 	if Net.server != null:
-		var nav: NavigationMesh = Net.world._decor.navigation_mesh
-		_check("carte de deplacement du zombie (%d polygones)" % nav.get_polygon_count(), nav.get_polygon_count() > 10)
+		_check("carte de deplacement du zombie (%d dalles pretes)" % Net.world.trajets_prets, Net.world.trajets_prets >= 4)
 	_check("zombie vivant au depart", Net.zombies.has(0) and Net.zombies[0]["mode"] != "dead")
 	var ma_tenue: Dictionary = Net.players[Net.my_id()].get("tenue", {})
 	_check("l'hote connait ma tenue", ma_tenue.size() == 6)
@@ -1070,10 +1069,53 @@ func _monde() -> void:
 		moi.global_position = bout
 		await _wait(0.8)
 		_check("on tient debout au bout de la route (x = %.0f, hauteur %.2f)" % [bout.x, moi.global_position.y], absf(moi.global_position.y) < 0.3)
+	# Les zombies du hameau : sans corps tant qu'on est loin, ils le reprennent à l'approche.
+	var du_hameau := 13   # le premier zombie de la campagne
+	var fiche_loin: Vector3 = Layout.zombies_campagne()[0][0]
 	moi.global_position = Vector3(0.0, 0.2, 0.0)
-	await _wait(1.5)
+	await _wait(4.5)
 	_check("reparti, le hameau se demonte", not monde.bati(maison))
 	_check("le village, lui, est toujours la", monde.bati(3) and not monde.opening_spec(1).is_empty())
+	_check("loin de tous, les zombies du hameau n'ont pas de corps (%d visibles)" % Net.zombies.size(), not Net.zombies.has(du_hameau) and not monde._zombies.has(du_hameau) and Net.zombies.has(0))
+	if Net.server != null:
+		_check("l'hote les suit de loin (%d fiches)" % Net.server.dormants.size(), Net.server.dormants.has(du_hameau) and Net.server.dormants.size() >= 20)
+		# Un grand bruit les met en route, sans corps : ils avancent au pas.
+		var fiche: Dictionary = Net.server.dormants[du_hameau]
+		var depart: Vector3 = fiche["pos"]
+		Net.server._alerter_lointains(depart + Vector3(30, 0, 0), 60.0)
+		await _wait(3.0)
+		var fait := ((fiche["pos"] as Vector3) - depart).x
+		_check("sans corps, il marche vers un grand bruit (%.1f m en 3 s)" % fait, fait > 2.0 and fait < 6.0)
+		fiche["pos"] = depart
+		fiche.erase("but")
+	# On revient au bout de la rue du hameau, à vingt-cinq mètres de lui.
+	moi.global_position = Vector3(fiche_loin.x, 0.2, fiche_loin.z) + Vector3(25.0, 0, 0)
+	await _wait(2.0)
+	_check("a l'approche, il reprend corps", Net.zombies.has(du_hameau) and monde._zombies.has(du_hameau))
+	if Net.server != null:
+		_check("les trajets sont calcules sur place", monde.trajets_ici(moi.global_position))
+		# D'un bout à l'autre de la rue : le chemin traverse deux limites de dalles.
+		var carte := monde.get_world_3d().navigation_map
+		var arrivee := Vector3(-585.0, 0.0, 40.0)
+		var patience := 0.0
+		while not monde.trajets_ici(arrivee) and patience < 8.0:
+			patience += 0.25
+			await _wait(0.25)
+		print("TEST monde : trajets prets au bout de la rue apres %.1f s de plus" % patience)
+		await _wait(0.3)   # le temps que la nouvelle dalle se raccorde à ses voisines
+		var chemin := NavigationServer3D.map_get_path(carte, Vector3(-715.0, 0.0, 40.0), arrivee, true)
+		var bout: Vector3 = chemin[chemin.size() - 1] if chemin.size() > 0 else Vector3.INF
+		_check("un trajet passe d'une dalle a l'autre (%d points, fin a %.1f m du but)" % [chemin.size(), Vector2(bout.x - arrivee.x, bout.z - arrivee.z).length()], chemin.size() >= 2 and Vector2(bout.x - arrivee.x, bout.z - arrivee.z).length() < 1.0)
+		# Et il vient : un bruit l'attire, il trouve son chemin.
+		var zombie: Node3D = monde._zombies[du_hameau]
+		var avant_d := zombie.global_position.distance_to(moi.global_position)
+		zombie.hear(moi.global_position, 80.0)
+		await _wait(2.5)
+		var apres_d := zombie.global_position.distance_to(moi.global_position)
+		_check("dans le hameau, un zombie trouve son chemin (%.1f -> %.1f m)" % [avant_d, apres_d], apres_d < avant_d - 1.5)
+	moi.global_position = Vector3(0.0, 0.2, 0.0)
+	await _wait(4.5)
+	_check("et le reperd quand on repart", not Net.zombies.has(du_hameau) and not monde._zombies.has(du_hameau))
 
 
 ## Les objets de l'étape 3 : nourriture avariée, bouteille vide, robinet, pastilles, outils.
@@ -1398,16 +1440,17 @@ func _cerveau() -> void:
 	_check("par derriere, la lame plantee le tue", claqueur2.is_dead())
 
 	# --- Les vagues : au troisieme jour, de nouveaux zombies arrivent par les routes.
-	var avant_vague := Net.zombies.size()
+	var avant_vague: int = Net.server.zombies.size() + Net.server.dormants.size()
 	Net.server.age = 3.02 * Items.JOUR
 	await _wait(1.0)
 	var genres := {}
 	for id: int in Net.server.zombies:
 		genres[Net.server.zombies[id]["genre"]] = true
-	_check("une vague arrive avec le jour (%d -> %d zombies)" % [avant_vague, Net.zombies.size()], Net.zombies.size() >= avant_vague + 4 and Net.world._zombies.size() == Net.zombies.size())
+	var apres_vague: int = Net.server.zombies.size() + Net.server.dormants.size()
+	_check("une vague arrive avec le jour (%d -> %d zombies)" % [avant_vague, apres_vague], apres_vague >= avant_vague + 4 and Net.world._zombies.size() == Net.zombies.size())
 
 	# --- Le fusil de chasse et le coriace.
-	var zombies_avant: int = Net.world._zombies.size()
+	var zombies_avant: int = Net.server.zombies.size() + Net.server.dormants.size()
 	for id: int in Net.server.zombies.keys():   # on fait place nette : seuls les zombies du test comptent
 		if Net.server.zombies[id]["mode"] != "dead" and id != 1:
 			Net.world._zombies[id]._die("die", Net.my_id())
@@ -1472,7 +1515,7 @@ func _cerveau() -> void:
 	_check("une decharge a la tete l'entame (%d)" % fiche_brute["hp"], int(fiche_brute["hp"]) == 150 and not brute.is_dead())
 	await tir.call(brute, 5.0, 1.62 * 1.22)
 	_check("la seconde le tue", brute.is_dead())
-	_check("des zombies ont ete ajoutes pendant le test", Net.world._zombies.size() > zombies_avant)
+	_check("des zombies ont ete ajoutes pendant le test", Net.server.zombies.size() + Net.server.dormants.size() > zombies_avant)
 
 	# --- Les armes s'usent, les zombies s'ameutent, les morts se relèvent.
 	await prendre.call("batte")

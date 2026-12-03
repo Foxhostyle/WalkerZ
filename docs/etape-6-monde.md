@@ -1,6 +1,6 @@
 # Walker Z — étape 6 : le grand monde
 
-*L'étape se fait en quatre tranches : les dalles et le générateur ; les zombies sur la grande carte ; la sauvegarde et le réseau par proximité ; la carte de 8 km et la mesure à 60 images par seconde. La première est faite.*
+*L'étape se fait en quatre tranches : les dalles et le générateur ; les zombies sur la grande carte ; la sauvegarde et le réseau par proximité ; la carte de 8 km et la mesure à 60 images par seconde. Les deux premières sont faites.*
 
 ## Tranche 1 : les dalles et le générateur (faite)
 
@@ -41,7 +41,6 @@ Le monde est découpé en carrés de 100 m. Rien n'est gardé en mémoire d'un b
 
 ### Ce qui ne change pas encore
 
-- **Les zombies restent au village.** Ils ne savent pas encore trouver leur chemin dans les hameaux, et les vagues arrivent toujours par les mêmes entrées. C'est la tranche 2.
 - **L'hôte envoie toujours tout à tout le monde.** C'est la tranche 3.
 - **La vallée entre les lieux est nue** : de l'herbe, la route, des épaves. Les haies, les champs et les bois viendront avec la vraie carte.
 
@@ -67,3 +66,45 @@ Mesuré ici, caméra lancée en course sur la route, du village jusqu'au hameau 
 2. Dans les paramètres, coche **« Afficher le nombre d'images par seconde »**. Le compteur donne maintenant aussi **l'image la plus lente des cinq dernières secondes** : c'est elle qui trahit un à-coup.
 3. Sors du village par l'ouest (le côté d'où l'on arrive) et suis la route. Le premier hameau est à 600 m.
 4. Dis-moi : le nombre d'images par seconde au village, sur la route, dans le hameau ; et si « la plus lente » dépasse 30 ms quand tu cours.
+
+
+## Tranche 2 : les zombies sur la grande carte (faite)
+
+### Ils sont partout
+
+- **Neuf zombies dans la rue de chaque hameau**, dont un ou deux vifs, et **neuf isolés le long de la route**. Avec les treize du village, la carte en compte quarante au départ.
+- **Une ancienne sauvegarde les reçoit aussi**, au premier chargement.
+
+### Ils trouvent leur chemin partout
+
+- Avant, les zombies ne savaient se déplacer que dans le village : la carte de leurs trajets était calculée une fois, au lancement.
+- Maintenant elle est calculée **dalle par dalle, autour des joueurs, pendant la partie**, dans un fil à part. Les dalles se raccordent bord à bord : un zombie te suit d'un bout de la rue à l'autre, entre dans les maisons du hameau, cogne aux portes, comme au village.
+- Les dalles les plus proches passent en premier. En marchant, tout est prêt bien avant d'arriver.
+
+### Loin de tout le monde, ils n'ont plus de corps
+
+Simuler quarante zombies est facile. En simuler des milliers, sur 8 km, ne l'est pas. La règle est donc posée dès maintenant :
+
+- **À moins de 150 m d'un joueur**, un zombie a un corps : il voit, entend, marche, se cogne aux murs, comme avant.
+- **Au-delà de 185 m de tous les joueurs**, il n'est plus qu'une fiche chez l'hôte : où il est, ce qu'il lui reste de crâne, où il va. Il ne coûte presque rien, et il n'est plus envoyé aux autres joueurs.
+- **Sans corps, il vit quand même** : il change de place de temps en temps, et **il marche vers les grands bruits**. Un coup de fusil s'entend à 250 m : ceux du hameau voisin se mettent en route, au pas, en contournant les maisons. Ils arrivent quelques minutes plus tard.
+- **Quand il reprend corps**, il poursuit ce qu'il faisait : s'il marchait vers un bruit, il continue d'y aller.
+- Les cadavres suivent la même règle : on les retrouve où on les a laissés.
+
+### Les vagues suivent les survivants
+
+- Au village, rien ne change : la vague du jour arrive par les mêmes entrées.
+- **Ailleurs, elle arrive par la route**, des deux côtés, à 200 ou 250 m, et marche vers l'endroit où se trouvait un des survivants.
+- La limite (28 zombies debout) se compte maintenant **dans un rayon de 300 m**, et non plus sur toute la carte.
+
+### Vérifications
+
+Les onze scénarios passent. Le scénario du grand monde vérifie en plus, seul et en invité :
+
+- loin de tous, les zombies du hameau n'ont pas de corps, ni chez l'hôte ni chez l'invité, et l'hôte garde leurs fiches ;
+- sans corps, un zombie marche vers un grand bruit (3,9 m en 3 secondes) ;
+- à l'approche, il reprend corps ; quand on repart, il le reperd ;
+- un trajet de 130 m dans la rue du hameau traverse deux limites de dalles et arrive au but ;
+- dans le hameau, un zombie attiré par un bruit trouve son chemin jusqu'au joueur.
+
+**Ce que je n'ai pas vérifié en jouant** : une vraie poursuite dans un hameau avec portes et fenêtres, et l'arrivée d'une vague hors du village. Les règles sont les mêmes qu'au village, mais c'est à l'usage qu'on verra si le dosage est bon (neuf zombies par hameau, c'est peut-être trop pour un joueur seul).

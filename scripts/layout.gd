@@ -250,6 +250,24 @@ static func zombie_spawns() -> Array[Vector3]:
 	]
 
 
+## Les zombies hors du village à la création du monde : [position, genre]. Dans la rue des
+## hameaux, et quelques isolés le long de la route.
+static func zombies_campagne() -> Array:
+	var out := []
+	var r := RandomNumberGenerator.new()
+	r.seed = 4242
+	for h: Array in HAMEAUX:
+		var a: Vector2 = h[0]
+		var b: Vector2 = h[1]
+		var travers := Vector2(-(b - a).normalized().y, (b - a).normalized().x)
+		for i in 9:
+			var p := a.lerp(b, r.randf_range(0.05, 0.95)) + travers * r.randf_range(-2.6, 2.6)
+			out.append([Vector3(p.x, 0, p.y), "vif" if i % 5 == 4 else "rodeur"])
+	for x: float in [-900.0, -470.0, -430.0, -260.0, 280.0, 300.0, 410.0, 790.0, 930.0]:
+		out.append([Vector3(x + r.randf_range(-8.0, 8.0), 0, z_route(x) + r.randf_range(-2.5, 2.5)), "rodeur"])
+	return out
+
+
 # --- L'heure qu'il est ---
 # Un jour de jeu dure une heure. Le monde commence à 14 h : quelques minutes de jour, un long
 # crépuscule, puis la première nuit.
