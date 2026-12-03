@@ -183,6 +183,7 @@ func new_world() -> void:
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(_dossier().path_join(fichier)))
 	for id: int in items:
 		_salir(items[id]["pos"])
+	_endormir_lointains()
 	save()
 
 
@@ -191,6 +192,19 @@ func new_world() -> void:
 
 var _connues: Dictionary = {}   # dalle -> vrai : ses portes et son butin ont été créés
 var _sales: Dictionary = {}     # dalle -> vrai : elle a changé depuis la dernière sauvegarde
+
+
+## Vrai si cette dalle d'une ancienne partie porte (ou portait) des bâtiments que les grandes
+## villes ont renumérotés : ses portes et ses meubles ne correspondent plus à rien.
+func _dalle_rebatie(dalle: Vector2i, morceau: Dictionary) -> bool:
+	Layout.batiments()
+	for index: int in Layout.batiments_dalle(dalle):
+		if index >= Layout.premier_change:
+			return true
+	for id: int in morceau["openings"]:
+		if id / 10 >= Layout.premier_change:
+			return true
+	return false
 
 
 func _dossier() -> String:
@@ -386,13 +400,23 @@ func load_world() -> bool:
 			for existing: int in zombies:
 				id = maxi(id, existing + 1)
 			zombies[id] = {"pos": z[0], "yaw": float(id) * 2.3, "hp": ZOMBIE_HP, "mode": "idle", "genre": z[1]}
-	if not data.get("villes", false):
-		# Une partie d'avant les villes : leurs rues reçoivent leurs zombies.
+	# 0 : une partie d'avant les villes ; 1 : d'avant les grandes villes (quatre rues parallèles).
+	var villes := int(data.get("villes", 0))
+	if villes < 2:
+		# Les rues nouvelles reçoivent leurs zombies : toutes, ou celles qui débordent des petites villes.
 		for z: Array in Layout.zombies_villes():
+			if villes == 1 and Layout.dans_petite_ville((z[0] as Vector3).x, (z[0] as Vector3).z):
+				continue
 			var id := 0
 			for existing: int in zombies:
 				id = maxi(id, existing + 1)
 			zombies[id] = {"pos": z[0], "yaw": float(id) * 2.3, "hp": ZOMBIE_HP, "mode": "idle", "genre": z[1]}
+	if villes == 1:
+		# Les villes rebâties : un zombie resté là où se dresse maintenant une maison disparaît.
+		for id: int in zombies.keys():
+			var p: Vector3 = zombies[id]["pos"]
+			if absf(p.x) > 1000.0 and not Layout.batiment_ici(p.x, p.z, 0.3).is_empty():
+				zombies.erase(id)
 	age = data.get("age", 0.0)
 	wave = data.get("wave", 0)
 	rain = data.get("rain", false)
@@ -424,7 +448,10 @@ func load_world() -> bool:
 			var cotes := fichier.get_basename().split("_")
 			if typeof(morceau) != TYPE_DICTIONARY or cotes.size() != 2:
 				continue
-			_connues[Vector2i(int(cotes[0]), int(cotes[1]))] = true
+			var dalle_lue := Vector2i(int(cotes[0]), int(cotes[1]))
+			if villes < 2 and _dalle_rebatie(dalle_lue, morceau):
+				continue   # les villes ont été rebâties : leurs dalles repartent de zéro
+			_connues[dalle_lue] = true
 			items.merge(morceau["items"])
 			openings.merge(morceau["openings"])
 			hidden.merge(morceau["hidden"])
@@ -440,7 +467,22 @@ func load_world() -> bool:
 	for id in zombies:
 		if zombies[id]["mode"] != "dead":
 			zombies[id]["mode"] = "idle"
+	_endormir_lointains()
 	return true
+
+
+## Au lancement, les zombies loin du village de départ et de là où les joueurs se sont arrêtés
+## dorment déjà : la carte en compte un millier, on ne leur donne pas un corps à tous pour rien.
+## ("_veiller" réveille ensuite ceux dont un joueur s'approche.)
+func _endormir_lointains() -> void:
+	var foyers: Array[Vector3] = [Vector3(60, 0, 0)]
+	for nom: String in players:
+		if players[nom].has("pos"):
+			foyers.append(players[nom]["pos"])
+	for id: int in zombies.keys():
+		if _au_plus_pres(zombies[id]["pos"], foyers) > SOMMEIL + 140.0:
+			dormants[id] = zombies[id]
+			zombies.erase(id)
 
 
 func save() -> void:
@@ -452,7 +494,7 @@ func save() -> void:
 	# Le fichier principal : les joueurs, l'heure, les zombies. Le reste est rangé par dalle,
 	# et seules les dalles où quelque chose a changé sont réécrites.
 	f.store_string(var_to_str({
-		"version": SAVE_VERSION, "next_id": next_id, "carte": Layout.LONG, "villes": true,
+		"version": SAVE_VERSION, "next_id": next_id, "carte": Layout.LONG, "villes": 2,
 		"players": players, "zombies": zombies, "dormants": dormants,
 		"age": age, "wave": wave, "rain": rain, "fires": fires,
 	}))
@@ -1041,8 +1083,12 @@ func _alerter_lointains(pos: Vector3, rayon: float) -> void:
 # --- Portes et fenêtres ---
 
 func _spec(opening_id: int) -> Dictionary:
-	if _specs.is_empty():
-		for o: Dictionary in Layout.toutes_ouvertures():
+	if not _specs.has(opening_id):
+		# Bâtiment par bâtiment : la carte en compte des milliers.
+		Layout.batiments()
+		if opening_id / 10 < 0 or opening_id / 10 >= Layout._bats.size():
+			return {}
+		for o: Dictionary in Layout.ouvertures(opening_id / 10):
 			_specs[int(o["id"])] = o
 	return _specs.get(opening_id, {})
 

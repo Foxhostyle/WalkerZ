@@ -258,9 +258,11 @@ func _ready() -> void:
 ## dalle de 100 m à la fois : grossière vue de loin, fine (et fabriquée à la demande) de près.
 func _sol() -> void:
 	var debut := Time.get_ticks_msec()
-	var pas := 12.5
-	var nx := int(3000.0 / pas) + 1
-	var nz := int(1200.0 / pas) + 1
+	var pas := 25.0
+	var x_min := -Layout.LONG - 500.0
+	var z_min := -BORD - 400.0
+	var nx := int(-2.0 * x_min / pas) + 1
+	var nz := int(-2.0 * z_min / pas) + 1
 	var verts := PackedVector3Array()
 	var norms := PackedVector3Array()
 	var cols := PackedColorArray()
@@ -270,16 +272,16 @@ func _sol() -> void:
 	cols.resize(nx * nz)
 	for j in nz:
 		for i in nx:
-			var x := -1500.0 + pas * float(i)
-			var z := -600.0 + pas * float(j)
+			var x := x_min + pas * float(i)
+			var z := z_min + pas * float(j)
 			verts[j * nx + i] = Vector3(x, hauteur(x, z), z)
 			var d := 0.5
 			norms[j * nx + i] = Vector3.UP if absf(x) < Layout.LONG and absf(z) < BORD else Vector3(hauteur(x - d, z) - hauteur(x + d, z), 2.0 * d, hauteur(x, z - d) - hauteur(x, z + d)).normalized()
 			cols[j * nx + i] = Color(0, 0, 0, 1)
 	for j in nz - 1:
 		for i in nx - 1:
-			var x0 := -1500.0 + pas * float(i)
-			var z0 := -600.0 + pas * float(j)
+			var x0 := x_min + pas * float(i)
+			var z0 := z_min + pas * float(j)
 			if x0 >= -Layout.LONG and x0 + pas <= Layout.LONG and z0 >= -BORD and z0 + pas <= BORD:
 				continue   # la vallée : ce sont les dalles qui la couvrent
 			var a := j * nx + i
@@ -429,6 +431,9 @@ func _diffuser() -> void:
 			(_a_poser.pop_front() as Callable).call()
 
 
+var _suivis: Dictionary = {}   # dalles dont le sol fin est demandé ou posé
+
+
 func _vouloir(ici: Vector3, part: float, fils: int) -> void:
 	var demandes: Array = []   # [distance, clé, genre, où]
 	for dalle: Vector2i in Layout.dalles_baties():
@@ -438,9 +443,18 @@ func _vouloir(ici: Vector3, part: float, fils: int) -> void:
 				_jeter_bati(dalle)
 		elif d < BATI_CHARGE * maxf(part, 0.75):
 			demandes.append([d * 0.4, "b%d_%d" % [dalle.x, dalle.y], "bati", dalle])
-	for dalle: Vector2i in _sols:
+	# Des centaines de dalles : on ne regarde que celles d'alentour et celles qui ont du détail.
+	var a_voir := Layout.dalles_autour([ici], PRAIRIE_GARDE + 10.0)
+	for dalle: Vector2i in _prairies:
+		a_voir[dalle] = true
+	for dalle: Vector2i in _suivis:
+		a_voir[dalle] = true
+	_suivis = {}
+	for dalle: Vector2i in a_voir:
 		var d := Layout.distance_dalle(dalle, ici)
 		var sol: Dictionary = _sols[dalle]
+		if sol.has("demande"):
+			_suivis[dalle] = true
 		if sol["detail"]:
 			if sol.has("demande"):
 				if d > SOL_GARDE:
@@ -485,6 +499,7 @@ func _vouloir(ici: Vector3, part: float, fils: int) -> void:
 				_lancer(dem[1], "bati", ou, _tache_bati.bind(Layout.batiments_dalle(ou)))
 			"sol":
 				_sols[ou]["demande"] = true
+				_suivis[ou] = true
 				_lancer(dem[1], "sol", ou, _grille_sol.bind(Layout.rect_dalle(ou), 128, true))
 			"prairie":
 				_prairies[ou] = null
@@ -956,9 +971,10 @@ func _foret() -> void:
 	var r := RandomNumberGenerator.new()
 	r.seed = 99
 	var large := Layout.LONG + 360.0
-	for i in int(36000.0 * large / 560.0):
+	var profond := BORD + 360.0
+	for i in int(36000.0 * large / 560.0 * profond / 560.0):
 		var x := r.randf_range(-large, large)
-		var z := r.randf_range(-560.0, 560.0)
+		var z := r.randf_range(-profond, profond)
 		var loin := maxf(maxf(absf(x) - (Layout.LONG - BORD), 0.0), absf(z))
 		if loin < BORD + 6.0 or absf(ecart_rue(x, z)) < ROUTE + 7.0:
 			continue

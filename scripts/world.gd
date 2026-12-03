@@ -132,7 +132,14 @@ func _suivre_dalles(tout_de_suite := false) -> void:
 	var foyers := _foyers()
 	var plus := PORTEE_HOTE if Net.server != null else 0.0
 	var voulus: Array = []
-	for dalle: Vector2i in Layout.dalles():
+	# La carte compte des centaines de dalles : on ne regarde que celles d'alentour, et celles
+	# qui sont montées (pour les démonter une fois loin).
+	var a_voir := Layout.dalles_autour(foyers, PORTEE_GARDE + plus + 10.0)
+	for dalle: Vector2i in _trajets:
+		a_voir[dalle] = true
+	for dalle: Vector2i in _dalles:
+		a_voir[dalle] = true
+	for dalle: Vector2i in a_voir:
 		var d := 1e9
 		for f in foyers:
 			d = minf(d, Layout.distance_dalle(dalle, f))
