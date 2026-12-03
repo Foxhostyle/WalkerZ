@@ -158,7 +158,7 @@ Ce qu'on y trouve, en plus du village et des deux hameaux d'avant :
 
 - **huit hameaux et bourgs de plus**, quatre de chaque côté : deux hameaux de 180 m, un bourg de
   280 m, un dernier hameau près du bout de la carte. Chacun a un commerce (boulangerie, café,
-  pharmacie ou épicerie). La carte porte 229 bâtiments au lieu de 57 ;
+  pharmacie ou épicerie). La carte porte 244 bâtiments au lieu de 57 ;
 - des **épaves** sur la route entre eux ;
 - **138 zombies** au départ au lieu de 40 : dans la rue de chaque hameau (un tous les vingt mètres),
   et des isolés le long de la route.
