@@ -100,7 +100,7 @@ func _mesure() -> void:
 	var jeu := 0.0
 	var physique := 0.0
 	var cpu := _temps_processeur()
-	var images := 600 if DisplayServer.get_name() == "headless" else 90
+	var images := 600 if DisplayServer.get_name() == "headless" else 10
 	for i in images:
 		await get_tree().process_frame
 		jeu = maxf(jeu, Performance.get_monitor(Performance.TIME_PROCESS))

@@ -133,6 +133,7 @@ static func batiments() -> Array:
 				_hameau(h[0], h[1], h[2], h[3])
 			elif premier_change < 0:
 				premier_change = _bats.size()
+		_places.append(PLACE)
 		for v: Array in VILLES:
 			_ville(v)
 		for b: Dictionary in _bats:
@@ -151,8 +152,15 @@ static func batiments() -> Array:
 	return _bats
 
 
-static func _bat(genre: String, c: Vector3, yaw: float, w: float, d: float, niveaux: int, h := HOUSE_H) -> void:
-	_bats.append({"index": _bats.size(), "genre": genre, "c": c, "yaw": yaw, "w": w, "d": d, "niveaux": niveaux, "h": h})
+## "nom" : ce qu'annonce l'enseigne, quand ce n'est pas celle du genre (une école est bâtie comme
+## une mairie, un hôpital comme une grande pharmacie, un supermarché comme une grande épicerie).
+static func _bat(genre: String, c: Vector3, yaw: float, w: float, d: float, niveaux: int, h := HOUSE_H, nom := "") -> void:
+	_bats.append({"index": _bats.size(), "genre": genre, "c": c, "yaw": yaw, "w": w, "d": d, "niveaux": niveaux, "h": h, "nom": nom})
+
+
+## Ce qu'annonce l'enseigne de ce bâtiment ("" : il n'en a pas).
+static func enseigne(b: Dictionary) -> String:
+	return b["nom"] if b["nom"] != "" else ENSEIGNES.get(b["genre"], "")
 
 
 ## Un hameau : des maisons des deux côtés d'un bout de route, façade tournée vers elle, plus ou
@@ -384,8 +392,35 @@ static func _travers_ville(v: Array) -> Array:
 	return out
 
 
+static var _places: Array = []   # les places : celle du village, puis une par ville (Rect2 en x, z)
+
+
+## Les places (sol de terre stabilisée, pas d'herbe) : celle du village, puis celle de chaque ville.
+static func places() -> Array:
+	batiments()
+	return _places
+
+
+## Le pâté de la grande rue où se tient la place d'une ville : le numéro de la rue en travers
+## qui le borde à l'ouest. C'est le plus central de ceux que longe l'ancien hameau.
+static func _pate_place(v: Array) -> int:
+	var a: Vector2 = HAMEAUX[v[0]][0]
+	var b: Vector2 = HAMEAUX[v[0]][1]
+	var travers := _travers_ville(v)
+	var best := 0
+	var ecart := 1e9
+	for j in travers.size() - 1:
+		var milieu: float = (travers[j] + travers[j + 1]) / 2.0
+		if travers[j] >= a.x and travers[j + 1] <= b.x and absf(milieu - (a.x + b.x) / 2.0) < ecart:
+			ecart = absf(milieu - (a.x + b.x) / 2.0)
+			best = j
+	return best
+
+
 ## Les maisons d'une ville : un rang mitoyen de chaque côté de chaque rue, façade au ras du
-## trottoir, coupé par des passages et par les rues en travers. Quelques commerces.
+## trottoir, coupé par des passages et par les rues en travers ; des commerces. Sur la grande rue,
+## au centre : la place, avec l'église, la mairie et l'école ; autour, l'hôpital, le supermarché
+## et la gendarmerie.
 static func _ville(v: Array) -> void:
 	var a: Vector2 = HAMEAUX[v[0]][0]
 	var b: Vector2 = HAMEAUX[v[0]][1]
@@ -395,35 +430,133 @@ static func _ville(v: Array) -> void:
 	var travers := _travers_ville(v)
 	var rangs := _rangs_ville(v)
 	rangs.append(0.0)
+	var central := _pate_place(v)
+	var marge := RUE_VILLE + 2.2
 	for ecart: float in rangs:
 		# La grande rue est plus large, et n'est droite que le long de l'ancien hameau.
 		var grande := ecart == 0.0
 		var demi := 3.0 if grande else RUE_VILLE
 		for cote: float in [-1.0, 1.0]:
-			var x: float = (a.x if grande else e[0]) + RUE_VILLE + 2.2
-			var fin: float = (b.x if grande else e[1]) - RUE_VILLE - 2.2
 			var commerce_dans := r.randi_range(2, 5) if grande else r.randi_range(4, 12)
-			while x < fin - 6.0:
-				if r.randf() < (0.08 if grande else 0.16):
-					x += r.randf_range(3.5, 8.0)    # un passage vers les jardins
-					continue
-				var w: float = [6.0, 7.0, 7.0, 8.0][r.randi() % 4]
-				var genre := "maison"
-				commerce_dans -= 1
-				if commerce_dans == 0:
-					genre = COMMERCES[r.randi() % COMMERCES.size()]
-					commerce_dans = r.randi_range(3, 6) if grande else r.randi_range(9, 18)
-				var coupe := false
-				for xt: float in travers:
-					if x < xt + RUE_VILLE + 2.2 and x + w > xt - RUE_VILLE - 2.2:
-						x = xt + RUE_VILLE + 2.2
-						coupe = true
-				if coupe or x + w > fin:
-					continue
-				var d := 9.0 if genre != "maison" else 8.0
-				var c := Vector2(x + w / 2.0, a.y + ecart + cote * (demi + 1.2 + d / 2.0))
-				_bat(genre, Vector3(c.x, 0, c.y), 0.0 if cote < 0.0 else PI, w, d, 2 if r.randf() < (0.95 if grande else 0.8) else 1)
-				x += w
+			for j in travers.size() - 1:
+				var x: float = travers[j] + marge
+				var fin: float = travers[j + 1] - marge
+				if grande:
+					x = maxf(x, a.x + marge)
+					fin = minf(fin, b.x - marge)
+					if j == central and cote > 0.0:
+						continue   # la place
+					# Les grands bâtiments, en tête des pâtés voisins de la place.
+					var grand: Array = []
+					if cote < 0.0 and j == central - 1:
+						grand = ["pharmacie", 16.0, 11.0, 2, "HÔPITAL"]
+					elif cote < 0.0 and j == central + 1:
+						grand = ["epicerie", 16.0, 12.0, 1, "SUPERMARCHÉ"]
+					elif cote > 0.0 and j == central + 1:
+						grand = ["mairie", 12.0, 8.0, 2, "GENDARMERIE"]
+					if not grand.is_empty() and x + float(grand[1]) < fin:
+						var cg := Vector2(x + float(grand[1]) / 2.0, a.y + cote * (demi + 1.2 + float(grand[2]) / 2.0))
+						_bat(grand[0], Vector3(cg.x, 0, cg.y), 0.0 if cote < 0.0 else PI, grand[1], grand[2], grand[3], HOUSE_H, grand[4])
+						x += float(grand[1]) + 3.0
+				while x < fin - 6.0:
+					if r.randf() < (0.08 if grande else 0.16):
+						x += r.randf_range(3.5, 8.0)    # un passage vers les jardins
+						continue
+					var w: float = [6.0, 7.0, 7.0, 8.0][r.randi() % 4]
+					if x + w > fin:
+						break
+					var genre := "maison"
+					commerce_dans -= 1
+					if commerce_dans <= 0:
+						genre = COMMERCES[r.randi() % COMMERCES.size()]
+						commerce_dans = r.randi_range(3, 6) if grande else r.randi_range(9, 18)
+					var d := 9.0 if genre != "maison" else 8.0
+					var c := Vector2(x + w / 2.0, a.y + ecart + cote * (demi + 1.2 + d / 2.0))
+					_bat(genre, Vector3(c.x, 0, c.y), 0.0 if cote < 0.0 else PI, w, d, 2 if r.randf() < (0.95 if grande else 0.8) else 1)
+					x += w
+	# La place, au nord de la grande rue : l'église au fond, face à la rue ; la mairie à l'ouest
+	# et l'école à l'est, face à face.
+	var x0: float = travers[central] + marge
+	var x1: float = travers[central + 1] - marge
+	var bord := a.y + 3.0 + 1.2
+	_places.append(Rect2(x0, bord, x1 - x0, 31.0))
+	_bat("eglise", Vector3((x0 + x1) / 2.0, 0, bord + 8.0 + 9.5), PI, 9.0, 19.0, 1, 6.0)
+	_bat("mairie", Vector3(x0 + 4.0, 0, bord + 3.0 + 5.5), PI / 2.0, 11.0, 8.0, 2)
+	_bat("mairie", Vector3(x1 - 4.0, 0, bord + 3.0 + 7.0), -PI / 2.0, 14.0, 8.0, 2, HOUSE_H, "ÉCOLE")
+
+
+static var _epaves: Array = []
+static var _epaves_dalle: Dictionary = {}   # dalle -> numéros (dans "epaves()") des épaves qui s'y trouvent
+
+
+## Les épaves : [position au sol, cap, teinte]. Celles du plan (EPAVES, le long de la route),
+## puis celles des rues des villes : garées le long du trottoir, ou abandonnées en travers.
+static func epaves() -> Array:
+	if _epaves.is_empty():
+		var out: Array = EPAVES.duplicate()
+		var r := RandomNumberGenerator.new()
+		r.seed = 6161
+		for v: Array in VILLES:
+			var e := _etendue(v)
+			var travers := _travers_ville(v)
+			var zs: Array = [e[4]]
+			for ecart: float in _rangs_ville(v):
+				zs.append(e[4] + ecart)
+			for rue: Array in _rues_ville(v):
+				var a: Vector2 = rue[1]
+				var b: Vector2 = rue[2]
+				var le_long := (b - a).normalized()
+				var u := r.randf_range(12.0, 40.0)
+				while u < (b - a).length() - 10.0:
+					var p := a + le_long * u
+					u += r.randf_range(22.0, 70.0)
+					# Pas dans un carrefour.
+					var libre := true
+					for xt: float in (travers if absf(le_long.x) > 0.5 else []):
+						libre = libre and absf(p.x - xt) > 8.0
+					for z: float in (zs if absf(le_long.y) > 0.5 else []):
+						libre = libre and absf(p.y - z) > 12.0
+					if not libre:
+						continue
+					var cap := atan2(-le_long.y, le_long.x) + (PI if r.randf() < 0.5 else 0.0)
+					if r.randf() < 0.7:
+						p += le_long.orthogonal() * (RUE_VILLE - 0.95) * (1.0 if r.randf() < 0.5 else -1.0)
+						cap += r.randf_range(-0.04, 0.04)
+					else:
+						p += le_long.orthogonal() * r.randf_range(-0.6, 0.6)
+						cap += r.randf_range(-0.9, 0.9)
+					out.append([Vector3(p.x, 0, p.y), cap, Color(r.randf_range(0.6, 1.6), r.randf_range(0.6, 1.4), r.randf_range(0.6, 1.5))])
+		for k in out.size():
+			var dalle := dalle_de((out[k][0] as Vector3).x, (out[k][0] as Vector3).z)
+			if not _epaves_dalle.has(dalle):
+				_epaves_dalle[dalle] = []
+			_epaves_dalle[dalle].append(k)
+		_epaves = out
+	return _epaves
+
+
+## Les numéros des épaves de cette dalle.
+static func epaves_dalle(dalle: Vector2i) -> Array:
+	epaves()
+	return _epaves_dalle.get(dalle, [])
+
+
+## Le volume plein d'une épave : [taille, repère du centre].
+static func volume_epave(epave: Array) -> Array:
+	return [Vector3(4.2, 1.4, 1.8), Transform3D(Basis(Vector3.UP, epave[1]), (epave[0] as Vector3) + Vector3(0, 0.7, 0))]
+
+
+## Vrai si ce point est sous une épave (ou tout contre).
+static func sous_epave(x: float, z: float) -> bool:
+	epaves()
+	var ici := dalle_de(x, z)
+	for dx in [-1, 0, 1] if fposmod(x, DALLE) < 3.0 or fposmod(x, DALLE) > DALLE - 3.0 else [0]:
+		for dz in [-1, 0, 1] if fposmod(z, DALLE) < 3.0 or fposmod(z, DALLE) > DALLE - 3.0 else [0]:
+			for k: int in _epaves_dalle.get(ici + Vector2i(dx, dz), []):
+				var p: Vector3 = (volume_epave(_epaves[k])[1] as Transform3D).affine_inverse() * Vector3(x, 0.7, z)
+				if absf(p.x) < 2.3 and absf(p.z) < 1.1:
+					return true
+	return false
 
 
 static var _par_bande: Dictionary = {}   # bande de 100 m (en x) -> tronçons de rue qui peuvent y compter
@@ -506,6 +639,9 @@ static func zombies_villes() -> Array:
 			var b: Vector2 = rue[2]
 			for i in roundi((b - a).length() / 30.0):
 				var p := a.lerp(b, r.randf_range(0.04, 0.96)) + (b - a).normalized().orthogonal() * r.randf_range(-1.8, 1.8)
+				for essai in 4:
+					if sous_epave(p.x, p.y):
+						p += (b - a).normalized() * 3.0
 				out.append([Vector3(p.x, 0, p.y), "vif" if r.randf() < 0.2 else "rodeur"])
 	return out
 

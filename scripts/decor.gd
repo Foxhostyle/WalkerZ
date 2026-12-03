@@ -46,8 +46,9 @@ var _lampes: Array[OmniLight3D] = []
 # Le monde par dalles : ce qui se voit n'existe qu'autour de la caméra. Le gros du travail
 # (maillages, semis d'herbe) se fait dans des fils à part ; l'image, elle, ne s'arrête pas.
 const CARRE := 25.0             # l'herbe fine et les feuilles se sèment par carrés de 25 m
-const BATI_CHARGE := 420.0      # distances (m) où l'on fabrique, puis où l'on jette
-const BATI_GARDE := 500.0
+const BATI_CHARGE := 300.0      # distances (m) où l'on fabrique, puis où l'on jette
+const BATI_GARDE := 380.0
+const BATI_VU := 260.0            # les murs d'une dalle ne sont plus dessinés au-delà (la brume les cache avant)
 const DETAILS_VUS := 110.0       # les menus détails de façade (par quart de dalle) aussi
 const INTERIEUR_VU := 70.0       # l'intérieur des maisons (par quart de dalle) n'est dessiné qu'en deçà
 const SOL_CHARGE := 160.0
@@ -204,8 +205,10 @@ static func masques(x: float, z: float) -> Color:
 		var cx := clampf(roundf(x / 12.0) * 12.0, -12.0, 12.0)
 		terre = maxf(terre, 1.0 - smoothstep(0.6, 1.4, absf(x - cx) + Terrain.bruit(x, z, 0.8) * 0.3))
 	var p := Vector2(x, z)
-	var place := Layout.PLACE
-	var hors_place := Vector2(maxf(maxf(place.position.x - p.x, p.x - place.end.x), 0.0), maxf(maxf(place.position.y - p.y, p.y - place.end.y), 0.0)).length()
+	var hors_place := 99.0
+	for place: Rect2 in Layout.places():
+		if absf(p.x - place.get_center().x) < 80.0:
+			hors_place = minf(hors_place, Vector2(maxf(maxf(place.position.x - p.x, p.x - place.end.x), 0.0), maxf(maxf(place.position.y - p.y, p.y - place.end.y), 0.0)).length())
 	terre = maxf(terre, (1.0 - smoothstep(0.0, 1.6, hors_place + Terrain.bruit(x, z, 0.6) * 0.4)) * 0.85)
 	var creux := smoothstep(0.42, 0.62, -Terrain.bruit(x + 40.0, z, 0.16) * 0.5 - Terrain.bruit(x, z + 9.0, 0.45) * 0.5)
 	var humide := creux * maxf(route * 0.9, terre)
@@ -217,11 +220,7 @@ static func _dans_maison(x: float, z: float, marge: float) -> bool:
 
 
 static func _sous_voiture(x: float, z: float) -> bool:
-	for v: Array in Layout.EPAVES:
-		var p: Vector3 = v[0]
-		if absf(x - p.x) < 2.3 and absf(z - p.z) < 1.1:
-			return true
-	return false
+	return Layout.sous_epave(x, z)
 
 
 # --- Construction ---
@@ -566,6 +565,10 @@ func _finir_bati(dalle: Vector2i, r: Dictionary) -> void:
 				mi.visibility_range_end = DETAILS_VUS
 				mi.visibility_range_end_margin = 8.0
 				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			else:
+				# Les murs et les toits : la brume les a avalés bien avant cette distance.
+				mi.visibility_range_end = BATI_VU
+				mi.visibility_range_end_margin = 10.0
 			racine.add_child(mi))
 	_a_poser.append(func() -> void:
 		if not is_instance_valid(racine):
@@ -675,10 +678,10 @@ func _place() -> void:
 func _enseignes(racine: Node3D, indices: Array) -> void:
 	for index: int in indices:
 		var b: Dictionary = Layout.batiments()[index]
-		if not Layout.ENSEIGNES.has(b["genre"]):
+		if Layout.enseigne(b) == "":
 			continue
 		var texte := Label3D.new()
-		texte.text = Layout.ENSEIGNES[b["genre"]]
+		texte.text = Layout.enseigne(b)
 		texte.font_size = 64
 		texte.pixel_size = 0.0045
 		texte.modulate = Color(0.9, 0.86, 0.72)
@@ -851,12 +854,23 @@ func _suivre_ouverture(id: int, anime: bool) -> void:
 
 ## Deux épaves de berlines sur la chaussée, dans le volume des voitures du jeu (4,2 x 1,4 x 1,8 m).
 func _voitures() -> void:
-	var g := Geo.new(9)
-	for v: Array in Layout.EPAVES:
-		var cap: float = v[1]
-		# Repère de l'épave : avant vers -z. Elle est posée le long de la route (axe x).
-		_voiture(g, Transform3D(Basis(Vector3.UP, PI / 2.0 + cap), v[0]), v[2])
-	g.poser(self, "Epaves")
+	# Un maillage par dalle : celles des villes lointaines ne sont pas dessinées.
+	var epaves := Layout.epaves()
+	var par_dalle := {}
+	for k in epaves.size():
+		var dalle := Layout.dalle_de((epaves[k][0] as Vector3).x, (epaves[k][0] as Vector3).z)
+		if not par_dalle.has(dalle):
+			par_dalle[dalle] = Geo.new(9 + k)
+		var cap: float = epaves[k][1]
+		# Repère de l'épave : avant vers -z. Cap 0 : elle est posée le long de l'axe x.
+		_voiture(par_dalle[dalle], Transform3D(Basis(Vector3.UP, PI / 2.0 + cap), epaves[k][0]), epaves[k][2])
+	for dalle: Vector2i in par_dalle:
+		var racine := Node3D.new()
+		racine.name = "Epaves_%d_%d" % [dalle.x, dalle.y]
+		add_child(racine)
+		(par_dalle[dalle] as Geo).poser(racine, "Epaves")
+		for mi: Node in racine.find_children("*", "GeometryInstance3D", true, false):
+			(mi as GeometryInstance3D).visibility_range_end = BATI_VU
 
 
 func _voiture(g: Geo, xf: Transform3D, teinte: Color) -> void:
@@ -950,13 +964,35 @@ func _arbres() -> void:
 	var groupe := Node3D.new()
 	groupe.name = "Arbres"
 	add_child(groupe)
-	for a: Array in arbres():
+	var liste := arbres()
+	# Ceux du village de départ ont chacun leur forme. Les autres (plus d'un millier, au fond des
+	# jardins) partagent huit modèles, posés par dalle : hors de vue, ils ne coûtent rien.
+	for i in mini(34, liste.size()):
+		var a: Array = liste[i]
 		var g := Geo.new(a[3])
 		_veg._arbre(g, a[3], a[2], a[4], 5)
 		var mi := MeshInstance3D.new()
 		mi.mesh = g.maillage("ecorce")
 		mi.position = Vector3(a[0], -0.15, a[1])
 		groupe.add_child(mi)
+	var modeles: Array[ArrayMesh] = []
+	for k in 8:
+		var g := Geo.new(140 + k)
+		_veg._arbre(g, 170 + k, 1.0, "chene" if k < 4 else "frene", 4)
+		modeles.append(g.maillage("ecorce"))
+	var paquets := {}
+	var r := RandomNumberGenerator.new()
+	for i in range(34, liste.size()):
+		var a: Array = liste[i]
+		r.seed = int(a[3]) + i
+		var cle := Vector3i(floori(float(a[0]) / Layout.DALLE), floori(float(a[1]) / Layout.DALLE), (int(a[3]) % 4) + (0 if a[4] == "chene" else 4))
+		if not paquets.has(cle):
+			paquets[cle] = []
+		var h: float = a[2]
+		paquets[cle].append(Transform3D(Basis(Vector3.UP, r.randf() * TAU).scaled(Vector3(h, h, h)), Vector3(a[0], -0.15, a[1])))
+	for cle: Vector3i in paquets:
+		var mmi: MultiMeshInstance3D = _veg._multi(groupe, "Jardin%d_%d_%d" % [cle.z, cle.x, cle.y], modeles[cle.z], paquets[cle], [], true)
+		mmi.visibility_range_end = BATI_VU
 
 
 ## Les pentes boisées autour de la vallée : feuillus nus puis résineux, qui se perdent dans la brume.
@@ -1003,7 +1039,9 @@ func _foret() -> void:
 				paquets[cle] = []
 			paquets[cle].append(xf)
 		for cle: Vector2i in paquets:
+			# Par 280 m : au-delà de 450 m du centre du paquet, la brume a tout avalé.
 			_veg._multi(self, "Bois%d_%d_%d" % [k, cle.x, cle.y], modeles[k] if k < 6 else sapin, paquets[cle], [], k < 4)
+			(get_node("Bois%d_%d_%d" % [k, cle.x, cle.y]) as GeometryInstance3D).visibility_range_end = 450.0
 
 
 ## Là où l'herbe pousse : ni sur la chaussée, ni sur la terre battue, ni dans les maisons.

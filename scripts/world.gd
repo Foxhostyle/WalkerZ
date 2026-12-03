@@ -178,8 +178,8 @@ static var _fixes: Array = []
 ## Les volumes fixes hors des bâtiments : épaves, poteaux, troncs, mobilier de la place.
 static func volumes_fixes() -> Array:
 	if _fixes.is_empty():
-		for epave: Array in Layout.EPAVES:
-			_fixes.append([Vector3(4.2, 1.4, 1.8), Transform3D(Basis.IDENTITY, (epave[0] as Vector3) + Vector3(0, 0.7, 0))])
+		for epave: Array in Layout.epaves():
+			_fixes.append(Layout.volume_epave(epave))
 		for solide: Array in Decor.solides():
 			_fixes.append([solide[0], Transform3D(Basis.IDENTITY, solide[1])])
 	return _fixes
