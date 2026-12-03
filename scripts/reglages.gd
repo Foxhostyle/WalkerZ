@@ -18,6 +18,18 @@ var hauteur := 0
 var compteur := false
 ## Part de la résolution de l'écran réellement calculée pour la 3D (1 = tout).
 var echelle := 1.0
+## Mise à l'échelle : la 3D est calculée plus petite puis reconstruite (FSR). Voir ECHELLES.
+var mise_echelle := 0
+## [nom affiché, mode (0 : aucun, 1 : FSR 1, 2 : FSR 2), part de l'image calculée]
+const ECHELLES := [
+	["Aucune", 0, 1.0],
+	["FSR 2 — qualité (image calculée à 67 %)", 2, 0.67],
+	["FSR 2 — équilibré (59 %)", 2, 0.59],
+	["FSR 2 — performance (50 %)", 2, 0.5],
+	["FSR 2 — sans réduction (anticrénelage seul)", 2, 1.0],
+	["FSR 1 — qualité (77 %)", 1, 0.77],
+	["FSR 1 — performance (59 %)", 1, 0.59],
+]
 
 var _fond: ColorRect
 var _fond_sons: ColorRect   # la fenêtre des sons
@@ -26,6 +38,7 @@ var _choix_qualite: OptionButton
 var _choix_distance: OptionButton
 var _choix_mode: OptionButton
 var _choix_resolution: OptionButton
+var _choix_echelle: OptionButton
 var _case_fps: CheckBox
 var _hauteurs: Array[int] = []
 var _mode_voulu := false     # vrai si le joueur a choisi lui-même plein écran ou fenêtre
@@ -56,6 +69,7 @@ func _lire() -> void:
 	distance = cfg.get_value("image", "distance", 2500)
 	compteur = cfg.get_value("image", "compteur", false)
 	hauteur = cfg.get_value("image", "hauteur", 0)
+	mise_echelle = clampi(cfg.get_value("image", "mise_echelle", 0), 0, ECHELLES.size() - 1)
 	_mode_voulu = cfg.has_section_key("image", "plein_ecran")
 	plein_ecran = cfg.get_value("image", "plein_ecran", true)
 
@@ -68,6 +82,7 @@ func _ecrire() -> void:
 	cfg.set_value("image", "distance", distance)
 	cfg.set_value("image", "compteur", compteur)
 	cfg.set_value("image", "hauteur", hauteur)
+	cfg.set_value("image", "mise_echelle", mise_echelle)
 	if _mode_voulu:
 		cfg.set_value("image", "plein_ecran", plein_ecran)
 	cfg.save(FICHIER)
@@ -124,12 +139,15 @@ func _construire() -> void:
 		elif h <= ecran.y:
 			_hauteurs.append(h)
 			_choix_resolution.add_item("%d x %d" % [roundi(h * float(ecran.x) / float(ecran.y) / 2.0) * 2, h])
+	_choix_echelle = _liste(boite, "Mise à l'échelle")
+	for e: Array in ECHELLES:
+		_choix_echelle.add_item(e[0])
 	_case_fps = CheckBox.new()
 	_case_fps.text = "Afficher le nombre d'images par seconde"
 	boite.add_child(_case_fps)
 
 	var aide := Label.new()
-	aide.text = "Une résolution plus basse et une distance plus courte font gagner des images par seconde."
+	aide.text = "Une résolution plus basse et une distance plus courte font gagner des images par seconde. La mise à l'échelle (FSR) calcule l'image plus petite puis la reconstruit : plus d'images par seconde, pour une image un peu moins nette. Le FSR 2 est le plus beau ; le FSR 1 est plus léger."
 	aide.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	aide.modulate.a = 0.65
 	aide.add_theme_font_size_override("font_size", 13)
@@ -159,6 +177,9 @@ func _construire() -> void:
 		_valider())
 	_choix_resolution.item_selected.connect(func(i: int) -> void:
 		hauteur = _hauteurs[i]
+		_valider())
+	_choix_echelle.item_selected.connect(func(i: int) -> void:
+		mise_echelle = i
 		_valider())
 	_case_fps.toggled.connect(func(coche: bool) -> void:
 		compteur = coche
@@ -304,6 +325,7 @@ func _montrer_choix() -> void:
 	var r := maxi(_hauteurs.find(hauteur), 0)
 	hauteur = _hauteurs[r]
 	_choix_resolution.selected = r
+	_choix_echelle.selected = mise_echelle
 	_case_fps.set_pressed_no_signal(compteur)
 
 

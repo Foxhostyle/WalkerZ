@@ -919,7 +919,17 @@ func _appliquer(_lumiere: String, qualite: int) -> void:
 func _fixer_echelle() -> void:
 	var base := 0.75 if ambiance.qualite() == 1 else 1.0
 	var choisie: float = _reglages.echelle if _reglages != null else 1.0
-	get_viewport().scaling_3d_scale = clampf(base * _echelle * choisie, 0.2, 1.0)
+	var vp := get_viewport()
+	var fsr: Array = _reglages.ECHELLES[_reglages.mise_echelle] if _reglages != null else ["", 0, 1.0]
+	var mode: int = fsr[1]
+	vp.scaling_3d_mode = [Viewport.SCALING_3D_MODE_BILINEAR, Viewport.SCALING_3D_MODE_FSR, Viewport.SCALING_3D_MODE_FSR2][mode]
+	if mode == 2:
+		# Le FSR 2 lisse déjà les contours avec les images précédentes : le lissage d'après coup
+		# ferait double emploi. (L'autre lissage, celui de la qualité choisie, reste : sans lui
+		# les murs s'assombrissent nettement.)
+		vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
+	# En dessous d'un tiers de l'image, le FSR n'a plus assez de matière pour reconstruire.
+	vp.scaling_3d_scale = clampf(base * _echelle * choisie * float(fsr[2]), 0.2 if mode == 0 else 0.33, 1.0)
 
 
 func _enregistrer() -> void:
