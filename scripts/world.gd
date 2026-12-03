@@ -24,7 +24,7 @@ var _ouvertures: Dictionary = {}  # id d'ouverture -> {spec, plein, vise, repere
 # des joueurs, dalle par dalle. L'hôte garde en plus le village, où vivent les zombies.
 const PORTEE_CHARGE := 130.0      # on monte les dalles à moins de cette distance d'un joueur
 const PORTEE_GARDE := 190.0       # on les démonte au-delà de celle-ci
-const PORTEE_HOTE := 60.0         # l'hôte voit plus large : les zombies éveillés ont besoin de murs
+const PORTEE_HOTE := 35.0         # l'hôte voit plus large : les zombies éveillés ont besoin de murs
 var _trajets: Dictionary = {}     # dalle -> la région où les zombies trouvent leur chemin (null : en calcul)
 var _calculs: Dictionary = {}     # dalle -> [numéro de tâche, la carte en cours de calcul]
 var trajets_prets := 0            # nombre de dalles dont les trajets sont calculés
@@ -264,7 +264,9 @@ func trajets_ici(p: Vector3) -> bool:
 func _monter(index: int) -> void:
 	if _batis.has(index) or not _dalles.has(Layout.dalle_de(Layout.batiments()[index]["c"].x, Layout.batiments()[index]["c"].z)):
 		return
-	_murs_ici = Node3D.new()
+	# Tous les murs d'un bâtiment forment un seul corps : en ville, des centaines de bâtiments
+	# sont montés à la fois, et un corps par pan de mur en ferait des dizaines de milliers.
+	_murs_ici = StaticBody3D.new()
 	_murs_ici.name = "Bati%d" % index
 	_decor.add_child(_murs_ici)
 	_ouvrants_ici = Node3D.new()
@@ -502,7 +504,12 @@ static func volumes(index: int) -> Array:
 ## Un bâtiment : ses murs, sa cloison, son plafond, ses meubles, et ce qu'on y vise.
 func _build_house(index: int) -> void:
 	for v: Array in volumes(index):
-		_box_xf(v[0], v[1], _murs_ici)
+		var forme := BoxShape3D.new()
+		forme.size = v[0]
+		var pan := CollisionShape3D.new()
+		pan.shape = forme
+		pan.transform = v[1]
+		_murs_ici.add_child(pan)
 	for o: Dictionary in Layout.ouvertures(index):
 		_build_opening(Layout.repere_mur(index, o["mur"]), o)
 	for m: Dictionary in Layout.meubles(index):

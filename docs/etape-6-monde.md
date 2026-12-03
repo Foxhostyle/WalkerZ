@@ -209,3 +209,9 @@ La carte a la bonne taille, mais pas encore ses **quatre grandes villes** : les 
 rues bordées de maisons, pas des villes avec plusieurs rues, des immeubles et des quartiers. Et
 la vallée reste une bande étroite avec une seule route. Ce sont les deux prochains chantiers du
 monde : un générateur de ville (premier jet fait : voir `docs/villes.md`), puis un vrai réseau de routes.
+
+## Tranche 5 : la carte de 1 km de large et le réseau routier (faite)
+
+La vallée passe de 400 m à 1 km de large (800 dalles). Deux routes secondaires et dix-huit
+traverses doublent la route principale ; les quatre villes deviennent de vrais quadrillages.
+Le détail est dans [villes.md](villes.md).

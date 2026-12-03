@@ -294,7 +294,7 @@ func _sol() -> void:
 	add_child(fond)
 	for dalle: Vector2i in Layout.dalles():
 		var detail := _dalle_detaillee(dalle)
-		var loin := _noeud_sol("Loin_%d_%d" % [dalle.x, dalle.y], _grille_sol(Layout.rect_dalle(dalle), 32 if detail else 2, detail))
+		var loin := _noeud_sol("Loin_%d_%d" % [dalle.x, dalle.y], _grille_sol(Layout.rect_dalle(dalle), 2, false))
 		_noeud_dalles.add_child(loin)
 		_sols[dalle] = {"loin": loin, "pres": null, "detail": detail}
 	print("Sol : %d dalles en %.1f s." % [_sols.size(), (Time.get_ticks_msec() - debut) / 1000.0])

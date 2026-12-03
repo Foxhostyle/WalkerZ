@@ -388,8 +388,8 @@ func _cadence() -> int:
 	if d < 12.0:
 		return 1
 	if not camera.is_position_in_frustum(ou):
-		return 8
-	return 1 if d < 30.0 else (2 if d < 60.0 else 4)
+		return 12
+	return 1 if d < 30.0 else (2 if d < 60.0 else (4 if d < 95.0 else 8))
 
 
 func _calculer(dt: float) -> void:

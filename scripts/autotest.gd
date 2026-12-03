@@ -67,6 +67,19 @@ func _ready() -> void:
 ## Ce que coûte un endroit de la carte : --test=mesure --ou=x,z. Le joueur s'y pose, on laisse le
 ## monde se monter, puis on relève ce qui pèse sur une image (ces chiffres ne dépendent pas de la
 ## carte graphique) et le temps que le jeu lui-même y passe.
+## Temps de processeur consommé par le jeu depuis son lancement, en millisecondes (Linux
+## seulement : ailleurs 0, et la mesure ne donne que les pires images).
+func _temps_processeur() -> float:
+	var sortie: Array = []
+	if OS.get_name() != "Linux" or OS.execute("cat", ["/proc/%d/stat" % OS.get_process_id()], sortie) != 0:
+		return 0.0
+	var texte: String = sortie[0]
+	var champs := texte.substr(texte.rfind(")") + 2).split(" ")
+	if champs.size() < 13:
+		return 0.0
+	return (float(champs[11]) + float(champs[12])) * 10.0
+
+
 func _mesure() -> void:
 	var ou := Vector2.ZERO
 	for arg in OS.get_cmdline_user_args():
@@ -75,22 +88,31 @@ func _mesure() -> void:
 			ou = Vector2(v[0], v[1])
 	_me().global_position = Vector3(ou.x, 0.3, ou.y)
 	await _wait(12.0)
+	# On attend que le monde ait fini de se monter autour de nous : on mesure le régime établi.
+	var attente := 0.0
+	while attente < 90.0 and not (Net.world._a_monter.is_empty() and Net.world._calculs.is_empty() and Net.world._trajets_voulus.is_empty()):
+		await _wait(1.0)
+		attente += 1.0
+	await _wait(2.0)
+	print("MESURE : monde monte apres %d s de plus" % int(attente))
+	# Les moniteurs du moteur donnent la pire image de la dernière seconde. Le coût moyen, on le
+	# tire du temps de processeur consommé (tous fils confondus) pendant 600 images.
 	var jeu := 0.0
 	var physique := 0.0
-	var pire := 0.0
-	var n := 120
-	for i in n:
+	var cpu := _temps_processeur()
+	var images := 600 if DisplayServer.get_name() == "headless" else 90
+	for i in images:
 		await get_tree().process_frame
-		jeu += Performance.get_monitor(Performance.TIME_PROCESS)
-		physique += Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS)
-		pire = maxf(pire, Performance.get_monitor(Performance.TIME_PROCESS))
-	print("MESURE en (%d, %d) : %d batiments montes, %d zombies eveilles, %d noeuds, %d objets dessines, %d appels d'affichage, %d triangles ; jeu %.2f ms par image (pire %.2f), physique %.2f ms" % [
+		jeu = maxf(jeu, Performance.get_monitor(Performance.TIME_PROCESS))
+		physique = maxf(physique, Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS))
+	cpu = (_temps_processeur() - cpu) / float(images)
+	print("MESURE en (%d, %d) : %d batiments montes, %d zombies eveilles, %d noeuds, %d objets dessines, %d appels d'affichage, %d triangles ; processeur %.2f ms par image ; pires images : jeu %.2f ms, physique %.2f ms" % [
 		ou.x, ou.y, Net.world._batis.size(), Net.world.zombie_nodes().size(),
 		Performance.get_monitor(Performance.OBJECT_NODE_COUNT),
 		Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME),
 		Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),
 		Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME),
-		jeu / n * 1000.0, pire * 1000.0, physique / n * 1000.0])
+		cpu, jeu * 1000.0, physique * 1000.0])
 	if not OS.get_cmdline_user_args().has("--detail"):
 		return
 	# D'où viennent les triangles : on cache chaque famille tour à tour et on regarde ce qui disparaît.
@@ -1040,7 +1062,14 @@ func _bourg() -> void:
 		if not Layout.batiment_ici(p.x, p.z, 0.4).is_empty():
 			mal_places += 1
 	_check("aucun zombie n'apparait dans un mur", mal_places == 0)
-	_check("13 zombies au depart", Net.zombies.size() == 13)
+	# Ceux du village : éveillés, ou endormis s'ils sont à plus de 160 m de nous.
+	var au_village := Net.zombies.size()
+	if Net.server != null:
+		for id: int in Net.server.dormants:
+			var ou: Vector3 = Net.server.dormants[id]["pos"]
+			if Layout.ZONE.grow(10.0).has_point(Vector2(ou.x, ou.z)):
+				au_village += 1
+	_check("13 zombies au depart (%d)" % au_village, au_village == 13)
 
 	# Les zombies trouvent le chemin de la rue jusqu'au fond d'un commerce (portes ouvertes ou non).
 	var boulangerie: Dictionary = bats[7]

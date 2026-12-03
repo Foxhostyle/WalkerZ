@@ -956,8 +956,8 @@ func _alive_zombies(pos: Vector3, rayon := 300.0) -> int:
 # Un zombie n'a un corps (qui voit, entend, marche, se cogne aux murs) que près d'un joueur.
 # Plus loin, il n'est plus qu'une fiche : il dérive lentement, et marche vers les grands bruits.
 
-const EVEIL := 150.0          # à moins de ça d'un joueur, il reprend corps
-const SOMMEIL := 185.0        # au-delà de ça de tous les joueurs, il le perd
+const EVEIL := 125.0          # à moins de ça d'un joueur, il reprend corps
+const SOMMEIL := 160.0        # au-delà de ça de tous les joueurs, il le perd
 const PAS_LOINTAIN := 1.3     # mètres par seconde, quand il va quelque part sans qu'on le voie
 var _veille := 0.0
 var dalles_ecrites := 0       # pour les mesures : nombre de fichiers de dalle écrits depuis le lancement

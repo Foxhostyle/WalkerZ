@@ -5,30 +5,42 @@ villages plus petits en campagne.*
 
 ## Ce qu'il y a maintenant
 
-Quatre des hameaux de la grande carte sont devenus des **villes** : à 2,2 km et à 3,5 km du
-village de départ, de chaque côté. La carte porte 886 bâtiments (244 avant), dont 642 en ville.
+La carte fait **8 km sur 1** (elle faisait 400 m de large). Elle porte 2 643 bâtiments, dont
+2 440 dans quatre **villes** : deux grandes (480 m sur 420, à 2,2 km du village de départ de
+chaque côté) et deux moyennes (310 m sur 310, à 3,5 km).
 
-![Plan d'une ville : rues, maisons (brun), commerces (jaune), zombies de départ (points rouges)](villes/plan.jpg)
+![La carte entière : la route principale, les deux routes secondaires, les traverses, les quatre villes](villes/carte.jpg)
+
+**Le réseau routier.** En plus de la route principale : une route secondaire au nord et une au
+sud, qui serpentent à 300-380 m d'elle et la rejoignent aux deux bouts de la carte, et dix-huit
+traverses qui relient les trois (dix en campagne, à l'écart des hameaux, et deux par ville, dans
+le prolongement de ses rues du bout). On peut donc contourner une ville, ou y entrer par
+n'importe quel côté.
+
+![Plan d'une grande ville : rues, maisons (brun), commerces (jaune), zombies de départ (points rouges)](villes/plan.jpg)
 
 Une ville, c'est :
 
-- la **grande rue** : le hameau d'avant, avec ses maisons en retrait et leurs jardins ;
-- des **rues parallèles** de part et d'autre (deux rangs de chaque côté quand la vallée est assez
-  large), bordées des deux côtés de maisons mitoyennes, façade au ras du trottoir, la plupart à
-  étage ;
-- des **rues en travers** : deux qui ferment la ville à ses bouts, d'autres tous les 70 m entre les
-  rangs de parallèles. Cela dessine des pâtés de maisons de 70 m sur 50 ;
-- des **commerces** dispersés (boulangerie, café, pharmacie, épicerie), un toutes les dix à vingt
-  maisons ;
+- la **grande rue** (la route principale), bordée de maisons à étage et de commerces serrés ;
+- des **rues parallèles** de part et d'autre, tous les 52 m : quatre de chaque côté dans les
+  grandes villes, trois dans les moyennes, bordées des deux côtés de maisons mitoyennes, façade au
+  ras du trottoir ;
+- des **rues en travers** tous les 70 m environ, qui vont d'un bord à l'autre de la ville **en
+  croisant la grande rue** : on passe partout d'une rue à l'autre ;
+- des **commerces** (boulangerie, café, pharmacie, épicerie) : un toutes les trois à six maisons
+  sur la grande rue, un toutes les dix à vingt ailleurs ;
 - des passages entre les maisons vers les jardins du cœur des pâtés ;
-- **un zombie tous les trente mètres de rue** à la création du monde : 164 pour les quatre villes
-  (302 sur toute la carte).
+- **un zombie tous les trente mètres de rue** à la création du monde : 700 pour les quatre villes
+  (838 sur toute la carte).
+
+![Une rue en travers, vers la grande rue](villes/travers.jpg)
 
 ![Une rue de ville](villes/rue.jpg)
 
 Toutes les maisons se visitent et se fouillent comme celles du village : ce sont les mêmes.
-Les parties déjà commencées gardent tout ce qu'elles avaient ; les villes y apparaissent, avec
-leurs zombies, au premier chargement.
+Les parties déjà commencées se rechargent : le village de départ et les trois premiers hameaux
+gardent tout ce qu'elles y avaient. Plus loin, les villes ont été rebâties : ce qui y avait été
+ouvert, fouillé ou posé par terre repart de zéro, et les rues nouvelles reçoivent leurs zombies.
 
 ## Tenir 60 images par seconde
 
@@ -94,13 +106,30 @@ En centre-ville, la carte graphique recevait environ 11 millions de triangles pa
 Le brouillard cache de toute façon ce qui est au-delà. Résultat au même endroit : 6,9 millions de
 triangles au lieu de 11 (mesure `--test=mesure --ou=2190,-8`, détail par famille avec `--detail`).
 
-## Limites de ce premier jet
+## Ce que la grande carte a demandé
+
+- **Le lancement.** Avec un millier de zombies, leur donner un corps à tous au lancement prenait
+  plus d'une minute. Ceux qui sont à plus de 300 m du village de départ (ou de là où les joueurs
+  s'étaient arrêtés) dorment maintenant dès le départ, et se réveillent quand on approche.
+  Le sol lointain n'est plus préparé d'avance (9 s de gagnées ici).
+- **Les murs.** Tous les murs d'un bâtiment forment un seul corps physique au lieu d'un par pan :
+  au cœur d'une grande ville, 535 bâtiments sont montés autour de l'hôte, soit 33 000 nœuds au
+  lieu de 46 000.
+- **Les zombies.** Ils prennent corps à 125 m d'un joueur et le perdent à 160 m (150 et 185
+  avant) : le brouillard les cache de toute façon. Au-delà de 95 m, leur corps n'est recalculé
+  qu'une image sur huit.
+- **Le suivi des dalles.** La carte en compte 800 : à chaque passe, on ne regarde plus que celles
+  d'alentour.
+
+Les mesures de temps de cette machine virtuelle varient du simple au double d'un essai à l'autre :
+elles ne permettent pas de dire si le cœur d'une grande ville tient 60 images par seconde sur une
+vraie carte graphique. **C'est à vérifier en jouant**, compteur d'images affiché, au milieu d'une grande ville.
+
+## Limites
 
 - Ce sont des villes de maisons : pas encore d'immeubles, de place, d'église ni de mairie, pas de
   bâtiments particuliers (école, hôpital, commissariat, supermarché).
-- La grande rue n'est reliée aux parallèles qu'aux deux bouts de la ville (on passe aussi à pied
-  entre les maisons).
-- Les villes restent petites (280 m sur 210 pour les plus grandes) parce que la vallée ne fait
-  que 400 m de large : pour de vraies grandes villes, il faudra élargir la carte.
+- Le quadrillage est régulier, toutes les villes se ressemblent.
+- Entre les routes, la campagne est une prairie nue : ni bois, ni haies, ni fermes.
 - Pas de voitures abandonnées ni de mobilier de rue dans les rues nouvelles.
 - Vérifié par les tests automatiques et à l'image, pas en jouant sur une vraie carte graphique.
