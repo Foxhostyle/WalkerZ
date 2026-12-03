@@ -400,7 +400,7 @@ func load_world() -> bool:
 			for existing: int in zombies:
 				id = maxi(id, existing + 1)
 			zombies[id] = {"pos": z[0], "yaw": float(id) * 2.3, "hp": ZOMBIE_HP, "mode": "idle", "genre": z[1]}
-	# 0 : une partie d'avant les villes ; 1 : d'avant les grandes villes (quatre rues parallèles).
+	# 0 : une partie d'avant les villes ; 1 : d'avant les grandes villes ; 2 : d'avant leurs immeubles.
 	var villes := int(data.get("villes", 0))
 	if villes < 2:
 		# Les rues nouvelles reçoivent leurs zombies : toutes, ou celles qui débordent des petites villes.
@@ -411,7 +411,7 @@ func load_world() -> bool:
 			for existing: int in zombies:
 				id = maxi(id, existing + 1)
 			zombies[id] = {"pos": z[0], "yaw": float(id) * 2.3, "hp": ZOMBIE_HP, "mode": "idle", "genre": z[1]}
-	if villes == 1:
+	if villes == 1 or villes == 2:
 		# Les villes rebâties : un zombie resté là où se dresse maintenant une maison disparaît.
 		for id: int in zombies.keys():
 			var p: Vector3 = zombies[id]["pos"]
@@ -449,7 +449,7 @@ func load_world() -> bool:
 			if typeof(morceau) != TYPE_DICTIONARY or cotes.size() != 2:
 				continue
 			var dalle_lue := Vector2i(int(cotes[0]), int(cotes[1]))
-			if villes < 2 and _dalle_rebatie(dalle_lue, morceau):
+			if villes < 3 and _dalle_rebatie(dalle_lue, morceau):
 				continue   # les villes ont été rebâties : leurs dalles repartent de zéro
 			_connues[dalle_lue] = true
 			items.merge(morceau["items"])
@@ -494,7 +494,7 @@ func save() -> void:
 	# Le fichier principal : les joueurs, l'heure, les zombies. Le reste est rangé par dalle,
 	# et seules les dalles où quelque chose a changé sont réécrites.
 	f.store_string(var_to_str({
-		"version": SAVE_VERSION, "next_id": next_id, "carte": Layout.LONG, "villes": 2,
+		"version": SAVE_VERSION, "next_id": next_id, "carte": Layout.LONG, "villes": 3,
 		"players": players, "zombies": zombies, "dormants": dormants,
 		"age": age, "wave": wave, "rain": rain, "fires": fires,
 	}))

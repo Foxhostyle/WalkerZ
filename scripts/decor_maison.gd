@@ -15,6 +15,7 @@ const VOLETS := [Color(0.75, 0.95, 1.3), Color(0.8, 1.15, 0.8), Color(1.5, 0.6, 
 var L := Layout.HOUSE_W    # largeur de façade
 var P := Layout.HOUSE_D    # profondeur
 var H := Layout.HOUSE_H    # hauteur du rez-de-chaussée
+var _niveaux := 1
 var HT := Layout.HOUSE_H   # hauteur des murs sous le toit (avec l'étage)
 var PENTE := 36.0
 const DEBORD := 0.55
@@ -49,7 +50,8 @@ func construire(g: Geo, index: int, dedans := "", details := "") -> void:
 	L = b["w"]
 	P = b["d"]
 	H = b["h"]
-	HT = H + (2.8 if int(b["niveaux"]) > 1 else 0.0)
+	_niveaux = maxi(1, int(b["niveaux"]))
+	HT = H + 2.8 * float(_niveaux - 1)
 	# Dans une rue de bourg, aucune maison n'a tout à fait la hauteur de sa voisine.
 	if _genre != "pavillon" and _genre != "eglise" and int(b["niveaux"]) > 1:
 		HT += [0.0, 0.35, 0.7, 1.1][_rng.randi() % 4]
@@ -162,18 +164,22 @@ func _murs(index: int) -> void:
 ## L'étage : on ne le visite pas encore, mais il fait la silhouette d'une maison de bourg.
 ## Ses fenêtres ont leur vitre et leurs volets ; rien n'y bouge.
 func _etage(index: int) -> void:
-	for mur: String in ["facade", "fond", "est", "ouest"]:
-		var longueur := Layout.longueur_mur(index, mur)
-		var liste := []
-		if mur == "facade" or mur == "fond":
-			var n := 2 if longueur < 7.5 else 3
-			for i in n:
-				var u := longueur * (float(i) + 0.5) / float(n) - 0.5
-				var volets := _volets_au_sort()
-				if _genre == "mairie" or volets == [0.0, 0.0]:
-					volets = [1.0, 1.0]
-				liste.append({"type": "fenetre", "u0": u, "u1": u + 1.0, "v0": H + 0.85, "v1": H + 2.15, "volets": volets, "vitre_fixe": true})
-		_mur(Layout.repere_mur(index, mur), longueur, liste, H, HT)
+	# Un étage, ou plusieurs pour un immeuble : le dernier monte jusque sous le toit.
+	for etage in range(1, _niveaux):
+		var bas := H + 2.8 * float(etage - 1)
+		var haut := HT if etage == _niveaux - 1 else bas + 2.8
+		for mur: String in ["facade", "fond", "est", "ouest"]:
+			var longueur := Layout.longueur_mur(index, mur)
+			var liste := []
+			if mur == "facade" or mur == "fond":
+				var n := 2 if longueur < 7.5 else maxi(3, roundi(longueur / 3.4))
+				for i in n:
+					var u := longueur * (float(i) + 0.5) / float(n) - 0.5
+					var volets := _volets_au_sort()
+					if _genre == "mairie" or volets == [0.0, 0.0]:
+						volets = [1.0, 1.0]
+					liste.append({"type": "fenetre", "u0": u, "u1": u + 1.0, "v0": bas + 0.85, "v1": bas + 2.15, "volets": volets, "vitre_fixe": true})
+			_mur(Layout.repere_mur(index, mur), longueur, liste, bas, haut)
 
 
 ## Volets d'une fenêtre : absents, ouverts, ou l'un des deux qui pend.

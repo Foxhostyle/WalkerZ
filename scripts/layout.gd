@@ -101,7 +101,7 @@ static var _par_dalle: Dictionary = {}   # dalle -> numéros des bâtiments dont
 
 ## Les bâtiments : [{index, genre, c, yaw, w, d, niveaux, h}]. "c" : centre au sol ; "yaw" :
 ## où regarde la façade (0 : vers +z) ; w, d : largeur de façade et profondeur ; niveaux : 1,
-## ou 2 avec un étage (qu'on ne visite pas encore) ; h : hauteur sous plafond du rez-de-chaussée.
+## 2 avec un étage, 3 ou 4 pour un immeuble (on ne visite pas encore les étages) ; h : hauteur sous plafond du rez-de-chaussée.
 ## genre : pavillon, maison, boulangerie, cafe, pharmacie, epicerie, mairie, eglise.
 static func batiments() -> Array:
 	if _bats.is_empty():
@@ -462,7 +462,9 @@ static func _ville(v: Array) -> void:
 					if r.randf() < (0.08 if grande else 0.16):
 						x += r.randf_range(3.5, 8.0)    # un passage vers les jardins
 						continue
-					var w: float = [6.0, 7.0, 7.0, 8.0][r.randi() % 4]
+					# Au centre, des immeubles : plus larges sur la grande rue, trois ou quatre niveaux.
+					var centre := grande or (absf(ecart) < PATE * 1.5 and absi(j - central) <= 1)
+					var w: float = ([7.0, 8.0, 9.0, 10.0] if grande else [6.0, 7.0, 7.0, 8.0])[r.randi() % 4]
 					if x + w > fin:
 						break
 					var genre := "maison"
@@ -472,7 +474,13 @@ static func _ville(v: Array) -> void:
 						commerce_dans = r.randi_range(3, 6) if grande else r.randi_range(9, 18)
 					var d := 9.0 if genre != "maison" else 8.0
 					var c := Vector2(x + w / 2.0, a.y + ecart + cote * (demi + 1.2 + d / 2.0))
-					_bat(genre, Vector3(c.x, 0, c.y), 0.0 if cote < 0.0 else PI, w, d, 2 if r.randf() < (0.95 if grande else 0.8) else 1)
+					var niveaux := 2 if r.randf() < (0.95 if grande else 0.8) else 1
+					var tirage := r.randf()
+					if grande and absi(j - central) <= 1:
+						niveaux = 4 if tirage < 0.35 else 3
+					elif centre and tirage < 0.5:
+						niveaux = 3
+					_bat(genre, Vector3(c.x, 0, c.y), 0.0 if cote < 0.0 else PI, w, d, niveaux)
 					x += w
 	# La place, au nord de la grande rue : l'église au fond, face à la rue ; la mairie à l'ouest
 	# et l'école à l'est, face à face.

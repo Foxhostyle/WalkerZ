@@ -116,10 +116,62 @@ static func solides() -> Array:
 	for a: Array in arbres():
 		var d: float = a[2] * 0.07
 		out.append([Vector3(d, 4.0, d), Vector3(a[0], 2.0, a[1])])
-	for m: Array in PLACE_MOBILIER:
+	for m: Array in mobilier():
 		var t: Vector3 = m[3]
 		out.append([t, Vector3(m[1], t.y / 2.0, m[2])])
+	for l: Array in reverberes():
+		out.append([Vector3(0.2, 4.0, 0.2), (l[0] as Vector3) + Vector3(0, 2.0, 0)])
 	return out
+
+
+static var _mobilier: Array = []
+
+
+## Le mobilier des places : celui du village, puis, sur la place de chaque ville, un monument,
+## une fontaine et deux bancs. Même format que PLACE_MOBILIER.
+static func mobilier() -> Array:
+	if _mobilier.is_empty():
+		var out: Array = PLACE_MOBILIER.duplicate()
+		var places := Layout.places()
+		for k in range(1, places.size()):
+			var p: Rect2 = places[k]
+			var xm := p.get_center().x
+			out.append(["monument", xm - 12.0, p.position.y + 9.0, Vector3(1.5, 3.2, 1.5)])
+			out.append(["fontaine", xm + 13.0, p.position.y + 11.0, Vector3(3.2, 1.0, 3.2)])
+			out.append(["banc", xm - 8.0, p.position.y + 1.4, Vector3(1.8, 0.9, 0.5)])
+			out.append(["banc", xm + 8.0, p.position.y + 1.4, Vector3(1.8, 0.9, 0.5)])
+		_mobilier = out
+	return _mobilier
+
+
+static var _reverberes: Array = []
+
+
+## Les réverbères des villes (éteints) : [pied, cap]. Un tous les quarante mètres de rue, au bord
+## du trottoir, un côté puis l'autre ; aucun dans un carrefour ni contre une épave.
+static func reverberes() -> Array:
+	if _reverberes.is_empty():
+		var out := []
+		for v: Array in Layout.VILLES:
+			var rues: Array = Layout._rues_ville(v)
+			rues.append([3.0, Layout.HAMEAUX[v[0]][0], Layout.HAMEAUX[v[0]][1]])   # la grande rue
+			for rue: Array in rues:
+				var a: Vector2 = rue[1]
+				var b: Vector2 = rue[2]
+				var le_long := (b - a).normalized()
+				var cote := 1.0
+				var u := 18.0
+				while u < (b - a).length() - 6.0:
+					var p := a + le_long * u + le_long.orthogonal() * cote * (float(rue[0]) + 0.35)
+					u += 40.0
+					if absf(Layout.ecart_rue(p.x, p.y)) < 3.2 or Layout.sous_epave(p.x, p.y) or Layout.distance_murs(p.x, p.y) < 0.4:
+						continue
+					# Le bras se tend vers la chaussée.
+					var vers := -le_long.orthogonal() * cote
+					out.append([Vector3(p.x, 0, p.y), atan2(-vers.x, -vers.y)])
+					cote = -cote
+		_reverberes = out
+	return _reverberes
 
 
 static var _liste_arbres: Array = []
@@ -649,8 +701,13 @@ static func _planter(tampon: PackedFloat32Array, b: Basis, o: Vector3, c: Color)
 
 ## La place : sa fontaine, son monument aux morts, ses bancs.
 func _place() -> void:
-	var g := Geo.new(77)
-	for m: Array in PLACE_MOBILIER:
+	# Un groupe par place : celles des villes lointaines ne sont pas dessinées.
+	var par_place := {}
+	for m: Array in mobilier():
+		var cle := roundi(float(m[1]) / 400.0)
+		if not par_place.has(cle):
+			par_place[cle] = Geo.new(77 + cle)
+		var g: Geo = par_place[cle]
 		var c := Vector3(m[1], 0, m[2])
 		match m[0]:
 			"fontaine":
@@ -671,7 +728,31 @@ func _place() -> void:
 				g.boite(Vector3(1.8, 0.4, 0.05), Transform3D(Basis(Vector3.RIGHT, -0.15), c + Vector3(0, 0.72, -0.2)), "bois_gris", Color.WHITE, 0.01)
 				for sx: float in [-0.8, 0.8]:
 					g.boite(Vector3(0.06, 0.45, 0.4), Transform3D(Basis.IDENTITY, c + Vector3(sx, 0.225, 0)), "fer", Color.WHITE, 0.006)
-	g.poser(self, "Place")
+	for cle: int in par_place:
+		var groupe: Node3D = (par_place[cle] as Geo).poser(self, "Place%d" % cle)
+		for mi: Node in groupe.find_children("*", "GeometryInstance3D", true, false):
+			(mi as GeometryInstance3D).visibility_range_end = BATI_VU
+	_poser_reverberes()
+
+
+## Les réverbères : un seul modèle, posé par dalle.
+func _poser_reverberes() -> void:
+	var g := Geo.new(55)
+	g.tube(PackedVector3Array([Vector3(0, -0.2, 0), Vector3(0, 2.6, 0), Vector3(0, 5.2, 0)]), PackedFloat32Array([0.085, 0.06, 0.05]), 8, "fer", Color(0.55, 0.6, 0.58))
+	g.boite(Vector3(0.05, 0.05, 1.0), Transform3D(Basis(Vector3.RIGHT, 0.12), Vector3(0, 5.2, -0.45)), "fer", Color(0.55, 0.6, 0.58), 0.008)
+	g.boite(Vector3(0.24, 0.1, 0.5), Transform3D(Basis.IDENTITY, Vector3(0, 5.22, -1.0)), "fer", Color(0.5, 0.52, 0.5), 0.02)
+	g.boite(Vector3(0.18, 0.03, 0.4), Transform3D(Basis.IDENTITY, Vector3(0, 5.155, -1.0)), "fer", Color(1.5, 1.5, 1.4), 0.004)
+	var modele := g.maillage("fer")
+	var paquets := {}
+	for l: Array in reverberes():
+		var pied: Vector3 = l[0]
+		var dalle := Layout.dalle_de(pied.x, pied.z)
+		if not paquets.has(dalle):
+			paquets[dalle] = []
+		paquets[dalle].append(Transform3D(Basis(Vector3.UP, l[1]), pied))
+	for dalle: Vector2i in paquets:
+		var mmi: MultiMeshInstance3D = _veg._multi(self, "Reverberes_%d_%d" % [dalle.x, dalle.y], modele, paquets[dalle], [], true)
+		mmi.visibility_range_end = BATI_VU
 
 
 ## Les enseignes : le nom des commerces et de la mairie, peint au-dessus de la porte.
