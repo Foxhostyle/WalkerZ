@@ -170,25 +170,177 @@ func new_world() -> void:
 	for i in campagne.size():
 		zombies[spawns.size() + i] = {"pos": campagne[i][0], "yaw": float(i) * 2.3, "hp": ZOMBIE_HP, "mode": "idle", "genre": campagne[i][1]}
 	wave = 0
+	# Portes, fenêtres et butin caché ne sont créés qu'à la première approche d'un joueur
+	# (voir "_ouvrir_dalle") : la carte peut être immense, on n'en prépare que ce qui sert.
 	openings = {}
-	for o: Dictionary in Layout.toutes_ouvertures():
-		openings[int(o["id"])] = Layout.etat_initial(o)
-	# Le butin du bourg est tiré une fois pour toutes et rangé dans les meubles.
 	searched = {}
 	hidden = {}
+	_connues = {}
+	_sales = {}
 	_rng.randomize()
-	for m: Dictionary in Layout.tous_meubles():
-		if m["butin"] == "":
-			continue
-		var contenu := _tirer_butin(m["butin"])
-		# Un seul fusil de chasse dans le village : dans le buffet de la dernière maison de la ruelle.
-		# Et de quoi le recharger une fois, dans une armoire de la mairie.
-		if int(m["maison"]) == 20 and m["butin"] == "salon":
-			contenu.append("fusil")
-		if int(m["maison"]) == 16 and m["butin"] == "bureau" and not contenu.has("cartouches"):
-			contenu.append("cartouches")
-		hidden[int(m["id"])] = contenu
+	for fichier in DirAccess.get_files_at(_dossier()):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(_dossier().path_join(fichier)))
+	for id: int in items:
+		_salir(items[id]["pos"])
 	save()
+
+
+# --- Le monde, dalle par dalle ---
+# Une dalle n'existe chez l'hôte (et dans la sauvegarde) qu'une fois approchée par un joueur.
+
+var _connues: Dictionary = {}   # dalle -> vrai : ses portes et son butin ont été créés
+var _sales: Dictionary = {}     # dalle -> vrai : elle a changé depuis la dernière sauvegarde
+
+
+func _dossier() -> String:
+	return save_file + ".dalles"
+
+
+## Note qu'il faudra réécrire la dalle de cet endroit à la prochaine sauvegarde.
+func _salir(pos: Vector3) -> void:
+	_sales[Layout.dalle_de(pos.x, pos.z)] = true
+
+
+## Crée l'état d'une dalle la première fois qu'on s'en approche : ses portes et fenêtres,
+## et le butin rangé dans ses meubles, tiré une fois pour toutes.
+func _ouvrir_dalle(dalle: Vector2i) -> void:
+	if _connues.has(dalle):
+		return
+	_connues[dalle] = true
+	if Layout.batiments_dalle(dalle).is_empty():
+		return
+	_sales[dalle] = true
+	for index: int in Layout.batiments_dalle(dalle):
+		for o: Dictionary in Layout.ouvertures(index):
+			if not openings.has(int(o["id"])):
+				openings[int(o["id"])] = Layout.etat_initial(o)
+				Net.opening_changed.emit(int(o["id"]))   # chez l'hôte, les murs sont peut-être déjà montés
+		for m: Dictionary in Layout.meubles(index):
+			if m["butin"] == "" or hidden.has(int(m["id"])) or searched.has(int(m["id"])):
+				continue
+			var contenu := _tirer_butin(m["butin"])
+			# Un seul fusil de chasse dans le village : dans le buffet de la dernière maison de la ruelle.
+			# Et de quoi le recharger une fois, dans une armoire de la mairie.
+			if index == 20 and m["butin"] == "salon":
+				contenu.append("fusil")
+			if index == 16 and m["butin"] == "bureau" and not contenu.has("cartouches"):
+				contenu.append("cartouches")
+			hidden[int(m["id"])] = contenu
+
+
+## Ce que contient une dalle : {items, openings, hidden, searched}.
+func _contenu_dalle(dalle: Vector2i, par_dalle: Dictionary) -> Dictionary:
+	var out := {"items": par_dalle.get(dalle, {}), "openings": {}, "hidden": {}, "searched": {}}
+	for index: int in Layout.batiments_dalle(dalle):
+		for o: Dictionary in Layout.ouvertures(index):
+			if openings.has(int(o["id"])):
+				out["openings"][int(o["id"])] = openings[int(o["id"])]
+		for m: Dictionary in Layout.meubles(index):
+			var id := int(m["id"])
+			if hidden.has(id):
+				out["hidden"][id] = hidden[id]
+			if searched.has(id):
+				out["searched"][id] = searched[id]
+	return out
+
+
+## Les objets posés, rangés par dalle.
+func _objets_par_dalle() -> Dictionary:
+	var out := {}
+	for id: int in items:
+		var pos: Vector3 = items[id]["pos"]
+		var dalle := Layout.dalle_de(pos.x, pos.z)
+		if not out.has(dalle):
+			out[dalle] = {}
+		out[dalle][id] = items[id]
+	return out
+
+
+# --- Ce que chacun reçoit ---
+# L'hôte n'envoie plus tout à tout le monde. Chaque joueur est abonné aux dalles qui
+# l'entourent : il en reçoit le contenu en y entrant, puis ce qui s'y passe, et l'oublie en
+# s'éloignant. De même, il ne connaît que les zombies proches de lui.
+
+const ABONNE := 250.0          # on s'abonne aux dalles à moins de ça
+const DESABONNE := 320.0       # on les oublie au-delà de ça
+const VU := 230.0              # un zombie est annoncé à un joueur à moins de ça
+const PLUS_VU := 290.0
+var abonnes: Dictionary = {}   # joueur -> {dalle: vrai}
+var vus: Dictionary = {}       # joueur (autre que l'hôte) -> {id de zombie: vrai}
+
+
+## Les joueurs (autres que l'hôte) abonnés à la dalle de cet endroit.
+func abonnes_a(pos: Vector3) -> Array[int]:
+	var dalle := Layout.dalle_de(pos.x, pos.z)
+	var out: Array[int] = []
+	for peer: int in abonnes:
+		if peer != 1 and abonnes[peer].has(dalle) and multiplayer.get_peers().has(peer):
+			out.append(peer)
+	return out
+
+
+## Un joueur vient d'arriver : on lui envoie tout de suite ce qui entoure son point de départ.
+func accueillir(peer: int) -> void:
+	abonnes[peer] = {}
+	vus[peer] = {}
+	_abonner(peer, Layout.player_spawn(peer))
+	montrer_zombies()
+
+
+## Met à jour les abonnements d'un joueur selon l'endroit où il se trouve.
+func _abonner(peer: int, pos: Vector3) -> void:
+	if not abonnes.has(peer):
+		abonnes[peer] = {}
+	var dalles: Dictionary = abonnes[peer]
+	for dalle: Vector2i in dalles.keys():
+		if Layout.distance_dalle(dalle, pos) > DESABONNE:
+			dalles.erase(dalle)
+			if peer != 1:
+				Net.send_dalle_oubliee(peer, dalle)
+	var par_dalle := {}
+	for dx in range(floori((pos.x - ABONNE) / Layout.DALLE), floori((pos.x + ABONNE) / Layout.DALLE) + 1):
+		for dz in range(floori((pos.z - ABONNE) / Layout.DALLE), floori((pos.z + ABONNE) / Layout.DALLE) + 1):
+			var dalle := Vector2i(dx, dz)
+			if dalles.has(dalle) or Layout.distance_dalle(dalle, pos) >= ABONNE:
+				continue
+			dalles[dalle] = true
+			_ouvrir_dalle(dalle)
+			if peer == 1:
+				continue
+			if par_dalle.is_empty():
+				par_dalle = _objets_par_dalle()
+			var contenu := _contenu_dalle(dalle, par_dalle)
+			if not (contenu["items"] as Dictionary).is_empty() or not (contenu["openings"] as Dictionary).is_empty():
+				Net.send_dalle(peer, dalle, contenu["items"], contenu["openings"], (contenu["searched"] as Dictionary).keys())
+
+
+## Annonce à chaque joueur les zombies qui entrent dans son voisinage, lui retire ceux qui en sortent.
+func montrer_zombies() -> void:
+	for peer: int in vus:
+		if not Net.states.has(peer) and not Net.players.has(peer):
+			continue
+		var chez: Vector3 = Net.states[peer]["pos"] if Net.states.has(peer) else Layout.player_spawn(peer)
+		var connus: Dictionary = vus[peer]
+		for id: int in zombies:
+			var d := (zombies[id]["pos"] as Vector3).distance_to(chez)
+			if connus.has(id):
+				if d > PLUS_VU:
+					connus.erase(id)
+					Net._zombie_removed.rpc_id(peer, id)
+			elif d < VU:
+				connus[id] = true
+				Net._zombie_added.rpc_id(peer, id, zombies[id])
+
+
+func _suivre_joueurs() -> void:
+	for peer: int in abonnes.keys():
+		if not Net.players.has(peer):
+			abonnes.erase(peer)
+			vus.erase(peer)
+	for peer: int in Net.players:
+		if Net.states.has(peer) and Net.states[peer].has("pos"):
+			_abonner(peer, Net.states[peer]["pos"])
+	montrer_zombies()
 
 
 func _tirer_butin(genre: String) -> Array:
@@ -212,7 +364,6 @@ func load_world() -> bool:
 		push_warning("Sauvegarde illisible, mise de côté : %s.illisible" % path)
 		return false
 	next_id = data["next_id"]
-	items = data["items"]
 	players = data["players"]
 	zombies = data["zombies"]
 	zombies.merge(data.get("dormants", {}))
@@ -224,20 +375,42 @@ func load_world() -> bool:
 			for existing: int in zombies:
 				id = maxi(id, existing + 1)
 			zombies[id] = {"pos": z[0], "yaw": float(id) * 2.3, "hp": ZOMBIE_HP, "mode": "idle", "genre": z[1]}
-	openings = data["openings"]
 	age = data.get("age", 0.0)
 	wave = data.get("wave", 0)
 	rain = data.get("rain", false)
 	fires = data.get("fires", {})
-	searched = data["searched"]
-	hidden = data["hidden"]
-	# Une sauvegarde d'avant l'agrandissement de la carte : les nouveaux bâtiments y manquent.
-	for o: Dictionary in Layout.toutes_ouvertures():
-		if not openings.has(int(o["id"])):
-			openings[int(o["id"])] = Layout.etat_initial(o)
-	for m: Dictionary in Layout.tous_meubles():
-		if m["butin"] != "" and not hidden.has(int(m["id"])) and not searched.has(int(m["id"])):
-			hidden[int(m["id"])] = _tirer_butin(m["butin"])
+	items = {}
+	openings = {}
+	searched = {}
+	hidden = {}
+	_connues = {}
+	_sales = {}
+	_rng.randomize()
+	if data.has("openings"):
+		# Une sauvegarde d'avant les dalles : tout tenait dans un seul fichier. On la reprend
+		# telle quelle ; elle sera réécrite dalle par dalle.
+		items = data["items"]
+		openings = data["openings"]
+		searched = data["searched"]
+		hidden = data["hidden"]
+		for dalle: Vector2i in Layout.dalles_baties():
+			var premier: Array = Layout.ouvertures(Layout.batiments_dalle(dalle)[0])
+			if not premier.is_empty() and openings.has(int(premier[0]["id"])):
+				_connues[dalle] = true
+				_sales[dalle] = true
+		for id: int in items:
+			_salir(items[id]["pos"])
+	else:
+		for fichier in DirAccess.get_files_at(_dossier()):
+			var morceau: Variant = str_to_var(FileAccess.get_file_as_string(_dossier().path_join(fichier)))
+			var cotes := fichier.get_basename().split("_")
+			if typeof(morceau) != TYPE_DICTIONARY or cotes.size() != 2:
+				continue
+			_connues[Vector2i(int(cotes[0]), int(cotes[1]))] = true
+			items.merge(morceau["items"])
+			openings.merge(morceau["openings"])
+			hidden.merge(morceau["hidden"])
+			searched.merge(morceau["searched"])
 	for id in zombies:
 		if zombies[id]["mode"] != "dead":
 			zombies[id]["mode"] = "idle"
@@ -250,11 +423,25 @@ func save() -> void:
 	if f == null:
 		push_error("Sauvegarde impossible : %s" % save_file)
 		return
+	# Le fichier principal : les joueurs, l'heure, les zombies. Le reste est rangé par dalle,
+	# et seules les dalles où quelque chose a changé sont réécrites.
 	f.store_string(var_to_str({
 		"version": SAVE_VERSION, "next_id": next_id,
-		"items": items, "players": players, "zombies": zombies, "dormants": dormants, "openings": openings,
-		"searched": searched, "hidden": hidden, "age": age, "wave": wave, "rain": rain, "fires": fires,
+		"players": players, "zombies": zombies, "dormants": dormants,
+		"age": age, "wave": wave, "rain": rain, "fires": fires,
 	}))
+	if _sales.is_empty():
+		return
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(_dossier()))
+	var par_dalle := _objets_par_dalle()
+	for dalle: Vector2i in _sales:
+		var morceau := FileAccess.open(_dossier().path_join("%d_%d.dalle" % [dalle.x, dalle.y]), FileAccess.WRITE)
+		if morceau == null:
+			push_error("Sauvegarde impossible : dalle %s" % dalle)
+			continue
+		morceau.store_string(var_to_str(_contenu_dalle(dalle, par_dalle)))
+		dalles_ecrites += 1
+	_sales.clear()
 
 
 # --- Joueurs ---
@@ -344,9 +531,10 @@ func pickup(peer: int, item_id: int) -> void:
 			return
 		entry.merge(spot, true)
 	items.erase(item_id)
+	_salir(item_pos)
 	inv.append(entry)
 	Net.broadcast_sound("objet", item_pos)
-	Net.broadcast_item_removed(item_id)
+	Net.broadcast_item_removed(item_id, item_pos)
 	_changed(peer, pdata)
 	Net.notify_all("%s a pris : %s" % [Net.players[peer]["name"], Items.nom(type)])
 
@@ -639,6 +827,7 @@ func drop_item(peer: int, uid: int) -> void:
 ## un objet périssable qui apparaît est frais : il lui reste entre un tiers et la totalité de sa durée.
 func _add_world_item(item_id: int, type: String, pos: Vector3, etat := -1.0) -> void:
 	items[item_id] = {"type": type, "pos": pos}
+	_salir(pos)
 	if Items.is_gun(type):
 		items[item_id]["etat"] = maxf(etat, 0.0)   # pour une arme à feu : les coups chargés
 	elif type == "lampe":
@@ -700,6 +889,7 @@ const EVEIL := 150.0          # à moins de ça d'un joueur, il reprend corps
 const SOMMEIL := 185.0        # au-delà de ça de tous les joueurs, il le perd
 const PAS_LOINTAIN := 1.3     # mètres par seconde, quand il va quelque part sans qu'on le voie
 var _veille := 0.0
+var dalles_ecrites := 0       # pour les mesures : nombre de fichiers de dalle écrits depuis le lancement
 var _arrives: Dictionary = {}   # id -> l'instant où il est apparu : il garde son corps quelques secondes
 
 
@@ -710,6 +900,7 @@ func _veiller(dt: float) -> void:
 			joueurs.append(Net.states[peer]["pos"])
 	if joueurs.is_empty():
 		return
+	_suivre_joueurs()
 	for id: int in zombies.keys():
 		if _au_plus_pres(zombies[id]["pos"], joueurs) > SOMMEIL and Time.get_ticks_msec() - int(_arrives.get(id, -10000)) > 3000:
 			_arrives.erase(id)
@@ -839,6 +1030,7 @@ func _noise(pos: Vector3, radius: float, sound: String) -> void:
 
 
 func _opening_changed(opening_id: int) -> void:
+	_salir(Layout.batiments()[opening_id / 10]["c"])
 	Net.broadcast_opening(opening_id, openings[opening_id])
 	save()
 
@@ -1050,6 +1242,7 @@ func search(peer: int, container_id: int) -> void:
 	_noise(repere.origin + Vector3(0, 1.0, 0), 3.0, "objet")
 	if contenu.is_empty():
 		Net.notify(peer, "Il n'y a rien.")
+	_salir(Layout.batiments()[container_id / 20]["c"])
 	Net.broadcast_container(container_id)
 	save()
 

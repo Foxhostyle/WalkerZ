@@ -86,6 +86,6 @@ $h = Start-TestHost @('--host', '--new', '--name=Hote', '--save=user://test10.sa
 Invoke-Game @('--join=127.0.0.1', '--name=Ami', '--test=monde')
 Stop-TestHost $h
 
-Remove-Item "$env:APPDATA\Godot\app_userdata\Walker Z\test*.sav" -ErrorAction SilentlyContinue
+Remove-Item "$env:APPDATA\Godot\app_userdata\Walker Z\test*.sav*" -Recurse -ErrorAction SilentlyContinue
 "=== Total des echecs : $total ==="
 exit $total

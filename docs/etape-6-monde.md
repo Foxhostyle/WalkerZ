@@ -1,6 +1,6 @@
 # Walker Z — étape 6 : le grand monde
 
-*L'étape se fait en quatre tranches : les dalles et le générateur ; les zombies sur la grande carte ; la sauvegarde et le réseau par proximité ; la carte de 8 km et la mesure à 60 images par seconde. Les deux premières sont faites.*
+*L'étape se fait en quatre tranches : les dalles et le générateur ; les zombies sur la grande carte ; la sauvegarde et le réseau par proximité ; la carte de 8 km et la mesure à 60 images par seconde. Les trois premières sont faites.*
 
 ## Tranche 1 : les dalles et le générateur (faite)
 
@@ -41,7 +41,6 @@ Le monde est découpé en carrés de 100 m. Rien n'est gardé en mémoire d'un b
 
 ### Ce qui ne change pas encore
 
-- **L'hôte envoie toujours tout à tout le monde.** C'est la tranche 3.
 - **La vallée entre les lieux est nue** : de l'herbe, la route, des épaves. Les haies, les champs et les bois viendront avec la vraie carte.
 
 ### Vérifications
@@ -108,3 +107,43 @@ Les onze scénarios passent. Le scénario du grand monde vérifie en plus, seul 
 - dans le hameau, un zombie attiré par un bruit trouve son chemin jusqu'au joueur.
 
 **Ce que je n'ai pas vérifié en jouant** : une vraie poursuite dans un hameau avec portes et fenêtres, et l'arrivée d'une vague hors du village. Les règles sont les mêmes qu'au village, mais c'est à l'usage qu'on verra si le dosage est bon (neuf zombies par hameau, c'est peut-être trop pour un joueur seul).
+
+
+## Tranche 3 : la sauvegarde et le réseau par proximité (faite)
+
+Rien de visible en jeu ici : c'est ce qui permettra à la carte de grandir sans que la connexion, la sauvegarde ou la création d'un monde ne s'alourdissent avec elle.
+
+### Chacun ne reçoit que ce qui l'entoure
+
+- Avant, à la connexion, l'hôte envoyait **toute la carte** à l'invité : chaque objet posé, l'état de chaque porte et de chaque fenêtre, chaque zombie. Ensuite, tout ce qui se passait était envoyé à tout le monde, où qu'il soit.
+- Maintenant, chaque joueur est **abonné aux dalles à moins de 250 m de lui**. En y entrant, il reçoit ce qu'elles contiennent (objets, portes, fenêtres, meubles déjà fouillés). Tant qu'il y reste, il reçoit ce qui s'y passe. Au-delà de 320 m, il les oublie ; il les réapprendra en revenant.
+- **Les bruits, les portes qui s'ouvrent, les objets ramassés** ne partent plus que vers les joueurs abonnés à l'endroit.
+- **Les zombies** : un joueur ne connaît que ceux qui sont à moins de 230 m de lui. Leurs déplacements (l'envoi le plus fréquent du jeu) ne partent plus que vers ceux qui les connaissent.
+- Ce qui reste envoyé à tous : la liste des joueurs, leurs positions, et les messages (« Bruno a pris : bandage »).
+
+### Le monde n'est créé qu'à l'approche
+
+- Avant, créer un monde préparait d'un coup toutes les portes et tirait le butin de tous les meubles de la carte.
+- Maintenant, **une dalle n'est créée qu'à la première approche d'un joueur** : l'état de ses portes et de ses fenêtres, le butin rangé dans ses meubles. Un hameau où personne n'est allé n'existe pas encore, ni chez l'hôte ni dans la sauvegarde.
+- Créer un monde ne prend donc pas plus de temps sur une carte de 8 km que sur le village.
+
+### Un fichier par dalle
+
+- Avant, la sauvegarde était **un seul fichier**, réécrit en entier à chaque porte ouverte, à chaque meuble fouillé.
+- Maintenant : un petit fichier principal (les joueurs, l'heure, les zombies), et **un fichier par dalle visitée**, dans un dossier à côté (`monde.sav.dalles`). Seules les dalles où quelque chose a changé sont réécrites. Fouiller un placard réécrit un fichier, pas la carte.
+- **Les anciennes sauvegardes se chargent** et sont converties à la première sauvegarde.
+
+### Vérifications
+
+Les onze scénarios passent, dont ceux à deux joueurs (combat, sauvegarde relue par un invité, mort). Le scénario du grand monde vérifie en plus :
+
+- loin du hameau, l'invité n'en a rien reçu, et l'hôte lui-même n'y a encore rien créé ;
+- sur place, l'invité reçoit l'état des portes, peut fouiller, voit les zombies ;
+- reparti, l'invité oublie le hameau ; l'hôte, lui, s'en souvient ;
+- fouiller un placard ne réécrit qu'un fichier de dalle.
+
+Vérifié aussi : une sauvegarde d'avant l'étape 6 et une de la tranche 2 se chargent et sont converties ; deux robots invités voient les zombies, les portes et les objets autour d'eux.
+
+**Ce que je n'ai pas mesuré** : le débit réseau réel avant et après. Sur la carte actuelle (57 bâtiments, 40 zombies), le gain est modeste ; il est fait pour la carte de 8 km. Et je n'ai testé qu'en réseau local, sur une seule machine.
+
+**Une limite connue** : chez l'hôte, les objets posés sur toute la carte gardent un petit corps invisible (pour pouvoir les viser), même loin de lui. Tant que les objets n'apparaissent qu'où les joueurs sont passés, ce n'est pas un souci ; à surveiller sur la grande carte.

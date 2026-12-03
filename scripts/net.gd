@@ -4,6 +4,7 @@ extends Node
 ## puis annonce le résultat à tout le monde.
 
 const Tenue := preload("res://scripts/tenue.gd")
+const Layout := preload("res://scripts/layout.gd")
 
 signal started
 signal connection_failed
@@ -99,6 +100,7 @@ func host(new_world := false) -> String:
 	fires = server.fires
 	my_name = _clean_name(my_name)
 	_add_player(1, my_name, my_tenue)
+	server._abonner(1, Layout.player_spawn(1))   # ce qui entoure le point de départ existe d'emblée
 	started.emit()
 	return ""
 
@@ -239,12 +241,30 @@ func broadcast_players() -> void:
 	_players.rpc(players)
 
 
+## Hôte : annonce quelque chose chez soi et chez les seuls joueurs abonnés à cet endroit
+## (voir server.gd, "Ce que chacun reçoit"). Le reste de la carte n'en entend pas parler.
+func _autour(pos: Vector3, method: String, args: Array) -> void:
+	callv(method, args)
+	for peer: int in server.abonnes_a(pos):
+		callv("rpc_id", [peer, method] + args)
+
+
 func broadcast_item_added(item_id: int, type: String, pos: Vector3) -> void:
-	_item_added.rpc(item_id, type, pos)
+	_autour(pos, "_item_added", [item_id, type, pos])
 
 
-func broadcast_item_removed(item_id: int) -> void:
-	_item_removed.rpc(item_id)
+func broadcast_item_removed(item_id: int, pos: Vector3) -> void:
+	_autour(pos, "_item_removed", [item_id])
+
+
+## Hôte : envoie à un joueur ce que contient une dalle où il vient d'entrer.
+func send_dalle(peer: int, dalle: Vector2i, items: Dictionary, ouvertures: Dictionary, fouilles: Array) -> void:
+	_dalle.rpc_id(peer, dalle, items, ouvertures, fouilles)
+
+
+## Hôte : ce joueur s'est éloigné d'une dalle, il peut l'oublier.
+func send_dalle_oubliee(peer: int, dalle: Vector2i) -> void:
+	_dalle_oubliee.rpc_id(peer, dalle)
 
 
 func broadcast_player_attack(peer: int) -> void:
@@ -286,40 +306,47 @@ func notify_all(text: String) -> void:
 
 
 func send_zombie_state(zombie_id: int, pos: Vector3, yaw: float, mode: String) -> void:
-	_zombie_state.rpc(zombie_id, pos, yaw, mode)
+	for peer: int in server.vus:
+		if server.vus[peer].has(zombie_id):
+			_zombie_state.rpc_id(peer, zombie_id, pos, yaw, mode)
 
 
 ## Un son que tout le monde doit entendre, à un endroit du monde (toux, cri, objet ramassé).
 func broadcast_sound(event: String, pos: Vector3, gain := 0.0) -> void:
-	_sound.rpc(event, pos, gain)
+	_autour(pos, "_sound", [event, pos, gain])
 
 
 func broadcast_opening_moving(opening_id: int, to_open: bool, seconds: float) -> void:
-	_opening_moving.rpc(opening_id, to_open, seconds)
+	_autour(Layout.batiments()[opening_id / 10]["c"], "_opening_moving", [opening_id, to_open, seconds])
 
 
 func broadcast_container(container_id: int) -> void:
-	_container.rpc(container_id)
+	_autour(Layout.batiments()[container_id / 20]["c"], "_container", [container_id])
 
 
 func broadcast_opening(opening_id: int, state: Dictionary) -> void:
-	_opening.rpc(opening_id, state)
+	_autour(Layout.batiments()[opening_id / 10]["c"], "_opening", [opening_id, state])
 
 
-## Un zombie arrive dans le monde en cours de partie.
-func broadcast_zombie_added(zombie_id: int, data: Dictionary) -> void:
-	_zombie_added.rpc(zombie_id, data)
+## Un zombie prend corps chez l'hôte. Les autres joueurs ne l'apprennent que s'il est près d'eux.
+func broadcast_zombie_added(zombie_id: int, _data: Dictionary) -> void:
 	zombie_added.emit(zombie_id)
+	server.montrer_zombies()
 
 
 ## Un zombie sort du monde visible : trop loin de tous, l'hôte ne le suit plus que de loin.
 func broadcast_zombie_removed(zombie_id: int) -> void:
-	_zombie_removed.rpc(zombie_id)
+	for peer: int in server.vus:
+		if server.vus[peer].erase(zombie_id) and multiplayer.get_peers().has(peer):
+			_zombie_removed.rpc_id(peer, zombie_id)
 	zombie_removed.emit(zombie_id)
 
 
 func send_zombie_event(zombie_id: int, kind: String) -> void:
-	_zombie_event.rpc(zombie_id, kind)
+	_zombie_event(zombie_id, kind)
+	for peer: int in server.vus:
+		if server.vus[peer].has(zombie_id) and multiplayer.get_peers().has(peer):
+			_zombie_event.rpc_id(peer, zombie_id, kind)
 
 
 ## Envoie un message à un seul joueur, qui peut être l'hôte lui-même.
@@ -390,7 +417,9 @@ func _register(pname: String, tenue: Dictionary) -> void:
 	while _name_taken(pname):
 		pname += "'"
 	var pdata := _add_player(id, pname, tenue)
-	_welcome.rpc_id(id, players, world_items, zombies, openings, containers, pdata["items"], int(pdata["hp"]))
+	# Il ne reçoit pas le monde entier : seulement, dans la foulée, ce qui l'entoure.
+	_welcome.rpc_id(id, players, {}, {}, {}, {}, pdata["items"], int(pdata["hp"]))
+	server.accueillir(id)
 	send_body(id, pdata["corps"], int(pdata["hp"]))
 	for fire_id: int in fires:
 		_fire.rpc_id(id, fire_id, fires[fire_id]["pos"], fires[fire_id]["reste"])
@@ -408,6 +437,36 @@ func _welcome(all_players: Dictionary, items: Dictionary, zombie_states: Diction
 	health = hp
 	my_name = players[my_id()]["name"]
 	started.emit()
+
+
+## Ce que contient une dalle où l'on vient d'entrer : objets posés, état des portes et des
+## fenêtres, meubles déjà fouillés.
+@rpc("authority", "call_remote", "reliable")
+func _dalle(_dalle_recue: Vector2i, items: Dictionary, ouvertures: Dictionary, fouilles: Array) -> void:
+	for id: int in items:
+		world_items[id] = items[id]
+		item_added.emit(id)
+	for id: int in ouvertures:
+		openings[id] = ouvertures[id]
+		opening_changed.emit(id)
+	for id: int in fouilles:
+		containers[id] = true
+		container_changed.emit(id)
+
+
+## On s'est éloigné d'une dalle : on oublie ce qu'elle contenait. On le réapprendra en revenant.
+@rpc("authority", "call_remote", "reliable")
+func _dalle_oubliee(dalle: Vector2i) -> void:
+	for id: int in world_items.keys():
+		var pos: Vector3 = world_items[id]["pos"]
+		if Layout.dalle_de(pos.x, pos.z) == dalle:
+			world_items.erase(id)
+			item_removed.emit(id)
+	for index: int in Layout.batiments_dalle(dalle):
+		for o: Dictionary in Layout.ouvertures(index):
+			openings.erase(int(o["id"]))
+		for m: Dictionary in Layout.meubles(index):
+			containers.erase(int(m["id"]))
 
 
 @rpc("authority", "call_local", "reliable")

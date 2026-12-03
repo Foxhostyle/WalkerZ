@@ -1036,6 +1036,10 @@ func _monde() -> void:
 	var b: Dictionary = bats[maison]
 	_check("la carte fait 2 km et porte deux hameaux (%d batiments)" % bats.size(), Layout.LONG >= 1000.0 and bats.size() > 30 and b["genre"] == "maison" and absf(b["c"].x) > 500.0)
 	_check("loin des joueurs, un hameau n'est pas monte", not monde.bati(maison))
+	var porte_loin := maison * 10
+	_check("on ne recoit rien du hameau tant qu'on en est loin (%d ouvertures connues)" % Net.openings.size(), not Net.openings.has(porte_loin) and Net.openings.has(1))
+	if Net.server != null:
+		_check("l'hote lui-meme n'a encore rien cree la-bas", not Net.server.hidden.has(maison * 20 + 1) and not Net.server._connues.has(Layout.dalle_de(b["c"].x, b["c"].z)))
 	var placard := {}
 	for m: Dictionary in Layout.meubles(maison):
 		if m["genre"] == "placard":
@@ -1056,8 +1060,13 @@ func _monde() -> void:
 	moi.global_position = Vector3(devant.x, 0.2, devant.z)
 	await _wait(0.6)
 	var avant := Net.world_items.size()
+	if Net.server != null:
+		Net.server.save()   # ce qui a été découvert en chemin est écrit ; on ne compte que la fouille
+	var ecrites: int = Net.server.dalles_ecrites if Net.server != null else 0
 	Net.request_search(id)
 	await _wait(0.5)
+	if Net.server != null:
+		_check("fouiller ne reecrit que la dalle du placard (%d fichier(s))" % (Net.server.dalles_ecrites - ecrites), Net.server.dalles_ecrites - ecrites >= 1 and Net.server.dalles_ecrites - ecrites <= 2)
 	_check("de l'interieur, le placard se fouille (%d objets)" % (Net.world_items.size() - avant), Net.containers.get(id, false) and Net.world_items.size() > avant)
 	var porte := {}
 	for o: Dictionary in Layout.ouvertures(maison):
@@ -1076,6 +1085,10 @@ func _monde() -> void:
 	await _wait(4.5)
 	_check("reparti, le hameau se demonte", not monde.bati(maison))
 	_check("le village, lui, est toujours la", monde.bati(3) and not monde.opening_spec(1).is_empty())
+	if Net.server == null:
+		_check("reparti, l'invite oublie le hameau (%d ouvertures, %d objets connus)" % [Net.openings.size(), Net.world_items.size()], not Net.openings.has(porte_loin) and Net.openings.has(1) and not Net.containers.has(id))
+	else:
+		_check("l'hote, lui, s'en souvient", Net.server.openings.has(porte_loin) and Net.server.searched.has(id))
 	_check("loin de tous, les zombies du hameau n'ont pas de corps (%d visibles)" % Net.zombies.size(), not Net.zombies.has(du_hameau) and not monde._zombies.has(du_hameau) and Net.zombies.has(0))
 	if Net.server != null:
 		_check("l'hote les suit de loin (%d fiches)" % Net.server.dormants.size(), Net.server.dormants.has(du_hameau) and Net.server.dormants.size() >= 20)
