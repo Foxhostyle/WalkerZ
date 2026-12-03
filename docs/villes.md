@@ -5,8 +5,8 @@ villages plus petits en campagne.*
 
 ## Ce qu'il y a maintenant
 
-La carte fait **8 km sur 1** (elle faisait 400 m de large). Elle porte 2 604 bâtiments, dont
-près de 2 470 dans quatre **villes** : deux grandes (480 m sur 420, à 2,2 km du village de départ de
+La carte fait **8 km sur 1** (elle faisait 400 m de large). Elle porte 2 569 bâtiments, dont
+près de 2 430 dans quatre **villes** : deux grandes (480 m sur 420, à 2,2 km du village de départ de
 chaque côté) et deux moyennes (310 m sur 310, à 3,5 km).
 
 ![La carte entière : la route principale, les deux routes secondaires, les traverses, les quatre villes](villes/carte.jpg)
@@ -21,7 +21,8 @@ n'importe quel côté.
 
 Une ville, c'est :
 
-- la **grande rue** (la route principale), bordée de maisons à étage et de commerces serrés ;
+- la **grande rue** (la route principale), bordée de commerces serrés et, au centre,
+  d'**immeubles** de trois ou quatre niveaux ; les rues voisines du centre en ont aussi ;
 - des **rues parallèles** de part et d'autre, tous les 52 m : quatre de chaque côté dans les
   grandes villes, trois dans les moyennes, bordées des deux côtés de maisons mitoyennes, façade au
   ras du trottoir ;
@@ -34,15 +35,19 @@ Une ville, c'est :
   de quoi se soigner), le **supermarché** (une grande épicerie) et la **gendarmerie** ;
 - des **voitures abandonnées** : plus de 300 dans les rues des quatre villes, garées le long du trottoir
   ou laissées en travers. On ne les traverse pas, les zombies les contournent ;
+- des **réverbères** (éteints) tous les quarante mètres, un monument, une fontaine et des bancs
+  sur la place ;
 - des passages entre les maisons vers les jardins du cœur des pâtés ;
 - **un zombie tous les trente mètres de rue** à la création du monde : 700 pour les quatre villes
   (838 sur toute la carte).
 
-![La place d'une ville : l'église, la mairie à droite](villes/place.jpg)
+![La grande rue et ses immeubles ; à gauche, l'hôpital](villes/grande_rue.jpg)
+
+![La place d'une ville : le monument, la mairie, le pignon de l'église à gauche](villes/place.jpg)
 
 ![Une rue en travers, vers la grande rue](villes/travers.jpg)
 
-![Une rue de ville](villes/rue.jpg)
+![Une rue de ville : réverbère, voiture abandonnée](villes/rue.jpg)
 
 Toutes les maisons se visitent et se fouillent comme celles du village : ce sont les mêmes.
 Les parties déjà commencées se rechargent : le village de départ et les trois premiers hameaux
@@ -123,8 +128,8 @@ toute la carte (un maillage chacun, plus d'un millier) et des ombres. Maintenant
   (ceux du village de départ gardent chacun leur forme) ;
 - les murs d'une dalle et les épaves ne sont plus dessinés au-delà de 260 m.
 
-Au cœur d'une grande ville : **5,5 millions de triangles**, à peu près ce que demande le bourg
-du village de départ (5,3).
+Au cœur d'une grande ville : **5,5 à 6,4 millions de triangles** selon l'endroit (le plus chargé :
+la grande rue, entre les immeubles), contre 5,3 dans le bourg du village de départ.
 
 ## Ce que la grande carte a demandé
 
@@ -147,11 +152,10 @@ vraie carte graphique. **C'est à vérifier en jouant**, compteur d'images affic
 
 ## Limites
 
-- Pas encore d'immeubles : tout est à un étage au plus.
+- Les immeubles ne se visitent qu'au rez-de-chaussée, comme les maisons à étage.
 - L'école, l'hôpital, le supermarché et la gendarmerie ont leur enseigne et leur taille, mais
   l'intérieur de la mairie, de la pharmacie ou de l'épicerie dont ils sont tirés.
 - Le quadrillage est régulier, toutes les villes se ressemblent.
 - Entre les routes, la campagne est une prairie nue : ni bois, ni haies, ni fermes.
-- Pas de mobilier de rue (réverbères, bancs) dans les rues nouvelles ; les routes secondaires
-  n'ont pas d'épaves.
+- Les routes secondaires n'ont ni épaves ni poteaux.
 - Vérifié par les tests automatiques et à l'image, pas en jouant sur une vraie carte graphique.
