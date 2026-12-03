@@ -21,12 +21,14 @@ const LOOT_TYPES := ["conserve", "eau", "bandage", "piles", "antibiotiques", "al
 # l'est et entre dans le bourg : la Grande Rue qui tourne, des maisons mitoyennes à étage,
 # la place avec l'église et la mairie, les commerces, et une ruelle qui revient vers la route.
 
-const TERRAIN := 200.0                               # demi-côté du terrain où l'on peut marcher
+const TERRAIN := 200.0                               # demi-largeur de la vallée où l'on peut marcher (z)
+const LONG := 1000.0                                 # demi-longueur de la vallée (x) : la carte fait 2 km
+const DALLE := 100.0                                 # côté d'une dalle : le monde se charge dalle par dalle
 const ZONE := Rect2(-48.0, -78.0, 222.0, 122.0)      # le village (x, z) : sol détaillé, herbe, trajets des zombies
 const PLACE := Rect2(103.0, -19.0, 28.0, 23.0)       # la place de l'église (x, z)
 ## Rues : [demi-largeur, points (x, z)...]. La première est la route principale.
 const RUES := [
-	[3.0, Vector2(-200, 0), Vector2(60, 0), Vector2(95, 8), Vector2(143, 8), Vector2(200, -6)],
+	[3.0, Vector2(-1000, 40), Vector2(-740, 40), Vector2(-560, 40), Vector2(-380, 0), Vector2(-200, 0), Vector2(60, 0), Vector2(95, 8), Vector2(143, 8), Vector2(200, -6), Vector2(360, -30), Vector2(520, -30), Vector2(700, -30), Vector2(860, 10), Vector2(1000, 10)],
 	[1.9, Vector2(103, -19), Vector2(92, -40), Vector2(72, -55), Vector2(48, -42), Vector2(30, -3)],
 ]
 ## Épaves sur la chaussée : [position au sol, cap, teinte]. Les deux premières sont celles d'origine.
@@ -36,12 +38,22 @@ const EPAVES := [
 	[Vector3(112, 0, 9.4), 0.05, Color(1.3, 1.25, 1.1)],
 	[Vector3(135.5, 0, 6.5), PI + 0.04, Color(0.6, 0.9, 0.7)],
 	[Vector3(126, 0, -2.5), PI / 2.0 + 0.2, Color(1.6, 1.4, 0.6)],
+	[Vector3(-300, 0, 1.3), 0.08, Color(0.7, 0.75, 0.8)],
+	[Vector3(-655, 0, 38.6), PI + 0.2, Color(1.5, 1.3, 0.5)],
+	[Vector3(440, 0, -31.2), -0.06, Color(1.7, 0.6, 0.5)],
+	[Vector3(612, 0, -28.8), PI / 2.0 - 0.5, Color(0.9, 0.95, 1.0)],
+]
+## Les hameaux : [début et fin du bout de route qu'ils bordent, graine, commerce].
+const HAMEAUX := [
+	[Vector2(-740, 40), Vector2(-560, 40), 11, "epicerie"],
+	[Vector2(520, -30), Vector2(700, -30), 23, "cafe"],
 ]
 const COMMERCES := ["boulangerie", "cafe", "pharmacie", "epicerie"]
 const ENSEIGNES := {"boulangerie": "BOULANGERIE", "cafe": "CAFÉ  -  TABAC", "pharmacie": "PHARMACIE", "epicerie": "ÉPICERIE", "mairie": "MAIRIE"}
 
 static var _bats: Array = []
 static var _grille: Dictionary = {}   # case de 8 m -> bâtiments qui la touchent
+static var _par_dalle: Dictionary = {}   # dalle -> numéros des bâtiments dont le centre s'y trouve
 
 
 ## Les bâtiments : [{index, genre, c, yaw, w, d, niveaux, h}]. "c" : centre au sol ; "yaw" :
@@ -70,7 +82,14 @@ static func batiments() -> Array:
 		_bat("maison", Vector3(90.4, 0, -25.8), 2.053, 7.0, 8.0, 2)
 		_bat("maison", Vector3(79.2, 0, -39.6), 2.498, 7.0, 8.0, 1)
 		_bat("maison", Vector3(83.8, 0, -56.2), -0.6435, 8.0, 8.0, 2)
+		# À partir de 21 : les hameaux, tirés du plan de la carte.
+		for h: Array in HAMEAUX:
+			_hameau(h[0], h[1], h[2], h[3])
 		for b: Dictionary in _bats:
+			var dalle := dalle_de(b["c"].x, b["c"].z)
+			if not _par_dalle.has(dalle):
+				_par_dalle[dalle] = []
+			_par_dalle[dalle].append(b["index"])
 			var r := 0.75 * maxf(b["w"], b["d"])
 			var c: Vector3 = b["c"]
 			for gx in range(floori((c.x - r) / 8.0), floori((c.x + r) / 8.0) + 1):
@@ -84,6 +103,67 @@ static func batiments() -> Array:
 
 static func _bat(genre: String, c: Vector3, yaw: float, w: float, d: float, niveaux: int, h := HOUSE_H) -> void:
 	_bats.append({"index": _bats.size(), "genre": genre, "c": c, "yaw": yaw, "w": w, "d": d, "niveaux": niveaux, "h": h})
+
+
+## Un hameau : des maisons des deux côtés d'un bout de route, façade tournée vers elle, plus ou
+## moins en retrait, avec des jardins entre elles. Un seul commerce, vers le milieu.
+static func _hameau(a: Vector2, b: Vector2, graine: int, commerce: String) -> void:
+	var r := RandomNumberGenerator.new()
+	r.seed = graine
+	var le_long := (b - a).normalized()
+	var longueur := (b - a).length()
+	for cote: float in [1.0, -1.0]:
+		var travers := Vector2(-le_long.y, le_long.x) * cote
+		var u := r.randf_range(8.0, 20.0)
+		var pose := false
+		while u < longueur - 14.0:
+			var w: float = [6.0, 7.0, 8.0][r.randi() % 3]
+			var genre := "maison"
+			if cote > 0.0 and not pose and u > longueur * 0.4:
+				genre = commerce
+				pose = true
+			var d := 9.0 if genre != "maison" else 8.0
+			var retrait := 4.6 if genre != "maison" else r.randf_range(4.8, 9.5)
+			var c := a + le_long * (u + w / 2.0) + travers * (retrait + d / 2.0)
+			_bat(genre, Vector3(c.x, 0, c.y), atan2(-travers.x, -travers.y), w, d, 1 + r.randi() % 2)
+			u += w + r.randf_range(3.5, 16.0)
+
+
+## La dalle qui contient ce point.
+static func dalle_de(x: float, z: float) -> Vector2i:
+	return Vector2i(floori(x / DALLE), floori(z / DALLE))
+
+
+## Le carré que couvre une dalle (x, z).
+static func rect_dalle(dalle: Vector2i) -> Rect2:
+	return Rect2(float(dalle.x) * DALLE, float(dalle.y) * DALLE, DALLE, DALLE)
+
+
+## Toutes les dalles de la vallée où l'on marche.
+static func dalles() -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	for dx in range(floori(-LONG / DALLE), ceili(LONG / DALLE)):
+		for dz in range(floori(-TERRAIN / DALLE), ceili(TERRAIN / DALLE)):
+			out.append(Vector2i(dx, dz))
+	return out
+
+
+## Les numéros des bâtiments dont le centre est dans cette dalle.
+static func batiments_dalle(dalle: Vector2i) -> Array:
+	batiments()
+	return _par_dalle.get(dalle, [])
+
+
+## Les dalles qui portent au moins un bâtiment.
+static func dalles_baties() -> Array:
+	batiments()
+	return _par_dalle.keys()
+
+
+## Distance (x, z) d'un point à une dalle : 0 s'il est dedans.
+static func distance_dalle(dalle: Vector2i, p: Vector3) -> float:
+	var r := rect_dalle(dalle)
+	return Vector2(maxf(maxf(r.position.x - p.x, p.x - r.end.x), 0.0), maxf(maxf(r.position.y - p.z, p.z - r.end.y), 0.0)).length()
 
 
 ## Centres des bâtiments. Les six premiers sont les pavillons d'origine.
@@ -141,6 +221,17 @@ static func ecart_rue(x: float, z: float) -> float:
 			if e < absf(best):
 				best = e if ab.cross(p - a) >= 0.0 else -e
 	return best
+
+
+## Où passe la route principale (z) à cette abscisse.
+static func z_route(x: float) -> float:
+	var rue: Array = RUES[0]
+	for i in range(1, rue.size() - 1):
+		var a: Vector2 = rue[i]
+		var b: Vector2 = rue[i + 1]
+		if x <= b.x:
+			return lerpf(a.y, b.y, clampf((x - a.x) / (b.x - a.x), 0.0, 1.0))
+	return (rue[rue.size() - 1] as Vector2).y
 
 
 ## Direction de la rue vue depuis le centre d'un pavillon d'origine (+1 ou -1 sur l'axe z).

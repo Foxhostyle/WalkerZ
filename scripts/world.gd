@@ -20,6 +20,17 @@ var _feux: Dictionary = {}        # id de feu -> la zone qu'on vise
 var _meubles: Dictionary = {}     # id de meuble à fouiller -> la zone qu'on vise
 var _ouvertures: Dictionary = {}  # id d'ouverture -> {spec, plein, vise, repere, centre}
 
+# Le monde est trop grand pour tout garder en mémoire : les bâtiments ne sont montés qu'autour
+# des joueurs, dalle par dalle. L'hôte garde en plus le village, où vivent les zombies.
+const PORTEE_CHARGE := 130.0      # on monte les dalles à moins de cette distance d'un joueur
+const PORTEE_GARDE := 190.0       # on les démonte au-delà de celle-ci
+var _batis: Dictionary = {}       # numéro de bâtiment -> [ses murs et meubles, ses ouvrants]
+var _dalles: Dictionary = {}      # dalle chargée -> vrai
+var _a_monter: Array[int] = []    # bâtiments qui attendent leur tour
+var _chrono_dalles := 0.0
+var _murs_ici: Node3D             # où va ce qu'on est en train de monter
+var _ouvrants_ici: Node3D
+
 
 func _ready() -> void:
 	Net.world = self
@@ -68,6 +79,90 @@ func _process(delta: float) -> void:
 	for id in _players:
 		if id != Net.my_id() and Net.states.has(id):
 			_players[id].apply_state(Net.states[id], delta)
+	_chrono_dalles -= delta
+	if _chrono_dalles <= 0.0:
+		_chrono_dalles = 0.4
+		_suivre_dalles()
+	# Les bâtiments en attente : quelques-uns par image, pour ne pas faire sauter l'affichage.
+	var debut := Time.get_ticks_usec()
+	while not _a_monter.is_empty() and Time.get_ticks_usec() - debut < 1500:
+		_monter(_a_monter.pop_front())
+
+
+# --- Les dalles ---
+
+## Là où il faut que le monde existe : autour de chaque joueur pour l'hôte (c'est lui qui juge
+## les coups et les fouilles), autour de soi pour les autres.
+func _foyers() -> Array[Vector3]:
+	var out: Array[Vector3] = []
+	var moi := Net.my_id()
+	if _players.has(moi):
+		out.append((_players[moi] as Node3D).global_position)
+	else:
+		out.append(Layout.player_spawn(moi))
+	if Net.server != null:
+		for id: int in Net.states:
+			if id != moi and Net.states[id].has("pos"):
+				out.append(Net.states[id]["pos"])
+	return out
+
+
+func _garde_village() -> bool:
+	return Net.server != null or Net.robot
+
+
+## Monte les dalles qui entrent à portée d'un joueur, démonte celles qui en sortent.
+## "tout_de_suite" : sans attendre (au lancement, ou quand un joueur est déjà sur place).
+func _suivre_dalles(tout_de_suite := false) -> void:
+	var foyers := _foyers()
+	for dalle: Vector2i in Layout.dalles_baties():
+		var d := 1e9
+		for f in foyers:
+			d = minf(d, Layout.distance_dalle(dalle, f))
+		var village := _garde_village() and Layout.rect_dalle(dalle).intersects(Layout.ZONE)
+		if _dalles.has(dalle):
+			if d > PORTEE_GARDE and not village:
+				_dalles.erase(dalle)
+				for index: int in Layout.batiments_dalle(dalle):
+					_demonter(index)
+		elif d < PORTEE_CHARGE or village:
+			_dalles[dalle] = true
+			for index: int in Layout.batiments_dalle(dalle):
+				if tout_de_suite or d < 45.0:
+					_monter(index)
+				elif not _a_monter.has(index):
+					_a_monter.append(index)
+
+
+func _monter(index: int) -> void:
+	if _batis.has(index) or not _dalles.has(Layout.dalle_de(Layout.batiments()[index]["c"].x, Layout.batiments()[index]["c"].z)):
+		return
+	_murs_ici = Node3D.new()
+	_murs_ici.name = "Bati%d" % index
+	_decor.add_child(_murs_ici)
+	_ouvrants_ici = Node3D.new()
+	_ouvrants_ici.name = "Bati%d" % index
+	_ouvrants.add_child(_ouvrants_ici)
+	_batis[index] = [_murs_ici, _ouvrants_ici]
+	_build_house(index)
+
+
+func _demonter(index: int) -> void:
+	_a_monter.erase(index)
+	if not _batis.has(index):
+		return
+	for noeud: Node in _batis[index]:
+		noeud.queue_free()
+	_batis.erase(index)
+	for o: Dictionary in Layout.ouvertures(index):
+		_ouvertures.erase(int(o["id"]))
+	for m: Dictionary in Layout.meubles(index):
+		_meubles.erase(int(m["id"]))
+
+
+## Vrai si ce bâtiment est monté (ses murs arrêtent les pas et les regards).
+func bati(index: int) -> bool:
+	return _batis.has(index)
 
 
 # --- Outils pour la logique de l'hôte ---
@@ -228,12 +323,11 @@ func _build_environment() -> void:
 
 ## Les volumes qu'on ne traverse pas. Ils sont invisibles : l'habillage les recouvre.
 func _build_block() -> void:
-	_box(Vector3(Layout.TERRAIN * 2.0, 1, Layout.TERRAIN * 2.0), Vector3(0, -0.5, 0))  # terrain
+	_box(Vector3(Layout.LONG * 2.0, 1, Layout.TERRAIN * 2.0), Vector3(0, -0.5, 0))  # terrain
 	for epave: Array in Layout.EPAVES:
 		var ou: Vector3 = epave[0]
 		_box(Vector3(4.2, 1.4, 1.8), ou + Vector3(0, 0.7, 0))
-	for index in Layout.batiments().size():
-		_build_house(index)
+	_suivre_dalles(true)
 	for solide: Array in Decor.solides():                  # poteaux et troncs
 		_box(solide[0], solide[1])
 
@@ -256,25 +350,25 @@ func _build_house(index: int) -> void:
 			u = o["u1"]
 			_build_opening(repere, o)
 		_pan(repere, u, Layout.longueur_mur(index, mur), 0.0, h)
-	_box_xf(Vector3(float(b["w"]) + 0.6, 0.2, float(b["d"]) + 0.6), Layout.repere_bat(index) * Transform3D(Basis.IDENTITY, Vector3(0, h + 0.1, 0)), _decor)  # plafond
+	_box_xf(Vector3(float(b["w"]) + 0.6, 0.2, float(b["d"]) + 0.6), Layout.repere_bat(index) * Transform3D(Basis.IDENTITY, Vector3(0, h + 0.1, 0)), _murs_ici)  # plafond
 	if b["genre"] == "pavillon":
-		_box(Vector3(1.6, 0.8, 0.8), Layout.table_pos(c))
-		_box(Vector3(2.0, 1.8, 0.4), Layout.shelf_pos(c))
+		_box_xf(Vector3(1.6, 0.8, 0.8), Transform3D(Basis.IDENTITY, Layout.table_pos(c)), _murs_ici)
+		_box_xf(Vector3(2.0, 1.8, 0.4), Transform3D(Basis.IDENTITY, Layout.shelf_pos(c)), _murs_ici)
 	for m: Dictionary in Layout.meubles(index):
 		var taille: Vector3 = m["taille"]
 		var xf: Transform3D = m["monde"] * Transform3D(Basis.IDENTITY, Vector3(0, taille.y / 2.0, 0))
-		_box_xf(taille, xf, _decor)
+		_box_xf(taille, xf, _murs_ici)
 		if m["genre"] == "lit":
-			var couche := _box_xf(taille + Vector3(0.1, 0.4, 0.1), xf, _ouvrants)
+			var couche := _box_xf(taille + Vector3(0.1, 0.4, 0.1), xf, _ouvrants_ici)
 			couche.collision_layer = 2
 			couche.set_meta("lit_id", int(m["id"]))
 		if m["genre"] == "evier":
-			var robinet := _box_xf(taille + Vector3(0.1, 0.3, 0.1), xf, _ouvrants)
+			var robinet := _box_xf(taille + Vector3(0.1, 0.3, 0.1), xf, _ouvrants_ici)
 			robinet.collision_layer = 2
 			robinet.set_meta("robinet_id", int(m["id"]))
 		if m["butin"] != "":
 			# La zone que le joueur vise pour fouiller le meuble.
-			var vise := _box_xf(taille + Vector3(0.1, 0.0, 0.1), xf, _ouvrants)
+			var vise := _box_xf(taille + Vector3(0.1, 0.0, 0.1), xf, _ouvrants_ici)
 			vise.collision_layer = 2
 			vise.set_meta("meuble_id", int(m["id"]))
 			_meubles[int(m["id"])] = vise
@@ -305,7 +399,7 @@ func _refresh_container(id: int) -> void:
 func _pan(repere: Transform3D, u0: float, u1: float, v0: float, v1: float) -> void:
 	if u1 - u0 < 0.01 or v1 - v0 < 0.01:
 		return
-	_box_xf(Vector3(u1 - u0, v1 - v0, Layout.WALL), repere * Transform3D(Basis.IDENTITY, Vector3((u0 + u1) / 2.0, (v0 + v1) / 2.0, 0.0)), _decor)
+	_box_xf(Vector3(u1 - u0, v1 - v0, Layout.WALL), repere * Transform3D(Basis.IDENTITY, Vector3((u0 + u1) / 2.0, (v0 + v1) / 2.0, 0.0)), _murs_ici)
 
 
 ## Ce qui bouge dans une ouverture : le battant d'une porte (il arrête le regard et le passage
@@ -317,8 +411,8 @@ func _build_opening(repere: Transform3D, o: Dictionary) -> void:
 	var largeur: float = o["u1"] - o["u0"]
 	var hauteur: float = o["v1"] - o["v0"]
 	var centre := Vector3((o["u0"] + o["u1"]) / 2.0, (o["v0"] + o["v1"]) / 2.0, 0.0)
-	var plein := _box_xf(Vector3(largeur, hauteur, 0.08), repere * Transform3D(Basis.IDENTITY, centre), _ouvrants)
-	var vise := _box_xf(Vector3(largeur, hauteur, Layout.WALL + 0.24), repere * Transform3D(Basis.IDENTITY, centre), _ouvrants)
+	var plein := _box_xf(Vector3(largeur, hauteur, 0.08), repere * Transform3D(Basis.IDENTITY, centre), _ouvrants_ici)
+	var vise := _box_xf(Vector3(largeur, hauteur, Layout.WALL + 0.24), repere * Transform3D(Basis.IDENTITY, centre), _ouvrants_ici)
 	vise.collision_layer = 2
 	vise.set_meta("ouverture_id", id)
 	_ouvertures[id] = {"spec": o, "plein": plein, "vise": vise, "repere": repere, "centre": repere * centre}

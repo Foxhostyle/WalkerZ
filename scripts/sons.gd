@@ -232,7 +232,7 @@ func _charger(ev: String, variante: String) -> Array:
 func pas_ici(pos: Vector3) -> String:
 	if Decor._dans_maison(pos.x, pos.z, 0.0):
 		return "pas_bois"
-	if Decor.detaille(pos.x, pos.z) and Decor.masques(pos.x, pos.z).r > 0.5:
+	if Decor.masques(pos.x, pos.z).r > 0.5:
 		return "pas_route"
 	return "pas_herbe"
 

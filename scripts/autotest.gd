@@ -52,6 +52,8 @@ func _ready() -> void:
 			await _lieux()
 		"cerveau":
 			await _cerveau()
+		"monde":
+			await _monde()
 		_:
 			_check("scenario connu", false)
 	print("TEST termine : %d echec(s)" % _failed)
@@ -960,7 +962,7 @@ func _bourg() -> void:
 	const Layout := preload("res://scripts/layout.gd")
 	var moi := _me()
 	var bats := Layout.batiments()
-	_check("le village compte 21 batiments, dont l'eglise et la mairie", bats.size() == 21 and bats[17]["genre"] == "eglise" and bats[16]["genre"] == "mairie")
+	_check("le village compte 21 batiments, dont l'eglise et la mairie, et les hameaux suivent", bats.size() > 30 and bats[20]["c"].x < 200.0 and bats[21]["c"].x < -500.0 and bats[17]["genre"] == "eglise" and bats[16]["genre"] == "mairie")
 	var bloques: Array[String] = []
 	for o: Dictionary in Layout.toutes_ouvertures():
 		if o["type"] == "porte" and o["mur"] != "cloison":
@@ -984,7 +986,7 @@ func _bourg() -> void:
 	# Chaque pièce de chaque bâtiment du bourg est accessible à pied depuis la rue.
 	var inaccessibles: Array[String] = []
 	for b: Dictionary in bats:
-		if b["genre"] == "pavillon":
+		if b["genre"] == "pavillon" or int(b["index"]) >= 21:   # les hameaux : trajets à venir
 			continue
 		var devant: float = Layout.profondeur_devant(b)
 		var points := [Vector3(0, 0, float(b["d"]) / 2.0 - 1.0)]
@@ -1023,6 +1025,55 @@ func _bourg() -> void:
 	Net.request_search(id)
 	await _wait(0.3)
 	_check("un meuble ne se fouille qu'une fois", Net.world_items.size() == avant + attendu)
+
+
+## Le grand monde : les hameaux n'existent qu'à l'approche d'un joueur, chez lui comme chez l'hôte.
+func _monde() -> void:
+	const Layout := preload("res://scripts/layout.gd")
+	var moi := _me()
+	var monde: Node3D = Net.world
+	var bats := Layout.batiments()
+	var maison := 22
+	var b: Dictionary = bats[maison]
+	_check("la carte fait 2 km et porte deux hameaux (%d batiments)" % bats.size(), Layout.LONG >= 1000.0 and bats.size() > 30 and b["genre"] == "maison" and absf(b["c"].x) > 500.0)
+	_check("loin des joueurs, un hameau n'est pas monte", not monde.bati(maison))
+	var placard := {}
+	for m: Dictionary in Layout.meubles(maison):
+		if m["genre"] == "placard":
+			placard = m
+	var id := int(placard["id"])
+	# Dehors, contre le mur derrière lequel se trouve le placard : on ne fouille pas à travers.
+	var dehors := Layout.repere_bat(maison) * Vector3(-float(b["w"]) / 2.0 - 0.7, 0.2, -float(b["d"]) / 2.0 + 1.3)
+	moi.global_position = dehors
+	await _wait(1.5)
+	_check("a l'approche, le hameau se monte", monde.bati(maison))
+	_check("le sol porte jusque-la (hauteur %.2f)" % moi.global_position.y, absf(moi.global_position.y) < 0.3)
+	var dedans := Layout.repere_bat(maison) * Vector3(-float(b["w"]) / 2.0 + 1.2, 1.0, -float(b["d"]) / 2.0 + 1.3)
+	_check("ses murs arretent le regard", not monde.line_clear(dehors + Vector3(0, 0.8, 0), dedans))
+	Net.request_search(id)
+	await _wait(0.5)
+	_check("l'hote aussi a monte ces murs : on ne fouille pas a travers", not Net.containers.get(id, false))
+	var devant: Vector3 = (placard["monde"] as Transform3D) * Vector3(0, 0, 1.0)
+	moi.global_position = Vector3(devant.x, 0.2, devant.z)
+	await _wait(0.6)
+	var avant := Net.world_items.size()
+	Net.request_search(id)
+	await _wait(0.5)
+	_check("de l'interieur, le placard se fouille (%d objets)" % (Net.world_items.size() - avant), Net.containers.get(id, false) and Net.world_items.size() > avant)
+	var porte := {}
+	for o: Dictionary in Layout.ouvertures(maison):
+		if o["type"] == "porte" and o["mur"] != "cloison":
+			porte = o
+	_check("les portes du hameau ont leur etat", Net.openings.has(int(porte["id"])) and not monde.opening_spec(int(porte["id"])).is_empty())
+	# Les deux bouts de la carte.
+	for bout: Vector3 in [Vector3(-Layout.LONG + 8.0, 0.2, 40.0), Vector3(Layout.LONG - 8.0, 0.2, 10.0)]:
+		moi.global_position = bout
+		await _wait(0.8)
+		_check("on tient debout au bout de la route (x = %.0f, hauteur %.2f)" % [bout.x, moi.global_position.y], absf(moi.global_position.y) < 0.3)
+	moi.global_position = Vector3(0.0, 0.2, 0.0)
+	await _wait(1.5)
+	_check("reparti, le hameau se demonte", not monde.bati(maison))
+	_check("le village, lui, est toujours la", monde.bati(3) and not monde.opening_spec(1).is_empty())
 
 
 ## Les objets de l'étape 3 : nourriture avariée, bouteille vide, robinet, pastilles, outils.

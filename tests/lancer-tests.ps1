@@ -78,6 +78,14 @@ Invoke-Game @('--host', '--new', '--name=Hote', '--save=user://test7.sav', '--te
 "=== 9. Hote seul : le combat, seule la tete tue ==="
 Invoke-Game @('--host', '--new', '--name=Hote', '--save=user://test8.sav', '--test=cerveau')
 
+"=== 10. Hote seul : le grand monde, par dalles ==="
+Invoke-Game @('--host', '--new', '--name=Hote', '--save=user://test9.sav', '--test=monde')
+
+"=== 11. Hote + client : le grand monde, vu d'un invite ==="
+$h = Start-TestHost @('--host', '--new', '--name=Hote', '--save=user://test10.sav')
+Invoke-Game @('--join=127.0.0.1', '--name=Ami', '--test=monde')
+Stop-TestHost $h
+
 Remove-Item "$env:APPDATA\Godot\app_userdata\Walker Z\test*.sav" -ErrorAction SilentlyContinue
 "=== Total des echecs : $total ==="
 exit $total

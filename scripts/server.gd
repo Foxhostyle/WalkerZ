@@ -171,11 +171,7 @@ func new_world() -> void:
 	for m: Dictionary in Layout.tous_meubles():
 		if m["butin"] == "":
 			continue
-		var table: Array = Layout.BUTINS[m["butin"]]
-		var possibles: Array = table[0]
-		var contenu := []
-		for i in _rng.randi_range(table[1], table[2]):
-			contenu.append(possibles[_rng.randi() % possibles.size()])
+		var contenu := _tirer_butin(m["butin"])
 		# Un seul fusil de chasse dans le village : dans le buffet de la dernière maison de la ruelle.
 		# Et de quoi le recharger une fois, dans une armoire de la mairie.
 		if int(m["maison"]) == 20 and m["butin"] == "salon":
@@ -184,6 +180,15 @@ func new_world() -> void:
 			contenu.append("cartouches")
 		hidden[int(m["id"])] = contenu
 	save()
+
+
+func _tirer_butin(genre: String) -> Array:
+	var table: Array = Layout.BUTINS[genre]
+	var possibles: Array = table[0]
+	var contenu := []
+	for i in _rng.randi_range(table[1], table[2]):
+		contenu.append(possibles[_rng.randi() % possibles.size()])
+	return contenu
 
 
 ## Charge la sauvegarde. Renvoie faux s'il n'y en a pas (ou si elle est illisible).
@@ -208,6 +213,13 @@ func load_world() -> bool:
 	fires = data.get("fires", {})
 	searched = data["searched"]
 	hidden = data["hidden"]
+	# Une sauvegarde d'avant l'agrandissement de la carte : les nouveaux bâtiments y manquent.
+	for o: Dictionary in Layout.toutes_ouvertures():
+		if not openings.has(int(o["id"])):
+			openings[int(o["id"])] = Layout.etat_initial(o)
+	for m: Dictionary in Layout.tous_meubles():
+		if m["butin"] != "" and not hidden.has(int(m["id"])) and not searched.has(int(m["id"])):
+			hidden[int(m["id"])] = _tirer_butin(m["butin"])
 	for id in zombies:
 		if zombies[id]["mode"] != "dead":
 			zombies[id]["mode"] = "idle"
