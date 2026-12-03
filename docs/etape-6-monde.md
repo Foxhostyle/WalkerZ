@@ -1,6 +1,6 @@
 # Walker Z — étape 6 : le grand monde
 
-*L'étape se fait en quatre tranches : les dalles et le générateur ; les zombies sur la grande carte ; la sauvegarde et le réseau par proximité ; la carte de 8 km et la mesure à 60 images par seconde. Les trois premières sont faites.*
+*L'étape se fait en quatre tranches : les dalles et le générateur ; les zombies sur la grande carte ; la sauvegarde et le réseau par proximité ; la carte de 8 km et la mesure à 60 images par seconde. Les quatre sont faites.*
 
 ## Tranche 1 : les dalles et le générateur (faite)
 
@@ -147,3 +147,65 @@ Vérifié aussi : une sauvegarde d'avant l'étape 6 et une de la tranche 2 se ch
 **Ce que je n'ai pas mesuré** : le débit réseau réel avant et après. Sur la carte actuelle (57 bâtiments, 40 zombies), le gain est modeste ; il est fait pour la carte de 8 km. Et je n'ai testé qu'en réseau local, sur une seule machine.
 
 **Une limite connue** : chez l'hôte, les objets posés sur toute la carte gardent un petit corps invisible (pour pouvoir les viser), même loin de lui. Tant que les objets n'apparaissent qu'où les joueurs sont passés, ce n'est pas un souci ; à surveiller sur la grande carte.
+
+
+## Tranche 4 : la carte de 8 km (faite)
+
+La vallée fait maintenant **8 km de long** (4 km de chaque côté du village de départ), toujours
+400 m de large. La route la traverse de bout en bout.
+
+Ce qu'on y trouve, en plus du village et des deux hameaux d'avant :
+
+- **huit hameaux et bourgs de plus**, quatre de chaque côté : deux hameaux de 180 m, un bourg de
+  280 m, un dernier hameau près du bout de la carte. Chacun a un commerce (boulangerie, café,
+  pharmacie ou épicerie). La carte porte 229 bâtiments au lieu de 57 ;
+- des **épaves** sur la route entre eux ;
+- **138 zombies** au départ au lieu de 40 : dans la rue de chaque hameau (un tous les vingt mètres),
+  et des isolés le long de la route.
+
+![Un bourg, à 2 km à l'est du village](etape6/bourg.jpg)
+
+**Rien de tout cela ne pèse sur le jeu tant qu'on n'y est pas** : c'est le travail des trois
+tranches précédentes. Les maisons ne sont montées qu'à 130 m d'un joueur, les zombies lointains
+dorment, les portes et le butin d'un hameau ne sont créés qu'à la première approche.
+
+### Les anciennes parties
+
+Une partie commencée sur la carte de 2 km se charge telle quelle : le village, les deux hameaux
+et tout ce que les joueurs y ont fait ne bougent pas. La campagne ajoutée reçoit ses zombies au
+premier chargement.
+
+### Mesures
+
+- Sur ton PC, avant cette tranche : 17 ms au pire pour l'image la plus lente (60 images par
+  seconde tenues).
+- Ici (sans carte graphique, donc seulement le coût du jeu lui-même, pas l'affichage) : caméra
+  lancée à 40 m/s sur la nouvelle route et à travers un nouveau hameau, le pire travail du décor
+  dans une image reste à **2,9 ms**, comme sur la carte de 2 km.
+- Le démarrage ne s'allonge pas : la recherche « à quelle distance est la route ? », appelée des
+  centaines de milliers de fois, ne regarde plus que les tronçons voisins au lieu de toute la carte.
+
+### Un défaut corrigé au passage
+
+Si on quittait une nouvelle partie dans ses toutes premières secondes, les portes et fenêtres des
+maisons de départ manquaient au rechargement. Les parties enregistrées sont maintenant toujours
+complètes, et une partie abîmée de cette façon se répare seule au chargement.
+
+### Comment essayer
+
+Lance le jeu comme d'habitude et suis la route vers l'est ou l'ouest : le premier nouveau hameau
+est à 1,4 km du village, le bourg à 2 km, le bout de la carte à 4 km. À pied c'est long : compte
+un quart d'heure pour atteindre le bourg.
+
+### Ce que je n'ai pas vérifié
+
+- Les images par seconde réelles sur la grande carte : à mesurer chez toi, comme la dernière fois
+  (village, route, nouveau bourg).
+- Une traversée complète à pied par un vrai joueur, et le jeu à deux PC sur la grande carte.
+
+### Ce qui manque encore pour l'objectif final
+
+La carte a la bonne taille, mais pas encore ses **quatre grandes villes** : les bourgs sont des
+rues bordées de maisons, pas des villes avec plusieurs rues, des immeubles et des quartiers. Et
+la vallée reste une bande étroite avec une seule route. Ce sont les deux prochains chantiers du
+monde : un générateur de ville, puis un vrai réseau de routes.

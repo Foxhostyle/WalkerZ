@@ -1034,7 +1034,7 @@ func _monde() -> void:
 	var bats := Layout.batiments()
 	var maison := 22
 	var b: Dictionary = bats[maison]
-	_check("la carte fait 2 km et porte deux hameaux (%d batiments)" % bats.size(), Layout.LONG >= 1000.0 and bats.size() > 30 and b["genre"] == "maison" and absf(b["c"].x) > 500.0)
+	_check("la carte fait 8 km et porte dix hameaux (%d batiments)" % bats.size(), Layout.LONG >= 4000.0 and bats.size() > 150 and b["genre"] == "maison" and absf(b["c"].x) > 500.0)
 	_check("loin des joueurs, un hameau n'est pas monte", not monde.bati(maison))
 	var porte_loin := maison * 10
 	_check("on ne recoit rien du hameau tant qu'on en est loin (%d ouvertures connues)" % Net.openings.size(), not Net.openings.has(porte_loin) and Net.openings.has(1))

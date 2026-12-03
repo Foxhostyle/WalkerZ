@@ -375,6 +375,16 @@ func load_world() -> bool:
 			for existing: int in zombies:
 				id = maxi(id, existing + 1)
 			zombies[id] = {"pos": z[0], "yaw": float(id) * 2.3, "hp": ZOMBIE_HP, "mode": "idle", "genre": z[1]}
+	var carte := float(data.get("carte", 1000.0))
+	if data.has("dormants") and carte < Layout.LONG:
+		# Une partie commencée sur une carte plus courte : la campagne ajoutée depuis reçoit ses zombies.
+		for z: Array in Layout.zombies_campagne():
+			if absf((z[0] as Vector3).x) <= carte:
+				continue
+			var id := 0
+			for existing: int in zombies:
+				id = maxi(id, existing + 1)
+			zombies[id] = {"pos": z[0], "yaw": float(id) * 2.3, "hp": ZOMBIE_HP, "mode": "idle", "genre": z[1]}
 	age = data.get("age", 0.0)
 	wave = data.get("wave", 0)
 	rain = data.get("rain", false)
@@ -411,6 +421,14 @@ func load_world() -> bool:
 			openings.merge(morceau["openings"])
 			hidden.merge(morceau["hidden"])
 			searched.merge(morceau["searched"])
+		# Réparation : une dalle écrite avant d'avoir reçu ses portes (partie quittée dans ses
+		# premières secondes) sera complétée à la première approche.
+		for dalle: Vector2i in _connues.keys():
+			for index: int in Layout.batiments_dalle(dalle):
+				var portes: Array = Layout.ouvertures(index)
+				if not portes.is_empty() and not openings.has(int(portes[0]["id"])):
+					_connues.erase(dalle)
+					break
 	for id in zombies:
 		if zombies[id]["mode"] != "dead":
 			zombies[id]["mode"] = "idle"
@@ -426,7 +444,7 @@ func save() -> void:
 	# Le fichier principal : les joueurs, l'heure, les zombies. Le reste est rangé par dalle,
 	# et seules les dalles où quelque chose a changé sont réécrites.
 	f.store_string(var_to_str({
-		"version": SAVE_VERSION, "next_id": next_id,
+		"version": SAVE_VERSION, "next_id": next_id, "carte": Layout.LONG,
 		"players": players, "zombies": zombies, "dormants": dormants,
 		"age": age, "wave": wave, "rain": rain, "fires": fires,
 	}))
@@ -434,7 +452,10 @@ func save() -> void:
 		return
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(_dossier()))
 	var par_dalle := _objets_par_dalle()
-	for dalle: Vector2i in _sales:
+	for dalle: Vector2i in _sales.keys():
+		# Une dalle écrite est une dalle complète : au rechargement, on ne refabrique pas ses
+		# portes ni son butin. (Un objet posé peut la salir avant qu'un joueur ne l'ait approchée.)
+		_ouvrir_dalle(dalle)
 		var morceau := FileAccess.open(_dossier().path_join("%d_%d.dalle" % [dalle.x, dalle.y]), FileAccess.WRITE)
 		if morceau == null:
 			push_error("Sauvegarde impossible : dalle %s" % dalle)

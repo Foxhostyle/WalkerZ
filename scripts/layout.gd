@@ -22,13 +22,22 @@ const LOOT_TYPES := ["conserve", "eau", "bandage", "piles", "antibiotiques", "al
 # la place avec l'église et la mairie, les commerces, et une ruelle qui revient vers la route.
 
 const TERRAIN := 200.0                               # demi-largeur de la vallée où l'on peut marcher (z)
-const LONG := 1000.0                                 # demi-longueur de la vallée (x) : la carte fait 2 km
+const LONG := 4000.0                                 # demi-longueur de la vallée (x) : la carte fait 8 km
 const DALLE := 100.0                                 # côté d'une dalle : le monde se charge dalle par dalle
 const ZONE := Rect2(-48.0, -78.0, 222.0, 122.0)      # le village (x, z) : sol détaillé, herbe, trajets des zombies
 const PLACE := Rect2(103.0, -19.0, 28.0, 23.0)       # la place de l'église (x, z)
 ## Rues : [demi-largeur, points (x, z)...]. La première est la route principale.
 const RUES := [
-	[3.0, Vector2(-1000, 40), Vector2(-740, 40), Vector2(-560, 40), Vector2(-380, 0), Vector2(-200, 0), Vector2(60, 0), Vector2(95, 8), Vector2(143, 8), Vector2(200, -6), Vector2(360, -30), Vector2(520, -30), Vector2(700, -30), Vector2(860, 10), Vector2(1000, 10)],
+	[3.0,
+		Vector2(-4000, 28), Vector2(-3805, 28), Vector2(-3640, -7), Vector2(-3450, -7), Vector2(-3320, -16), Vector2(-3147, 4),
+		Vector2(-2980, 5), Vector2(-2800, 5), Vector2(-2670, -5), Vector2(-2530, 28), Vector2(-2330, 60), Vector2(-2050, 60),
+		Vector2(-1895, 70), Vector2(-1738, 70), Vector2(-1560, 52), Vector2(-1380, 52), Vector2(-1157, 70), Vector2(-1000, 40),
+		Vector2(-740, 40), Vector2(-560, 40), Vector2(-380, 0), Vector2(-200, 0), Vector2(60, 0), Vector2(95, 8),
+		Vector2(143, 8), Vector2(200, -6), Vector2(360, -30), Vector2(520, -30), Vector2(700, -30), Vector2(860, 10),
+		Vector2(1000, 10), Vector2(1191, -9), Vector2(1380, -9), Vector2(1560, -9), Vector2(1716, -38), Vector2(1934, -64),
+		Vector2(2050, -60), Vector2(2330, -60), Vector2(2487, -34), Vector2(2664, -68), Vector2(2800, -60), Vector2(2980, -60),
+		Vector2(3185, -45), Vector2(3320, -53), Vector2(3450, -60), Vector2(3640, -60), Vector2(3860, -44), Vector2(4000, -44),
+	],
 	[1.9, Vector2(103, -19), Vector2(92, -40), Vector2(72, -55), Vector2(48, -42), Vector2(30, -3)],
 ]
 ## Épaves sur la chaussée : [position au sol, cap, teinte]. Les deux premières sont celles d'origine.
@@ -42,12 +51,38 @@ const EPAVES := [
 	[Vector3(-655, 0, 38.6), PI + 0.2, Color(1.5, 1.3, 0.5)],
 	[Vector3(440, 0, -31.2), -0.06, Color(1.7, 0.6, 0.5)],
 	[Vector3(612, 0, -28.8), PI / 2.0 - 0.5, Color(0.9, 0.95, 1.0)],
+	[Vector3(-1334, 0, 54.2), 0.10, Color(1.20, 0.98, 1.25)],
+	[Vector3(-1630, 0, 60.6), -0.33, Color(0.96, 0.95, 0.78)],
+	[Vector3(-1984, 0, 65.9), 2.77, Color(1.40, 1.19, 1.03)],
+	[Vector3(-2614, 0, 6.9), 2.97, Color(1.06, 1.10, 0.42)],
+	[Vector3(-3033, 0, 3.4), 0.19, Color(1.08, 1.33, 0.95)],
+	[Vector3(-3138, 0, 2.8), 0.26, Color(1.64, 0.75, 0.86)],
+	[Vector3(-3335, 0, -13.5), -0.39, Color(1.60, 0.66, 0.71)],
+	[Vector3(-3831, 0, 29.5), -0.03, Color(1.65, 1.36, 1.15)],
+	[Vector3(1110, 0, 0.7), -0.01, Color(1.08, 0.67, 1.48)],
+	[Vector3(1226, 0, -8.6), -0.32, Color(1.28, 0.98, 1.44)],
+	[Vector3(1689, 0, -34.3), 3.22, Color(1.17, 0.60, 0.94)],
+	[Vector3(1908, 0, -62.2), 3.12, Color(1.43, 0.96, 0.63)],
+	[Vector3(2565, 0, -47.5), 3.36, Color(1.24, 1.20, 0.76)],
+	[Vector3(3069, 0, -55.0), 0.23, Color(1.17, 0.67, 1.07)],
+	[Vector3(3320, 0, -54.5), -0.02, Color(1.01, 0.93, 1.48)],
 ]
 ## Les hameaux : [début et fin du bout de route qu'ils bordent, graine, commerce].
 const HAMEAUX := [
 	[Vector2(-740, 40), Vector2(-560, 40), 11, "epicerie"],
 	[Vector2(520, -30), Vector2(700, -30), 23, "cafe"],
+	# Au-delà du premier kilomètre, de chaque côté : deux hameaux, un bourg plus long, un dernier hameau.
+	[Vector2(1380, -9), Vector2(1560, -9), 31, "boulangerie"],
+	[Vector2(2050, -60), Vector2(2330, -60), 37, "pharmacie"],
+	[Vector2(2800, -60), Vector2(2980, -60), 41, "epicerie"],
+	[Vector2(3450, -60), Vector2(3640, -60), 43, "cafe"],
+	[Vector2(-1560, 52), Vector2(-1380, 52), 47, "cafe"],
+	[Vector2(-2330, 60), Vector2(-2050, 60), 53, "boulangerie"],
+	[Vector2(-2980, 5), Vector2(-2800, 5), 59, "pharmacie"],
+	[Vector2(-3640, -7), Vector2(-3450, -7), 61, "epicerie"],
 ]
+## Zombies isolés le long de la route, au-delà du premier kilomètre (abscisses).
+const ROUTE_ZOMBIES := [-1099.0, -1186.0, -1767.0, -1845.0, -2432.0, -2467.0, -3264.0, 1851.0, 2387.0, 2695.0, 2761.0, 3197.0, 3708.0, 3869.0]
 const COMMERCES := ["boulangerie", "cafe", "pharmacie", "epicerie"]
 const ENSEIGNES := {"boulangerie": "BOULANGERIE", "cafe": "CAFÉ  -  TABAC", "pharmacie": "PHARMACIE", "epicerie": "ÉPICERIE", "mairie": "MAIRIE"}
 
@@ -209,18 +244,39 @@ static func distance_murs(x: float, z: float) -> float:
 static func ecart_rue(x: float, z: float) -> float:
 	var p := Vector2(x, z)
 	var best := 1e9
-	for rue: Array in RUES:
-		var echelle: float = 3.0 / float(rue[0])
-		for i in range(1, rue.size() - 1):
-			var a: Vector2 = rue[i]
-			var b: Vector2 = rue[i + 1]
-			var ab := b - a
-			var t := clampf((p - a).dot(ab) / ab.length_squared(), 0.0, 1.0)
-			var plus_pres := a + ab * t
-			var e := (p - plus_pres).length() * echelle
-			if e < absf(best):
-				best = e if ab.cross(p - a) >= 0.0 else -e
+	for seg: Array in _troncons(x):
+		var a: Vector2 = seg[0]
+		var ab: Vector2 = seg[1]
+		var t := clampf((p - a).dot(ab) / ab.length_squared(), 0.0, 1.0)
+		var e := (p - (a + ab * t)).length() * float(seg[2])
+		if e < absf(best):
+			best = e if ab.cross(p - a) >= 0.0 else -e
 	return best
+
+
+static var _par_bande: Dictionary = {}   # bande de 100 m (en x) -> tronçons de rue qui peuvent y compter
+static var _verrou := Mutex.new()
+
+
+## Les tronçons de rue proches de cette abscisse : [départ, vecteur, échelle]. La route fait 8 km :
+## on ne regarde que ceux de la bande (et de ses voisines), pas toute la carte à chaque question.
+static func _troncons(x: float) -> Array:
+	if _par_bande.is_empty():
+		_verrou.lock()
+		if _par_bande.is_empty():
+			var bandes := {}
+			for rue: Array in RUES:
+				var echelle: float = 3.0 / float(rue[0])
+				for i in range(1, rue.size() - 1):
+					var a: Vector2 = rue[i]
+					var b: Vector2 = rue[i + 1]
+					for k in range(floori((minf(a.x, b.x) - 150.0) / 100.0), floori((maxf(a.x, b.x) + 150.0) / 100.0) + 1):
+						if not bandes.has(k):
+							bandes[k] = []
+						bandes[k].append([a, b - a, echelle])
+			_par_bande = bandes
+		_verrou.unlock()
+	return _par_bande.get(floori(x / 100.0), [])
 
 
 ## Où passe la route principale (z) à cette abscisse.
@@ -256,16 +312,26 @@ static func zombies_campagne() -> Array:
 	var out := []
 	var r := RandomNumberGenerator.new()
 	r.seed = 4242
-	for h: Array in HAMEAUX:
-		var a: Vector2 = h[0]
-		var b: Vector2 = h[1]
-		var travers := Vector2(-(b - a).normalized().y, (b - a).normalized().x)
-		for i in 9:
-			var p := a.lerp(b, r.randf_range(0.05, 0.95)) + travers * r.randf_range(-2.6, 2.6)
-			out.append([Vector3(p.x, 0, p.y), "vif" if i % 5 == 4 else "rodeur"])
+	# D'abord le premier kilomètre de chaque côté (l'ordre ne change pas : les anciennes parties
+	# s'y retrouvent), puis le reste de la carte.
+	_zombies_hameaux(out, r, 0, 2)
 	for x: float in [-900.0, -470.0, -430.0, -260.0, 280.0, 300.0, 410.0, 790.0, 930.0]:
 		out.append([Vector3(x + r.randf_range(-8.0, 8.0), 0, z_route(x) + r.randf_range(-2.5, 2.5)), "rodeur"])
+	_zombies_hameaux(out, r, 2, HAMEAUX.size())
+	for x: float in ROUTE_ZOMBIES:
+		out.append([Vector3(x + r.randf_range(-8.0, 8.0), 0, z_route(x) + r.randf_range(-2.5, 2.5)), "vif" if r.randf() < 0.15 else "rodeur"])
 	return out
+
+
+## Les zombies dans la rue des hameaux numéro "de" à "a" (exclu) : un par vingt mètres de rue.
+static func _zombies_hameaux(out: Array, r: RandomNumberGenerator, de: int, a_: int) -> void:
+	for k in range(de, a_):
+		var a: Vector2 = HAMEAUX[k][0]
+		var b: Vector2 = HAMEAUX[k][1]
+		var travers := Vector2(-(b - a).normalized().y, (b - a).normalized().x)
+		for i in maxi(9, roundi((b - a).length() / 20.0)):
+			var p := a.lerp(b, r.randf_range(0.05, 0.95)) + travers * r.randf_range(-2.6, 2.6)
+			out.append([Vector3(p.x, 0, p.y), "vif" if i % 5 == 4 else "rodeur"])
 
 
 # --- L'heure qu'il est ---
