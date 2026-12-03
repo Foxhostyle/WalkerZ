@@ -390,6 +390,12 @@ static func traits(type: String, graine: int) -> Dictionary:
 		out[nom] = 0.0 if graine == 0 else r.randf_range(-1.0, 1.0)
 	out["barbe"] = 0.35 if graine == 0 else maxf(0.0, r.randf_range(-0.4, 0.9))
 	out["age"] = 0.3 if graine == 0 else r.randf_range(0.0, 1.0)
+	# Tirés après les autres : les visages d'avant gardent leurs anciens traits.
+	# carrure : visage fin (-1) ou massif (+1). long : visage court ou long. front : droit ou fuyant.
+	# pommettes, bosse (du nez), prognathe (menton en retrait ou en avant), oreilles (petites ou grandes).
+	for nom: String in ["carrure", "long", "front", "pommettes", "bosse", "prognathe", "oreilles"]:
+		out[nom] = 0.0 if graine == 0 else r.randf_range(-1.0, 1.0)
+	out["gras"] = 0.0    # suit la corpulence du corps (voir construire)
 	return out
 
 
@@ -401,6 +407,8 @@ func construire(type: String, graine: int, tenue := {}) -> void:
 	m = mesures(type, graine)
 	st = apparence(type, graine)
 	_vis = traits(type, graine)
+	# Un corps large a le visage plein, un corps maigre le visage sec.
+	_vis["gras"] = clampf((float(mesures(type, graine)["c"]) - 1.03) / 0.15, -1.0, 1.0)
 	if not tenue.is_empty() and not _mort:
 		st["c_haut"] = Tenue.TEINTES[int(tenue["veste"])]
 		st["c_bas"] = Tenue.TEINTES[int(tenue["pantalon"])]
@@ -1074,28 +1082,42 @@ func _forme_tete(d: Vector3) -> Vector3:
 		var ax := absf(fx)
 		var out := 0.0
 		# Par-dessus la référence : ce qui distingue un visage d'un autre, et un mort d'un vivant.
-		# Arcades plus ou moins fortes.
-		out += 0.003 * (0.35 + float(_vis["arcade"])) * exp(-pow((fy - 0.032) / 0.009, 2.0) - pow(fx / 0.052, 2.0)) * (0.7 + 0.3 * smoothstep(0.0, 0.02, ax))
-		# L'oeil : l'orbite se creuse chez le mort ; la paupière bombe sur le globe.
+		var carrure := float(_vis["carrure"])
+		var gras := float(_vis["gras"])
+		var vieux := smoothstep(0.45, 1.0, float(_vis["age"]))
+		# Front droit ou fuyant ; arcades plus ou moins fortes (marquées sur un visage massif).
+		out -= 0.005 * float(_vis["front"]) * smoothstep(0.035, 0.1, fy) * exp(-pow(fx / 0.06, 2.0))
+		out += 0.003 * (0.35 + float(_vis["arcade"]) + 0.8 * carrure) * exp(-pow((fy - 0.032) / 0.009, 2.0) - pow(fx / 0.052, 2.0)) * (0.7 + 0.3 * smoothstep(0.0, 0.02, ax))
+		# L'oeil : l'orbite se creuse chez le mort et avec l'âge ; la paupière bombe sur le globe ; les poches dessous.
 		var ex := ax - 0.031
 		var ey := fy - 0.013
-		if _mort:
-			out -= 0.0035 * exp(-pow(ex / 0.0155, 2.0) - pow(ey / 0.011, 2.0))
+		out -= (0.0035 if _mort else 0.0012 * vieux) * exp(-pow(ex / 0.0155, 2.0) - pow(ey / 0.011, 2.0))
 		out += 0.0012 * exp(-pow(ex / 0.0105, 2.0) - pow(ey / 0.0065, 2.0))
-		# Le nez : plus ou moins long.
-		out += 0.0045 * float(_vis["nez"]) * exp(-pow(fx / 0.011, 2.0) - pow((fy + 0.018) / 0.02, 2.0))
-		# Joues pleines ou creuses.
-		out += 0.004 * (float(_vis["joues"]) - (1.6 if _mort else 0.0)) * exp(-pow((ax - 0.039) / 0.02, 2.0) - pow((fy + 0.045) / 0.022, 2.0))
-		# La bouche : deux lèvres plus ou moins charnues, et la fente entre elles.
+		out += 0.0013 * vieux * exp(-pow(ex / 0.012, 2.0) - pow((ey + 0.0115) / 0.004, 2.0))
+		# Le nez : plus ou moins long, fort sur un visage massif, avec ou sans bosse sur l'arête.
+		out += 0.0045 * (float(_vis["nez"]) + 0.45 * carrure + 0.3 * vieux) * exp(-pow(fx / 0.011, 2.0) - pow((fy + 0.018) / 0.02, 2.0))
+		out += 0.0028 * float(_vis["bosse"]) * exp(-pow(fx / 0.007, 2.0) - pow((fy + 0.001) / 0.009, 2.0))
+		# Pommettes saillantes ou effacées.
+		out += 0.0038 * (float(_vis["pommettes"]) - 0.5 * gras) * exp(-pow((ax - 0.047) / 0.015, 2.0) - pow((fy + 0.006) / 0.011, 2.0))
+		# Joues pleines ou creuses : elles se remplissent avec le poids, se vident avec l'âge et la mort.
+		out += 0.004 * (float(_vis["joues"]) + 1.3 * gras - 0.6 * vieux - (1.6 if _mort else 0.0)) * exp(-pow((ax - 0.039) / 0.02, 2.0) - pow((fy + 0.045) / 0.022, 2.0))
+		# Les bajoues : la peau tombe de part et d'autre du menton, avec l'âge ou le poids.
+		out += 0.0045 * maxf(vieux, 0.8 * gras) * exp(-pow((ax - 0.033) / 0.013, 2.0) - pow((fy + 0.08) / 0.012, 2.0))
+		# Le menton : en retrait ou en avant, carré sur un visage massif.
+		out += 0.005 * (float(_vis["prognathe"]) + 0.4 * carrure) * exp(-pow(fx / (0.026 + 0.008 * carrure), 2.0) - pow((fy + 0.088) / 0.016, 2.0))
+		# La bouche : deux lèvres plus ou moins charnues (elles s'amincissent avec l'âge), et la fente entre elles.
 		var bx := exp(-pow(fx / 0.026, 2.0))
-		var charnu := 0.6 + 0.5 * float(_vis["levres"])
+		var charnu := maxf(0.0, 0.6 + 0.5 * float(_vis["levres"]) - 0.25 * carrure - 0.4 * vieux)
 		out += 0.0016 * charnu * bx * exp(-pow((fy + 0.0545) / 0.0035, 2.0))
 		out += 0.002 * charnu * bx * exp(-pow((fy + 0.0645) / 0.0042, 2.0))
 		out -= (0.004 if _mort else 0.0022) * exp(-pow(fx / 0.02, 2.0) - pow((fy + 0.0592) / 0.002, 2.0))
 		p.z -= out * face
-	# Les traits propres au personnage déforment le visage type.
-	p.x *= (1.0 + 0.11 * float(_vis["machoire"]) * smoothstep(-0.01, -0.07, fy)) * (1.0 + 0.035 * float(_vis["crane"]))
-	p.y -= 0.009 * float(_vis["menton"]) * smoothstep(-0.035, -0.1, fy)
+	# Les traits propres au personnage déforment le visage type (et ce qui est dessiné dessus avec lui).
+	var bas := smoothstep(-0.01, -0.07, fy)
+	p.x *= (1.0 + (0.11 * float(_vis["machoire"]) + 0.09 * float(_vis["carrure"]) + 0.08 * float(_vis["gras"])) * bas) * (1.0 + 0.035 * float(_vis["crane"]))
+	p.y -= (0.009 * float(_vis["menton"]) + 0.004 * float(_vis["carrure"])) * smoothstep(-0.035, -0.1, fy)
+	# Visage court ou long : tout ce qui est sous les yeux s'étire.
+	p.y += 0.1 * float(_vis["long"]) * minf(fy - 0.013, 0.0)
 	p.x *= 1.0 + 0.22 * float(_vis["nez_large"]) * exp(-pow(fx / 0.022, 2.0) - pow((fy + 0.03) / 0.014, 2.0)) * face
 	return p * _ts
 
@@ -1207,7 +1229,7 @@ func _forme_oreille(d: Vector3) -> Vector3:
 	var y := d.y * 0.028 * (1.0 - 0.3 * smoothstep(0.0, -1.0, d.y))
 	var z := d.z * 0.0145
 	x += _cote_oreille * (z + 0.0145) * 0.2
-	return Vector3(x, y, z) * _ts
+	return Vector3(x, y, z) * _ts * (1.0 + 0.16 * float(_vis["oreilles"]) + 0.1 * smoothstep(0.45, 1.0, float(_vis["age"])))
 
 var _cote_oreille := 1.0
 

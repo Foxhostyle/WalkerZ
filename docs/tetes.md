@@ -32,9 +32,20 @@ pas copié dans le dépôt ; seule la forme de la tête en a été mesurée.
 
 ![Avant et après, zombie puis survivant](tetes/avant-apres.jpg)
 
-![Cinq survivants](tetes/survivants.jpg)
+## Des visages différents
 
-![Cinq zombies](tetes/zombies.jpg)
+Chaque personnage tire ses traits au hasard (toujours les mêmes pour un même personnage) :
+
+- **carrure** : visage fin ou massif (mâchoire, menton carré, arcades, nez, lèvres) ;
+- **âge** : orbites creusées, poches sous les yeux, bajoues, joues vidées, lèvres amincies,
+  nez et oreilles plus grands ;
+- **poids** : il suit la corpulence du corps — joues pleines et bas du visage large, ou visage sec ;
+- visage **court ou long**, front **droit ou fuyant**, **pommettes** saillantes ou effacées,
+  **bosse** sur le nez, menton **en retrait ou en avant**, **oreilles** petites ou grandes ;
+- et les traits d'avant : largeur de mâchoire, menton, longueur et largeur du nez, arcades, joues,
+  lèvres, largeur du crâne.
+
+![Six survivants, six zombies](tetes/variantes.jpg)
 
 ## Comment regarder
 
@@ -50,9 +61,8 @@ enregistre l'image.
 
 ## Limites connues
 
-- Le modèle de référence est un visage neutre, plutôt jeune et lisse. Les personnages se
-  ressemblent davantage qu'avant de près ; les traits tirés au hasard jouent sur la mâchoire, le
-  nez, les joues, mais pas encore sur l'âge ou le sexe.
+- Tous les visages partent du même modèle : ils ont un air de famille. Les yeux, les sourcils et
+  la bouche sont dessinés au même endroit sur chacun.
 - Les lèvres dessinées sont un peu plus étroites que la bouche sculptée.
 - Les oreilles sont toujours les anciennes (un disque ourlé) : petites et peu détaillées.
 - Vérifié à l'image dans le banc d'essai, avec le rendu logiciel de cet environnement ; pas vu en

@@ -181,7 +181,7 @@ func _placer_camera() -> void:
 			# On vise l'os de la tête : un zombie voûté la porte plus bas et plus en avant.
 			var sq: Skeleton3D = _persos[0]._sq
 			var os_tete := sq.global_transform * sq.get_bone_global_pose(sq.find_bone("tete")).origin
-			_cam.position = Vector3(centre.x, os_tete.y + float(_args.get("haut", "0.07")), os_tete.z + 3.0)
+			_cam.position = Vector3(os_tete.x if _persos.size() == 1 else centre.x, os_tete.y + float(_args.get("haut", "0.07")), os_tete.z + 3.0)
 			_cam.rotation = Vector3.ZERO
 		"rang":
 			_cam.fov = 30
