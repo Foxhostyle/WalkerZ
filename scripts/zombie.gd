@@ -122,9 +122,28 @@ func is_dead() -> bool:
 
 # --- Hôte : comportement ---
 
+## Les positions de tous les zombies debout, relevées une fois par pas de physique et partagées.
+static var _pas_releve := -1
+static var _places := PackedVector3Array()
+var _loin := false        # aucun joueur à moins de 40 m
+var _saute := 0.0         # temps écoulé pendant les pas sautés
+var _envoye := Vector3.INF
+var _envoye_yaw := 0.0
+var _envoye_mode := ""
+var _rappel := 0.0
+
+
 func _physics_process(delta: float) -> void:
 	if mode == "dead":
 		return
+	# Sans proie et loin de tout joueur, il n'a rien d'urgent à faire : un pas sur quatre suffit.
+	var lent := _loin and _memory <= 0.0 and _down <= 0.0 and _stagger <= 0.0 and _windup <= 0.0
+	if lent:
+		_saute += delta
+		if (Engine.get_physics_frames() + zombie_id) % 4 != 0:
+			return
+		delta = _saute
+	_saute = 0.0
 	_cooldown = maxf(0.0, _cooldown - delta)
 	_repath -= delta
 	var move := Vector3.ZERO
@@ -160,27 +179,47 @@ func _physics_process(delta: float) -> void:
 
 	# Ils se gênent : deux zombies ne tiennent pas au même endroit, encore moins dans une porte.
 	if Net.world != null:
-		for other: Node3D in Net.world.zombie_nodes():
-			if other == self or other.is_dead():
+		if _pas_releve != Engine.get_physics_frames():
+			_pas_releve = Engine.get_physics_frames()
+			_places.clear()
+			for other: Node3D in Net.world.zombie_nodes():
+				if not other.is_dead():
+					_places.append(other.global_position)
+		var ici := global_position
+		for place in _places:
+			var dx := ici.x - place.x
+			var dz := ici.z - place.z
+			var d2 := dx * dx + dz * dz
+			if d2 >= 0.5625 or (d2 == 0.0 and place.y == ici.y):    # trop loin, ou lui-même
 				continue
-			var ecart := _flat(global_position - other.global_position)
-			var d := ecart.length()
-			if d < 0.75:
-				if d < 0.01:
-					ecart = Vector3(cos(float(zombie_id)), 0, sin(float(zombie_id)))
-					d = 1.0
-				move += ecart / d * (0.75 - d) * 4.0
+			var ecart := Vector3(dx, 0, dz)
+			var d := sqrt(d2)
+			if d < 0.01:
+				ecart = Vector3(cos(float(zombie_id)), 0, sin(float(zombie_id)))
+				d = 1.0
+			move += ecart / d * (0.75 - d) * 4.0
 	if not is_on_floor():
 		velocity.y -= _gravity * delta
+	# Un pas sur quatre : il parcourt d'un coup ce qu'il aurait fait en quatre.
+	var rattrape := delta / get_physics_process_delta_time() if lent else 1.0
+	velocity.x = move.x * rattrape
+	velocity.z = move.z * rattrape
+	move_and_slide()
 	velocity.x = move.x
 	velocity.z = move.z
-	move_and_slide()
 	_door(delta, move)
 
 	_data["pos"] = global_position
 	_data["yaw"] = rotation.y
 	_data["mode"] = mode
-	Net.send_zombie_state(zombie_id, global_position, rotation.y, mode)
+	# On n'annonce que ce qui change (et un rappel deux fois par seconde) : un zombie immobile ne dit rien.
+	_rappel -= delta
+	if _rappel <= 0.0 or mode != _envoye_mode or global_position.distance_squared_to(_envoye) > 0.0001 or absf(angle_difference(rotation.y, _envoye_yaw)) > 0.01:
+		_rappel = 0.5
+		_envoye = global_position
+		_envoye_yaw = rotation.y
+		_envoye_mode = mode
+		Net.send_zombie_state(zombie_id, global_position, rotation.y, mode)
 
 
 ## En chasse, bloqué contre une porte fermée : il cogne dessus jusqu'à ce qu'elle cède.
@@ -204,6 +243,7 @@ func _perceive() -> void:
 	var best := -1
 	var best_dist := INF
 	var forward := -global_transform.basis.z
+	var plus_pres := INF
 	for id in Net.players:
 		if Net.players[id]["dead"] or not Net.states.has(id):
 			continue
@@ -211,6 +251,7 @@ func _perceive() -> void:
 		var player_pos: Vector3 = state["pos"]
 		var to := _flat(player_pos - global_position)
 		var dist := to.length()
+		plus_pres = minf(plus_pres, dist)
 		var speed: float = state["speed"]
 		var ouie := (CLICKER_HEARING if genre == "claqueur" else 1.0) * (RAIN_HEARING if Net.server.rain else 1.0)
 		var heard := (speed > 4.5 and dist <= NOISE_RUN * ouie) or (speed > 1.0 and dist <= NOISE_WALK * ouie)
@@ -235,6 +276,7 @@ func _perceive() -> void:
 			best = id
 			best_dist = dist
 	_perceives = best != -1
+	_loin = plus_pres > 40.0
 	if best != -1:
 		# Il vient de repérer quelqu'un : son cri ameute ceux qui traînent autour.
 		if _memory <= 0.0 and Net.world != null:

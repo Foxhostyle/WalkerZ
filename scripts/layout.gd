@@ -83,6 +83,11 @@ const HAMEAUX := [
 ]
 ## Zombies isolés le long de la route, au-delà du premier kilomètre (abscisses).
 const ROUTE_ZOMBIES := [-1099.0, -1186.0, -1767.0, -1845.0, -2432.0, -2467.0, -3264.0, 1851.0, 2387.0, 2695.0, 2761.0, 3197.0, 3708.0, 3869.0]
+## Les villes : [numéro du hameau qui leur sert de grande rue, graine]. Autour de cette rue, des
+## rues parallèles et des rues en travers dessinent des pâtés de maisons mitoyennes.
+const VILLES := [[3, 71], [5, 73], [7, 79], [9, 83]]
+const RUE_VILLE := 2.4        # demi-largeur de la chaussée d'une rue de ville
+const PATE := 52.0            # d'une rue parallèle à la suivante
 const COMMERCES := ["boulangerie", "cafe", "pharmacie", "epicerie"]
 const ENSEIGNES := {"boulangerie": "BOULANGERIE", "cafe": "CAFÉ  -  TABAC", "pharmacie": "PHARMACIE", "epicerie": "ÉPICERIE", "mairie": "MAIRIE"}
 
@@ -120,6 +125,9 @@ static func batiments() -> Array:
 		# À partir de 21 : les hameaux, tirés du plan de la carte.
 		for h: Array in HAMEAUX:
 			_hameau(h[0], h[1], h[2], h[3])
+		# Puis les villes, autour de quatre de ces hameaux.
+		for v: Array in VILLES:
+			_ville(v[0], v[1])
 		for b: Dictionary in _bats:
 			var dalle := dalle_de(b["c"].x, b["c"].z)
 			if not _par_dalle.has(dalle):
@@ -254,6 +262,105 @@ static func ecart_rue(x: float, z: float) -> float:
 	return best
 
 
+static var _rues: Array = []
+
+
+## Toutes les rues : celles du plan (RUES), puis celles des villes. Même format.
+static func rues() -> Array:
+	if _rues.is_empty():
+		var out: Array = RUES.duplicate()
+		for v: Array in VILLES:
+			for rue: Array in _rues_ville(v[0]):
+				out.append(rue)
+		_rues = out
+	return _rues
+
+
+## Les rangs de rues parallèles d'une ville, de part et d'autre de sa grande rue : écarts (en z)
+## à la grande rue. Deux rangs de chaque côté, sauf si la vallée est trop étroite de ce côté-là.
+static func _rangs_ville(hameau: int) -> Array:
+	var z0: float = (HAMEAUX[hameau][0] as Vector2).y
+	var out := []
+	for cote: float in [-1.0, 1.0]:
+		for rang in [1, 2]:
+			if absf(z0 + cote * PATE * rang) + 16.0 <= TERRAIN - 25.0:
+				out.append(cote * PATE * rang)
+	return out
+
+
+## Les rues d'une ville. Les parallèles vont d'un bout à l'autre ; deux rues en travers ferment
+## la ville à ses bouts, d'autres relient les parallèles entre elles tous les 70 m environ.
+static func _rues_ville(hameau: int) -> Array:
+	var a: Vector2 = HAMEAUX[hameau][0]
+	var b: Vector2 = HAMEAUX[hameau][1]
+	var rangs := _rangs_ville(hameau)
+	var out := []
+	var bas := 0.0
+	var haut := 0.0
+	for e: float in rangs:
+		out.append([RUE_VILLE, Vector2(a.x + 2.0, a.y + e), Vector2(b.x - 2.0, b.y + e)])
+		bas = minf(bas, e)
+		haut = maxf(haut, e)
+	for x: float in [a.x + 2.0, b.x - 2.0]:
+		out.append([RUE_VILLE, Vector2(x, a.y + bas), Vector2(x, a.y + haut)])
+	for x: float in _travers_ville(hameau):
+		for cote: float in [-1.0, 1.0]:
+			if rangs.has(cote * PATE * 2.0):
+				out.append([RUE_VILLE, Vector2(x, a.y + cote * PATE), Vector2(x, a.y + cote * PATE * 2.0)])
+	return out
+
+
+## Abscisses des rues en travers du milieu d'une ville (entre les deux rangs de parallèles).
+static func _travers_ville(hameau: int) -> Array:
+	var a: Vector2 = HAMEAUX[hameau][0]
+	var b: Vector2 = HAMEAUX[hameau][1]
+	var n := maxi(1, roundi((b.x - a.x - 4.0) / 70.0))
+	var out := []
+	for k in range(1, n):
+		out.append(a.x + 2.0 + (b.x - a.x - 4.0) * float(k) / n)
+	return out
+
+
+## Les maisons d'une ville : un rang mitoyen de chaque côté de chaque rue parallèle, façade au ras
+## du trottoir, coupé par des passages et par les rues en travers. Quelques commerces.
+static func _ville(hameau: int, graine: int) -> void:
+	var a: Vector2 = HAMEAUX[hameau][0]
+	var b: Vector2 = HAMEAUX[hameau][1]
+	var r := RandomNumberGenerator.new()
+	r.seed = graine
+	var rangs := _rangs_ville(hameau)
+	var travers := _travers_ville(hameau)
+	for e: float in rangs:
+		for cote: float in [-1.0, 1.0]:
+			# Entre les deux rangs de parallèles, les rues en travers coupent les rangées.
+			var entre := absf(e + cote * PATE) > 1.0 and rangs.has(e + cote * PATE)
+			var x := a.x + 2.0 + RUE_VILLE + 2.2
+			var fin := b.x - 2.0 - RUE_VILLE - 2.2
+			var commerce_dans := r.randi_range(4, 12)
+			while x < fin - 6.0:
+				if r.randf() < 0.16:
+					x += r.randf_range(3.5, 8.0)    # un passage vers les jardins
+					continue
+				var w: float = [6.0, 7.0, 7.0, 8.0][r.randi() % 4]
+				var genre := "maison"
+				commerce_dans -= 1
+				if commerce_dans == 0:
+					genre = COMMERCES[r.randi() % COMMERCES.size()]
+					commerce_dans = r.randi_range(9, 18)
+				var coupe := false
+				if entre:
+					for xt: float in travers:
+						if x < xt + RUE_VILLE + 2.2 and x + w > xt - RUE_VILLE - 2.2:
+							x = xt + RUE_VILLE + 2.2
+							coupe = true
+				if coupe or x + w > fin:
+					continue
+				var d := 9.0 if genre != "maison" else 8.0
+				var c := Vector2(x + w / 2.0, a.y + e + cote * (RUE_VILLE + 1.2 + d / 2.0))
+				_bat(genre, Vector3(c.x, 0, c.y), 0.0 if cote < 0.0 else PI, w, d, 2 if r.randf() < 0.8 else 1)
+				x += w
+
+
 static var _par_bande: Dictionary = {}   # bande de 100 m (en x) -> tronçons de rue qui peuvent y compter
 static var _verrou := Mutex.new()
 
@@ -265,7 +372,7 @@ static func _troncons(x: float) -> Array:
 		_verrou.lock()
 		if _par_bande.is_empty():
 			var bandes := {}
-			for rue: Array in RUES:
+			for rue: Array in rues():
 				var echelle: float = 3.0 / float(rue[0])
 				for i in range(1, rue.size() - 1):
 					var a: Vector2 = rue[i]
@@ -320,6 +427,21 @@ static func zombies_campagne() -> Array:
 	_zombies_hameaux(out, r, 2, HAMEAUX.size())
 	for x: float in ROUTE_ZOMBIES:
 		out.append([Vector3(x + r.randf_range(-8.0, 8.0), 0, z_route(x) + r.randf_range(-2.5, 2.5)), "vif" if r.randf() < 0.15 else "rodeur"])
+	return out
+
+
+## Les zombies des villes à la création du monde : un tous les trente mètres de rue.
+static func zombies_villes() -> Array:
+	var out := []
+	var r := RandomNumberGenerator.new()
+	r.seed = 5151
+	for v: Array in VILLES:
+		for rue: Array in _rues_ville(v[0]):
+			var a: Vector2 = rue[1]
+			var b: Vector2 = rue[2]
+			for i in roundi((b - a).length() / 30.0):
+				var p := a.lerp(b, r.randf_range(0.04, 0.96)) + (b - a).normalized().orthogonal() * r.randf_range(-1.8, 1.8)
+				out.append([Vector3(p.x, 0, p.y), "vif" if r.randf() < 0.2 else "rodeur"])
 	return out
 
 

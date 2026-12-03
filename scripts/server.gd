@@ -167,6 +167,7 @@ func new_world() -> void:
 		# Au premier jour : des rôdeurs, lents, et un vif sur cinq.
 		zombies[i] = {"pos": spawns[i], "yaw": float(i) * 1.7, "hp": ZOMBIE_HP, "mode": "idle", "genre": "vif" if i % 5 == 0 else "rodeur"}
 	var campagne := Layout.zombies_campagne()
+	campagne.append_array(Layout.zombies_villes())
 	for i in campagne.size():
 		zombies[spawns.size() + i] = {"pos": campagne[i][0], "yaw": float(i) * 2.3, "hp": ZOMBIE_HP, "mode": "idle", "genre": campagne[i][1]}
 	wave = 0
@@ -385,6 +386,13 @@ func load_world() -> bool:
 			for existing: int in zombies:
 				id = maxi(id, existing + 1)
 			zombies[id] = {"pos": z[0], "yaw": float(id) * 2.3, "hp": ZOMBIE_HP, "mode": "idle", "genre": z[1]}
+	if not data.get("villes", false):
+		# Une partie d'avant les villes : leurs rues reçoivent leurs zombies.
+		for z: Array in Layout.zombies_villes():
+			var id := 0
+			for existing: int in zombies:
+				id = maxi(id, existing + 1)
+			zombies[id] = {"pos": z[0], "yaw": float(id) * 2.3, "hp": ZOMBIE_HP, "mode": "idle", "genre": z[1]}
 	age = data.get("age", 0.0)
 	wave = data.get("wave", 0)
 	rain = data.get("rain", false)
@@ -444,7 +452,7 @@ func save() -> void:
 	# Le fichier principal : les joueurs, l'heure, les zombies. Le reste est rangé par dalle,
 	# et seules les dalles où quelque chose a changé sont réécrites.
 	f.store_string(var_to_str({
-		"version": SAVE_VERSION, "next_id": next_id, "carte": Layout.LONG,
+		"version": SAVE_VERSION, "next_id": next_id, "carte": Layout.LONG, "villes": true,
 		"players": players, "zombies": zombies, "dormants": dormants,
 		"age": age, "wave": wave, "rain": rain, "fires": fires,
 	}))

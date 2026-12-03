@@ -208,4 +208,4 @@ un quart d'heure pour atteindre le bourg.
 La carte a la bonne taille, mais pas encore ses **quatre grandes villes** : les bourgs sont des
 rues bordées de maisons, pas des villes avec plusieurs rues, des immeubles et des quartiers. Et
 la vallée reste une bande étroite avec une seule route. Ce sont les deux prochains chantiers du
-monde : un générateur de ville, puis un vrai réseau de routes.
+monde : un générateur de ville (premier jet fait : voir `docs/villes.md`), puis un vrai réseau de routes.

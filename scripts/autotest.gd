@@ -54,6 +54,8 @@ func _ready() -> void:
 			await _cerveau()
 		"monde":
 			await _monde()
+		"mesure":
+			await _mesure()
 		_:
 			_check("scenario connu", false)
 	print("TEST termine : %d echec(s)" % _failed)
@@ -61,6 +63,34 @@ func _ready() -> void:
 
 
 # --- Scénarios ---
+
+## Ce que coûte un endroit de la carte : --test=mesure --ou=x,z. Le joueur s'y pose, on laisse le
+## monde se monter, puis on relève ce qui pèse sur une image (ces chiffres ne dépendent pas de la
+## carte graphique) et le temps que le jeu lui-même y passe.
+func _mesure() -> void:
+	var ou := Vector2.ZERO
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--ou="):
+			var v := arg.trim_prefix("--ou=").split_floats(",")
+			ou = Vector2(v[0], v[1])
+	_me().global_position = Vector3(ou.x, 0.3, ou.y)
+	await _wait(12.0)
+	var jeu := 0.0
+	var physique := 0.0
+	var pire := 0.0
+	var n := 120
+	for i in n:
+		await get_tree().process_frame
+		jeu += Performance.get_monitor(Performance.TIME_PROCESS)
+		physique += Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS)
+		pire = maxf(pire, Performance.get_monitor(Performance.TIME_PROCESS))
+	print("MESURE en (%d, %d) : %d batiments montes, %d zombies eveilles, %d noeuds, %d objets dessines, %d appels d'affichage, %d triangles ; jeu %.2f ms par image (pire %.2f), physique %.2f ms" % [
+		ou.x, ou.y, Net.world._batis.size(), Net.world.zombie_nodes().size(),
+		Performance.get_monitor(Performance.OBJECT_NODE_COUNT),
+		Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME),
+		Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),
+		Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME),
+		jeu / n * 1000.0, pire * 1000.0, physique / n * 1000.0])
 
 func _combat() -> void:
 	if Net.server != null:

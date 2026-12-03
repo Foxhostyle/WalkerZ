@@ -356,11 +356,40 @@ func points() -> Dictionary:
 
 # --- Boucle ---
 
+## Le corps est recalculé à chaque image de près. De loin ou hors du champ de la caméra, une
+## image sur deux, quatre ou huit suffit : c'est ce calcul qui coûte quand les zombies sont nombreux.
+var economie := true
+var _du := 0.0
+var _tour := 0
+
+
 func _process(delta: float) -> void:
-	var dt := minf(delta, 0.05)
+	_du += delta
+	_tour += 1
+	var pas := _cadence()
+	if pas > 1 and (_tour + get_instance_id()) % pas != 0:
+		return
+	var dt := minf(_du, 0.05 if pas == 1 else 0.14)
+	_du = 0.0
 	if dt <= 0.0:
 		return
 	_calculer(dt)
+
+
+## Toutes les combien d'images on recalcule ce personnage.
+func _cadence() -> int:
+	if not economie or _action != "" or _chute:
+		return 1
+	var camera := get_viewport().get_camera_3d()
+	if camera == null:
+		return 1
+	var ou := _pos + Vector3(0, 1.0, 0)
+	var d := camera.global_position.distance_to(ou)
+	if d < 12.0:
+		return 1
+	if not camera.is_position_in_frustum(ou):
+		return 8
+	return 1 if d < 30.0 else (2 if d < 60.0 else 4)
 
 
 func _calculer(dt: float) -> void:
