@@ -5,8 +5,8 @@ villages plus petits en campagne.*
 
 ## Ce qu'il y a maintenant
 
-La carte fait **8 km sur 1** (elle faisait 400 m de large). Elle porte 2 643 bâtiments, dont
-2 440 dans quatre **villes** : deux grandes (480 m sur 420, à 2,2 km du village de départ de
+La carte fait **8 km sur 1** (elle faisait 400 m de large). Elle porte 2 604 bâtiments, dont
+près de 2 470 dans quatre **villes** : deux grandes (480 m sur 420, à 2,2 km du village de départ de
 chaque côté) et deux moyennes (310 m sur 310, à 3,5 km).
 
 ![La carte entière : la route principale, les deux routes secondaires, les traverses, les quatre villes](villes/carte.jpg)
@@ -29,9 +29,16 @@ Une ville, c'est :
   croisant la grande rue** : on passe partout d'une rue à l'autre ;
 - des **commerces** (boulangerie, café, pharmacie, épicerie) : un toutes les trois à six maisons
   sur la grande rue, un toutes les dix à vingt ailleurs ;
+- au centre, sur la grande rue, **la place** : l'église au fond, la mairie d'un côté, l'école de
+  l'autre ; dans les pâtés voisins, l'**hôpital** (bâti comme une grande pharmacie : on y trouve
+  de quoi se soigner), le **supermarché** (une grande épicerie) et la **gendarmerie** ;
+- des **voitures abandonnées** : plus de 300 dans les rues des quatre villes, garées le long du trottoir
+  ou laissées en travers. On ne les traverse pas, les zombies les contournent ;
 - des passages entre les maisons vers les jardins du cœur des pâtés ;
 - **un zombie tous les trente mètres de rue** à la création du monde : 700 pour les quatre villes
   (838 sur toute la carte).
+
+![La place d'une ville : l'église, la mairie à droite](villes/place.jpg)
 
 ![Une rue en travers, vers la grande rue](villes/travers.jpg)
 
@@ -106,6 +113,19 @@ En centre-ville, la carte graphique recevait environ 11 millions de triangles pa
 Le brouillard cache de toute façon ce qui est au-delà. Résultat au même endroit : 6,9 millions de
 triangles au lieu de 11 (mesure `--test=mesure --ou=2190,-8`, détail par famille avec `--detail`).
 
+Avec la grande carte, le compte était remonté à 9,9 millions au cœur d'une grande ville. Le détail
+par famille a montré que les bâtiments n'en faisaient plus que 2,7 : le reste venait de la forêt
+des versants (désormais à 500 m, invisible mais dessinée : 3,4 millions), des arbres de jardin de
+toute la carte (un maillage chacun, plus d'un millier) et des ombres. Maintenant :
+
+- la forêt des versants n'est plus dessinée au-delà de 450 m ;
+- les arbres de jardin partagent huit modèles et sont posés par dalle, dessinés à moins de 260 m
+  (ceux du village de départ gardent chacun leur forme) ;
+- les murs d'une dalle et les épaves ne sont plus dessinés au-delà de 260 m.
+
+Au cœur d'une grande ville : **5,5 millions de triangles**, à peu près ce que demande le bourg
+du village de départ (5,3).
+
 ## Ce que la grande carte a demandé
 
 - **Le lancement.** Avec un millier de zombies, leur donner un corps à tous au lancement prenait
@@ -127,9 +147,11 @@ vraie carte graphique. **C'est à vérifier en jouant**, compteur d'images affic
 
 ## Limites
 
-- Ce sont des villes de maisons : pas encore d'immeubles, de place, d'église ni de mairie, pas de
-  bâtiments particuliers (école, hôpital, commissariat, supermarché).
+- Pas encore d'immeubles : tout est à un étage au plus.
+- L'école, l'hôpital, le supermarché et la gendarmerie ont leur enseigne et leur taille, mais
+  l'intérieur de la mairie, de la pharmacie ou de l'épicerie dont ils sont tirés.
 - Le quadrillage est régulier, toutes les villes se ressemblent.
 - Entre les routes, la campagne est une prairie nue : ni bois, ni haies, ni fermes.
-- Pas de voitures abandonnées ni de mobilier de rue dans les rues nouvelles.
+- Pas de mobilier de rue (réverbères, bancs) dans les rues nouvelles ; les routes secondaires
+  n'ont pas d'épaves.
 - Vérifié par les tests automatiques et à l'image, pas en jouant sur une vraie carte graphique.
