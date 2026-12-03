@@ -81,6 +81,19 @@ Pour voir le plan d'un morceau de carte sans jouer :
 godot --headless --path . -s outils/plan_carte.gd -- 2020 -200 2360 60 0.3 plan.png
 ```
 
+## Ce qu'on dessine de loin
+
+En centre-ville, la carte graphique recevait environ 11 millions de triangles par image, dont
+7 pour les seuls bâtiments. Chaque maison est maintenant coupée en trois couches :
+
+- les murs, le toit, les vitres : toujours dessinés ;
+- l'intérieur (sols, plafonds, plâtre, meubles) : dessiné à moins de 70 m ;
+- les détails de façade (huisseries, volets, gouttières, chevrons) : dessinés à moins de 110 m,
+  sans ombre portée.
+
+Le brouillard cache de toute façon ce qui est au-delà. Résultat au même endroit : 6,9 millions de
+triangles au lieu de 11 (mesure `--test=mesure --ou=2190,-8`, détail par famille avec `--detail`).
+
 ## Limites de ce premier jet
 
 - Ce sont des villes de maisons : pas encore d'immeubles, de place, d'église ni de mairie, pas de

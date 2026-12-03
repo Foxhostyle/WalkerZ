@@ -13,7 +13,18 @@ func _init(graine: int = 1) -> void:
 	_rng.seed = graine
 
 
+## Un calque range à part ce qu'on empile tant qu'il est posé : "int:" + la matière, par exemple.
+## Cela permet de traiter autrement l'intérieur d'une maison (on ne le dessine pas de loin).
+var calque := ""
+
+
+## La matière d'une surface, sans son calque.
+static func matiere_de(nom: String) -> String:
+	return nom.get_slice(":", 1) if nom.contains(":") else nom
+
+
 func _surface(mat: String) -> Dictionary:
+	mat = calque + mat
 	if not _surfaces.has(mat):
 		_surfaces[mat] = {
 			"v": PackedVector3Array(), "n": PackedVector3Array(), "uv": PackedVector2Array(),
@@ -263,7 +274,7 @@ func poser(parent: Node3D, nom: String, ombres := true) -> Node3D:
 		arrays[Mesh.ARRAY_INDEX] = s.i
 		var mesh := ArrayMesh.new()
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-		mesh.surface_set_material(0, Matieres.get_mat(mat))
+		mesh.surface_set_material(0, Matieres.get_mat(matiere_de(mat)))
 		var mi := MeshInstance3D.new()
 		mi.name = mat
 		mi.mesh = mesh
@@ -285,5 +296,5 @@ func maillage(mat: String) -> ArrayMesh:
 	arrays[Mesh.ARRAY_INDEX] = s.i
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	mesh.surface_set_material(0, Matieres.get_mat(mat))
+	mesh.surface_set_material(0, Matieres.get_mat(matiere_de(mat)))
 	return mesh

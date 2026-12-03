@@ -48,6 +48,8 @@ var _lampes: Array[OmniLight3D] = []
 const CARRE := 25.0             # l'herbe fine et les feuilles se sèment par carrés de 25 m
 const BATI_CHARGE := 420.0      # distances (m) où l'on fabrique, puis où l'on jette
 const BATI_GARDE := 500.0
+const DETAILS_VUS := 110.0       # les menus détails de façade (par quart de dalle) aussi
+const INTERIEUR_VU := 70.0       # l'intérieur des maisons (par quart de dalle) n'est dessiné qu'en deçà
 const SOL_CHARGE := 160.0
 const SOL_GARDE := 230.0
 const PRAIRIE_CHARGE := 170.0
@@ -514,7 +516,10 @@ static func _tache_bati(indices: Array) -> Dictionary:
 	var maison := MaisonJeu.new()
 	var ouvrants := []
 	for index: int in indices:
-		maison.construire(g, index)
+		# L'intérieur est rangé par quart de dalle (50 m) : on ne le dessine que près de la caméra.
+		var c: Vector3 = Layout.batiments()[index]["c"]
+		var quart := (1 if fposmod(c.x, Layout.DALLE) >= Layout.DALLE / 2.0 else 0) + (2 if fposmod(c.z, Layout.DALLE) >= Layout.DALLE / 2.0 else 0)
+		maison.construire(g, index, "int%d:" % quart, "det%d:" % quart)
 		for o: Dictionary in Layout.ouvertures(index):
 			ouvrants.append(_pieces_ouverture(index, o))
 	return {"geo": g, "lampes": maison.lampes, "ouvrants": ouvrants, "indices": indices}
@@ -538,6 +543,14 @@ func _finir_bati(dalle: Vector2i, r: Dictionary) -> void:
 			var mi := MeshInstance3D.new()
 			mi.name = mat
 			mi.mesh = g.maillage(mat)
+			if mat.begins_with("int"):
+				mi.visibility_range_end = INTERIEUR_VU
+				mi.visibility_range_end_margin = 6.0
+			elif mat.begins_with("det"):
+				# Dans la brume, ces détails ne se voient plus ; leur ombre ne se remarque pas.
+				mi.visibility_range_end = DETAILS_VUS
+				mi.visibility_range_end_margin = 8.0
+				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			racine.add_child(mi))
 	_a_poser.append(func() -> void:
 		if not is_instance_valid(racine):

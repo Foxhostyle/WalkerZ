@@ -31,11 +31,18 @@ var _soubassement := true
 var _cloison := false      # on est en train de monter la cloison intérieure
 var _mur_mat := "crepi"
 var _bardage := true
+var _dedans := ""
+var _details := ""
 
 
-func construire(g: Geo, index: int) -> void:
+## "dedans" : le calque où ranger l'intérieur (plancher, plafond, plâtre, meubles), pour pouvoir
+## ne pas le dessiner de loin. Vide : tout va ensemble.
+## "details" : le calque des menus détails de façade (fenêtres, volets, gouttières, chevrons).
+func construire(g: Geo, index: int, dedans := "", details := "") -> void:
 	var b: Dictionary = Layout.batiments()[index]
 	_g = g
+	_dedans = dedans
+	_details = details
 	_rng.seed = 100 + index * 17
 	_o = Layout.repere_bat(index)
 	_genre = b["genre"]
@@ -68,27 +75,39 @@ func construire(g: Geo, index: int) -> void:
 	if HT > H:
 		_etage(index)
 	_toit()
+	_g.calque = _dedans
 	_sol_et_plafond()
+	_g.calque = ""
 	if _genre == "pavillon":
 		var centre: Vector3 = b["c"]
 		var table := _o.affine_inverse() * Layout.table_pos(centre)
 		var etagere := _o.affine_inverse() * Layout.shelf_pos(centre)
 		_cheminee(-signf(etagere.x) * 2.3)
+		_g.calque = _details
 		_gouttiere(index % 3 == 1)
+		_g.calque = ""
+		_g.calque = _dedans
 		_table(Vector3(table.x, 0, table.z))
 		_etagere(Vector3(etagere.x, 0, etagere.z))
 		_lanterne(Vector3(0, 2.52, 0))
+		_g.calque = ""
 		return
 	var devant := Layout.profondeur_devant(b)
 	if _genre == "eglise":
 		_clocher()
+		_g.calque = _dedans
 		_lanterne(Vector3(0, 3.2, 2.0))
 		_lanterne(Vector3(0, 3.2, -5.0))
+		_g.calque = ""
 	else:
 		_cheminee(_rng.randf_range(-L / 2.0 + 1.0, L / 2.0 - 1.0))
+		_g.calque = _details
 		_gouttiere(_rng.randf() < 0.25)
+		_g.calque = ""
+		_g.calque = _dedans
 		_lanterne(Vector3(0, 2.52, P / 2.0 - devant / 2.0))
 		_lanterne(Vector3(0, 2.52, (-P / 2.0 + P / 2.0 - devant) / 2.0))
+		_g.calque = ""
 	if Layout.ENSEIGNES.has(_genre):
 		# Le bandeau de l'enseigne, au-dessus de la porte ; le texte est posé par decor.gd.
 		_box(Vector3(minf(L - 1.0, 4.6), 0.55, 0.05), Vector3(0, 2.72, P / 2.0 + E / 2.0 + 0.03), "bois_volet", _volets * 0.55, Basis.IDENTITY, 0.01)
@@ -102,8 +121,10 @@ func construire(g: Geo, index: int) -> void:
 		_g.cylindre(_monde(pied), _monde(pied + Vector3(0, 1.3, 1.5)), 0.02, 6, "fer")
 		for k3 in 3:
 			_box(Vector3(0.012, 0.6, 0.3), pied + Vector3(0, 0.95, 1.05 + 0.3 * float(k3)), "tissu", [Color(0.1, 0.15, 0.5), Color(0.85, 0.85, 0.85), Color(0.7, 0.1, 0.1)][k3], Basis(Vector3.RIGHT, -0.72), 0.002)
+	_g.calque = _dedans
 	for m: Dictionary in Layout.meubles(index):
 		_meuble(m)
+	_g.calque = ""
 
 
 func _monde(p: Vector3) -> Vector3:
@@ -175,9 +196,13 @@ func _mur(w: Transform3D, longueur: float, ouvertures: Array, bas: float, haut: 
 		_pan(w, o["u0"], o["u1"], o["v1"], haut)
 		u = o["u1"]
 		if o["type"] == "porte":
+			_g.calque = _details
 			_porte(w, o)
+			_g.calque = ""
 		else:
+			_g.calque = _details
 			_fenetre(w, o)
+			_g.calque = ""
 	_pan(w, u, longueur, bas, haut)
 
 
@@ -186,11 +211,15 @@ func _pan(w: Transform3D, u0: float, u1: float, v0: float, v1: float) -> void:
 		return
 	var c := Vector3((u0 + u1) / 2.0, (v0 + v1) / 2.0, 0.0)
 	if _cloison:
+		_g.calque = _dedans
 		_g.boite(Vector3(u1 - u0, v1 - v0, E - 0.04), w * Transform3D(Basis.IDENTITY, c), "platre", Color.WHITE, 0.004)
+		_g.calque = ""
 		return
 	_g.boite(Vector3(u1 - u0, v1 - v0, E - 0.02), w * Transform3D(Basis.IDENTITY, c + Vector3(0, 0, 0.01)), _mur_mat, _crepi, 0.015)
 	# Le plâtre dépasse un peu vers l'intérieur : il cache le mur du voisin, collé au nôtre.
+	_g.calque = _dedans
 	_g.boite(Vector3(u1 - u0, v1 - v0, 0.03), w * Transform3D(Basis.IDENTITY, c + Vector3(0, 0, -E / 2.0 - 0.01)), "platre", Color.WHITE, 0.003)
+	_g.calque = ""
 	# Soubassement de pierre, un peu en avant de l'enduit.
 	if v0 < 0.01 and _mur_mat == "crepi" and _soubassement:
 		var hs := minf(0.62, v1)
@@ -318,9 +347,11 @@ func _toit() -> void:
 		_box(Vector3(2.0 * dx, 0.14, 0.03), faite + pente_dir * rampant + Vector3(0, -0.02, 0), "bois_gris", Color(0.75, 0.75, 0.75), rot, 0.006)
 		# Chevrons visibles sous le débord.
 		var n := 13
+		_g.calque = _details
 		for i in n:
 			var x := -dx + 0.2 + (2.0 * dx - 0.4) * float(i) / float(n - 1)
 			_box(Vector3(0.07, 0.11, rampant - 0.1), faite + Vector3(x, 0, 0) - nrm * 0.1 + pente_dir * (rampant / 2.0), "bois_charpente", Color.WHITE, rot, 0.008)
+		_g.calque = ""
 	# Faîtière, légèrement affaissée au milieu comme sur une vieille charpente.
 	var pts := PackedVector3Array()
 	var rayons := PackedFloat32Array()

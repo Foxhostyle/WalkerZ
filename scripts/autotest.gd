@@ -91,6 +91,42 @@ func _mesure() -> void:
 		Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),
 		Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME),
 		jeu / n * 1000.0, pire * 1000.0, physique / n * 1000.0])
+	if not OS.get_cmdline_user_args().has("--detail"):
+		return
+	# D'où viennent les triangles : on cache chaque famille tour à tour et on regarde ce qui disparaît.
+	var familles := {}
+	var decor: Node = Net.world.get_node("Decor") if Net.world.has_node("Decor") else null
+	for parent: Node in get_tree().root.find_children("*", "Node3D", true, false):
+		if not (parent is VisualInstance3D):
+			continue
+		var chemin := String(parent.get_path())
+		var cle := "autre"
+		for mot: String in ["Bati_", "Loin_", "Pres_", "Prairie", "Carre", "Foret", "Arbre", "Zombie", "Player", "Pentes", "Fond"]:
+			if chemin.contains(mot):
+				cle = mot
+				break
+		if cle == "autre":
+			cle = "autre:" + String(parent.get_parent().name).rstrip("0123456789_-")
+		if not familles.has(cle):
+			familles[cle] = []
+		familles[cle].append(parent)
+	var total := Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)
+	for cle: String in familles:
+		var vus := []
+		for v: Node3D in familles[cle]:
+			if is_instance_valid(v) and v.visible:
+				v.visible = false
+				vus.append(v)
+		await get_tree().process_frame
+		await get_tree().process_frame
+		var reste := Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)
+		var appels := Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)
+		for v: Node3D in vus:
+			if is_instance_valid(v):
+				v.visible = true
+		if total - reste > 20000:
+			print("DETAIL %-28s %8d triangles (%d objets)" % [cle, total - reste, vus.size()])
+		await get_tree().process_frame
 
 func _combat() -> void:
 	if Net.server != null:
