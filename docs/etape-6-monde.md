@@ -46,3 +46,24 @@ Le monde est découpé en carrés de 100 m. Rien n'est gardé en mémoire d'un b
 - **La vallée entre les lieux est nue** : de l'herbe, la route, des épaves. Les haies, les champs et les bois viendront avec la vraie carte.
 
 ### Vérifications
+
+Onze scénarios automatiques passent, dont deux nouveaux (seul, puis en invité chez un hôte) :
+
+- loin des joueurs, un hameau n'est pas monté ; à l'approche il se monte, et on ne tombe pas à travers le sol ;
+- ses murs arrêtent le regard, chez le joueur **et** chez l'hôte : un invité ne peut pas fouiller un placard à travers un mur ;
+- de l'intérieur, le placard se fouille et le butin apparaît ;
+- on tient debout aux deux bouts de la route, à 1 km du village ;
+- reparti, le hameau se démonte ; le village, lui, est toujours là.
+
+Mesuré ici, caméra lancée en course sur la route, du village jusqu'au hameau de l'ouest : le chargement des dalles retient l'image **3,3 millièmes de seconde au pire** (une image à 60 par seconde en dure 16,7).
+
+![La route vers le hameau, sous la pluie](etape6/route.jpg)
+
+**Ce que je n'ai pas pu vérifier** : cette mesure est faite sans carte graphique. Elle dit ce que coûte le programme, pas ce que coûte l'envoi des maillages à ta carte. C'est à toi de me dire si ça accroche en marchant.
+
+### Comment essayer
+
+1. Lance une partie (une ancienne sauvegarde marche aussi).
+2. Dans les paramètres, coche **« Afficher le nombre d'images par seconde »**. Le compteur donne maintenant aussi **l'image la plus lente des cinq dernières secondes** : c'est elle qui trahit un à-coup.
+3. Sors du village par l'ouest (le côté d'où l'on arrive) et suis la route. Le premier hameau est à 600 m.
+4. Dis-moi : le nombre d'images par seconde au village, sur la route, dans le hameau ; et si « la plus lente » dépasse 30 ms quand tu cours.

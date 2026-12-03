@@ -34,6 +34,9 @@ const ECHELLES := [
 var _fond: ColorRect
 var _fond_sons: ColorRect   # la fenêtre des sons
 var _fps: Label
+var _pire := 0.0
+var _pire_affiche := 0.0
+var _chrono_pire := 0.0
 var _choix_qualite: OptionButton
 var _choix_distance: OptionButton
 var _choix_mode: OptionButton
@@ -395,6 +398,13 @@ func _process(delta: float) -> void:
 	if not compteur:
 		return
 	_chrono += delta
+	# L'image la plus lente des cinq dernières secondes : c'est elle qu'on sent, quand ça accroche.
+	_pire = maxf(_pire, delta)
+	_chrono_pire += delta
+	if _chrono_pire >= 5.0:
+		_chrono_pire = 0.0
+		_pire_affiche = _pire
+		_pire = 0.0
 	if _chrono >= 0.25:
 		_chrono = 0.0
-		_fps.text = "%d images/s" % roundi(Engine.get_frames_per_second())
+		_fps.text = "%d images/s   (la plus lente : %d ms)" % [roundi(Engine.get_frames_per_second()), roundi(maxf(_pire, _pire_affiche) * 1000.0)]

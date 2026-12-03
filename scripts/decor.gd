@@ -419,6 +419,12 @@ func _diffuser() -> void:
 		while not _a_poser.is_empty():
 			(_a_poser.pop_front() as Callable).call()
 	_vouloir(ici, 1.0, maxi(2, OS.get_processor_count() - 2))
+	if _camera_fixe != null and _survol.size() < 3 and not _taches.is_empty():
+		# Pour une capture, pas question d'attendre : tout doit être là sur la première image.
+		_vouloir(ici, 1.0, 999)
+		_recolter(true)
+		while not _a_poser.is_empty():
+			(_a_poser.pop_front() as Callable).call()
 
 
 func _vouloir(ici: Vector3, part: float, fils: int) -> void:
@@ -523,10 +529,19 @@ func _finir_bati(dalle: Vector2i, r: Dictionary) -> void:
 	racine.set_meta("lampes", [])
 	_noeud_dalles.add_child(racine)
 	_bati[dalle] = racine
+	# Une matière à la fois : un gros maillage de plus par image, pas davantage.
+	var g: Geo = r["geo"]
+	for mat: String in g._surfaces:
+		_a_poser.append(func() -> void:
+			if not is_instance_valid(racine) or (g._surfaces[mat]["v"] as PackedVector3Array).is_empty():
+				return
+			var mi := MeshInstance3D.new()
+			mi.name = mat
+			mi.mesh = g.maillage(mat)
+			racine.add_child(mi))
 	_a_poser.append(func() -> void:
 		if not is_instance_valid(racine):
 			return
-		(r["geo"] as Geo).poser(racine, "Maisons")
 		_enseignes(racine, r["indices"])
 		for p: Vector3 in r["lampes"]:
 			var l := OmniLight3D.new()
