@@ -86,6 +86,14 @@ $h = Start-TestHost @('--host', '--new', '--name=Hote', '--save=user://test10.sa
 Invoke-Game @('--join=127.0.0.1', '--name=Ami', '--test=monde')
 Stop-TestHost $h
 
+"=== 12. Hote seul : le gibier, la chasse, la piste ==="
+Invoke-Game @('--host', '--new', '--name=Hote', '--save=user://test11.sav', '--test=chasse')
+
+"=== 13. Hote + client : le gibier vu d'un invite ==="
+$h = Start-TestHost @('--host', '--new', '--name=Hote', '--save=user://test12.sav')
+Invoke-Game @('--join=127.0.0.1', '--name=Ami', '--test=chasse')
+Stop-TestHost $h
+
 Remove-Item "$env:APPDATA\Godot\app_userdata\Walker Z\test*.sav*" -Recurse -ErrorAction SilentlyContinue
 "=== Total des echecs : $total ==="
 exit $total

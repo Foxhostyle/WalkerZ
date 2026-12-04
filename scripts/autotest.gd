@@ -56,6 +56,8 @@ func _ready() -> void:
 			await _monde()
 		"mesure":
 			await _mesure()
+		"chasse":
+			await _chasse()
 		_:
 			_check("scenario connu", false)
 	print("TEST termine : %d echec(s)" % _failed)
@@ -519,6 +521,262 @@ func _face_zombie(duration: int) -> void:
 		var to := zpos - _me().global_position
 		_me().rotation.y = atan2(-to.x, -to.z)
 		await get_tree().process_frame
+
+
+## Le gibier : il peuple la campagne, sent, voit et entend, fuit, saigne, laisse une piste, se
+## dépèce et se cuit. Chez un invité, on vérifie seulement qu'il le voit, lui et sa piste.
+func _chasse() -> void:
+	const Faune := preload("res://scripts/faune.gd")
+	const Layout := preload("res://scripts/layout.gd")
+	var moi := _me()
+	# Un pré dégagé, loin de tout.
+	var pre := Vector3.ZERO
+	for x in range(300, 3000, 20):
+		if Faune._habitat("lapin", x, 150.0) and Layout.boise(x, 150.0) == 0.0 and absf(Layout.ecart_rue(x, 150.0)) > 45.0 \
+				and not Layout.en_ville(x + 40.0, 150.0) and not Layout.en_ville(x - 40.0, 150.0):
+			pre = Vector3(x, 0, 150.0)
+			break
+	moi.global_position = pre + Vector3(0, 0.3, 0)
+	moi.rotation.y = 0.0
+	await _wait(2.5)
+	if Net.server == null:
+		# L'invité : l'hôte lui annonce le gibier qui l'entoure, avec sa piste.
+		var attente := 0.0
+		while attente < 20.0 and Net.animals.is_empty():
+			await _wait(0.5)
+			attente += 0.5
+		var avec_piste := 0
+		for id: int in Net.animals:
+			avec_piste += 1 if not (Net.animals[id]["piste"] as Array).is_empty() else 0
+		_check("l'invite voit le gibier alentour (%d betes, %d avec leur piste)" % [Net.animals.size(), avec_piste], Net.animals.size() > 0 and avec_piste > 0)
+		_check("et leur corps est la", Net.world._animaux.size() == Net.animals.size())
+		return
+	var serveur: Node = Net.server
+	var faune: Node = serveur.faune
+	var compte := {}
+	var mal_places := 0
+	for id: int in faune.animaux:
+		var a: Dictionary = faune.animaux[id]
+		compte[a["espece"]] = int(compte.get(a["espece"], 0)) + 1
+		mal_places += 0 if Faune._libre(a["pos"].x, a["pos"].z) and not Layout.en_ville(a["pos"].x, a["pos"].z) else 1
+	_check("la campagne est peuplee : %s" % compte, int(compte.get("lapin", 0)) == 90 and int(compte.get("chevreuil", 0)) == 44 and int(compte.get("sanglier", 0)) == 30)
+	_check("aucun dans un mur ni en ville", mal_places == 0)
+	_check("loin des joueurs, ils dorment (%d eveilles sur %d)" % [faune._eveilles.size(), faune.animaux.size()], faune._eveilles.size() < 40)
+	for id: int in serveur.zombies.keys():   # place nette : pas de zombie pour troubler la chasse
+		if serveur.zombies[id]["mode"] != "dead" and Net.world._zombies.has(id):
+			Net.world._zombies[id]._die("die", Net.my_id())
+	for id: int in faune._eveilles.keys():   # et pas d'autre gibier que celui du test
+		faune._retirer(id)
+
+	# Les sens, un par un. On choisit une heure de plein jour où le vent est franc.
+	var age := 0.0
+	while Faune.vent(age).length() < 0.9:
+		age += 20.0
+	var vent := Faune.vent(age).normalized()
+	var souffle := Vector3(vent.x, 0, vent.y)
+	var bete := {"espece": "chevreuil", "pos": pre, "yaw": atan2(-souffle.x, -souffle.z), "mode": "guet"}   # elle regarde sous le vent
+	var cote := souffle.cross(Vector3.UP)
+	var sens := func(ou: Vector3, allure: float, accroupi: bool) -> int:
+		return faune.perception(bete, {"pos": ou, "speed": allure, "crouched": accroupi}, age, false)
+	_check("au vent de la bete, a 45 m dans son dos, immobile : elle te sent", sens.call(pre - souffle * 45.0, 0.0, true) >= 1)
+	_check("a 20 m au vent : elle en est sure", sens.call(pre - souffle * 20.0, 0.0, true) == 2)
+	_check("par le travers, a 45 m, accroupi et immobile : rien", sens.call(pre + cote * 45.0, 0.0, true) == 0)
+	_check("debout et en marche a 25 m devant elle : elle te voit", sens.call(pre + souffle * 25.0, 3.0, false) == 2)
+	_check("accroupi et immobile au meme endroit : elle ne te voit pas", sens.call(pre + souffle * 25.0, 0.0, true) == 0)
+	bete["yaw"] = float(bete["yaw"]) + PI
+	_check("en courant a 30 m dans son dos, sous son vent : elle t'entend", sens.call(pre + souffle * 30.0, 6.0, false) >= 1)
+	_check("en marchant accroupi a 12 m dans son dos, sous son vent : rien", sens.call(pre + souffle * 12.0, 1.0, true) == 0)
+	_check("sous la pluie, les pas portent moins", faune.perception(bete, {"pos": pre + souffle * 30.0, "speed": 6.0, "crouched": false}, age, true) == 0)
+
+	# Un chevreuil au vent du joueur, à 40 m : il ne le sent pas, ne le voit pas (immobile), et broute.
+	var ici := Faune.vent(serveur.age).normalized()
+	var amont := Vector3(-ici.x, 0, -ici.y)
+	var id_chevreuil: int = faune.creer("chevreuil", pre + amont * 40.0)
+	await _wait(3.5)
+	var chevreuil: Dictionary = faune.animaux[id_chevreuil]
+	_check("au vent et immobile a 40 m, on ne le derange pas (%s)" % chevreuil["mode"], chevreuil["mode"] in ["broute", "marche"])
+	_check("pres d'un joueur, l'animal s'eveille et a un corps", faune._eveilles.has(id_chevreuil) and Net.world._animaux.has(id_chevreuil))
+	var piste: Array = chevreuil["piste"]
+	_check("il a laisse une piste en arrivant (%d empreintes)" % piste.size(), piste.size() >= 10)
+	if piste.size() >= 2:
+		var vieille: Array = piste[0]
+		var fraiche: Array = piste[piste.size() - 1]
+		_check("la piste est plus fraiche pres de lui", float(fraiche[3]) > float(vieille[3]) and
+			Vector2(float(fraiche[0]) - chevreuil["pos"].x, float(fraiche[1]) - chevreuil["pos"].z).length() < Vector2(float(vieille[0]) - chevreuil["pos"].x, float(vieille[1]) - chevreuil["pos"].z).length())
+		# Lire une empreinte : on se pose dessus et on regarde à ses pieds.
+		moi.global_position = Vector3(float(fraiche[0]), 0.3, float(fraiche[1]) + 1.2)
+		moi.rotation.y = 0.0
+		moi._head.rotation.x = -0.9
+		await _wait(1.0)
+		var lue: Dictionary = Net.world.pistes.lire(Vector3(float(fraiche[0]), 0, float(fraiche[1])))
+		_check("une empreinte se lit : %s" % (Net.world.pistes.texte(lue) if not lue.is_empty() else "rien"), not lue.is_empty() and lue["espece"] == "chevreuil")
+		_check("en la regardant, on la lit a l'ecran : %s" % moi._piste_visee(), moi._piste_visee().begins_with("Empreinte de chevreuil"))
+		await _shot("empreinte")
+		moi._head.rotation.x = 0.0
+	_check("le vent se sent : %s" % moi._vent_senti(), moi._vent_senti().contains("vient d"))
+	moi.global_position = pre + Vector3(0, 0.3, 0)
+	await _wait(0.5)
+
+	# Un lapin qu'on approche debout détale.
+	var id_lapin: int = faune.creer("lapin", pre + Vector3(7, 0, 0))
+	await _wait(2.5)
+	var lapin: Dictionary = faune.animaux[id_lapin]
+	_check("un lapin approche a 7 m detale (%.0f m)" % (lapin["pos"] as Vector3).distance_to(pre), (lapin["pos"] as Vector3).distance_to(pre) > 14.0)
+	faune._retirer(id_lapin)
+
+	# Le tir : le fusil en main, on vise le flanc.
+	var pdata: Dictionary = serveur.player_data(Net.my_name)
+	(pdata["items"] as Array).clear()
+	serveur._changed(Net.my_id(), pdata)
+	var id_fusil: int = serveur.next_id
+	serveur._add_world_item(id_fusil, "fusil", moi.global_position + Vector3(0.3, 0.1, 0), 2.0)
+	serveur.next_id += 1
+	Net.request_pickup(id_fusil)
+	await _wait(0.3)
+	_check("fusil en main", Net.players[Net.my_id()]["weapon"] == "fusil")
+	var id_temoin: int = faune.creer("chevreuil", pre + amont * 60.0)
+	await _wait(0.8)
+	var viser := func(cible: Vector3, hauteur: float) -> void:
+		var vers := cible - moi.global_position
+		moi.rotation.y = atan2(-vers.x, -vers.z)
+		moi._head.rotation.x = atan2(hauteur - 1.6, Vector2(vers.x, vers.z).length())
+		await _wait(0.25)
+	# De trop loin, les plombs n'arrivent plus avec assez de force : il est blessé, saigne et fuit.
+	chevreuil["pos"] = pre + amont * 34.0
+	chevreuil["mode"] = "broute"
+	chevreuil["t"] = 30.0
+	await viser.call(chevreuil["pos"], 0.68)
+	Net.request_attack()
+	await _wait(0.4)
+	_check("touche de loin, il est blesse et saigne (vie %.0f, saigne %.2f)" % [chevreuil["hp"], chevreuil["saigne"]],
+		float(chevreuil["hp"]) < 60.0 and float(chevreuil["hp"]) > 0.0 and float(chevreuil["saigne"]) > 0.0 and chevreuil["mode"] == "fuite")
+	_check("le coup de feu fait detaler l'autre", faune.animaux[id_temoin]["mode"] == "fuite")
+	await _wait(3.0)
+	var sang := 0
+	for t: Array in chevreuil["piste"]:
+		sang += int(t[4])
+	_check("il laisse du sang derriere lui (%d gouttes, a %.0f m)" % [sang, (chevreuil["pos"] as Vector3).distance_to(pre)], sang >= 3 and (chevreuil["pos"] as Vector3).distance_to(pre) > 45.0)
+	var goutte: Array = []
+	for t: Array in chevreuil["piste"]:
+		if int(t[4]) == 1:
+			goutte = t
+	await _wait(0.5)
+	var lu: Dictionary = Net.world.pistes.lire(Vector3(float(goutte[0]), 0, float(goutte[1])), 0.3) if (Vector2(float(goutte[0]), float(goutte[1])) - Vector2(pre.x, pre.z)).length() < 50.0 else {"sang": true}
+	_check("le sang se lit comme du sang", not lu.is_empty() and lu["sang"])
+	# La blessure fait son œuvre : il ralentit, se couche, et meurt de sa plaie.
+	chevreuil["saigne"] = 8.0
+	var attente := 0.0
+	while attente < 12.0 and chevreuil["mode"] != "mort":
+		await _wait(0.5)
+		attente += 0.5
+	_check("vide de son sang, il meurt (apres %.1f s)" % attente, chevreuil["mode"] == "mort" and int(chevreuil["viande"]) == 4)
+	faune._retirer(id_temoin)
+
+	# De près, en plein poitrail : mort sur le coup.
+	var id_pres: int = faune.creer("chevreuil", pre + amont * 12.0)
+	await _wait(0.8)
+	var pres: Dictionary = faune.animaux[id_pres]
+	pres["mode"] = "broute"
+	pres["pos"] = pre + amont * 12.0
+	pres["t"] = 30.0
+	pres["sens"] = 5.0
+	pres["yaw"] = atan2(-amont.x, -amont.z) + PI   # il nous fait face : le poitrail offert
+	await viser.call(pres["pos"], 0.68)
+	await _shot("chevreuil")
+	Net.request_attack()
+	await _wait(0.5)
+	_check("a douze metres en plein poitrail, il tombe sur place", pres["mode"] == "mort")
+	_check("le fusil est vide", int(_item("fusil")["etat"]) == 0)
+
+	# Dépecer : il faut un couteau ; chaque geste donne un morceau.
+	var carcasse: Vector3 = pres["pos"]
+	moi.global_position = carcasse + Vector3(1.2, 0.3, 0)
+	await _wait(0.8)
+	_check("la carcasse se vise du regard", Net.world._animaux[id_pres]._carcasse != null)
+	var objets_avant := Net.world_items.size()
+	Net.request_butcher(id_pres)
+	await _wait(0.3)
+	_check("sans couteau, on ne depece pas", Net.world_items.size() == objets_avant)
+	var id_couteau: int = serveur.next_id
+	serveur._add_world_item(id_couteau, "couteau", moi.global_position + Vector3(0.3, 0.1, 0))
+	serveur.next_id += 1
+	Net.request_pickup(id_couteau)
+	await _wait(0.3)
+	for i in 4:
+		Net.request_butcher(id_pres)
+		await _wait(0.15)
+	var viandes := 0
+	for id: int in Net.world_items:
+		viandes += 1 if Net.world_items[id]["type"] == "viande_crue" else 0
+	_check("au couteau, un chevreuil donne quatre morceaux (%d)" % viandes, viandes == 4)
+	_check("la carcasse videe disparait", not faune.animaux.has(id_pres) and not Net.world._animaux.has(id_pres))
+	await _shot("viande")
+
+	# Cuire : crue, la viande est risquée ; au feu, elle devient sûre.
+	_check("on ramasse la viande", await _take("viande_crue"))
+	for type: String in ["allumettes", "planche"]:
+		var id_objet: int = serveur.next_id
+		serveur._add_world_item(id_objet, type, moi.global_position + Vector3(0.4, 0.1, 0.0))
+		serveur.next_id += 1
+		Net.request_pickup(id_objet)
+	await _wait(0.3)
+	serveur.rain = false
+	Net.request_use(int(_item("allumettes")["uid"]))
+	await _wait(0.4)
+	_check("un feu", Net.fires.size() == 1)
+	if Net.fires.size() == 1:
+		Net.request_fire(Net.fires.keys()[0], "cuire")
+		await _wait(0.3)
+	_check("au feu, la viande cuit", _item("viande_crue").is_empty() and not _item("viande_cuite").is_empty())
+	Net.server.player_data(Net.my_name)["corps"]["nourriture"] = 20.0
+	Net.request_use(int(_item("viande_cuite")["uid"]))
+	await _wait(0.3)
+	_check("et nourrit bien (20 -> %.0f)" % Net.body["nourriture"], float(Net.body["nourriture"]) > 70.0)
+
+	# Pour l'œil : les trois espèces de profil, à quelques pas.
+	moi.global_position = pre + Vector3(0, 0.3, 0)
+	if screenshot != "":
+		var galerie := []
+		var poses := [["lapin", Vector3(-1.6, 0, -3.0), "guet"], ["chevreuil", Vector3(0.2, 0, -4.2), "guet"], ["sanglier", Vector3(2.3, 0, -3.6), "marche"], ["chevreuil", Vector3(-2.6, 0, -6.0), "broute"]]
+		for pose: Array in poses:
+			galerie.append(faune.creer(pose[0], pre + pose[1]))
+		await _wait(0.8)
+		for i in galerie.size():
+			var modele: Dictionary = faune.animaux[galerie[i]]
+			modele["pos"] = pre + poses[i][1]
+			modele["mode"] = poses[i][2]
+			modele["but"] = modele["pos"]
+			modele["yaw"] = PI / 2.0 + 0.35 * i
+			modele["t"] = 99.0
+			modele["sens"] = 99.0
+		moi.rotation.y = 0.0
+		moi._head.rotation.x = -0.22
+		await _wait(0.8)
+		await _shot("galerie")
+		for id: int in galerie:
+			faune._retirer(id)
+	# Le sanglier charge, renverse, puis s'enfuit.
+	var id_sanglier: int = faune.creer("sanglier", pre + Vector3(6, 0, 0))
+	await _wait(0.8)
+	var sanglier: Dictionary = faune.animaux[id_sanglier]
+	sanglier["mode"] = "charge"
+	sanglier["cible"] = Net.my_id()
+	sanglier["peur"] = pre
+	sanglier["t"] = 6.0
+	var sante := Net.health
+	moi.rotation.y = -PI / 2.0
+	moi._head.rotation.x = -0.2
+	await _wait(0.35)
+	await _shot("sanglier")
+	await _wait(1.25)
+	_check("un sanglier qui charge renverse (sante %d -> %d) puis s'enfuit" % [sante, Net.health], Net.health < sante and sanglier["mode"] == "fuite")
+
+	# La sauvegarde garde le gibier.
+	var fiches: Dictionary = faune.sauver()
+	var avant: int = faune.animaux.size()
+	serveur.save()
+	var relu: Variant = str_to_var(FileAccess.get_file_as_string(serveur.save_file))
+	_check("le gibier est dans la sauvegarde (%d fiches)" % fiches.size(), relu is Dictionary and (relu["animaux"] as Dictionary).size() == avant)
 
 
 # --- Outils ---

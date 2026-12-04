@@ -25,6 +25,10 @@ signal zombie_event(zombie_id: int, kind: String)
 signal zombie_added(zombie_id: int)
 signal zombie_removed(zombie_id: int)
 signal respawned
+signal animal_added(animal_id: int)
+signal animal_removed(animal_id: int)
+signal animal_event(animal_id: int, kind: String)
+signal piste_changed
 
 const MAX_CLIENTS := 5  # 6 joueurs avec l'hôte
 
@@ -40,6 +44,7 @@ var health := 100
 var body: Dictionary = {}       # mon corps : soif, faim, sang, plaies (voir corps.gd)
 var states: Dictionary = {}       # id réseau -> {pos, yaw, pitch, speed}
 var zombies: Dictionary = {}      # id de zombie -> {pos, yaw, mode}
+var animals: Dictionary = {}     # id d'animal -> {espece, pos, yaw, mode, piste} : le gibier alentour (voir faune.gd)
 var rain := false                 # il pleut
 var fires: Dictionary = {}        # id de feu -> {pos, reste} : les feux de camp allumés
 var robot := false                # ce joueur est piloté par un programme (voir robot.gd)
@@ -129,6 +134,7 @@ func leave() -> void:
 	body = {}
 	states = {}
 	zombies = {}
+	animals = {}
 	openings = {}
 	containers = {}
 	fires = {}
@@ -291,6 +297,20 @@ func request_fire(fire_id: int, action: String) -> void:
 		server.fire_action(1, fire_id, action)
 	else:
 		_req_fire.rpc_id(1, fire_id, action)
+
+
+func request_butcher(animal_id: int) -> void:
+	if server != null:
+		server.faune.depecer(my_id(), animal_id)
+	else:
+		_req_butcher.rpc_id(1, animal_id)
+
+
+func send_animal_event(animal_id: int, kind: String) -> void:
+	_animal_event(animal_id, kind)
+	for peer: int in server.faune.vus:
+		if server.faune.vus[peer].has(animal_id) and multiplayer.get_peers().has(peer):
+			_animal_event.rpc_id(peer, animal_id, kind)
 
 
 func send_respawn(peer: int) -> void:
@@ -673,6 +693,61 @@ func _zombie_event(zombie_id: int, kind: String) -> void:
 	if kind == "die" and zombies.has(zombie_id):
 		zombies[zombie_id]["mode"] = "dead"
 	zombie_event.emit(zombie_id, kind)
+
+
+# --- Le gibier ---
+
+@rpc("any_peer", "call_remote", "reliable")
+func _req_butcher(animal_id: int) -> void:
+	if server != null:
+		server.faune.depecer(multiplayer.get_remote_sender_id(), animal_id)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _animal_added(animal_id: int, data: Dictionary) -> void:
+	animals[animal_id] = data
+	animal_added.emit(animal_id)
+	piste_changed.emit()
+
+
+@rpc("authority", "call_remote", "reliable")
+func _animal_removed(animal_id: int) -> void:
+	animals.erase(animal_id)
+	animal_removed.emit(animal_id)
+	piste_changed.emit()
+
+
+@rpc("authority", "call_remote", "unreliable_ordered")
+func _animal_state(animal_id: int, pos: Vector3, yaw: float, mode: String) -> void:
+	if not animals.has(animal_id) or animals[animal_id]["mode"] == "mort":
+		return
+	var a: Dictionary = animals[animal_id]
+	a["pos"] = pos
+	a["yaw"] = yaw
+	a["mode"] = mode
+
+
+## Une empreinte ou une goutte de sang de plus sur la piste d'un animal.
+@rpc("authority", "call_remote", "reliable")
+func _animal_trace(animal_id: int, trace: Array) -> void:
+	if animals.has(animal_id):
+		(animals[animal_id]["piste"] as Array).append(trace)
+		piste_changed.emit()
+
+
+## Les "n" plus vieilles traces d'une piste se sont effacées.
+@rpc("authority", "call_remote", "reliable")
+func _animal_coupe(animal_id: int, n: int) -> void:
+	if animals.has(animal_id):
+		animals[animal_id]["piste"] = (animals[animal_id]["piste"] as Array).slice(n)
+		piste_changed.emit()
+
+
+@rpc("authority", "call_remote", "reliable")
+func _animal_event(animal_id: int, kind: String) -> void:
+	if kind == "meurt" and animals.has(animal_id):
+		animals[animal_id]["mode"] = "mort"
+	animal_event.emit(animal_id, kind)
 
 
 @rpc("authority", "call_remote", "reliable")

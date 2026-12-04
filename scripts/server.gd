@@ -6,6 +6,7 @@ const Items := preload("res://scripts/items.gd")
 const Grid := preload("res://scripts/grid.gd")
 const Layout := preload("res://scripts/layout.gd")
 const Corps := preload("res://scripts/corps.gd")
+const Faune := preload("res://scripts/faune.gd")
 
 const SAVE_VERSION := 4
 const FIRE_TIME := 600.0      # un feu allumé brûle dix minutes
@@ -60,6 +61,13 @@ var _last_attack: Dictionary = {}  # id réseau -> heure du dernier coup (s)
 var _autosave := 0.0
 var _pouls := 0.0   # le corps des joueurs vit par pas d'une seconde
 var _rng := RandomNumberGenerator.new()
+var faune: Node = Faune.new()   # le gibier (voir faune.gd)
+
+
+func _init() -> void:
+	faune.serveur = self
+	faune.name = "Faune"
+	add_child(faune)
 
 
 func _process(delta: float) -> void:
@@ -98,6 +106,7 @@ func _process(delta: float) -> void:
 	if int(age / Items.JOUR) > wave:
 		wave = int(age / Items.JOUR)
 		_arrivals(wave)
+		faune.repeupler()
 	_pouls += delta
 	if _pouls >= 1.0:
 		_live(_pouls)
@@ -172,6 +181,7 @@ func new_world() -> void:
 	for i in campagne.size():
 		zombies[spawns.size() + i] = {"pos": campagne[i][0], "yaw": float(i) * 2.3, "hp": ZOMBIE_HP, "mode": "idle", "genre": campagne[i][1]}
 	wave = 0
+	faune.peupler()
 	# Portes, fenêtres et butin caché ne sont créés qu'à la première approche d'un joueur
 	# (voir "_ouvrir_dalle") : la carte peut être immense, on n'en prépare que ce qui sert.
 	openings = {}
@@ -483,6 +493,7 @@ func load_world() -> bool:
 	for id in zombies:
 		if zombies[id]["mode"] != "dead":
 			zombies[id]["mode"] = "idle"
+	faune.charger(data.get("animaux"))
 	_endormir_lointains()
 	return true
 
@@ -512,7 +523,7 @@ func save() -> void:
 	f.store_string(var_to_str({
 		"version": SAVE_VERSION, "next_id": next_id, "carte": Layout.LONG, "villes": 4,
 		"players": players, "zombies": zombies, "dormants": dormants,
-		"age": age, "wave": wave, "rain": rain, "fires": fires,
+		"age": age, "wave": wave, "rain": rain, "fires": fires, "animaux": faune.sauver(),
 	}))
 	if _sales.is_empty():
 		return
@@ -793,7 +804,7 @@ func fire_action(peer: int, fire_id: int, action: String) -> void:
 	var feu: Dictionary = fires[fire_id]
 	if (feu["pos"] as Vector3).distance_to(Net.states[peer]["pos"]) > OPENING_RANGE:
 		return
-	var voulu := "planche" if action == "nourrir" else "eau_robinet"
+	var voulu := "planche" if action == "nourrir" else ("viande_crue" if action == "cuire" else "eau_robinet")
 	for it in pdata["items"]:
 		if it["type"] != voulu:
 			continue
@@ -804,11 +815,17 @@ func fire_action(peer: int, fire_id: int, action: String) -> void:
 		elif action == "bouillir":
 			it["type"] = "eau"
 			Net.notify(peer, "L'eau a bouilli : elle est sûre.")
+		elif action == "cuire":
+			# Cuite, la viande est sûre et se garde plus longtemps ; avariée, la cuisson n'y change rien.
+			if not Items.avarie(it, age):
+				it["etat"] = age + float(Items.TYPES["viande_cuite"]["perime"]) * Items.JOUR
+			it["type"] = "viande_cuite"
+			Net.notify(peer, "La viande est cuite.")
 		else:
 			return
 		_changed(peer, pdata)
 		return
-	Net.notify(peer, "Il te faut une planche." if action == "nourrir" else "Tu n'as pas d'eau du robinet à faire bouillir.")
+	Net.notify(peer, "Il te faut une planche." if action == "nourrir" else ("Tu n'as pas de viande à cuire." if action == "cuire" else "Tu n'as pas d'eau du robinet à faire bouillir."))
 
 
 # --- Le sommeil ---
@@ -1422,6 +1439,14 @@ func attack(peer: int) -> void:
 		touche = zombie
 		ecart_min = ecart
 		avance = maxf(le_long, 0.3)
+	# Du gibier à portée de main, plus près de l'axe que tout zombie : c'est lui qui prend. Une
+	# bête couchée, à bout de forces, s'achève d'un coup de lame.
+	var gibier: Array = faune.a_portee(feet, forward, float(weapon["portee"]), ecart_min)
+	if not gibier.is_empty():
+		var bete: Dictionary = faune.animaux[gibier[0]]
+		faune.toucher(gibier[0], weapon, bete["mode"] == "couche" and weapon.get("pointe", false), feet, peer)
+		_wear(peer, pdata, 1.0)
+		return
 	if touche == null:
 		return
 	var hauteur: float = (eye.y + tan(pitch) * avance - float(touche.global_position.y)) / float(touche.stature)
@@ -1499,8 +1524,13 @@ func _shoot(peer: int, pdata: Dictionary, weapon: Dictionary) -> void:
 		touche = zombie
 		plus_pres = le_long
 		a_la_tete = ecart_tete <= gerbe
-	if touche != null:
+	# Le gibier : la gerbe de plombs s'élargit et s'essouffle avec la distance.
+	var gibier: Array = faune.viser(eye, dir, plus_pres, 0.012)
+	if not gibier.is_empty():
+		faune.toucher(gibier[0], weapon, gibier[2], feet, peer, clampf(1.25 - float(gibier[1]) / float(weapon["portee"]), 0.3, 1.0))
+	elif touche != null:
 		touche.hurt(weapon, "tete" if a_la_tete else "corps", feet, peer)
+	faune.detonation(feet)
 	_changed(peer, pdata)
 
 

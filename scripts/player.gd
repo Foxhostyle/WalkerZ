@@ -5,6 +5,7 @@ extends CharacterBody3D
 const Items := preload("res://scripts/items.gd")
 const Layout := preload("res://scripts/layout.gd")
 const Corps := preload("res://scripts/corps.gd")
+const Faune := preload("res://scripts/faune.gd")
 
 const WALK_SPEED := 3.5
 const SPRINT_SPEED := 6.0
@@ -14,6 +15,8 @@ const BREATH_SPRINT := 5.5    # souffle dépensé par seconde de course (18 s à
 const BREATH_JUMP := 6.0
 const HOLD_TIMES := {"forcer": 4.0, "arracher": 3.0, "barricader": 3.0}
 const BOIL_TIME := 4.0       # secondes pour faire bouillir une bouteille
+const COOK_TIME := 6.0       # secondes pour cuire un morceau de viande
+const BUTCHER_TIME := 4.0    # secondes pour tirer un morceau d'une carcasse
 const SEARCH_TIME := 2.0     # secondes pour fouiller un meuble  # gestes longs (s)
 const LIGHT_LOAD := 8.0       # kilos portés sans gêne
 const HEAVY_LOAD := 30.0      # au-delà, on ne peut pas faire pire
@@ -53,6 +56,7 @@ var _hold_time := 0.0
 var _search_time := 0.0
 var _asleep := false
 var _boil_time := 0.0
+var _butcher_time := 0.0
 var _puppet_torch: SpotLight3D
 var _vaulting := false     # en train d'enjamber une fenêtre
 var _stride := 0.0          # distance parcourue depuis le dernier pas entendu
@@ -375,6 +379,7 @@ func _physics_process(delta: float) -> void:
 	var container_id := -1
 	var looked_tap := -1
 	var looked_fire := -1
+	var looked_carcass := -1
 	var bed_prompt := ""
 	if not _dead and not _inventory_open():
 		var looked := _looked()
@@ -383,6 +388,7 @@ func _physics_process(delta: float) -> void:
 		container_id = looked[2]
 		looked_tap = looked[3]
 		looked_fire = looked[4]
+		looked_carcass = looked[6]
 		if looked[5] >= 0:
 			bed_prompt = "[E] Dormir"
 			if Input.is_action_just_pressed("interagir"):
@@ -396,7 +402,18 @@ func _physics_process(delta: float) -> void:
 	if looked_fire >= 0:
 		# Un feu : y faire bouillir l'eau du robinet (E maintenu), y remettre une planche (F).
 		var parts: Array[String] = []
-		if _has("eau_robinet"):
+		if _has("viande_crue"):
+			# La viande d'abord : elle n'attend pas.
+			parts.append("[E maintenu] Cuire un morceau de viande")
+			if Input.is_action_pressed("interagir"):
+				_boil_time += delta
+				parts[0] = "La viande cuit… %d %%" % int(100.0 * _boil_time / COOK_TIME)
+				if _boil_time >= COOK_TIME:
+					_boil_time = 0.0
+					Net.request_fire(looked_fire, "cuire")
+			else:
+				_boil_time = 0.0
+		elif _has("eau_robinet"):
 			parts.append("[E maintenu] Faire bouillir une bouteille")
 			if Input.is_action_pressed("interagir"):
 				_boil_time += delta
@@ -421,6 +438,28 @@ func _physics_process(delta: float) -> void:
 		action = _search(container_id, delta)
 	else:
 		_search_time = 0.0
+	if looked_carcass >= 0 and Net.animals.has(looked_carcass):
+		# Une carcasse : on en tire la viande au couteau, morceau par morceau.
+		var bete: String = Faune.ESPECES[Net.animals[looked_carcass]["espece"]]["nom"]
+		if not _has("couteau"):
+			action = "Un %s mort. Il faut un couteau pour le dépecer." % bete
+		elif Input.is_action_pressed("interagir"):
+			_butcher_time += delta
+			action = "Tu dépèces… %d %%" % int(100.0 * _butcher_time / BUTCHER_TIME)
+			if _butcher_time >= BUTCHER_TIME:
+				_butcher_time = 0.0
+				Net.request_butcher(looked_carcass)
+		else:
+			_butcher_time = 0.0
+			action = "[E maintenu] Dépecer le %s" % bete
+	else:
+		_butcher_time = 0.0
+	if not _dead and not _inventory_open():
+		if action == "" and item_id < 0:
+			action = _piste_visee()
+		# Sentir le vent : il porte ton odeur vers le gibier qui est sous lui.
+		if Input.is_action_just_pressed("vent"):
+			Net.notice.emit(_vent_senti())
 	if hud != null:
 		hud.show_prompt(item_id, action)
 	if item_id >= 0 and Input.is_action_just_pressed("interagir"):
@@ -432,6 +471,38 @@ func _has(type: String) -> bool:
 		if it["type"] == type:
 			return true
 	return false
+
+
+## L'empreinte ou le sang qu'on regarde au sol, à ses pieds : ce qu'on y lit, ou "".
+func _piste_visee() -> String:
+	if Net.world == null or Net.world.pistes == null:
+		return ""
+	var from := _camera.global_position
+	var dir := -_camera.global_transform.basis.z
+	if dir.y > -0.2:
+		return ""
+	var t := (from.y - 0.02) / -dir.y
+	if t > REACH + 1.5:
+		return ""
+	var trace: Dictionary = Net.world.pistes.lire(from + dir * t)
+	return "" if trace.is_empty() else Net.world.pistes.texte(trace)
+
+
+## Le vent, comme on le sent sur son visage : d'où il vient, et par rapport à soi.
+func _vent_senti() -> String:
+	var souffle := Faune.vent(Net.age)
+	var regard := Vector2(-sin(rotation.y), -cos(rotation.y))
+	var face := regard.dot(-souffle.normalized())      # 1 : on l'a en pleine figure
+	var travers := regard.cross(-souffle.normalized())  # > 0 : il vient de la droite
+	var ou := "de face"
+	if face < -0.7:
+		ou = "dans le dos"
+	elif face < 0.7:
+		ou = "de la droite" if travers > 0.0 else "de la gauche"
+	var force := "Une brise" if souffle.length() < 0.5 else ("Le vent" if souffle.length() < 0.85 else "Un vent soutenu")
+	var origine := Faune.cap(-souffle)
+	origine = "du " + origine.trim_prefix("le ") if origine.begins_with("le ") else "de " + origine
+	return "%s vient %s : tu l'as %s." % [force, origine, ou]
 
 
 ## Fouiller le meuble visé : garder E enfoncé. Renvoie le texte à afficher.
@@ -620,11 +691,11 @@ func _looked() -> Array:
 	var query := PhysicsRayQueryParameters3D.create(from, to, 3)
 	query.exclude = [get_rid()]
 	var hit := get_world_3d().direct_space_state.intersect_ray(query)
-	var out := [-1, -1, -1, -1, -1, -1]
+	var out := [-1, -1, -1, -1, -1, -1, -1]
 	if hit.is_empty():
 		return out
 	var collider: Object = hit["collider"]
-	var metas := ["item_id", "ouverture_id", "meuble_id", "robinet_id", "feu_id", "lit_id"]
+	var metas := ["item_id", "ouverture_id", "meuble_id", "robinet_id", "feu_id", "lit_id", "carcasse_id"]
 	for k in metas.size():
 		if collider.has_meta(metas[k]):
 			out[k] = int(collider.get_meta(metas[k]))

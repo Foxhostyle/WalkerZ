@@ -8,12 +8,16 @@ const Hud := preload("res://scripts/hud.gd")
 const Items := preload("res://scripts/items.gd")
 const Layout := preload("res://scripts/layout.gd")
 const Decor := preload("res://scripts/decor.gd")
+const Animal := preload("res://scripts/animal.gd")
+const Pistes := preload("res://scripts/pistes.gd")
 
 var hud: CanvasLayer
 
 var _decor: Node3D
 var _players: Dictionary = {}     # id réseau -> noeud joueur
 var _zombies: Dictionary = {}     # id de zombie -> noeud zombie
+var _animaux: Dictionary = {}     # id d'animal -> son corps visible
+var pistes: Node3D                # les empreintes et le sang que le gibier laisse
 var _item_nodes: Dictionary = {}  # id d'objet -> noeud
 var _ouvrants: Node3D             # battants et planches : hors des trajets des zombies
 var _feux: Dictionary = {}        # id de feu -> la zone qu'on vise
@@ -70,6 +74,15 @@ func _ready() -> void:
 	Net.zombie_event.connect(_on_zombie_event)
 	Net.zombie_added.connect(_spawn_zombie)
 	Net.zombie_removed.connect(_remove_zombie)
+	pistes = Pistes.new()
+	add_child(pistes)
+	Net.animal_added.connect(_spawn_animal)
+	Net.animal_removed.connect(_remove_animal)
+	Net.animal_event.connect(func(id: int, kind: String) -> void:
+		if _animaux.has(id):
+			_animaux[id].evenement(kind))
+	for id: int in Net.animals:
+		_spawn_animal(id)
 	_sync_players()
 
 
@@ -460,6 +473,24 @@ func _remove_zombie(id: int) -> void:
 func _on_zombie_event(zombie_id: int, kind: String) -> void:
 	if _zombies.has(zombie_id):
 		_zombies[zombie_id].play_event(kind)
+
+
+func _spawn_animal(id: int) -> void:
+	if _animaux.has(id) or not Net.animals.has(id):
+		return
+	var a := Animal.new()
+	a.animal_id = id
+	a.espece = Net.animals[id]["espece"]
+	a.position = Net.animals[id]["pos"]
+	a.rotation.y = Net.animals[id]["yaw"]
+	add_child(a)
+	_animaux[id] = a
+
+
+func _remove_animal(id: int) -> void:
+	if _animaux.has(id):
+		(_animaux[id] as Node).queue_free()
+		_animaux.erase(id)
 
 
 # --- Objets posés dans le monde ---

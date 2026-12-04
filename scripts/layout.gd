@@ -644,6 +644,17 @@ static func boise(x: float, z: float) -> float:
 	return clampf(maxf(smoothstep(0.1, 0.34, n), lisiere), 0.0, 1.0)
 
 
+## Vrai dans un village, une ville, ou tout près d'une maison : le gibier n'y vit pas.
+static func en_ville(x: float, z: float) -> bool:
+	if ZONE.grow(30.0).has_point(Vector2(x, z)) or distance_murs(x, z) < 14.0:
+		return true
+	for v: Array in VILLES:
+		var e := _etendue(v)
+		if x > e[0] - 30.0 and x < e[1] + 30.0 and z > e[2] - 30.0 and z < e[3] + 30.0:
+			return true
+	return false
+
+
 static var _arbres_dalle: Dictionary = {}
 static var _verrou_arbres := Mutex.new()
 
