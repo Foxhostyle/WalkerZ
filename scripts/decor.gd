@@ -62,6 +62,13 @@ var _bati: Dictionary = {}       # dalle -> ses maisons, lampes et ouvrants (nul
 var _sols: Dictionary = {}       # dalle -> {loin, pres, detail} : le sol vu de loin et de près
 var _prairies: Dictionary = {}   # dalle -> l'herbe haute (null : en fabrication)
 var _carres: Dictionary = {}     # carré -> herbe fine et feuilles (null : en fabrication)
+var _bois: Dictionary = {}       # dalle -> les arbres de la campagne (null : elle n'en a pas)
+var _arbres_pres: Array[ArrayMesh] = []   # modèles d'arbre vus de près, de loin, et buissons
+var _arbres_loin: Array[ArrayMesh] = []
+var _buissons: Array[ArrayMesh] = []
+const BOIS_CHARGE := 290.0
+const BOIS_GARDE := 360.0
+const BOIS_PRES := 95.0          # en deçà, l'arbre a toutes ses branches
 var _taches: Dictionary = {}     # clé -> [numéro de tâche, genre, où]
 var _faits: Dictionary = {}      # clé -> ce que le fil a fabriqué
 var _verrou := Mutex.new()
@@ -523,6 +530,17 @@ func _vouloir(ici: Vector3, part: float, fils: int) -> void:
 				_prairies.erase(dalle)
 		elif d < PRAIRIE_CHARGE * part:
 			demandes.append([d + 20.0, "p%d_%d" % [dalle.x, dalle.y], "prairie", dalle])
+	# Les bois et les haies : quelques centaines de repères à poser, sans attendre un fil.
+	for dalle: Vector2i in _bois.keys():
+		if Layout.distance_dalle(dalle, ici) > BOIS_GARDE:
+			if _bois[dalle] != null:
+				(_bois[dalle] as Node).queue_free()
+			_bois.erase(dalle)
+	var poses := 0
+	for dalle: Vector2i in Layout.dalles_autour([ici], BOIS_CHARGE):
+		if not _bois.has(dalle) and Layout.distance_dalle(dalle, ici) < BOIS_CHARGE and (poses < 1 or fils >= 999):
+			_bois[dalle] = _poser_bois(dalle)
+			poses += 1
 	for carre: Vector2i in _carres.keys():
 		if _distance_carre(carre, ici) > CARRE_GARDE:
 			if _carres[carre] != null:
@@ -1074,6 +1092,79 @@ func _arbres() -> void:
 	for cle: Vector3i in paquets:
 		var mmi: MultiMeshInstance3D = _veg._multi(groupe, "Jardin%d_%d_%d" % [cle.z, cle.x, cle.y], modeles[cle.z], paquets[cle], [], true)
 		mmi.visibility_range_end = BATI_VU
+
+
+## Les modèles partagés par tous les arbres de la campagne.
+func _modeles_campagne() -> void:
+	for k in 4:
+		var g := Geo.new(240 + k)
+		_veg._arbre(g, 270 + k, 1.0, "chene" if k < 2 else "frene", 3)
+		_arbres_pres.append(g.maillage("ecorce"))
+	for k in 2:
+		var g := Geo.new(250 + k)
+		_veg._arbre(g, 280 + k, 1.0, "chene", 2)
+		_arbres_loin.append(g.maillage("ecorce"))
+	# Un buisson : une gerbe de tiges arquées, d'un mètre de haut.
+	for k in 2:
+		var g := Geo.new(260 + k)
+		var r := RandomNumberGenerator.new()
+		r.seed = 600 + k
+		for tige in 14:
+			var az := r.randf() * TAU
+			var d := Vector3(cos(az) * r.randf_range(0.25, 0.9), 1.0, sin(az) * r.randf_range(0.25, 0.9)).normalized()
+			var p := Vector3(cos(az), 0, sin(az)) * r.randf_range(0.0, 0.3)
+			var pts := PackedVector3Array([p])
+			var ray := PackedFloat32Array([0.012])
+			for s in 4:
+				d = (d + Vector3(r.randf_range(-0.25, 0.25), -0.28, r.randf_range(-0.25, 0.25))).normalized()
+				p += d * r.randf_range(0.22, 0.34)
+				pts.append(p)
+				ray.append(lerpf(0.012, 0.004, float(s + 1) / 4.0))
+				if s >= 1:
+					var d2 := (d + Vector3(r.randf_range(-0.9, 0.9), r.randf_range(0.0, 0.6), r.randf_range(-0.9, 0.9))).normalized()
+					g.tube(PackedVector3Array([p, p + d2 * 0.3]), PackedFloat32Array([0.006, 0.003]), 3, "ecorce", Color(0.9, 0.75, 0.6), false)
+			g.tube(pts, ray, 3, "ecorce", Color(1.0, 0.8, 0.65) * r.randf_range(0.7, 1.1), false)
+		_buissons.append(g.maillage("ecorce"))
+
+
+## Pose les arbres de la campagne d'une dalle, par quart de dalle : près, chaque arbre a toutes
+## ses branches ; plus loin, une silhouette ; au-delà de la brume, rien.
+func _poser_bois(dalle: Vector2i) -> Node3D:
+	var arbres := Layout.arbres_dalle(dalle)
+	if arbres.is_empty():
+		return null
+	if _arbres_pres.is_empty():
+		_modeles_campagne()
+	var racine := Node3D.new()
+	racine.name = "Bois_%d_%d" % [dalle.x, dalle.y]
+	var paquets := {}   # [quart, sorte, modèle] -> repères
+	var r := RandomNumberGenerator.new()
+	r.seed = dalle.x * 7919 + dalle.y * 104729
+	for a: Array in arbres:
+		var quart := int(fposmod(a[0], Layout.DALLE) >= 50.0) + 2 * int(fposmod(a[1], Layout.DALLE) >= 50.0)
+		var h: float = a[2]
+		var xf := Transform3D(Basis(Vector3.UP, r.randf() * TAU).scaled(Vector3(h, h * r.randf_range(0.9, 1.1), h)), Vector3(a[0], -0.15, a[1]))
+		var cles: Array = [[quart, 2, int(a[3]) % 2]] if a[4] == "buisson" else [[quart, 0, int(a[3]) % 4], [quart, 1, int(a[3]) % 2]]
+		for cle: Array in cles:
+			if not paquets.has(cle):
+				paquets[cle] = []
+			paquets[cle].append(xf)
+	for cle: Array in paquets:
+		var sorte: int = cle[1]
+		var modele: ArrayMesh = [_arbres_pres, _arbres_loin, _buissons][sorte][cle[2]]
+		var mmi: MultiMeshInstance3D = _veg._multi(racine, "q%d_%d_%d" % cle, modele, paquets[cle], [], sorte == 0)
+		match sorte:
+			0:
+				mmi.visibility_range_end = BOIS_PRES
+				mmi.visibility_range_end_margin = 8.0
+			1:
+				mmi.visibility_range_begin = BOIS_PRES
+				mmi.visibility_range_begin_margin = 8.0
+				mmi.visibility_range_end = BATI_VU
+			2:
+				mmi.visibility_range_end = 130.0
+	add_child(racine)
+	return racine
 
 
 ## Les pentes boisées autour de la vallée : feuillus nus puis résineux, qui se perdent dans la brume.

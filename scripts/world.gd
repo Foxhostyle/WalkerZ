@@ -25,6 +25,7 @@ var _ouvertures: Dictionary = {}  # id d'ouverture -> {spec, plein, vise, repere
 const PORTEE_CHARGE := 130.0      # on monte les dalles à moins de cette distance d'un joueur
 const PORTEE_GARDE := 190.0       # on les démonte au-delà de celle-ci
 const PORTEE_HOTE := 35.0         # l'hôte voit plus large : les zombies éveillés ont besoin de murs
+var _troncs: Dictionary = {}      # dalle -> le corps qui porte les troncs de ses arbres (null : aucun)
 var _trajets: Dictionary = {}     # dalle -> la région où les zombies trouvent leur chemin (null : en calcul)
 var _calculs: Dictionary = {}     # dalle -> [numéro de tâche, la carte en cours de calcul]
 var trajets_prets := 0            # nombre de dalles dont les trajets sont calculés
@@ -168,6 +169,44 @@ func _suivre_dalles(tout_de_suite := false) -> void:
 					_a_monter.append(index)
 	voulus.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
 	_trajets_voulus = voulus
+	# Les troncs des bois et des haies : un seul corps par dalle.
+	for dalle: Vector2i in _troncs.keys():
+		var d := 1e9
+		for f in foyers:
+			d = minf(d, Layout.distance_dalle(dalle, f))
+		if d > PORTEE_GARDE + plus:
+			if _troncs[dalle] != null:
+				(_troncs[dalle] as Node).queue_free()
+			_troncs.erase(dalle)
+	for dalle: Vector2i in a_voir:
+		if _troncs.has(dalle):
+			continue
+		var d := 1e9
+		for f in foyers:
+			d = minf(d, Layout.distance_dalle(dalle, f))
+		if d < PORTEE_CHARGE + plus:
+			_troncs[dalle] = _monter_troncs(dalle)
+
+
+## Les troncs d'une dalle (null si elle n'a pas d'arbre).
+func _monter_troncs(dalle: Vector2i) -> StaticBody3D:
+	var corps: StaticBody3D = null
+	for arbre: Array in Layout.arbres_dalle(dalle):
+		var tronc := Layout.tronc(arbre)
+		if tronc.is_empty():
+			continue
+		if corps == null:
+			corps = StaticBody3D.new()
+			corps.name = "Troncs_%d_%d" % [dalle.x, dalle.y]
+		var forme := BoxShape3D.new()
+		forme.size = tronc[0]
+		var col := CollisionShape3D.new()
+		col.shape = forme
+		col.position = tronc[1]
+		corps.add_child(col)
+	if corps != null:
+		_decor.add_child(corps)
+	return corps
 
 
 # --- Les trajets des zombies, dalle par dalle ---
@@ -199,6 +238,10 @@ static func _tache_trajets(dalle: Vector2i, nav: NavigationMesh) -> void:
 		for dz in [-1, 0, 1]:
 			for index: int in Layout.batiments_dalle(dalle + Vector2i(dx, dz)):
 				boites.append_array(volumes(index))
+			for arbre: Array in Layout.arbres_dalle(dalle + Vector2i(dx, dz)):
+				var tronc := Layout.tronc(arbre)
+				if not tronc.is_empty():
+					boites.append([tronc[0], Transform3D(Basis.IDENTITY, tronc[1])])
 	boites.append_array(volumes_fixes())
 	for boite: Array in boites:
 		var t: Vector3 = boite[0]
@@ -463,6 +506,7 @@ func _build_environment() -> void:
 
 ## Les volumes qu'on ne traverse pas. Ils sont invisibles : l'habillage les recouvre.
 func _build_block() -> void:
+	Layout.Relief.bruit(0.0, 0.0, 1.0)   # le relief est prêt avant que des fils de travail s'en servent
 	_box(Vector3(Layout.LONG * 2.0, 1, Layout.TERRAIN * 2.0), Vector3(0, -0.5, 0))  # terrain
 	for fixe: Array in volumes_fixes():                    # épaves, poteaux et troncs
 		_box_xf(fixe[0], fixe[1], _decor)

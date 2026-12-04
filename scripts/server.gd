@@ -168,6 +168,7 @@ func new_world() -> void:
 		zombies[i] = {"pos": spawns[i], "yaw": float(i) * 1.7, "hp": ZOMBIE_HP, "mode": "idle", "genre": "vif" if i % 5 == 0 else "rodeur"}
 	var campagne := Layout.zombies_campagne()
 	campagne.append_array(Layout.zombies_villes())
+	campagne.append_array(Layout.zombies_fermes())
 	for i in campagne.size():
 		zombies[spawns.size() + i] = {"pos": campagne[i][0], "yaw": float(i) * 2.3, "hp": ZOMBIE_HP, "mode": "idle", "genre": campagne[i][1]}
 	wave = 0
@@ -240,6 +241,14 @@ func _ouvrir_dalle(dalle: Vector2i) -> void:
 				contenu.append("fusil")
 			if index == 16 and m["butin"] == "bureau" and not contenu.has("cartouches"):
 				contenu.append("cartouches")
+			# Dans les fermes, on chassait : une sur trois garde son fusil, toutes ont des cartouches
+			# et un couteau.
+			if Layout.fermes.has(index) and m["butin"] == "salon":
+				contenu.append("cartouches")
+				if index % 3 == 0:
+					contenu.append("fusil")
+			if Layout.fermes.has(index) and m["butin"] == "cuisine" and not contenu.has("couteau"):
+				contenu.append("couteau")
 			hidden[int(m["id"])] = contenu
 
 
@@ -411,6 +420,13 @@ func load_world() -> bool:
 			for existing: int in zombies:
 				id = maxi(id, existing + 1)
 			zombies[id] = {"pos": z[0], "yaw": float(id) * 2.3, "hp": ZOMBIE_HP, "mode": "idle", "genre": z[1]}
+	if villes < 4:
+		# Une partie d'avant la campagne : ses villages et ses fermes reçoivent leurs zombies.
+		for z: Array in Layout.zombies_fermes():
+			var id := 0
+			for existing: int in zombies:
+				id = maxi(id, existing + 1)
+			zombies[id] = {"pos": z[0], "yaw": float(id) * 2.3, "hp": ZOMBIE_HP, "mode": "idle", "genre": z[1]}
 	if villes == 1 or villes == 2:
 		# Les villes rebâties : un zombie resté là où se dresse maintenant une maison disparaît.
 		for id: int in zombies.keys():
@@ -494,7 +510,7 @@ func save() -> void:
 	# Le fichier principal : les joueurs, l'heure, les zombies. Le reste est rangé par dalle,
 	# et seules les dalles où quelque chose a changé sont réécrites.
 	f.store_string(var_to_str({
-		"version": SAVE_VERSION, "next_id": next_id, "carte": Layout.LONG, "villes": 3,
+		"version": SAVE_VERSION, "next_id": next_id, "carte": Layout.LONG, "villes": 4,
 		"players": players, "zombies": zombies, "dormants": dormants,
 		"age": age, "wave": wave, "rain": rain, "fires": fires,
 	}))

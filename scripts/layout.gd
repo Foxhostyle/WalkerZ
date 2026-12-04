@@ -4,6 +4,7 @@ extends RefCounted
 ## par l'hôte, à la création du monde.
 
 const Items := preload("res://scripts/items.gd")
+const Relief := preload("res://scripts/vitrine/terrain.gd")
 
 const HOUSE_W := 8.0
 const HOUSE_D := 8.0
@@ -94,6 +95,8 @@ const COMMERCES := ["boulangerie", "cafe", "pharmacie", "epicerie"]
 const ENSEIGNES := {"boulangerie": "BOULANGERIE", "cafe": "CAFÉ  -  TABAC", "pharmacie": "PHARMACIE", "epicerie": "ÉPICERIE", "mairie": "MAIRIE"}
 
 static var _bats: Array = []
+static var premier_campagne := -1       # premier bâtiment des villages et des fermes de campagne
+static var fermes: Array = []            # numéros des maisons de ferme (on y trouve de quoi chasser)
 static var premier_change := -1          # premier bâtiment dont le numéro a changé avec les grandes villes
 static var _grille: Dictionary = {}   # case de 8 m -> bâtiments qui la touchent
 static var _par_dalle: Dictionary = {}   # dalle -> numéros des bâtiments dont le centre s'y trouve
@@ -136,6 +139,12 @@ static func batiments() -> Array:
 		_places.append(PLACE)
 		for v: Array in VILLES:
 			_ville(v)
+		# En dernier (les numéros d'avant ne bougent pas) : la campagne, le long des routes secondaires.
+		premier_campagne = _bats.size()
+		for v: Array in VILLAGES:
+			_hameau(Vector2(v[0], z_secondaire(v[0], v[2])), Vector2(v[1], z_secondaire(v[1], v[2])), v[3], v[4])
+		for f: Array in FERMES:
+			_ferme(f[0], f[1], f[2])
 		for b: Dictionary in _bats:
 			var dalle := dalle_de(b["c"].x, b["c"].z)
 			if not _par_dalle.has(dalle):
@@ -565,6 +574,158 @@ static func sous_epave(x: float, z: float) -> bool:
 				if absf(p.x) < 2.3 and absf(p.z) < 1.1:
 					return true
 	return false
+
+
+# --- La campagne ---
+
+## Villages de campagne, le long des routes secondaires : [x du début, x de la fin, côté (1 : route
+## du nord, -1 : du sud), graine, commerce].
+const VILLAGES := [
+	[-2900.0, -2760.0, 1.0, 101, "cafe"], [-500.0, -380.0, 1.0, 107, "boulangerie"],
+	[1420.0, 1540.0, 1.0, 113, "epicerie"], [2900.0, 3040.0, 1.0, 127, "cafe"],
+	[-3100.0, -2980.0, -1.0, 131, "epicerie"], [-1250.0, -1130.0, -1.0, 103, "cafe"],
+	[820.0, 960.0, -1.0, 109, "boulangerie"], [2620.0, 2740.0, -1.0, 137, "epicerie"],
+]
+## Fermes isolées, au bord des routes secondaires, du côté des bois : [x, côté, graine].
+const FERMES := [
+	[-3300.0, 1.0, 1], [-2150.0, 1.0, 2], [-1850.0, 1.0, 3], [-900.0, 1.0, 4], [-200.0, 1.0, 5],
+	[350.0, 1.0, 6], [1100.0, 1.0, 7], [2000.0, 1.0, 8], [2500.0, 1.0, 9], [3550.0, 1.0, 10],
+	[-3550.0, -1.0, 11], [-2600.0, -1.0, 12], [-1450.0, -1.0, 13], [-650.0, -1.0, 14], [100.0, -1.0, 15],
+	[600.0, -1.0, 16], [1900.0, -1.0, 17], [2250.0, -1.0, 18], [3100.0, -1.0, 19],
+]
+
+
+## Une ferme : la maison face à la route, en retrait d'une cour ; une remise sur le côté, tournée
+## vers la cour.
+static func _ferme(x: float, cote: float, graine: int) -> void:
+	var r := RandomNumberGenerator.new()
+	r.seed = 900 + graine
+	var zr := z_secondaire(x, cote)
+	var recul := r.randf_range(9.0, 13.0)
+	fermes.append(_bats.size())
+	_bat("maison", Vector3(x, 0, zr + cote * (RUE_VILLE + recul + 4.0)), PI if cote > 0.0 else 0.0, [9.0, 10.0][r.randi() % 2], 8.0, 2)
+	var sens := 1.0 if r.randf() < 0.5 else -1.0
+	_bat("maison", Vector3(x + sens * r.randf_range(15.0, 18.0), 0, zr + cote * (RUE_VILLE + recul + r.randf_range(-1.0, 4.0))), -sens * PI / 2.0, 8.0, 8.0, 1)
+
+
+## Les zombies de la campagne nouvelle à la création du monde : [position, genre]. Dans la rue
+## des villages, un ou deux dans la cour de chaque ferme.
+static func zombies_fermes() -> Array:
+	var out := []
+	var r := RandomNumberGenerator.new()
+	r.seed = 7373
+	for v: Array in VILLAGES:
+		var a := Vector2(v[0], z_secondaire(v[0], v[2]))
+		var b := Vector2(v[1], z_secondaire(v[1], v[2]))
+		for i in roundi((b - a).length() / 20.0):
+			var p := a.lerp(b, r.randf_range(0.05, 0.95)) + (b - a).normalized().orthogonal() * r.randf_range(-2.0, 2.0)
+			out.append([Vector3(p.x, 0, p.y), "vif" if i % 5 == 4 else "rodeur"])
+	for f: Array in FERMES:
+		for i in r.randi_range(1, 2):
+			var zr := z_secondaire(f[0], f[1])
+			out.append([Vector3(float(f[0]) + r.randf_range(4.0, 10.0), 0, zr + float(f[1]) * r.randf_range(4.0, 9.0)), "rodeur"])
+	return out
+
+
+## À quel point ce coin de campagne est boisé (0 : prairie, 1 : bois dense). Les bois couvrent
+## un bon tiers de la plaine et rejoignent la forêt des versants ; ni la route principale, ni les
+## villes, ni le village de départ n'en ont.
+static func boise(x: float, z: float) -> float:
+	if absf(x) > LONG - 6.0 or absf(z) > TERRAIN - 3.0:
+		return 0.0
+	if absf(z - z_route(x)) < 46.0 or ZONE.grow(45.0).has_point(Vector2(x, z)):
+		return 0.0
+	for v: Array in VILLES:
+		var e := _etendue(v)
+		if x > e[0] - 40.0 and x < e[1] + 40.0 and z > e[2] - 40.0 and z < e[3] + 40.0:
+			return 0.0
+	var n := Relief.bruit(x, z, 0.0034) + 0.35 * Relief.bruit(x + 500.0, z, 0.011)
+	var lisiere := smoothstep(TERRAIN - 75.0, TERRAIN - 20.0, absf(z))
+	return clampf(maxf(smoothstep(0.1, 0.34, n), lisiere), 0.0, 1.0)
+
+
+static var _arbres_dalle: Dictionary = {}
+static var _verrou_arbres := Mutex.new()
+
+
+## Les arbres de la campagne dans cette dalle : [x, z, hauteur, modèle (0 à 7), genre]. genre :
+## "bois" (un arbre de futaie), "haie" (un petit arbre de haie) ou "buisson" (sans tronc : on le
+## traverse). Tirés une fois pour toutes, les mêmes chez tous les joueurs.
+static func arbres_dalle(dalle: Vector2i) -> Array:
+	_verrou_arbres.lock()
+	var connu: Variant = _arbres_dalle.get(dalle)
+	_verrou_arbres.unlock()
+	if connu != null:
+		return connu
+	var out := []
+	var r := RandomNumberGenerator.new()
+	r.seed = (dalle.x * 73856093) ^ (dalle.y * 19349663) ^ 0x51ab
+	var rect := rect_dalle(dalle)
+	# Les bois : un semis sur une grille de 8 m, plus ou moins clair selon la densité.
+	var pas := 8.0
+	for i in int(DALLE / pas):
+		for j in int(DALLE / pas):
+			var x := rect.position.x + (float(i) + r.randf()) * pas
+			var z := rect.position.y + (float(j) + r.randf()) * pas
+			var h := r.randf_range(9.0, 16.0)
+			var k := r.randi() % 8
+			if r.randf() < boise(x, z) * 0.92 and _libre_pour_arbre(x, z):
+				out.append([x, z, h, k, "bois"])
+	# Les haies : au bord des champs, de grands rectangles de 130 m sur 110 dont un côté sur deux,
+	# à peu près, est planté. Un petit arbre tous les 6 m, des buissons entre eux.
+	for axe in 2:
+		var maille := 130.0 if axe == 0 else 110.0
+		var debut := rect.position.x if axe == 0 else rect.position.y
+		for n in range(ceili(debut / maille), floori((debut + DALLE - 0.001) / maille) + 1):
+			var ligne := float(n) * maille
+			var t := 0.0
+			while t < DALLE:
+				var le_long := (rect.position.y if axe == 0 else rect.position.x) + t
+				t += 2.0
+				var champ := floori(le_long / (110.0 if axe == 0 else 130.0))
+				if posmod((axe * 7919 + n * 104729) ^ (champ * 15485863), 100) >= 55:
+					continue
+				var x := ligne if axe == 0 else le_long
+				var z := le_long if axe == 0 else ligne
+				x += Relief.bruit(x, z, 0.05) * 1.2 if axe == 0 else 0.0
+				z += Relief.bruit(x, z, 0.05) * 1.2 if axe == 1 else 0.0
+				var arbre := int(le_long / 2.0) % 3 == 0
+				var h := r.randf_range(4.0, 7.5) if arbre else r.randf_range(1.3, 2.2)
+				var k := r.randi() % 8
+				if boise(x, z) > 0.25 or absf(z - z_route(x)) < 30.0 or not _libre_pour_arbre(x, z):
+					continue
+				# Un passage de temps en temps : une barrière ouverte, une trouée.
+				if fposmod(le_long, 55.0) < 5.0:
+					continue
+				out.append([x, z, h, k, "haie" if arbre else "buisson"])
+	_verrou_arbres.lock()
+	_arbres_dalle[dalle] = out
+	_verrou_arbres.unlock()
+	return out
+
+
+## Vrai si un arbre peut pousser ici : ni sur une rue, ni contre un mur, ni dans une ville.
+static func _libre_pour_arbre(x: float, z: float) -> bool:
+	if absf(x) > LONG - 4.0 or absf(z) > TERRAIN - 2.0 or absf(ecart_rue(x, z)) < 5.6:
+		return false
+	if ZONE.grow(30.0).has_point(Vector2(x, z)):
+		return false
+	batiments()
+	var cle := Vector2i(floori(x / 8.0), floori(z / 8.0))
+	for dx in [-2, -1, 0, 1, 2]:
+		for dz in [-2, -1, 0, 1, 2]:
+			if _grille.has(cle + Vector2i(dx, dz)):
+				return false
+	return true
+
+
+## Le tronc d'un arbre de la campagne, pour les pas et les trajets : [taille, centre], ou [] pour
+## un buisson.
+static func tronc(arbre: Array) -> Array:
+	if arbre[4] == "buisson":
+		return []
+	var d: float = maxf(0.25, float(arbre[2]) * 0.05)
+	return [Vector3(d, 4.0, d), Vector3(arbre[0], 2.0, arbre[1])]
 
 
 static var _par_bande: Dictionary = {}   # bande de 100 m (en x) -> tronçons de rue qui peuvent y compter
