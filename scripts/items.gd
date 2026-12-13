@@ -1,25 +1,164 @@
 extends RefCounted
 ## Catalogue des objets : apparence, place dans l'inventaire et effets.
-##   cases : largeur x hauteur dans la grille de l'inventaire
-##   soin  : points de vie rendus quand on l'utilise
-##   arme  : dégâts, portée (m), délai entre deux coups (s), recul infligé au zombie (s)
+##   cases     : largeur x hauteur dans la grille de l'inventaire
+##   arme      : dégâts, portée (m), délai entre deux coups (s), recul infligé au zombie (s)
+##   mange     : {faim, eau} rendus par portion ; "cru" : rend malade si on le mange tel quel
+##   boit      : soif rendue par gorgée
+##   soin      : "bandage", "desinfectant", "antibio", "thermometre"
+##   vetement  : {isolation (°C), pluie (part de pluie arrêtée)} ; se porte
+##   outil     : ce qu'il sait faire, pour la fabrication ("coupe", "frappe", "scie", "feu", "lie", "ouvre")
+##   q         : quantité de départ (gorgées, doses, allumettes, clous…) ; l'objet disparaît ou se vide à 0
+##   vide      : ce que devient l'objet une fois vidé
+##   frais     : heures avant de se gâter
+##   prix      : ce qu'il coûte au magasin, en vie normale
+##
+## Chaque exemplaire peut porter un "etat" : {q, eau, frais, livre, pile, qualite}.
 
 const TYPES := {
+	# --- Manger ---
 	"conserve": {"nom": "Boîte de conserve", "court": "Conserve", "couleur": Color(0.75, 0.75, 0.78),
+		"taille": Vector3(0.14, 0.16, 0.14), "cases": Vector2i(1, 1), "prix": 3},
+	"conserve_ouverte": {"nom": "Conserve ouverte", "court": "Conserve", "couleur": Color(0.8, 0.55, 0.3),
+		"taille": Vector3(0.14, 0.16, 0.14), "cases": Vector2i(1, 1), "mange": {"faim": 35.0, "eau": 6.0}, "frais": 20.0, "vide": "boite_vide"},
+	"boite_vide": {"nom": "Boîte vide", "court": "Boîte", "couleur": Color(0.55, 0.55, 0.58),
 		"taille": Vector3(0.14, 0.16, 0.14), "cases": Vector2i(1, 1)},
+	"pain": {"nom": "Pain", "court": "Pain", "couleur": Color(0.78, 0.6, 0.35),
+		"taille": Vector3(0.3, 0.1, 0.12), "cases": Vector2i(2, 1), "mange": {"faim": 14.0, "eau": 0.0}, "q": 2, "frais": 72.0, "prix": 2},
+	"pomme": {"nom": "Pomme", "court": "Pomme", "couleur": Color(0.7, 0.2, 0.15),
+		"taille": Vector3(0.08, 0.08, 0.08), "cases": Vector2i(1, 1), "mange": {"faim": 9.0, "eau": 6.0}, "frais": 150.0, "prix": 1},
+	"barre": {"nom": "Barre de céréales", "court": "Barre", "couleur": Color(0.85, 0.7, 0.3),
+		"taille": Vector3(0.12, 0.03, 0.04), "cases": Vector2i(1, 1), "mange": {"faim": 13.0, "eau": -2.0}, "prix": 2},
+	"riz": {"nom": "Paquet de riz", "court": "Riz", "couleur": Color(0.92, 0.9, 0.8),
+		"taille": Vector3(0.14, 0.2, 0.07), "cases": Vector2i(1, 2), "prix": 3},
+	"riz_cuit": {"nom": "Riz cuit", "court": "Riz cuit", "couleur": Color(0.95, 0.95, 0.9),
+		"taille": Vector3(0.2, 0.1, 0.2), "cases": Vector2i(2, 2), "mange": {"faim": 22.0, "eau": 6.0}, "q": 3, "frais": 30.0, "vide": "casserole"},
+	"viande": {"nom": "Viande crue", "court": "Viande", "couleur": Color(0.7, 0.25, 0.25),
+		"taille": Vector3(0.18, 0.05, 0.14), "cases": Vector2i(1, 1), "mange": {"faim": 20.0, "eau": 2.0, "cru": true}, "frais": 30.0, "prix": 6},
+	"viande_cuite": {"nom": "Viande cuite", "court": "Viande c.", "couleur": Color(0.45, 0.25, 0.15),
+		"taille": Vector3(0.18, 0.05, 0.14), "cases": Vector2i(1, 1), "mange": {"faim": 40.0, "eau": 0.0}, "frais": 40.0},
+	"croquettes": {"nom": "Croquettes", "court": "Croq.", "couleur": Color(0.5, 0.35, 0.2),
+		"taille": Vector3(0.2, 0.28, 0.1), "cases": Vector2i(2, 2), "mange": {"faim": 8.0, "eau": -4.0}, "q": 6, "prix": 5},
+	# --- Boire ---
 	"eau": {"nom": "Bouteille d'eau", "court": "Eau", "couleur": Color(0.3, 0.6, 0.95),
-		"taille": Vector3(0.12, 0.3, 0.12), "cases": Vector2i(1, 2)},
+		"taille": Vector3(0.12, 0.3, 0.12), "cases": Vector2i(1, 2), "boit": 22.0, "q": 4, "vide": "bouteille", "prix": 1},
+	"bouteille": {"nom": "Bouteille vide", "court": "Bout.", "couleur": Color(0.75, 0.85, 0.95),
+		"taille": Vector3(0.12, 0.3, 0.12), "cases": Vector2i(1, 2), "contenant": 4},
+	"soda": {"nom": "Canette de soda", "court": "Soda", "couleur": Color(0.8, 0.1, 0.15),
+		"taille": Vector3(0.07, 0.12, 0.07), "cases": Vector2i(1, 1), "boit": 20.0, "q": 1, "vide": "", "prix": 2},
+	"alcool": {"nom": "Bouteille d'alcool fort", "court": "Alcool", "couleur": Color(0.75, 0.6, 0.25),
+		"taille": Vector3(0.09, 0.3, 0.09), "cases": Vector2i(1, 2), "soin": "desinfectant", "q": 3, "vide": "", "prix": 14},
+	# --- Soigner ---
 	"bandage": {"nom": "Bandage", "court": "Bandage", "couleur": Color(0.95, 0.95, 0.9),
-		"taille": Vector3(0.16, 0.1, 0.16), "cases": Vector2i(1, 1), "soin": 30},
-	"piles": {"nom": "Piles", "court": "Piles", "couleur": Color(0.9, 0.7, 0.1),
-		"taille": Vector3(0.12, 0.08, 0.08), "cases": Vector2i(1, 1)},
+		"taille": Vector3(0.16, 0.1, 0.16), "cases": Vector2i(1, 1), "soin": "bandage", "prix": 4},
+	"bandes": {"nom": "Bandes de tissu", "court": "Bandes", "couleur": Color(0.8, 0.78, 0.7),
+		"taille": Vector3(0.16, 0.06, 0.16), "cases": Vector2i(1, 1), "soin": "bandage", "force": 3.5},
+	"desinfectant": {"nom": "Désinfectant", "court": "Désinf.", "couleur": Color(0.55, 0.3, 0.65),
+		"taille": Vector3(0.08, 0.16, 0.08), "cases": Vector2i(1, 1), "soin": "desinfectant", "q": 4, "vide": "", "prix": 6},
 	"antibiotiques": {"nom": "Antibiotiques", "court": "Antibio.", "couleur": Color(0.9, 0.3, 0.3),
-		"taille": Vector3(0.1, 0.14, 0.1), "cases": Vector2i(1, 1)},
+		"taille": Vector3(0.1, 0.14, 0.1), "cases": Vector2i(1, 1), "soin": "antibio", "q": 3, "vide": ""},
+	"thermometre": {"nom": "Thermomètre", "court": "Thermo.", "couleur": Color(0.9, 0.9, 0.95),
+		"taille": Vector3(0.14, 0.02, 0.03), "cases": Vector2i(1, 1), "soin": "thermometre", "prix": 9},
+	# --- Outils et matériaux ---
+	"couteau": {"nom": "Couteau de cuisine", "court": "Couteau", "couleur": Color(0.8, 0.8, 0.85),
+		"taille": Vector3(0.04, 0.03, 0.32), "cases": Vector2i(1, 2), "allonge": true, "outil": ["coupe"], "prix": 12,
+		"coups": 150, "arme": {"degats": 16, "portee": 1.5, "delai": 0.55, "recul": 0.0}},
+	"ouvre_boite": {"nom": "Ouvre-boîte", "court": "Ouvre-b.", "couleur": Color(0.6, 0.6, 0.65),
+		"taille": Vector3(0.05, 0.03, 0.16), "cases": Vector2i(1, 1), "outil": ["ouvre"], "prix": 5},
+	"marteau": {"nom": "Marteau", "court": "Marteau", "couleur": Color(0.45, 0.35, 0.3),
+		"taille": Vector3(0.1, 0.04, 0.32), "cases": Vector2i(1, 2), "allonge": true, "outil": ["frappe"], "prix": 15,
+		"coups": 400, "arme": {"degats": 20, "portee": 1.6, "delai": 0.75, "recul": 0.25}},
+	"scie": {"nom": "Scie", "court": "Scie", "couleur": Color(0.7, 0.7, 0.6),
+		"taille": Vector3(0.12, 0.02, 0.55), "cases": Vector2i(1, 3), "allonge": true, "outil": ["scie"], "prix": 18},
+	"hache": {"nom": "Hache", "court": "Hache", "couleur": Color(0.5, 0.3, 0.2),
+		"taille": Vector3(0.16, 0.04, 0.7), "cases": Vector2i(1, 4), "allonge": true, "outil": ["coupe", "frappe"], "prix": 35,
+		"coups": 300, "arme": {"degats": 45, "portee": 1.9, "delai": 1.2, "recul": 0.45}},
 	"allumettes": {"nom": "Allumettes", "court": "Allum.", "couleur": Color(0.6, 0.35, 0.15),
-		"taille": Vector3(0.14, 0.05, 0.1), "cases": Vector2i(1, 1)},
+		"taille": Vector3(0.14, 0.05, 0.1), "cases": Vector2i(1, 1), "outil": ["feu"], "q": 8, "vide": "", "prix": 1},
+	"briquet": {"nom": "Briquet", "court": "Briquet", "couleur": Color(0.9, 0.5, 0.1),
+		"taille": Vector3(0.03, 0.08, 0.02), "cases": Vector2i(1, 1), "outil": ["feu"], "q": 30, "vide": "", "prix": 2},
+	"lampe": {"nom": "Lampe torche", "court": "Lampe", "couleur": Color(0.2, 0.2, 0.22),
+		"taille": Vector3(0.06, 0.06, 0.2), "cases": Vector2i(1, 2), "allonge": true, "lumiere": true, "prix": 12},
+	"piles": {"nom": "Piles", "court": "Piles", "couleur": Color(0.9, 0.7, 0.1),
+		"taille": Vector3(0.12, 0.08, 0.08), "cases": Vector2i(1, 1), "prix": 5},
+	"radio": {"nom": "Radio portative", "court": "Radio", "couleur": Color(0.3, 0.3, 0.32),
+		"taille": Vector3(0.18, 0.12, 0.06), "cases": Vector2i(2, 1), "prix": 25},
+	"montre": {"nom": "Montre", "court": "Montre", "couleur": Color(0.75, 0.7, 0.5),
+		"taille": Vector3(0.05, 0.02, 0.05), "cases": Vector2i(1, 1), "prix": 20},
+	"telephone": {"nom": "Téléphone", "court": "Tél.", "couleur": Color(0.12, 0.12, 0.14),
+		"taille": Vector3(0.07, 0.01, 0.15), "cases": Vector2i(1, 1)},
+	"corde": {"nom": "Corde", "court": "Corde", "couleur": Color(0.7, 0.62, 0.4),
+		"taille": Vector3(0.22, 0.08, 0.22), "cases": Vector2i(2, 1), "outil": ["lie"], "q": 3, "vide": "", "prix": 8},
+	"ruban": {"nom": "Ruban adhésif", "court": "Ruban", "couleur": Color(0.55, 0.55, 0.5),
+		"taille": Vector3(0.1, 0.05, 0.1), "cases": Vector2i(1, 1), "outil": ["lie"], "q": 5, "vide": "", "prix": 4},
+	"clous": {"nom": "Boîte de clous", "court": "Clous", "couleur": Color(0.5, 0.5, 0.55),
+		"taille": Vector3(0.1, 0.05, 0.07), "cases": Vector2i(1, 1), "q": 12, "vide": "", "prix": 3},
+	"planche": {"nom": "Planche", "court": "Planche", "couleur": Color(0.65, 0.5, 0.3),
+		"taille": Vector3(0.18, 0.03, 1.0), "cases": Vector2i(1, 4), "allonge": true, "prix": 4},
+	"baton": {"nom": "Bâton", "court": "Bâton", "couleur": Color(0.45, 0.33, 0.2),
+		"taille": Vector3(0.04, 0.04, 1.3), "cases": Vector2i(1, 4), "allonge": true,
+		"coups": 30, "arme": {"degats": 10, "portee": 2.0, "delai": 0.7, "recul": 0.15}},
+	"tissu": {"nom": "Tissu", "court": "Tissu", "couleur": Color(0.6, 0.6, 0.7),
+		"taille": Vector3(0.25, 0.04, 0.2), "cases": Vector2i(2, 1), "prix": 3},
+	"casserole": {"nom": "Casserole", "court": "Casser.", "couleur": Color(0.4, 0.4, 0.42),
+		"taille": Vector3(0.22, 0.12, 0.22), "cases": Vector2i(2, 2), "prix": 10},
+	"casserole_eau": {"nom": "Casserole d'eau", "court": "Cass. eau", "couleur": Color(0.35, 0.5, 0.7),
+		"taille": Vector3(0.22, 0.12, 0.22), "cases": Vector2i(2, 2), "boit": 22.0, "q": 4, "vide": "casserole"},
+	"bache": {"nom": "Bâche", "court": "Bâche", "couleur": Color(0.2, 0.4, 0.6),
+		"taille": Vector3(0.3, 0.08, 0.25), "cases": Vector2i(2, 2), "prix": 9},
+	"seau": {"nom": "Seau", "court": "Seau", "couleur": Color(0.3, 0.45, 0.3),
+		"taille": Vector3(0.26, 0.26, 0.26), "cases": Vector2i(2, 2), "contenant": 8, "prix": 6},
+	"fil": {"nom": "Fil et aiguille", "court": "Fil", "couleur": Color(0.9, 0.9, 0.95),
+		"taille": Vector3(0.06, 0.03, 0.06), "cases": Vector2i(1, 1), "soin": "bandage", "force": 12.0, "q": 4, "vide": "", "prix": 3},
+	"essence": {"nom": "Bidon d'essence", "court": "Essence", "couleur": Color(0.75, 0.15, 0.1),
+		"taille": Vector3(0.2, 0.3, 0.12), "cases": Vector2i(2, 2), "q": 2, "vide": ""},
+	"alarme": {"nom": "Alarme de fortune", "court": "Alarme", "couleur": Color(0.6, 0.6, 0.62),
+		"taille": Vector3(0.3, 0.16, 0.14), "cases": Vector2i(2, 1)},
+	# --- Ce qui s'installe par terre et ne se ramasse pas ---
+	"feu": {"nom": "Feu", "court": "Feu", "couleur": Color(1.0, 0.45, 0.1),
+		"taille": Vector3(0.5, 0.25, 0.5), "cases": Vector2i(2, 2), "fixe": true, "q": 240},
+	"collecteur": {"nom": "Collecteur d'eau de pluie", "court": "Collect.", "couleur": Color(0.2, 0.4, 0.6),
+		"taille": Vector3(0.5, 0.45, 0.5), "cases": Vector2i(2, 2), "fixe": true, "q": 0},
+	# --- Armes ---
 	"batte": {"nom": "Batte de baseball", "court": "Batte", "couleur": Color(0.72, 0.55, 0.32),
-		"taille": Vector3(0.09, 0.09, 0.85), "cases": Vector2i(1, 4), "allonge": true,
-		"arme": {"degats": 25, "portee": 2.2, "delai": 0.9, "recul": 0.3}},
+		"taille": Vector3(0.09, 0.09, 0.85), "cases": Vector2i(1, 4), "allonge": true, "prix": 30,
+		"coups": 140, "arme": {"degats": 25, "portee": 2.2, "delai": 0.9, "recul": 0.3}},
+	"batte_cloutee": {"nom": "Batte cloutée", "court": "Batte cl.", "couleur": Color(0.55, 0.42, 0.28),
+		"taille": Vector3(0.1, 0.1, 0.85), "cases": Vector2i(1, 4), "allonge": true,
+		"coups": 90, "casse": "batte", "arme": {"degats": 38, "portee": 2.2, "delai": 0.95, "recul": 0.35}},
+	"lance": {"nom": "Lance taillée", "court": "Lance", "couleur": Color(0.5, 0.38, 0.22),
+		"taille": Vector3(0.04, 0.04, 1.3), "cases": Vector2i(1, 4), "allonge": true,
+		"coups": 22, "arme": {"degats": 22, "portee": 2.7, "delai": 0.85, "recul": 0.2}},
+	"lance_couteau": {"nom": "Lance à lame", "court": "Lance l.", "couleur": Color(0.55, 0.45, 0.35),
+		"taille": Vector3(0.04, 0.04, 1.5), "cases": Vector2i(1, 4), "allonge": true,
+		"coups": 45, "casse": "couteau", "arme": {"degats": 34, "portee": 2.9, "delai": 0.9, "recul": 0.25}},
+	"torche": {"nom": "Torche", "court": "Torche", "couleur": Color(0.35, 0.25, 0.15),
+		"taille": Vector3(0.05, 0.05, 0.7), "cases": Vector2i(1, 3), "allonge": true, "lumiere": true, "q": 60, "vide": "baton",
+		"coups": 25, "arme": {"degats": 12, "portee": 1.8, "delai": 0.7, "recul": 0.3}},
+	# --- Vêtements ---
+	"veste": {"nom": "Veste chaude", "court": "Veste", "couleur": Color(0.25, 0.3, 0.2),
+		"taille": Vector3(0.35, 0.1, 0.3), "cases": Vector2i(2, 2), "vetement": {"isolation": 7.0, "pluie": 0.3}, "prix": 40},
+	"pull": {"nom": "Pull", "court": "Pull", "couleur": Color(0.5, 0.2, 0.2),
+		"taille": Vector3(0.3, 0.08, 0.25), "cases": Vector2i(2, 2), "vetement": {"isolation": 4.0, "pluie": 0.0}, "prix": 20},
+	"bonnet": {"nom": "Bonnet", "court": "Bonnet", "couleur": Color(0.2, 0.2, 0.35),
+		"taille": Vector3(0.16, 0.08, 0.16), "cases": Vector2i(1, 1), "vetement": {"isolation": 2.0, "pluie": 0.0}, "prix": 8},
+	"impermeable": {"nom": "Imperméable", "court": "Imper.", "couleur": Color(0.75, 0.7, 0.1),
+		"taille": Vector3(0.3, 0.06, 0.25), "cases": Vector2i(2, 2), "vetement": {"isolation": 2.0, "pluie": 0.9}, "prix": 25},
+	"lunettes": {"nom": "Lunettes", "court": "Lunettes", "couleur": Color(0.15, 0.15, 0.15),
+		"taille": Vector3(0.14, 0.04, 0.05), "cases": Vector2i(1, 1), "vetement": {"isolation": 0.0, "pluie": 0.0}},
+	# --- Lire ---
+	"livre": {"nom": "Livre", "court": "Livre", "couleur": Color(0.35, 0.2, 0.15),
+		"taille": Vector3(0.15, 0.04, 0.21), "cases": Vector2i(1, 2), "livre": true, "prix": 7},
+	# --- Le remède ---
+	"echantillon": {"nom": "Échantillons de sang", "court": "Échant.", "couleur": Color(0.5, 0.05, 0.08),
+		"taille": Vector3(0.16, 0.1, 0.1), "cases": Vector2i(1, 1), "remede": true},
+	"reactif": {"nom": "Réactif de synthèse", "court": "Réactif", "couleur": Color(0.2, 0.7, 0.5),
+		"taille": Vector3(0.12, 0.2, 0.12), "cases": Vector2i(1, 2), "remede": true},
+	"notes": {"nom": "Notes du Dr Aubrac", "court": "Notes", "couleur": Color(0.85, 0.8, 0.6),
+		"taille": Vector3(0.21, 0.03, 0.3), "cases": Vector2i(2, 2), "livre": true, "remede": true, "outil": ["savoir"]},
+	"centrifugeuse": {"nom": "Centrifugeuse de terrain", "court": "Centrif.", "couleur": Color(0.8, 0.8, 0.85),
+		"taille": Vector3(0.3, 0.25, 0.3), "cases": Vector2i(2, 2), "remede": true, "outil": ["centrifuge"]},
+	"remede": {"nom": "Remède", "court": "Remède", "couleur": Color(0.3, 0.9, 0.9),
+		"taille": Vector3(0.1, 0.22, 0.1), "cases": Vector2i(1, 2), "remede": true, "q": 6, "vide": ""},
 }
 
 ## Ce que vaut un coup à mains nues.
@@ -36,6 +175,15 @@ static func is_weapon(type: String) -> bool:
 	return TYPES.has(type) and TYPES[type].has("arme")
 
 
+## Ce qui se tient en main : une arme, une lampe, une torche.
+static func is_holdable(type: String) -> bool:
+	return TYPES.has(type) and (TYPES[type].has("arme") or TYPES[type].has("lumiere"))
+
+
+static func is_clothing(type: String) -> bool:
+	return TYPES.has(type) and TYPES[type].has("vetement")
+
+
 ## Caractéristiques de combat de l'objet tenu ("" = mains nues).
 static func arme(type: String) -> Dictionary:
 	if is_weapon(type):
@@ -43,13 +191,93 @@ static func arme(type: String) -> Dictionary:
 	return POINGS
 
 
-## Modèle 3D de l'objet. La batte est créée debout, la poignée en bas.
+static func has_tool(type: String, usage: String) -> bool:
+	return TYPES.has(type) and (TYPES[type].get("outil", []) as Array).has(usage)
+
+
+## État de départ d'un exemplaire neuf (quantité, fraîcheur à partir de l'instant "t").
+static func new_state(type: String, t := 0.0) -> Dictionary:
+	var info: Dictionary = TYPES[type]
+	var etat := {}
+	if info.has("q"):
+		etat["q"] = int(info["q"])
+	if info.has("frais"):
+		etat["frais"] = t + float(info["frais"]) * 3600.0
+	if type == "eau" or type == "casserole_eau":
+		etat["eau"] = "sure"
+	if type == "lampe":
+		etat["pile"] = 1.0
+	if info.has("coups"):
+		etat["usure"] = 0.0
+	return etat
+
+
+## Quantité restante d'un exemplaire (1 s'il ne se compte pas).
+static func quantity(type: String, etat: Dictionary) -> int:
+	if etat.has("q"):
+		return int(etat["q"])
+	return int(TYPES[type].get("q", 1))
+
+
+static func is_spoiled(etat: Dictionary, t: float) -> bool:
+	return etat.has("frais") and t > float(etat["frais"])
+
+
+## Nom affiché d'un exemplaire, avec ce qu'on en voit : quantité, fraîcheur, titre du livre.
+static func label(type: String, etat: Dictionary, t := 0.0, titre := "") -> String:
+	var texte := nom(type)
+	if titre != "":
+		texte = "« %s »" % titre
+	var info: Dictionary = TYPES.get(type, {})
+	if info.has("q") and etat.has("q"):
+		var q := int(etat["q"])
+		if info.has("boit"):
+			texte += " (%s)" % ["vide", "presque vide", "à moitié", "presque pleine", "pleine"][clampi(int(ceil(q * 4.0 / float(info["q"]))), 0, 4)]
+		else:
+			texte += " (%d)" % q
+	if etat.get("eau", "sure") == "robinet":
+		texte += ", eau du robinet"
+	elif etat.get("eau", "sure") == "riviere":
+		texte += ", eau de rivière"
+	elif etat.get("eau", "sure") == "pluie":
+		texte += ", eau de pluie"
+	if is_spoiled(etat, t):
+		texte += ", ça sent mauvais"
+	if etat.has("pile"):
+		var pile := float(etat["pile"])
+		if pile <= 0.0:
+			texte += ", pile vide"
+		elif pile < 0.25:
+			texte += ", pile faible"
+	var usure := float(etat.get("usure", 0.0))
+	if usure > 0.85:
+		texte += ", près de casser"
+	elif usure > 0.5:
+		texte += ", abîmé"
+	elif usure > 0.2:
+		texte += ", marqué par les coups"
+	return texte
+
+
+## Use l'arme d'un coup porté. "qualite" : soin mis à la fabriquer (1 = normal). Renvoie vrai si elle casse.
+static func wear(type: String, etat: Dictionary, qualite := 1.0) -> bool:
+	var info: Dictionary = TYPES.get(type, {})
+	if not info.has("coups"):
+		return false
+	var q: float = maxf(0.4, qualite * float(etat.get("qualite", 1.0)))
+	etat["usure"] = float(etat.get("usure", 0.0)) + 1.0 / (float(info["coups"]) * q)
+	return float(etat["usure"]) >= 1.0
+
+
+## Modèle 3D de l'objet. Les objets longs sont créés debout, la poignée en bas.
 static func make_mesh(type: String) -> MeshInstance3D:
 	var info: Dictionary = TYPES[type]
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = info["couleur"]
+	mat.roughness = 0.8
 	var visual := MeshInstance3D.new()
-	if type == "batte":
+	var taille: Vector3 = info["taille"]
+	if type == "batte" or type == "batte_cloutee":
 		var bat := CylinderMesh.new()
 		bat.height = 0.85
 		bat.top_radius = 0.036
@@ -57,9 +285,30 @@ static func make_mesh(type: String) -> MeshInstance3D:
 		bat.radial_segments = 12
 		bat.material = mat
 		visual.mesh = bat
+	elif type in ["baton", "lance", "lance_couteau", "torche"]:
+		var tige := CylinderMesh.new()
+		tige.height = taille.z
+		tige.top_radius = 0.008 if type == "lance" else 0.02
+		tige.bottom_radius = 0.02
+		tige.radial_segments = 8
+		tige.material = mat
+		visual.mesh = tige
+	elif info.has("allonge"):
+		var box := BoxMesh.new()
+		box.size = Vector3(taille.x, taille.z, taille.y)   # debout : la longueur vers le haut
+		box.material = mat
+		visual.mesh = box
+	elif type in ["eau", "bouteille", "alcool", "soda", "conserve", "conserve_ouverte", "boite_vide", "desinfectant", "reactif", "remede", "seau", "casserole", "casserole_eau"]:
+		var cyl := CylinderMesh.new()
+		cyl.height = taille.y
+		cyl.top_radius = taille.x * (0.3 if type in ["eau", "bouteille", "alcool"] else 0.5)
+		cyl.bottom_radius = taille.x * 0.5
+		cyl.radial_segments = 12
+		cyl.material = mat
+		visual.mesh = cyl
 	else:
 		var box := BoxMesh.new()
-		box.size = info["taille"]
+		box.size = taille
 		box.material = mat
 		visual.mesh = box
 	return visual

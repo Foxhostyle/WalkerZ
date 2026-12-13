@@ -1,0 +1,131 @@
+extends RefCounted
+## Carte des déplacements d'une zone : une grille où chaque case est libre ou occupée,
+## calculée à partir des volumes du plan (murs, meubles, arbres). Elle ne dépend ni de
+## l'affichage ni de la physique : elle marche aussi dans les tests.
+
+const CELL := 0.4
+const RADIUS := 0.3   # demi-largeur d'un personnage
+
+var rect := Rect2()
+var grid := AStarGrid2D.new()
+
+
+## "solids" : [taille, centre] ; "doors" : positions au sol des portes, toujours franchissables.
+func build(zone_rect: Rect2, solids: Array, doors: Array) -> void:
+	rect = zone_rect
+	grid.region = Rect2i(0, 0, int(ceil(rect.size.x / CELL)), int(ceil(rect.size.y / CELL)))
+	grid.cell_size = Vector2(CELL, CELL)
+	grid.offset = rect.position + Vector2(CELL, CELL) * 0.5
+	grid.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES
+	grid.default_compute_heuristic = AStarGrid2D.HEURISTIC_OCTILE
+	grid.default_estimate_heuristic = AStarGrid2D.HEURISTIC_OCTILE
+	grid.update()
+	for s: Array in solids:
+		var size: Vector3 = s[0]
+		var pos: Vector3 = s[1]
+		# Ce qui est au-dessus des têtes (plafonds, linteaux) ne gêne pas.
+		if pos.y - size.y / 2.0 > 1.7 or pos.y + size.y / 2.0 < 0.05:
+			continue
+		var a := _cell(Vector3(pos.x - size.x / 2.0 - RADIUS, 0, pos.z - size.z / 2.0 - RADIUS))
+		var b := _cell(Vector3(pos.x + size.x / 2.0 + RADIUS, 0, pos.z + size.z / 2.0 + RADIUS))
+		for y in range(maxi(a.y, 0), mini(b.y, grid.region.size.y - 1) + 1):
+			for x in range(maxi(a.x, 0), mini(b.x, grid.region.size.x - 1) + 1):
+				var centre := _center(Vector2i(x, y))
+				if absf(centre.x - pos.x) <= size.x / 2.0 + RADIUS and absf(centre.y - pos.z) <= size.z / 2.0 + RADIUS:
+					grid.set_point_solid(Vector2i(x, y), true)
+	# Une porte est un passage : on rouvre les cases de part et d'autre du mur.
+	for d: Vector3 in doors:
+		for k in range(-2, 3):
+			var c := _cell(Vector3(d.x, 0, d.z + float(k) * CELL))
+			if grid.is_in_boundsv(c):
+				grid.set_point_solid(c, false)
+
+
+func contains(pos: Vector3) -> bool:
+	return rect.has_point(Vector2(pos.x, pos.z))
+
+
+func is_free(pos: Vector3) -> bool:
+	var c := _cell(pos)
+	return grid.is_in_boundsv(c) and not grid.is_point_solid(c)
+
+
+## Le point libre le plus proche de "pos" (lui-même s'il est libre).
+func nearest_free(pos: Vector3) -> Vector3:
+	var c := _cell(pos)
+	c.x = clampi(c.x, 0, grid.region.size.x - 1)
+	c.y = clampi(c.y, 0, grid.region.size.y - 1)
+	if not grid.is_point_solid(c):
+		return Vector3(pos.x, 0.0, pos.z) if contains(pos) else _world(c)
+	for rayon in range(1, 12):
+		var best := Vector2i(-1, -1)
+		var dmin := INF
+		for y in range(c.y - rayon, c.y + rayon + 1):
+			for x in range(c.x - rayon, c.x + rayon + 1):
+				var q := Vector2i(x, y)
+				if maxi(absi(x - c.x), absi(y - c.y)) != rayon or not grid.is_in_boundsv(q) or grid.is_point_solid(q):
+					continue
+				var d := _center(q).distance_squared_to(Vector2(pos.x, pos.z))
+				if d < dmin:
+					dmin = d
+					best = q
+		if best.x >= 0:
+			return _world(best)
+	return Vector3(pos.x, 0.0, pos.z)
+
+
+## Trajet de "from" à "to" : points de passage au sol, sans le point de départ.
+## Vide si aucun chemin n'existe.
+func path(from: Vector3, to: Vector3) -> PackedVector3Array:
+	var a := _cell(nearest_free(from))
+	var b := _cell(nearest_free(to))
+	var out := PackedVector3Array()
+	if not grid.is_in_boundsv(a) or not grid.is_in_boundsv(b):
+		return out
+	var cells := grid.get_id_path(a, b)
+	if cells.is_empty():
+		return out
+	# On ne garde que les points utiles : on saute ceux qu'on peut rejoindre en ligne droite.
+	var i := 0
+	while i < cells.size() - 1:
+		var j := cells.size() - 1
+		while j > i + 1 and not _clear(cells[i], cells[j]):
+			j -= 1
+		out.append(_world(cells[j]))
+		i = j
+	if out.is_empty():
+		out.append(_world(cells[cells.size() - 1]))
+	# Le dernier point est la destination exacte si elle est libre.
+	if is_free(to):
+		out[out.size() - 1] = Vector3(to.x, 0.0, to.z)
+	return out
+
+
+## Vrai si la ligne droite entre deux points au sol ne traverse aucune case occupée.
+func line_free(from: Vector3, to: Vector3) -> bool:
+	return _clear(_cell(from), _cell(to))
+
+
+func _clear(a: Vector2i, b: Vector2i) -> bool:
+	var steps := maxi(absi(b.x - a.x), absi(b.y - a.y)) * 2
+	if steps == 0:
+		return true
+	for k in steps + 1:
+		var t := float(k) / float(steps)
+		var q := Vector2i(roundi(lerpf(a.x, b.x, t)), roundi(lerpf(a.y, b.y, t)))
+		if not grid.is_in_boundsv(q) or grid.is_point_solid(q):
+			return false
+	return true
+
+
+func _cell(pos: Vector3) -> Vector2i:
+	return Vector2i(int(floor((pos.x - rect.position.x) / CELL)), int(floor((pos.z - rect.position.y) / CELL)))
+
+
+func _center(c: Vector2i) -> Vector2:
+	return rect.position + (Vector2(c) + Vector2(0.5, 0.5)) * CELL
+
+
+func _world(c: Vector2i) -> Vector3:
+	var p := _center(c)
+	return Vector3(p.x, 0.0, p.y)

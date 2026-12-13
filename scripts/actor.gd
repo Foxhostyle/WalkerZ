@@ -1,0 +1,537 @@
+extends CharacterBody3D
+## Le corps d'un personnage qui n'est pas un joueur : zombie, habitant, chien ou chat.
+## Sa fiche vit dans la population (sim/population.gd). Chez l'hôte, ce corps perçoit, se
+## déplace et agit, puis reporte sa position dans la fiche. Chez les autres joueurs, il suit
+## simplement ce que l'hôte envoie.
+
+const Population := preload("res://scripts/sim/population.gd")
+const Clock := preload("res://scripts/sim/clock.gd")
+const Layout := preload("res://scripts/layout.gd")
+const Personnage := preload("res://scripts/vitrine/personnage.gd")
+
+const WANDER_SPEED := 0.9
+const SIGHT_DAY := 22.0
+const SIGHT_NIGHT := 9.0
+const SIGHT_DOT := 0.26       # champ de vision d'environ 150 degrés
+const CLOSE_RANGE := 2.5      # à cette distance, il vous remarque même de dos
+const MEMORY := 7.0           # secondes pendant lesquelles il continue de chercher
+const ATTACK_START := 1.5     # distance à laquelle il lance son coup
+const ATTACK_REACH := 2.0     # distance à laquelle le coup touche encore
+const ATTACK_WINDUP := 0.45   # temps d'armement : c'est le moment de reculer
+const ATTACK_COOLDOWN := 1.1
+const ATTACK_DAMAGE := 20.0
+const DOOR_DAMAGE := 12.0
+const EYE := Vector3(0, 1.5, 0)
+const CHEST := Vector3(0, 1.2, 0)
+
+var actor_id := 0
+var kind := "zombie"
+var mode := "idle"
+
+var _host := false
+var _data: Dictionary = {}
+var _gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity")
+
+# Trajet en cours (hôte)
+var _path := PackedVector3Array()
+var _path_index := 0
+var _path_goal := Vector3.INF
+var _repath := 0.0
+var _stuck := 0.0
+
+# Comportement du zombie (hôte)
+var _target := 0             # 0 : personne ; > 0 : joueur ; < 0 : habitant numéro -(cible + 1)
+var _goal := Vector3.ZERO
+var _memory := 0.0
+var _think := 0.0
+var _windup := 0.0
+var _cooldown := 0.0
+var _stagger := 0.0
+var _knock := Vector3.ZERO
+var _wait := 2.0
+var _walk_time := 0.0
+var _bash := 0.0
+var _groan := 0.0
+
+var _perso: Node3D           # corps animé (zombie, habitant)
+var _animal: Node3D          # corps simple (chien, chat)
+var _lying := false
+var _door_check := 0.0
+
+
+func _ready() -> void:
+	_host = Net.server != null
+	_data = Net.actors[actor_id]
+	kind = _data["kind"]
+	mode = _data["mode"]
+	_build_body()
+	collision_layer = 8 if kind in ["zombie", "civil"] else 0   # bloque les joueurs
+	collision_mask = 1                                           # bloqué par le décor uniquement
+	if mode == "dead":
+		collision_layer = 0
+		_lie(true)
+	if _host:
+		_data["corps"] = true
+		_goal = global_position
+		_think = randf() * 0.3
+		_groan = randf_range(4.0, 20.0)
+	else:
+		set_physics_process(false)
+
+
+func _exit_tree() -> void:
+	if _host and _data.has("corps"):
+		_data["corps"] = false
+
+
+func is_dead() -> bool:
+	return mode == "dead"
+
+
+# --- Hôte ---
+
+func _physics_process(delta: float) -> void:
+	if _data.get("kind", kind) != kind:
+		return   # il vient de changer de nature : le monde va refaire ce corps
+	mode = _data["mode"]
+	if mode == "dead":
+		return
+	var move := Vector3.ZERO
+	match kind:
+		"zombie":
+			move = _zombie(delta)
+		"civil":
+			move = _civil(delta)
+		_:
+			move = _pet(delta)
+	if not is_on_floor():
+		velocity.y -= _gravity * delta
+	velocity.x = move.x
+	velocity.z = move.z
+	move_and_slide()
+	_data["pos"] = Vector3(global_position.x, 0.0, global_position.z)
+	_data["yaw"] = rotation.y
+	_data["mode"] = mode
+
+
+# --- Zombie ---
+
+func _zombie(delta: float) -> Vector3:
+	_cooldown = maxf(0.0, _cooldown - delta)
+	_groan -= delta
+	if _groan <= 0.0:
+		_groan = randf_range(8.0, 30.0)
+		Net.broadcast_actor_event(actor_id, "rale")
+	if _stagger > 0.0:
+		# Sonné par un coup : il recule et ne fait rien d'autre.
+		_stagger -= delta
+		var m := _knock
+		_knock = _knock.move_toward(Vector3.ZERO, 8.0 * delta)
+		if _stagger <= 0.0:
+			mode = "chase"
+		return m
+	if _windup > 0.0:
+		# Il arme son coup, immobile.
+		_windup -= delta
+		if _target_alive():
+			_face(_target_pos() - global_position, delta)
+		if _windup <= 0.0:
+			_strike()
+		return Vector3.ZERO
+	_think -= delta
+	if _think <= 0.0:
+		_think = 0.2
+		_perceive()
+	_memory = maxf(0.0, _memory - delta)
+	return _chase(delta) if _memory > 0.0 else _wander(delta)
+
+
+## Cherche la proie la plus proche qu'il voit ou entend : un joueur, ou un habitant.
+func _perceive() -> void:
+	if _target != 0 and not _target_alive():
+		_target = 0
+		_memory = minf(_memory, 2.0)
+	var best := 0
+	var best_dist := INF
+	var forward := -global_transform.basis.z
+	var sight := SIGHT_NIGHT if Clock.is_night(Net.server.time) else SIGHT_DAY
+	if Net.meteo == "brouillard":
+		sight *= 0.6
+	for id in Net.players:
+		if Net.players[id]["dead"] or not Net.states.has(id):
+			continue
+		var state: Dictionary = Net.states[id]
+		var ppos: Vector3 = state["pos"]
+		var to := _flat(ppos - global_position)
+		var dist := to.length()
+		var heard: bool = dist <= Net.server.move_noise(id)
+		var seen := false
+		var portee := sight * (0.6 if state.get("crouch", false) else 1.0)
+		if Net.server.light_on(id) and Clock.is_night(Net.server.time):
+			portee = SIGHT_DAY * 1.3    # une lumière dans le noir se voit de très loin
+		if dist <= portee and (dist <= CLOSE_RANGE or forward.dot(to / maxf(dist, 0.01)) >= SIGHT_DOT):
+			seen = Net.world.line_clear(global_position + EYE, ppos + EYE)
+		if (seen or heard) and dist < best_dist:
+			best = id
+			best_dist = dist
+	for id in Net.actors:
+		var a: Dictionary = Net.actors[id]
+		if a["kind"] != "civil" or a["mode"] == "dead":
+			continue
+		var apos: Vector3 = a["pos"]
+		var to := _flat(apos - global_position)
+		var dist := to.length()
+		if dist >= best_dist or dist > sight:
+			continue
+		if dist <= CLOSE_RANGE or forward.dot(to / maxf(dist, 0.01)) >= SIGHT_DOT:
+			if Net.world.line_clear(global_position + EYE, apos + EYE):
+				best = -(int(id) + 1)
+				best_dist = dist
+	if best != 0:
+		_target = best
+		_goal = _target_pos()
+		_memory = MEMORY
+
+
+## Un bruit l'attire même s'il ne voit personne.
+func hear(pos: Vector3, radius: float) -> void:
+	if kind != "zombie" or mode == "dead" or _flat(pos - global_position).length() > radius:
+		return
+	if _memory <= 0.0 or not _target_alive():
+		_goal = Vector3(pos.x, 0.0, pos.z)
+	_memory = maxf(_memory, MEMORY + radius * 0.3)
+
+
+func _chase(delta: float) -> Vector3:
+	mode = "chase"
+	if _target_alive():
+		var tpos := _target_pos()
+		var to := _flat(tpos - global_position)
+		if to.length() <= ATTACK_START and _can_hit(tpos):
+			_face(to, delta)
+			if _cooldown <= 0.0:
+				_windup = ATTACK_WINDUP
+				mode = "attack"
+				Net.broadcast_actor_event(actor_id, "attaque")
+			return Vector3.ZERO
+	var dir := _steer(_goal, delta)
+	if dir == Vector3.ZERO:
+		# Arrivé là où il a vu ou entendu quelque chose : il abandonne vite s'il n'y a plus rien.
+		_memory = minf(_memory, 1.5)
+		return Vector3.ZERO
+	# Une porte fermée sur son chemin : il cogne dessus jusqu'à ce qu'elle cède.
+	var door: int = Net.server.door_between(global_position, global_position + dir * 1.2)
+	if door >= 0:
+		_face(dir, delta)
+		_bash -= delta
+		if _bash <= 0.0:
+			_bash = 1.3
+			mode = "attack"
+			Net.broadcast_actor_event(actor_id, "attaque")
+			Net.server.bash_door(door, DOOR_DAMAGE)
+		return Vector3.ZERO
+	_face(dir, delta)
+	return dir * Population.zombie_speed(_data)
+
+
+func _wander(delta: float) -> Vector3:
+	_target = 0
+	if mode == "walk":
+		_walk_time += delta
+		var dir := _steer(_goal, delta)
+		if dir != Vector3.ZERO and _walk_time < 15.0 and Net.server.door_between(global_position, global_position + dir * 1.2) < 0:
+			_face(dir, delta)
+			return dir * WANDER_SPEED
+		_wait = randf_range(3.0, 9.0)
+	mode = "idle"
+	_wait -= delta
+	if _wait <= 0.0:
+		var angle := randf() * TAU
+		_goal = Population._clamp_zone(global_position + Vector3(cos(angle), 0, sin(angle)) * randf_range(3.0, 9.0))
+		_walk_time = 0.0
+		mode = "walk"
+	return Vector3.ZERO
+
+
+## Fin de l'armement : le coup part, et touche si la cible n'a pas reculé à temps.
+func _strike() -> void:
+	_cooldown = ATTACK_COOLDOWN
+	mode = "chase"
+	if not _target_alive():
+		return
+	var tpos := _target_pos()
+	if _flat(tpos - global_position).length() <= ATTACK_REACH and _can_hit(tpos):
+		Net.server.zombie_hits(_target, ATTACK_DAMAGE)
+
+
+## Il reçoit un coup (appelé par l'hôte).
+func hurt(damage: float, from: Vector3, stagger: float, by_peer: int) -> void:
+	if kind != "zombie" or mode == "dead":
+		return
+	_target = by_peer
+	_goal = from
+	_memory = MEMORY
+	if Net.server.pop.hurt_zombie(actor_id, damage):
+		mode = "dead"
+		collision_layer = 0
+		_data["pos"] = Vector3(global_position.x, 0.0, global_position.z)
+		Net.broadcast_actor_event(actor_id, "meurt")
+		Net.server.zombie_killed(by_peer)
+		return
+	Net.broadcast_actor_event(actor_id, "touche")
+	if stagger > 0.0:
+		_stagger = stagger
+		_windup = 0.0
+		mode = "stagger"
+		_knock = _flat(global_position - from).normalized() * 2.0
+
+
+func _target_alive() -> bool:
+	if _target > 0:
+		return Net.players.has(_target) and not Net.players[_target]["dead"] and Net.states.has(_target)
+	if _target < 0:
+		var id := -_target - 1
+		return Net.actors.has(id) and Net.actors[id]["kind"] == "civil" and Net.actors[id]["mode"] != "dead"
+	return false
+
+
+func _target_pos() -> Vector3:
+	if _target > 0:
+		return Net.states[_target]["pos"]
+	return Net.actors[-_target - 1]["pos"]
+
+
+func _can_hit(target_pos: Vector3) -> bool:
+	return absf(target_pos.y - global_position.y) < 2.0 and Net.world.line_clear(global_position + EYE, target_pos + CHEST)
+
+
+# --- Habitant ---
+
+## La population décide où il va et à quelle allure ; son corps s'y rend en contournant les murs.
+func _civil(delta: float) -> Vector3:
+	_door_check -= delta
+	if mode in ["idle", "sleep", "hide", "sick", "sit"]:
+		if _door_check <= 0.0:
+			_door_check = 2.0
+			_close_home_door()
+		return Vector3.ZERO
+	var but: Vector3 = _data["but"]
+	var dir := _steer(but, delta)
+	if dir == Vector3.ZERO:
+		return Vector3.ZERO
+	var door: int = Net.server.door_between(global_position, global_position + dir * 1.2)
+	if door >= 0:
+		if int(Net.doors[door]["planches"]) > 0:
+			return Vector3.ZERO
+		Net.server.set_door(door, true)
+	_face(dir, delta)
+	return dir * (Population.RUN if _data["allure"] == "course" else Population.WALK)
+
+
+## Rentré chez lui pour la nuit ou pour se cacher, il ferme derrière lui.
+func _close_home_door() -> void:
+	var home := int(_data.get("home", -1))
+	if home < 0 or home == Layout.PLAYER_HOME or not Net.doors.has(home) or not Net.doors[home]["open"]:
+		return
+	if mode in ["sleep", "hide", "sick"] and Layout.inside(Layout.building(home), global_position, -0.5):
+		Net.server.set_door(home, false)
+
+
+# --- Animal ---
+
+func _pet(delta: float) -> Vector3:
+	if mode != "follow":
+		return Vector3.ZERO
+	var but: Vector3 = _data["but"]
+	var dir := _steer(but, delta)
+	if dir == Vector3.ZERO:
+		return Vector3.ZERO
+	_face(dir, delta)
+	return dir * (5.2 if _data["allure"] == "course" else 1.8)
+
+
+# --- Déplacement ---
+
+## Direction à suivre pour rejoindre un point en contournant les murs, ou zéro s'il est arrivé.
+func _steer(goal: Vector3, delta: float) -> Vector3:
+	_repath -= delta
+	if _path_goal == Vector3.INF or (_repath <= 0.0 and (_flat(goal - _path_goal).length() > 0.4 or _path.is_empty())):
+		if _flat(goal - global_position).length() < 0.35:
+			return Vector3.ZERO
+		_path = Net.world.find_path(global_position, goal)
+		_path_index = 0
+		_path_goal = goal
+		_repath = 0.35
+	while _path_index < _path.size() and _flat(_path[_path_index] - global_position).length() < 0.35:
+		_path_index += 1
+	if _path_index >= _path.size():
+		_path = PackedVector3Array()
+		if _flat(goal - global_position).length() < 0.6:
+			return Vector3.ZERO
+		_path_goal = Vector3.INF
+		return Vector3.ZERO
+	# Coincé contre quelque chose : on recalcule.
+	if get_real_velocity().length() < 0.1:
+		_stuck += delta
+		if _stuck > 1.5:
+			_stuck = 0.0
+			_path_goal = Vector3.INF
+	else:
+		_stuck = 0.0
+	return _flat(_path[_path_index] - global_position).normalized()
+
+
+func _face(dir: Vector3, delta: float) -> void:
+	if dir.length_squared() < 0.0001:
+		return
+	rotation.y = lerp_angle(rotation.y, atan2(-dir.x, -dir.z), minf(1.0, 10.0 * delta))
+
+
+func _flat(v: Vector3) -> Vector3:
+	v.y = 0.0
+	return v
+
+
+# --- Tout le monde : affichage ---
+
+func _process(delta: float) -> void:
+	if not _host:
+		mode = _data["mode"]
+		var target: Vector3 = _data["pos"]
+		if global_position.distance_to(target) > 5.0:
+			global_position = target
+		else:
+			global_position = global_position.lerp(target, minf(1.0, 12.0 * delta))
+		rotation.y = lerp_angle(rotation.y, _data["yaw"], minf(1.0, 12.0 * delta))
+	if kind == "civil":
+		_lie(mode == "dead" or mode == "sleep")
+	if _perso != null:
+		_perso.suivre(global_position, rotation.y)
+	elif _animal != null:
+		_animate_pet(delta)
+
+
+## Réaction visuelle et sonore à un événement annoncé par l'hôte.
+func play_event(what: String) -> void:
+	match what:
+		"attaque":
+			if _perso != null:
+				# Le coup du personnage touche à 0,52 s : on part un peu plus loin pour tomber sur ATTACK_WINDUP.
+				_perso.jouer("frappe", 0.52 - ATTACK_WINDUP)
+			Net.world.sound("grogne_zombie", global_position)
+		"touche", "blesse":
+			if _perso != null:
+				_perso.direction_coup = Vector3.ZERO
+				_perso.jouer("encaisse")
+			Net.world.sound("coup", global_position)
+		"meurt":
+			mode = "dead"
+			collision_layer = 0  # on peut enjamber le corps
+			if _perso != null and not _lying:
+				_lying = true
+				_perso.direction_coup = Vector3.ZERO
+				_perso.jouer("chute")
+			Net.world.sound("chute", global_position)
+		"rale":
+			Net.world.sound("rale", global_position)
+		"cri":
+			Net.world.sound("cri", global_position)
+		"toux":
+			Net.world.sound("toux", global_position)
+		"aboie":
+			Net.world.sound("aboie", global_position)
+		"grogne":
+			Net.world.sound("grogne_chien", global_position)
+		"miaule", "reclame":
+			Net.world.sound("miaule" if kind == "chat" else "couine", global_position)
+
+
+func _lie(couche: bool) -> void:
+	if _perso == null or couche == _lying:
+		return
+	_lying = couche
+	if couche:
+		_perso.coucher()
+	else:
+		_perso.relever(global_position, rotation.y)
+
+
+func _build_body() -> void:
+	var shape := CapsuleShape3D.new()
+	var col := CollisionShape3D.new()
+	if kind in ["chien", "chat"]:
+		shape.radius = 0.2
+		shape.height = 0.5
+		col.position.y = 0.25
+	else:
+		shape.radius = 0.3
+		shape.height = 1.75
+		col.position.y = 0.875
+	col.shape = shape
+	add_child(col)
+	if kind in ["chien", "chat"]:
+		_build_pet()
+		return
+	_perso = Personnage.new()
+	_perso.type = "zombie" if kind == "zombie" else "survivant"
+	_perso.graine = actor_id + 1
+	_perso.batte_visible = false
+	add_child(_perso)
+	_perso.suivre(global_position, rotation.y)
+
+
+# --- Corps d'un animal : quelques volumes, qui trottinent ---
+
+var _pattes: Array[MeshInstance3D] = []
+var _queue: MeshInstance3D
+var _trot := 0.0
+var _prev := Vector3.ZERO
+
+func _build_pet() -> void:
+	_animal = Node3D.new()
+	add_child(_animal)
+	var chien := kind == "chien"
+	var robes := [Color(0.45, 0.3, 0.18), Color(0.15, 0.13, 0.12), Color(0.75, 0.68, 0.55), Color(0.5, 0.5, 0.52)]
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = robes[actor_id % robes.size()]
+	mat.roughness = 0.95
+	var l := 0.7 if chien else 0.42
+	var h := 0.5 if chien else 0.26
+	var e := 0.24 if chien else 0.14
+	_bloc(Vector3(e, e * 0.95, l), Vector3(0, h, 0), mat)                                # tronc
+	_bloc(Vector3(e * 0.8, e * 0.8, e * 0.95), Vector3(0, h + e * 0.55, -l * 0.55), mat)  # tête
+	_bloc(Vector3(e * 0.45, e * 0.4, e * 0.6), Vector3(0, h + e * 0.4, -l * 0.55 - e * 0.7), mat)  # museau
+	for cote: float in [-1.0, 1.0]:
+		_bloc(Vector3(e * 0.2, e * 0.4, e * 0.12), Vector3(cote * e * 0.28, h + e * 1.1, -l * 0.5), mat)  # oreilles
+		for bout: float in [-1.0, 1.0]:
+			var patte := _bloc(Vector3(e * 0.28, h - e * 0.3, e * 0.28), Vector3(cote * e * 0.33, (h - e * 0.3) / 2.0, bout * l * 0.38), mat)
+			_pattes.append(patte)
+	_queue = _bloc(Vector3(e * 0.18, e * 0.18, l * 0.5), Vector3(0, h + e * 0.3, l * 0.7), mat)
+	_prev = global_position
+
+
+func _bloc(size: Vector3, pos: Vector3, mat: Material) -> MeshInstance3D:
+	var box := BoxMesh.new()
+	box.size = size
+	box.material = mat
+	var mi := MeshInstance3D.new()
+	mi.mesh = box
+	mi.position = pos
+	_animal.add_child(mi)
+	return mi
+
+
+func _animate_pet(delta: float) -> void:
+	var v := _flat(global_position - _prev).length() / maxf(delta, 0.001)
+	_prev = global_position
+	_trot += v * delta * 9.0
+	for i in _pattes.size():
+		var signe := 1.0 if i % 3 == 0 else -1.0
+		_pattes[i].rotation.x = sin(_trot) * 0.5 * signe * clampf(v, 0.0, 1.0)
+	# Assis quand il attend, tapi quand il a peur.
+	var cible := 0.0
+	if mode == "hide":
+		cible = -0.12
+	_animal.position.y = lerpf(_animal.position.y, cible, minf(1.0, 6.0 * delta))
+	_animal.rotation.x = lerpf(_animal.rotation.x, 0.35 if mode == "sit" and v < 0.1 else 0.0, minf(1.0, 6.0 * delta))
+	_queue.rotation.y = sin(Time.get_ticks_msec() / 90.0) * (0.5 if mode != "hide" and kind == "chien" else 0.05)

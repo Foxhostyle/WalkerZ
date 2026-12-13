@@ -1,0 +1,719 @@
+extends RefCounted
+## La population : les habitants, les zombies et les animaux, et l'épidémie qui passe des uns
+## aux autres. Tout est fait de données simples que l'hôte fait avancer : les personnages
+## proches d'un joueur ont en plus un corps dans le monde (voir actor.gd), les autres vivent
+## ici, sans corps. Il n'y a pas d'apparition magique : un zombie est un habitant qui a mal fini,
+## ou quelqu'un qui arrive par la route.
+##
+## Fiche d'un personnage :
+##   id, kind ("civil", "zombie", "chien", "chat"), pos, yaw, mode, hp, home (bâtiment ou -1)
+##   corps     : vrai si un corps le déplace dans le monde (jamais sauvegardé à vrai)
+##   but       : là où il va ; allure : "marche" ou "course"
+## Civil :
+##   nom, caractere ("casanier", "fuyard", "pillard"), sante ("sain", "incube", "malade", "mort")
+##   inf       : secondes avant le stade suivant ; leve : secondes avant de se relever
+##   etat      : ce qu'il fait ("maison", "dehors", "retour", "dort", "cache", "part", "pille")
+## Zombie :
+##   age       : secondes depuis qu'il s'est relevé (il ralentit en vieillissant)
+
+const Layout := preload("res://scripts/layout.gd")
+const Clock := preload("res://scripts/sim/clock.gd")
+
+const KINDS := ["zombie", "civil", "chien", "chat"]
+const MODES := ["idle", "walk", "chase", "attack", "stagger", "dead", "flee", "hide", "sleep", "sick", "sit", "follow"]
+
+const ZOMBIE_HP := 100.0
+const CIVIL_HP := 60.0
+const THINK := 15.0            # un civil réfléchit toutes les 15 s de jeu (une demi-seconde réelle)
+const SIGHT := 14.0            # distance à laquelle un civil remarque un zombie
+const WALK := 1.3
+const RUN := 3.6
+const FRESH_HOURS := 10.0      # un zombie tout juste relevé court
+const OLD_HOURS := 60.0        # après deux jours et demi, il ne fait plus que marcher
+const FAST_SPEED := 4.4
+const SLOW_SPEED := 1.7
+const INITIAL_SICK := 0.2      # part des habitants déjà contaminés par l'eau au début
+const CITY_SICK := 0.4         # dans les villes
+const CORPSE_DAYS := 2.0       # un zombie abattu finit par disparaître
+
+const PET_HUNGER := 7.0        # points de faim par heure : un repas matin et soir
+const PET_LEAVES := 18.0       # heures le ventre vide avant qu'il s'en aille
+const PET_NAMES := {"chien": ["Rex", "Nouky", "Filou", "Balto", "Mirza"], "chat": ["Moka", "Pacha", "Grisou", "Nina", "Félix"]}
+const PRENOMS := ["Marc", "Julie", "Paul", "Nadia", "Luc", "Inès", "Hugo", "Claire", "Rémi", "Léa", "Yann", "Sophie", "Karim", "Anne", "Denis", "Maud"]
+const NOMS := ["Garnier", "Morel", "Petit", "Lambert", "Roche", "Faure", "Benali", "Colin", "Masson", "Perrin", "Vidal", "Renard"]
+
+var actors: Dictionary = {}
+var next_id := 0
+var rng := RandomNumberGenerator.new()
+var events: Array = []        # ce qui vient de se passer, à annoncer par l'hôte : [{type, id, ...}]
+var annonce_t := 0.0          # instant de l'annonce (les malades du début sont calés dessus)
+
+var _t := 0.0
+var _phase := "normal"
+var _arrival := 0.0
+var _players: Array = []      # positions des joueurs vivants
+
+
+# --- Création ---
+
+## Installe les habitants dans les maisons (sauf celle des joueurs). Une partie est déjà
+## contaminée par l'eau : ils tomberont malades dans la journée et se relèveront vers l'annonce.
+func populate(graine: int, annonce: float) -> void:
+	rng.seed = graine
+	annonce_t = annonce
+	actors = {}
+	next_id = 0
+	for b: Dictionary in Layout.buildings():
+		if int(b["id"]) == Layout.PLAYER_HOME:
+			continue
+		var habitants := rng.randi_range(2, 3)
+		if b["kind"] == "magasin":
+			habitants = 1
+		elif b["kind"] == "station":
+			habitants = 2
+		elif b["kind"] != "maison":
+			habitants = 4
+		for n in habitants:
+			var a := _new_actor("civil", Layout.standing_spot(b, n))
+			a["home"] = int(b["id"])
+			a["nom"] = "%s %s" % [PRENOMS[rng.randi() % PRENOMS.size()], NOMS[int(b["id"]) % NOMS.size()]]
+			a["caractere"] = ["casanier", "casanier", "fuyard", "fuyard", "pillard"][rng.randi() % 5]
+			a["etat"] = "maison"
+			a["attente"] = rng.randf_range(600.0, 5400.0)
+	# Les premiers contaminés. Au moins deux, pour que l'épidémie démarre toujours.
+	# Dans les villes, plus peuplées et plus mal servies en eau, c'est pire.
+	var par_zone := {}
+	for a: Dictionary in of_kind("civil"):
+		var zone: String = Layout.building(int(a["home"]))["zone"]
+		if not par_zone.has(zone):
+			par_zone[zone] = []
+		par_zone[zone].append(a)
+	for zone: String in par_zone:
+		var civils: Array = par_zone[zone]
+		var part := INITIAL_SICK if zone == "tilleuls" else CITY_SICK
+		var malades := maxi(2, int(round(civils.size() * part)))
+		for i in malades:
+			var a: Dictionary = civils[rng.randi() % civils.size()]
+			if a["sante"] != "sain":
+				continue
+			a["sante"] = "incube"
+			a["inf"] = maxf(600.0, annonce - Clock.START - rng.randf_range(2.0, 8.0) * Clock.HOUR)
+			a["mort_dans"] = rng.randf_range(1.5, 7.0) * Clock.HOUR
+
+
+func _new_actor(kind: String, pos: Vector3) -> Dictionary:
+	var a := {
+		"id": next_id, "kind": kind, "pos": Vector3(pos.x, 0.0, pos.z), "yaw": rng.randf() * TAU,
+		"mode": "idle", "hp": ZOMBIE_HP if kind == "zombie" else CIVIL_HP, "home": -1,
+		"corps": false, "but": Vector3(pos.x, 0.0, pos.z), "allure": "marche", "pense": rng.randf() * THINK,
+	}
+	if kind == "civil":
+		a.merge({"nom": "", "caractere": "casanier", "sante": "sain", "inf": 0.0, "leve": 0.0,
+			"etat": "maison", "attente": 0.0, "fuite": 0.0, "toux": rng.randf_range(600.0, 2400.0), "cri": 0.0})
+	elif kind == "zombie":
+		a.merge({"age": 0.0, "rapide": rng.randf_range(0.85, 1.15)})
+	actors[next_id] = a
+	next_id += 1
+	return a
+
+
+func spawn_zombie(pos: Vector3, age := 0.0) -> Dictionary:
+	var a := _new_actor("zombie", pos)
+	a["age"] = age
+	events.append({"type": "apparait", "id": a["id"]})
+	return a
+
+
+## Après un chargement : aucun personnage n'a de corps tant que le monde ne lui en donne pas.
+func after_load() -> void:
+	for id in actors:
+		actors[id]["corps"] = false
+
+
+# --- Questions ---
+
+func of_kind(kind: String) -> Array:
+	var out := []
+	for id in actors:
+		if actors[id]["kind"] == kind:
+			out.append(actors[id])
+	return out
+
+
+func alive_count(kind: String) -> int:
+	var n := 0
+	for id in actors:
+		var a: Dictionary = actors[id]
+		if a["kind"] == kind and a["mode"] != "dead":
+			n += 1
+	return n
+
+
+func is_alive(id: int) -> bool:
+	return actors.has(id) and actors[id]["mode"] != "dead"
+
+
+## Vitesse de poursuite d'un zombie : il court quand il vient de se relever, puis ralentit.
+static func zombie_speed(a: Dictionary) -> float:
+	var heures := float(a.get("age", 0.0)) / Clock.HOUR
+	var k := clampf((heures - FRESH_HOURS) / (OLD_HOURS - FRESH_HOURS), 0.0, 1.0)
+	return lerpf(FAST_SPEED, SLOW_SPEED, k) * float(a.get("rapide", 1.0))
+
+
+func nearest(kind: String, pos: Vector3, rayon: float, vivant := true) -> Dictionary:
+	var best := {}
+	var dmin := rayon * rayon
+	for id in actors:
+		var a: Dictionary = actors[id]
+		if a["kind"] != kind or (vivant and a["mode"] == "dead"):
+			continue
+		var p: Vector3 = a["pos"]
+		var d := Vector2(p.x - pos.x, p.z - pos.z).length_squared()
+		if d < dmin:
+			dmin = d
+			best = a
+	return best
+
+
+# --- Le temps passe ---
+
+## Fait avancer tout le monde de "dt" secondes de jeu.
+## ctx : line_clear (Callable(a, b) -> bool, facultatif), players ([{pos, dead}]).
+func step(dt: float, t: float, phase: String, ctx: Dictionary) -> void:
+	if phase != _phase:
+		_on_phase(phase)
+	_t = t
+	_phase = phase
+	_players = ctx.get("players", [])
+	for id in actors.keys():
+		var a: Dictionary = actors[id]
+		match a["kind"]:
+			"civil":
+				_step_civil(a, dt, ctx)
+			"zombie":
+				_step_zombie(a, dt, ctx)
+			"chien", "chat":
+				_step_pet(a, dt, ctx)
+	_arrivals(dt)
+
+
+func _on_phase(phase: String) -> void:
+	if phase == "annonce":
+		# Ceux qui étaient malades n'en ont plus pour longtemps ; les autres apprennent la nouvelle.
+		for a: Dictionary in of_kind("civil"):
+			if a["sante"] == "malade":
+				a["inf"] = minf(float(a["inf"]), rng.randf_range(0.1, 2.0) * Clock.HOUR)
+			elif a["mode"] != "dead":
+				a["pense"] = rng.randf_range(0.0, 600.0)   # ils ne réagissent pas tous à la même seconde
+				a["etat"] = "alerte"
+				a["attente"] = rng.randf_range(0.0, 3.0) * Clock.HOUR
+
+
+# --- Civils ---
+
+func _step_civil(a: Dictionary, dt: float, ctx: Dictionary) -> void:
+	if a["mode"] == "dead":
+		if float(a["leve"]) > 0.0:
+			a["leve"] = float(a["leve"]) - dt
+			if float(a["leve"]) <= 0.0:
+				_rise(a)
+		return
+	a["cri"] = maxf(0.0, float(a["cri"]) - dt)
+	match a["sante"]:
+		"incube":
+			a["inf"] = float(a["inf"]) - dt
+			if float(a["inf"]) <= 0.0:
+				a["sante"] = "malade"
+				a["inf"] = float(a.get("mort_dans", rng.randf_range(0.5, 2.0) * Clock.HOUR))
+				events.append({"type": "malade", "id": a["id"]})
+		"malade":
+			a["inf"] = float(a["inf"]) - dt
+			a["toux"] = float(a["toux"]) - dt
+			if float(a["toux"]) <= 0.0:
+				a["toux"] = rng.randf_range(600.0, 2400.0)
+				events.append({"type": "toux", "id": a["id"]})
+			if float(a["inf"]) <= 0.0:
+				_die(a, rng.randf_range(600.0, 2400.0))
+				return
+		"sain":
+			# Tant que l'eau coule, elle continue de contaminer ceux qui en boivent.
+			if _phase == "annonce" and rng.randf() < dt / Clock.HOUR * 0.012:
+				a["sante"] = "incube"
+				a["inf"] = rng.randf_range(3.0, 9.0) * Clock.HOUR
+	a["pense"] = float(a["pense"]) - dt
+	if float(a["pense"]) <= 0.0:
+		a["pense"] = THINK
+		_think_civil(a, ctx)
+	if not a["corps"]:
+		_move_abstract(a, dt, RUN if a["allure"] == "course" else WALK)
+
+
+func _think_civil(a: Dictionary, ctx: Dictionary) -> void:
+	var pos: Vector3 = a["pos"]
+	# D'abord le danger : un zombie en vue.
+	var menace := _threat(a, ctx)
+	if not menace.is_empty():
+		var zpos: Vector3 = menace["pos"]
+		if float(a["cri"]) <= 0.0:
+			a["cri"] = 120.0
+			events.append({"type": "cri", "id": a["id"]})
+		a["fuite"] = 90.0
+		a["mode"] = "flee"
+		a["allure"] = "course"
+		var loin := pos - zpos
+		loin.y = 0.0
+		if loin.length() < 0.1:
+			loin = Vector3(1, 0, 0)
+		a["but"] = _clamp_zone(pos + loin.normalized() * 18.0)
+		# Sa maison, si elle est plus près de lui que du zombie.
+		var home := Layout.building(int(a["home"]))
+		if not home.is_empty():
+			var seuil := Layout.doorstep(home, 0.0)
+			if pos.distance_to(seuil) + 2.0 < zpos.distance_to(seuil):
+				a["but"] = Layout.standing_spot(home, int(a["id"]))
+		return
+	if float(a["fuite"]) > 0.0:
+		a["fuite"] = float(a["fuite"]) - THINK
+		if float(a["fuite"]) > 0.0:
+			return
+	a["allure"] = "marche"
+
+	if a["sante"] == "malade":
+		_go_home(a, "sick")
+		return
+	match _phase:
+		"normal":
+			_routine(a)
+		_:
+			_panic(a)
+
+
+## Une journée ordinaire : chez soi, un tour dehors, retour, et au lit la nuit.
+func _routine(a: Dictionary) -> void:
+	var h := Clock.hour(_t)
+	if h >= 22.0 or h < 6.5:
+		_go_home(a, "sleep")
+		return
+	var pos: Vector3 = a["pos"]
+	var but: Vector3 = a["but"]
+	match a["etat"]:
+		"dehors", "retour":
+			if _arrived(pos, but):
+				if a["etat"] == "dehors":
+					a["etat"] = "pause"
+					a["attente"] = rng.randf_range(120.0, 900.0)
+					a["mode"] = "idle"
+				else:
+					a["etat"] = "maison"
+					a["attente"] = rng.randf_range(1200.0, 6000.0)
+					a["mode"] = "idle"
+			else:
+				a["mode"] = "walk"
+		"pause":
+			a["attente"] = float(a["attente"]) - THINK
+			if float(a["attente"]) <= 0.0:
+				a["etat"] = "retour"
+				_go_home(a, "idle")
+				a["etat"] = "retour"
+		_:
+			a["attente"] = float(a["attente"]) - THINK
+			a["mode"] = "idle"
+			if float(a["attente"]) <= 0.0:
+				a["etat"] = "dehors"
+				a["mode"] = "walk"
+				a["but"] = _stroll_point(a)
+
+
+## Après l'annonce : chacun réagit selon son caractère.
+func _panic(a: Dictionary) -> void:
+	var pos: Vector3 = a["pos"]
+	var but: Vector3 = a["but"]
+	if a["etat"] == "alerte":
+		# Il rentre d'abord chez lui, puis décide.
+		a["attente"] = float(a["attente"]) - THINK
+		_go_home(a, "idle")
+		a["etat"] = "alerte"
+		a["allure"] = "course"
+		if float(a["attente"]) <= 0.0:
+			match a["caractere"]:
+				"fuyard":
+					a["etat"] = "part"
+					a["but"] = Vector3(pos.x + (-150.0 if rng.randf() < 0.5 else 150.0), 0.0, rng.randf_range(-2.0, 2.0))
+					a["depart_x"] = pos.x
+					a["mode"] = "flee"
+				"pillard":
+					_start_loot(a)
+				_:
+					a["etat"] = "cache"
+		return
+	match a["etat"]:
+		"part":
+			a["allure"] = "course"
+			a["mode"] = "flee"
+			if _arrived(pos, but):
+				if _near_player(pos, 40.0):
+					a["but"] = Vector3(pos.x + signf(pos.x - float(a.get("depart_x", 0.0)) + 0.01) * 60.0, 0.0, pos.z)
+				else:
+					events.append({"type": "evacue", "id": a["id"]})
+					actors.erase(a["id"])
+		"pille":
+			if _arrived(pos, but):
+				events.append({"type": "pille", "id": a["id"], "building": int(a.get("cible", -1))})
+				a["etat"] = "cache"
+			else:
+				a["mode"] = "walk"
+				a["allure"] = "course"
+		_:
+			# Terré chez lui. La faim finit par le faire sortir.
+			_go_home(a, "hide")
+			a["etat"] = "cache"
+			a["attente"] = float(a["attente"]) - THINK
+			if float(a["attente"]) <= -10.0 * Clock.HOUR and rng.randf() < 0.02:
+				_start_loot(a)
+
+
+func _start_loot(a: Dictionary) -> void:
+	var cibles := []
+	var home := Layout.building(int(a["home"]))
+	for b: Dictionary in Layout.buildings():
+		if int(b["id"]) != int(a["home"]) and (home.is_empty() or b["zone"] == home["zone"]):
+			cibles.append(b)
+	if cibles.is_empty():
+		a["etat"] = "cache"
+		return
+	var cible: Dictionary = cibles[rng.randi() % cibles.size()]
+	a["etat"] = "pille"
+	a["cible"] = int(cible["id"])
+	a["but"] = Layout.standing_spot(cible, int(a["id"]))
+	a["mode"] = "walk"
+	a["attente"] = 0.0
+
+
+func _go_home(a: Dictionary, mode_arrive: String) -> void:
+	var home := Layout.building(int(a["home"]))
+	if home.is_empty():
+		a["mode"] = mode_arrive
+		return
+	var spot := Layout.standing_spot(home, int(a["id"]))
+	a["but"] = spot
+	if _arrived(a["pos"], spot):
+		a["mode"] = mode_arrive
+		a["etat"] = "maison"
+	else:
+		a["mode"] = "walk"
+
+
+func _stroll_point(a: Dictionary) -> Vector3:
+	# Sur le trottoir, ou devant la porte d'un voisin.
+	var home := Layout.building(int(a["home"]))
+	var cx: float = (home["c"] as Vector3).x if not home.is_empty() else (a["pos"] as Vector3).x
+	if rng.randf() < 0.35:
+		var magasin := Layout.nearest_building("magasin", a["pos"])
+		if not magasin.is_empty() and absf((magasin["c"] as Vector3).x - cx) < 70.0:
+			return Layout.standing_spot(magasin, int(a["id"]))
+	return Vector3(cx + rng.randf_range(-40.0, 40.0), 0.0, (3.8 if rng.randf() < 0.5 else -3.8) + rng.randf_range(-0.4, 0.4))
+
+
+## Le zombie debout le plus proche que ce civil peut voir, ou {}.
+func _threat(a: Dictionary, ctx: Dictionary) -> Dictionary:
+	var z := nearest("zombie", a["pos"], SIGHT)
+	if z.is_empty():
+		return {}
+	var voit: Callable = ctx.get("line_clear", Callable())
+	if voit.is_valid() and a["corps"] and z["corps"]:
+		var eye := Vector3(0, 1.5, 0)
+		if not voit.call(a["pos"] + eye, z["pos"] + eye):
+			return {}
+	return z
+
+
+## Un zombie mord ou frappe ce civil.
+func hurt_civil(id: int, damage: float) -> void:
+	if not actors.has(id):
+		return
+	var a: Dictionary = actors[id]
+	if a["kind"] != "civil" or a["mode"] == "dead":
+		return
+	a["hp"] = float(a["hp"]) - damage
+	events.append({"type": "blesse", "id": id})
+	if float(a["hp"]) <= 0.0:
+		_die(a, rng.randf_range(900.0, 3000.0))
+	elif a["sante"] == "sain":
+		# Mordu mais vivant : il se relèvera plus tard, souvent caché chez lui.
+		a["sante"] = "incube"
+		a["inf"] = rng.randf_range(1.0, 5.0) * Clock.HOUR
+		a["mort_dans"] = rng.randf_range(0.5, 2.0) * Clock.HOUR
+
+
+func _die(a: Dictionary, leve_dans: float) -> void:
+	a["mode"] = "dead"
+	a["sante"] = "mort"
+	a["leve"] = leve_dans
+	a["corps_hp"] = 40.0
+	a["but"] = a["pos"]
+	events.append({"type": "meurt", "id": a["id"]})
+
+
+## Le mort se relève : même personne, autre chose.
+func _rise(a: Dictionary) -> void:
+	if _phase == "remede":
+		a["leve"] = 0.0   # le remède est dans l'eau : plus personne ne se relève
+		return
+	a["kind"] = "zombie"
+	a["mode"] = "idle"
+	a["hp"] = ZOMBIE_HP
+	a["age"] = 0.0
+	a["rapide"] = rng.randf_range(0.85, 1.15)
+	a["but"] = a["pos"]
+	a["pense"] = 0.0
+	events.append({"type": "releve", "id": a["id"]})
+
+
+# --- Zombies ---
+
+func _step_zombie(a: Dictionary, dt: float, _ctx: Dictionary) -> void:
+	if a["mode"] == "dead":
+		a["pourrit"] = float(a.get("pourrit", CORPSE_DAYS * Clock.DAY)) - dt
+		if float(a["pourrit"]) <= 0.0:
+			events.append({"type": "disparait", "id": a["id"]})
+			actors.erase(a["id"])
+		return
+	a["age"] = float(a["age"]) + dt
+	if a["corps"]:
+		return   # son corps dans le monde décide de tout
+	# Loin des joueurs : il erre, et mord ce qui passe à sa portée.
+	a["pense"] = float(a["pense"]) - dt
+	if float(a["pense"]) <= 0.0:
+		a["pense"] = 60.0
+		var proie := nearest("civil", a["pos"], 10.0)
+		if not proie.is_empty() and not proie["corps"]:
+			a["but"] = proie["pos"]
+			a["mode"] = "chase"
+			var ppos: Vector3 = proie["pos"]
+			if ppos.distance_to(a["pos"]) < 2.5 and rng.randf() < 0.5:
+				hurt_civil(int(proie["id"]), 30.0)
+		elif _arrived(a["pos"], a["but"]):
+			a["mode"] = "walk"
+			var p: Vector3 = a["pos"]
+			a["but"] = _clamp_zone(p + Vector3(rng.randf_range(-12.0, 12.0), 0.0, rng.randf_range(-12.0, 12.0)))
+	_move_abstract(a, dt, zombie_speed(a) if a["mode"] == "chase" else 0.9)
+
+
+## Un bruit attire les zombies sans corps (ceux qui en ont un l'entendent par eux-mêmes).
+func hear(pos: Vector3, rayon: float) -> void:
+	for a: Dictionary in of_kind("zombie"):
+		if a["mode"] == "dead" or a["corps"]:
+			continue
+		var p: Vector3 = a["pos"]
+		if p.distance_to(pos) <= rayon:
+			a["but"] = Vector3(pos.x, 0.0, pos.z)
+			a["mode"] = "chase"
+
+
+## Un zombie reçoit un coup. Renvoie vrai s'il en meurt.
+func hurt_zombie(id: int, damage: float) -> bool:
+	if not actors.has(id):
+		return false
+	var a: Dictionary = actors[id]
+	if a["mode"] == "dead":
+		return false
+	a["hp"] = float(a["hp"]) - damage
+	if float(a["hp"]) > 0.0:
+		return false
+	a["mode"] = "dead"
+	a["pourrit"] = CORPSE_DAYS * Clock.DAY
+	return true
+
+
+## Frapper un mort avant qu'il ne se relève : il ne se relèvera pas.
+func hurt_corpse(id: int, damage: float) -> bool:
+	if not actors.has(id):
+		return false
+	var a: Dictionary = actors[id]
+	if a["kind"] != "civil" or a["mode"] != "dead" or float(a["leve"]) <= 0.0:
+		return false
+	a["corps_hp"] = float(a.get("corps_hp", 40.0)) - damage
+	if float(a["corps_hp"]) <= 0.0:
+		a["leve"] = 0.0
+		events.append({"type": "acheve", "id": id})
+		return true
+	return false
+
+
+# --- Animaux de compagnie ---
+
+## Un chien ou un chat arrive dans la vie d'un joueur.
+func add_pet(kind: String, maitre: String, pos: Vector3) -> Dictionary:
+	var a := _new_actor(kind, pos)
+	a.merge({"maitre": maitre, "faim": 80.0, "peur": 0.0, "etat": "suit", "voix": 0.0, "jeune": 0.0,
+		"nom": PET_NAMES[kind][rng.randi() % PET_NAMES[kind].size()]})
+	a["hp"] = 40.0
+	return a
+
+
+func pet_of(maitre: String) -> Dictionary:
+	for id in actors:
+		var a: Dictionary = actors[id]
+		if a.get("maitre", "") == maitre and a["mode"] != "dead":
+			return a
+	return {}
+
+
+## ctx.owners : {pseudo: position} des maîtres vivants et présents.
+func _step_pet(a: Dictionary, dt: float, ctx: Dictionary) -> void:
+	if a["mode"] == "dead":
+		return
+	var pos: Vector3 = a["pos"]
+	var chien: bool = a["kind"] == "chien"
+	a["faim"] = maxf(0.0, float(a["faim"]) - dt / Clock.HOUR * PET_HUNGER)
+	a["voix"] = maxf(0.0, float(a["voix"]) - dt)
+	# La peur : un mort tout près (le chien le sent à travers les murs, avant vous).
+	var z := nearest("zombie", pos, 16.0 if chien else 9.0)
+	if not z.is_empty():
+		var d := (z["pos"] as Vector3).distance_to(pos)
+		var sang_froid := float((ctx.get("calme", {}) as Dictionary).get(a["maitre"], 1.0))
+		a["peur"] = minf(100.0, float(a["peur"]) + dt / 60.0 * (8.0 if d > 8.0 else 30.0) * sang_froid)
+	else:
+		a["peur"] = maxf(0.0, float(a["peur"]) - dt / 60.0 * 2.0)
+	var peur: float = a["peur"]
+	if float(a["voix"]) <= 0.0:
+		if peur > 55.0:
+			a["voix"] = rng.randf_range(120.0, 300.0)
+			events.append({"type": "aboie" if chien else "miaule", "id": a["id"]})
+		elif peur > 15.0 and chien and not z.is_empty():
+			a["voix"] = rng.randf_range(300.0, 600.0)
+			events.append({"type": "grogne", "id": a["id"]})
+		elif float(a["faim"]) < 20.0:
+			a["voix"] = rng.randf_range(600.0, 1500.0)
+			events.append({"type": "reclame", "id": a["id"]})
+	# La faim : trop longtemps le ventre vide, il part chercher ailleurs.
+	if float(a["faim"]) <= 0.0:
+		a["jeune"] = float(a["jeune"]) + dt
+		if float(a["jeune"]) > PET_LEAVES * Clock.HOUR:
+			events.append({"type": "animal_parti", "id": a["id"], "maitre": a["maitre"]})
+			actors.erase(a["id"])
+			return
+	else:
+		a["jeune"] = 0.0
+	# Où il va.
+	var owners: Dictionary = ctx.get("owners", {})
+	if not chien and peur > 55.0:
+		a["mode"] = "hide"       # le chat se terre là où il est
+	elif a["etat"] == "reste" or not owners.has(a["maitre"]):
+		a["mode"] = "sit"
+	else:
+		var m: Vector3 = owners[a["maitre"]]
+		var d := Vector2(m.x - pos.x, m.z - pos.z).length()
+		if d > (2.5 if chien else 4.0):
+			a["but"] = Vector3(m.x, 0.0, m.z)
+			a["mode"] = "follow"
+			a["allure"] = "course" if d > 7.0 else "marche"
+		else:
+			a["mode"] = "sit"
+		if d > 60.0:
+			a["pos"] = Vector3(m.x - 1.0, 0.0, m.z)   # il finit toujours par vous retrouver
+	if not a["corps"]:
+		_move_abstract(a, dt, 5.0 if a["allure"] == "course" else 1.6)
+
+
+func calm_pet(id: int) -> void:
+	if actors.has(id) and actors[id].has("peur"):
+		actors[id]["peur"] = maxf(0.0, float(actors[id]["peur"]) - 60.0)
+		actors[id]["voix"] = 400.0
+
+
+func feed_pet(id: int, amount: float) -> void:
+	if actors.has(id) and actors[id].has("faim"):
+		actors[id]["faim"] = minf(100.0, float(actors[id]["faim"]) + amount)
+		actors[id]["peur"] = maxf(0.0, float(actors[id]["peur"]) - 15.0)
+
+
+## Une explosion, un coup de feu : tous les animaux proches prennent peur.
+func scare(pos: Vector3, rayon: float) -> void:
+	for id in actors:
+		var a: Dictionary = actors[id]
+		if a.has("peur") and (a["pos"] as Vector3).distance_to(pos) < rayon:
+			a["peur"] = minf(100.0, float(a["peur"]) + 70.0)
+			a["voix"] = 0.0
+
+
+# --- Arrivées par la route ---
+
+## Pendant la panique, des inconnus traversent la rue en courant. Plus tard, des morts arrivent.
+func _arrivals(dt: float) -> void:
+	_arrival -= dt
+	if _arrival > 0.0:
+		return
+	if _players.is_empty():
+		_arrival = 600.0
+		return
+	# Toujours hors de vue : à une soixantaine de mètres d'un joueur, le long de la route.
+	var pres: Vector3 = _players[rng.randi() % _players.size()]
+	var sens := -1.0 if rng.randf() < 0.5 else 1.0
+	var cote := clampf(pres.x + sens * rng.randf_range(58.0, 70.0), -Layout.WORLD_X, Layout.WORLD_X)
+	match _phase:
+		"annonce":
+			_arrival = rng.randf_range(0.3, 1.2) * Clock.HOUR
+			var a := _new_actor("civil", Vector3(cote, 0.0, rng.randf_range(-2.0, 2.0)))
+			a["nom"] = "%s %s" % [PRENOMS[rng.randi() % PRENOMS.size()], NOMS[rng.randi() % NOMS.size()]]
+			a["caractere"] = "fuyard"
+			a["etat"] = "part"
+			a["mode"] = "flee"
+			a["allure"] = "course"
+			a["but"] = Vector3(pres.x - sens * 90.0, 0.0, rng.randf_range(-2.0, 2.0))
+			a["depart_x"] = cote
+			if rng.randf() < 0.3:
+				a["sante"] = "incube"
+				a["inf"] = rng.randf_range(0.1, 1.5) * Clock.HOUR
+				a["mort_dans"] = rng.randf_range(0.2, 1.0) * Clock.HOUR
+			events.append({"type": "apparait", "id": a["id"]})
+		"survie":
+			var jours := maxf(0.0, (_t - annonce_t) / Clock.DAY)
+			_arrival = rng.randf_range(1.0, 3.0) * Clock.HOUR / (1.0 + jours * 0.25)
+			if _count_near("zombie", pres, 90.0) < 10 + int(jours * 2.0):
+				for i in rng.randi_range(1, 2 + int(jours * 0.5)):
+					var z := spawn_zombie(Vector3(cote, 0.0, rng.randf_range(-12.0, 12.0)), rng.randf_range(12.0, 70.0) * Clock.HOUR)
+					z["mode"] = "walk"
+					z["but"] = Vector3(pres.x + rng.randf_range(-30.0, 30.0), 0.0, rng.randf_range(-12.0, 12.0))
+		_:
+			_arrival = Clock.HOUR
+
+
+# --- Outils ---
+
+func _move_abstract(a: Dictionary, dt: float, speed: float) -> void:
+	if a["mode"] in ["idle", "sleep", "hide", "sick", "sit", "dead", "attack", "stagger"]:
+		return
+	var pos: Vector3 = a["pos"]
+	var but: Vector3 = a["but"]
+	var to := Vector3(but.x - pos.x, 0.0, but.z - pos.z)
+	var dist := to.length()
+	if dist < 0.05:
+		return
+	var pas := minf(dist, speed * dt / Clock.SCALE)
+	a["pos"] = pos + to / dist * pas
+	a["yaw"] = atan2(-to.x, -to.z)
+
+
+static func _arrived(pos: Vector3, but: Vector3) -> bool:
+	return Vector2(pos.x - but.x, pos.z - but.z).length() < 0.7
+
+
+static func _clamp_zone(p: Vector3) -> Vector3:
+	return Vector3(clampf(p.x, -Layout.WORLD_X, Layout.WORLD_X), 0.0, clampf(p.z, -30.0, 30.0))
+
+
+func _near_player(pos: Vector3, rayon: float) -> bool:
+	for p: Vector3 in _players:
+		if absf(p.x - pos.x) < rayon and absf(p.z - pos.z) < rayon:
+			return true
+	return false
+
+
+func _count_near(kind: String, pos: Vector3, rayon: float) -> int:
+	var n := 0
+	for id in actors:
+		var a: Dictionary = actors[id]
+		if a["kind"] == kind and a["mode"] != "dead" and absf((a["pos"] as Vector3).x - pos.x) < rayon:
+			n += 1
+	return n

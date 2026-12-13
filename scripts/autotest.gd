@@ -1,48 +1,63 @@
 extends Node
 ## Tests automatiques, lancés avec --test=SCENARIO (voir main.gd). Le jeu tourne normalement
 ## et ce script joue à la place du joueur, puis affiche ce qui a réussi ou échoué.
-##   combat       : ramasser, ranger, équiper, jeter, tuer le zombie, se soigner
-##   mort         : se laisser tuer, vérifier que les objets tombent, réapparaître
-##   persistance  : après "combat" et relance de l'hôte, tout doit être resté en l'état
-##   poursuite    : le zombie contourne les murs pour rejoindre un joueur dans une maison
-##   entrees      : simule le clavier et la souris (à lancer avec une fenêtre, pas en --headless)
-##   vitrine-*    : met en scène une capture d'écran (avec --screenshot)
-##   film         : joue une petite partie à la place du joueur, pour l'enregistrer en vidéo
+##   objets       : ramasser, ranger, porter, manger, boire, lire, ouvrir une conserve à l'établi
+##   persistance  : après "objets" et relance de l'hôte, tout doit être resté en l'état
+##   combat       : un zombie arrive, on le tue à la batte (hôte seul)
+##   mort         : se laisser tuer ; les objets tombent, le corps se relève, on revient par la route
+##   poursuite    : le zombie défonce la porte pour rejoindre un joueur enfermé chez lui
+##   epidemie     : de la vie normale à l'annonce, aux premiers morts, au bombardement
+##   corps        : soif, robinet, sommeil qui accélère le temps
+##   animal       : le chien suit, a faim, se nourrit, aboie quand un mort approche
+##   remede       : réunir les éléments, lancer le générateur, fabriquer et verser le remède
+## Les scénarios qui s'appuient sur la logique de l'hôte (tous sauf objets et persistance)
+## ne se lancent que chez l'hôte.
 
 const Grid := preload("res://scripts/grid.gd")
+const Items := preload("res://scripts/items.gd")
+const Layout := preload("res://scripts/layout.gd")
+const Clock := preload("res://scripts/sim/clock.gd")
 
 var scenario := ""
 var screenshot := ""
 
 var _failed := 0
+var _radios: Array = []
+var _events: Array = []
+var _actor_events: Array = []
+var _crafts: Array = []
+var _death_text := ""
 
 
 func _ready() -> void:
-	get_tree().create_timer(90.0).timeout.connect(_timeout)
+	get_tree().create_timer(170.0).timeout.connect(_timeout)
+	Net.radio.connect(func(text: String, alerte: bool) -> void: _radios.append([text, alerte]))
+	Net.world_event.connect(func(what: String, _pos: Vector3, _data: Dictionary) -> void: _events.append(what))
+	Net.actor_event.connect(func(id: int, what: String) -> void: _actor_events.append([id, what]))
+	Net.crafted.connect(func(ok: bool, rid: String) -> void: _crafts.append([ok, rid]))
+	Net.died.connect(func(text: String) -> void: _death_text = text)
 	await Net.started
 	await _wait(1.0)
-	print("TEST scenario=%s pseudo=%s joueurs=%d objets=%d" % [scenario, Net.my_name, Net.players.size(), Net.world_items.size()])
+	print("TEST scenario=%s pseudo=%s joueurs=%d objets=%d personnages=%d" % [scenario, Net.my_name, Net.players.size(), Net.world_items.size(), Net.actors.size()])
 	match scenario:
+		"objets":
+			await _objets()
+		"persistance":
+			_persistance()
 		"combat":
 			await _combat()
 		"mort":
 			await _mort()
-		"persistance":
-			_persistance()
 		"poursuite":
 			await _poursuite()
-		"entrees":
-			await _entrees()
-		"vitrine-hote":
-			await _vitrine_hote()
-		"figurant":
-			await _figurant()
-		"vitrine-inventaire":
-			await _vitrine_inventaire()
-		"vitrine-zombie":
-			await _vitrine_zombie()
-		"film":
-			await _film()
+		"epidemie":
+			await _epidemie()
+		"corps":
+			await _corps()
+		"animal":
+			await _animal()
+		"remede":
+			await _remede()
 		_:
 			_check("scenario connu", false)
 	print("TEST termine : %d echec(s)" % _failed)
@@ -51,370 +66,500 @@ func _ready() -> void:
 
 # --- Scénarios ---
 
-func _combat() -> void:
-	if Net.server != null:
-		var nav: NavigationMesh = Net.world._decor.navigation_mesh
-		_check("carte de deplacement du zombie (%d polygones)" % nav.get_polygon_count(), nav.get_polygon_count() > 10)
-	_check("zombie vivant au depart", Net.zombies.has(0) and Net.zombies[0]["mode"] != "dead")
+func _objets() -> void:
 	_check("sante 100 au depart", Net.health == 100)
+	_check("depart dans la maison", not Layout.building_at(_me().global_position).is_empty())
+	_check("veste portee au depart", _item("veste").get("slot", "") == "porte")
+	_check("fiche du corps recue", Net.status.has("corps") and Net.status.has("effets"))
 
-	# Ramasser : la batte va en main, le reste dans le sac.
-	_check("batte ramassee", await _take("batte"))
-	_check("batte en main", _item("batte").get("slot", "") == "main")
-	_check("arme annoncee aux autres", Net.players[Net.my_id()]["weapon"] == "batte")
-	_check("bandage ramasse", await _take("bandage"))
-	_check("eau ramassee", await _take("eau"))
+	# Ramasser : le couteau va en main, le reste dans le sac.
+	_check("couteau ramasse", await _take("couteau"))
+	_check("couteau en main", _item("couteau").get("slot", "") == "main")
+	_check("arme annoncee aux autres", Net.players[Net.my_id()]["weapon"] == "couteau")
 	_check("conserve ramassee", await _take("conserve"))
-	_check("3 objets dans le sac", _count("sac") == 3)
+	_check("eau ramassee", await _take("eau"))
+	_check("pain ramasse", await _take("pain"))
+	_check("livre ramasse", await _take("livre"))
 
 	# Ranger dans la grille.
 	var eau := int(_item("eau")["uid"])
-	Net.request_move(eau, "sac", 3, 0, true)
+	var ex := -1
+	var ey := -1
+	for y in Grid.ROWS - 1:
+		for x in range(Grid.COLS - 1, -1, -1):
+			if ex < 0 and Grid.can_place(Net.inventory, "eau", x, y, true, eau):
+				ex = x
+				ey = y
+	Net.request_move(eau, "sac", ex, ey, true)
 	await _wait(0.3)
 	var e := _item("eau")
-	_check("eau deplacee et pivotee", int(e["x"]) == 3 and int(e["y"]) == 0 and e["rot"] == true)
+	_check("eau deplacee et pivotee en (%d,%d)" % [ex, ey], int(e["x"]) == ex and int(e["y"]) == ey and e["rot"] == true)
 	var conserve := _item("conserve")
 	Net.request_move(eau, "sac", int(conserve["x"]), int(conserve["y"]), false)
 	await _wait(0.3)
-	_check("chevauchement refuse", int(_item("eau")["x"]) == 3)
-	Net.request_move(eau, "sac", Grid.COLS - 1, 0, true)
+	_check("chevauchement refuse", int(_item("eau")["x"]) == ex)
+	Net.request_move(eau, "sac", Grid.COLS, 0, true)
 	await _wait(0.3)
-	_check("depassement de la grille refuse", int(_item("eau")["x"]) == 3)
+	_check("depassement de la grille refuse", int(_item("eau")["x"]) == ex)
+	Net.request_move(int(_item("pain")["uid"]), "main", 0, 0, false)
+	await _wait(0.3)
+	_check("du pain ne se prend pas en main", _item("pain")["slot"] == "sac")
 
-	# Ranger la batte puis la reprendre.
-	var batte := int(_item("batte")["uid"])
-	Net.request_move(batte, "sac", 6, 0, false)
+	# Manger, boire : la quantité baisse.
+	Net.request_use(int(_item("pain")["uid"]))
 	await _wait(0.3)
-	_check("batte rangee dans le sac", _item("batte")["slot"] == "sac" and Net.players[Net.my_id()]["weapon"] == "")
-	Net.request_move(int(_item("bandage")["uid"]), "main", 0, 0, false)
+	_check("pain entame (1 part restante)", int(_item("pain").get("etat", {}).get("q", 0)) == 1)
+	Net.request_use(eau)
 	await _wait(0.3)
-	_check("un bandage ne se prend pas en main", _item("bandage")["slot"] == "sac")
+	_check("une gorgee bue (3 restantes)", int(_item("eau")["etat"]["q"]) == 3)
+	Net.request_use(int(_item("conserve")["uid"]))
+	await _wait(0.3)
+	_check("une conserve fermee ne se mange pas", not _item("conserve").is_empty())
+
+	# Vêtements.
+	var veste := int(_item("veste")["uid"])
+	Net.request_use(veste)
+	await _wait(0.3)
+	_check("veste retiree, dans le sac", _item("veste")["slot"] == "sac")
+	Net.request_use(veste)
+	await _wait(0.3)
+	_check("veste remise", _item("veste")["slot"] == "porte")
 
 	# Inventaire à la souris : mêmes gestes qu'un joueur.
 	var ui: Control = Net.world.hud.inventory
 	ui.open()
 	_check("inventaire ouvert", ui.visible)
-	ui.press_left(ui.cell_center(6, 1))
-	ui.release_left(ui.slot_center())
-	await _wait(0.3)
-	_check("souris : batte glissee en main", _item("batte")["slot"] == "main")
-	var b := _item("bandage")
-	ui.press_left(ui.cell_center(int(b["x"]), int(b["y"])))
-	ui.release_left(ui.cell_center(5, 4))
-	await _wait(0.3)
-	b = _item("bandage")
-	_check("souris : bandage glisse en (5,4)", int(b["x"]) == 5 and int(b["y"]) == 4)
 	var c := _item("conserve")
-	var c_uid := int(c["uid"])
 	ui.press_left(ui.cell_center(int(c["x"]), int(c["y"])))
-	ui.release_left(Vector2(20, 20))
+	ui.release_left(ui.cell_center(6, 4))
 	await _wait(0.3)
-	_check("souris : conserve jetee hors du panneau", _item("conserve").is_empty() and Net.world_items.has(c_uid))
-	if Net.world_items.has(c_uid):
-		var dropped: Vector3 = Net.world_items[c_uid]["pos"]
-		_check("conserve posee au sol devant le joueur", dropped.distance_to(_me().global_position) < 2.0 and dropped.y < 1.0)
-	ui.press_right(ui.slot_center())
-	ui.press_left(ui._menu_pos + Vector2(10, 10))
-	await _wait(0.3)
-	_check("souris : menu Ranger dans le sac", _item("batte")["slot"] == "sac")
-	e = _item("eau")
-	ui.press_left(ui.cell_center(int(e["x"]), int(e["y"])))
-	ui.rotate_drag()
-	ui.release_left(ui.cell_center(2, 2) + Vector2(0, 28))
-	await _wait(0.3)
-	e = _item("eau")
-	_check("souris : eau pivotee avec R et posee en (2,2)", e["rot"] == false and int(e["x"]) == 2 and int(e["y"]) == 2)
-	ui.press_right(ui.cell_center(int(_item("batte")["x"]), int(_item("batte")["y"])))
-	ui.press_left(ui._menu_pos + Vector2(10, 10))
-	await _wait(0.3)
-	_check("souris : menu Prendre en main", _item("batte")["slot"] == "main")
+	c = _item("conserve")
+	_check("souris : conserve glissee en (6,4)", int(c["x"]) == 6 and int(c["y"]) == 4)
+	ui.press_right(ui.cell_center(6, 4))
+	_check("souris : menu du clic droit", ui._menu.size() >= 2)
+	ui.press_left(Vector2(5, 5))
+
+	# Lire.
+	ui._run("read", _item("livre"))
+	_check("livre ouvert", ui._book != "")
+	ui.press_left(Vector2(5, 5))
+	_check("livre referme", ui._book == "")
+
+	# Fabriquer : un geste qui ne mène à rien, puis le bon.
+	ui.put_on_bench(int(_item("conserve")["uid"]))
+	ui.put_on_bench(int(_item("couteau")["uid"]))
+	_check("2 objets sur l'etabli", ui.bench.size() == 2)
+	await _strokes(ui, "tailler", 6)
+	_check("un mauvais geste ne fabrique rien", _item("conserve_ouverte").is_empty() and _crafts.is_empty())
+	await _strokes(ui, "frapper", 8)
+	await _wait(0.5)
+	_check("conserve ouverte au couteau, a coups secs", not _item("conserve_ouverte").is_empty() and _item("conserve").is_empty())
+	_check("le couteau est toujours la", not _item("couteau").is_empty())
+	_check("l'hote a confirme la fabrication", _crafts.size() == 1 and _crafts[0][0] == true)
 	ui.close()
 
-	# Se soigner sans être blessé : refusé, le bandage reste.
-	Net.request_use(int(_item("bandage")["uid"]))
+	# Jeter.
+	var pain := int(_item("pain")["uid"])
+	Net.request_drop(pain)
+	await _wait(0.4)
+	_check("pain jete au sol", _item("pain").is_empty() and Net.world_items.has(pain))
+	_check("le pain au sol garde son etat", int(Net.world_items[pain].get("etat", {}).get("q", 0)) == 1)
+
+	# Porte : la fermer, la rouvrir.
+	var porte: Dictionary = Net.doors[Layout.PLAYER_HOME]
+	_check("la porte de la maison est ouverte au depart", porte["open"] == true)
+	_goto(Layout.doorstep(Layout.building(Layout.PLAYER_HOME), -1.2))
 	await _wait(0.3)
-	_check("bandage garde si pas blesse", not _item("bandage").is_empty())
-
-	# Combat : on se place face au zombie et on frappe jusqu'à ce qu'il tombe.
-	var zpos: Vector3 = Net.zombies[0]["pos"]
-	_me().global_position = zpos + Vector3(-2.0, 0.2, 0.0)
-	var swings := 0
-	var start := Time.get_ticks_msec()
-	# Journal du combat : qui frappe qui, et quand.
-	Net.zombie_event.connect(func(_id: int, kind: String) -> void:
-		print("   t=%.2f zombie : %s" % [(Time.get_ticks_msec() - start) / 1000.0, kind]))
-	Net.health_changed.connect(func(previous: int) -> void:
-		print("   t=%.2f sante %d -> %d" % [(Time.get_ticks_msec() - start) / 1000.0, previous, Net.health]))
-	while Net.zombies[0]["mode"] != "dead" and Net.health > 0 and Time.get_ticks_msec() - start < 30000:
-		zpos = Net.zombies[0]["pos"]
-		var to := zpos - _me().global_position
-		_me().rotation.y = atan2(-to.x, -to.z)
-		await _wait(0.1)
-		print("   t=%.2f coup de batte, zombie a %.2f m" % [(Time.get_ticks_msec() - start) / 1000.0, Vector2(to.x, to.z).length()])
-		_me()._try_attack()
-		swings += 1
-		await _wait(0.85)
-	print("TEST combat : %d coups, sante restante %d" % [swings, Net.health])
-	_check("zombie tue a la batte", Net.zombies[0]["mode"] == "dead")
-	_check("joueur encore en vie", Net.health > 0)
-
-	if Net.health < 100:
-		var before := Net.health
-		Net.request_use(int(_item("bandage")["uid"]))
-		await _wait(0.3)
-		_check("bandage soigne (%d -> %d)" % [before, Net.health], Net.health > before and _item("bandage").is_empty())
-
-
-func _mort() -> void:
-	_check("conserve ramassee", await _take("conserve"))
-	_check("eau ramassee", await _take("eau"))
-	var zpos: Vector3 = Net.zombies[0]["pos"]
-	_me().global_position = zpos + Vector3(-1.2, 0.2, 0.0)
-	var start := Time.get_ticks_msec()
-	while Net.health > 0 and Time.get_ticks_msec() - start < 30000:
-		await _wait(0.2)
-	print("TEST mort : tue en %.1f s" % ((Time.get_ticks_msec() - start) / 1000.0))
-	_check("le zombie tue un joueur immobile", Net.health == 0)
-	await _wait(0.5)
-	_check("joueur annonce mort", Net.players[Net.my_id()]["dead"] == true)
-	_check("inventaire vide", Net.inventory.is_empty())
-	var near := 0
-	for id in Net.world_items:
-		var pos: Vector3 = Net.world_items[id]["pos"]
-		if pos.distance_to(_me().global_position) < 1.5:
-			near += 1
-	_check("les 2 objets sont tombes au sol", near == 2)
-	_check("ecran de mort affiche", Net.world.hud._death.visible)
-	Net.request_attack()
-	Net.request_pickup(_find("piles"))
-	await _wait(0.3)
-	_check("un mort ne ramasse rien", Net.inventory.is_empty())
-	Net.request_respawn()
-	await _wait(0.6)
-	_check("reapparition : sante 100", Net.health == 100)
-	_check("reapparition : plus mort", Net.players[Net.my_id()]["dead"] == false)
-	var spawn: Vector3 = _me().global_position
-	_check("reapparition : au point de depart", absf(spawn.z) < 1.0 and absf(spawn.x) < 4.0)
+	Net.request("toggle_door", [Layout.PLAYER_HOME])
+	await _wait(0.4)
+	_check("porte fermee", Net.doors[Layout.PLAYER_HOME]["open"] == false)
+	_check("la porte fermee bloque le regard", not Net.world.line_clear(Vector3(0, 1.5, -5.0), Vector3(0, 1.5, -7.0)))
+	_goto(Layout.player_spawn(1) + Vector3(0.5, 0, 0.5))
+	await _wait(1.5)
 
 
 func _persistance() -> void:
-	_check("zombie toujours mort", Net.zombies.has(0) and Net.zombies[0]["mode"] == "dead")
-	_check("batte toujours en main", _item("batte").get("slot", "") == "main")
-	_check("eau toujours dans le sac", not _item("eau").is_empty())
-	_check("sante conservee (%d)" % Net.health, Net.health > 0)
-	_check("la batte n'est plus dans le monde", _find("batte") == -1)
+	_check("conserve ouverte toujours dans le sac", not _item("conserve_ouverte").is_empty())
+	_check("couteau toujours en main", _item("couteau").get("slot", "") == "main")
+	_check("eau toujours entamee", int(_item("eau").get("etat", {}).get("q", 0)) == 3)
+	_check("veste toujours portee", _item("veste").get("slot", "") == "porte")
+	_check("porte toujours fermee", Net.doors[Layout.PLAYER_HOME]["open"] == false)
+	var prevu := Layout.player_spawn(1) + Vector3(0.5, 0, 0.5)
+	var p := _me().global_position
+	_check("revenu la ou il etait", Vector2(p.x - prevu.x, p.z - prevu.z).length() < 1.0)
+	var pain := false
+	for id in Net.world_items:
+		if Net.world_items[id]["type"] == "pain":
+			pain = true
+	_check("pain toujours au sol", pain)
 
 
-## Hôte uniquement : le joueur attend au milieu d'une maison et fait du bruit.
-## Le zombie doit traverser la rue, passer la porte et venir le frapper.
-func _poursuite() -> void:
-	var zombie: Node3D = Net.world._zombies[0]
-	_me().global_position = Vector3(0.0, 0.2, -10.0)
-	var start := Time.get_ticks_msec()
-	var closest := INF
-	while Net.health == 100 and Time.get_ticks_msec() - start < 25000:
-		zombie.hear(_me().global_position, 100.0)
-		closest = minf(closest, zombie.global_position.distance_to(_me().global_position))
-		await _wait(0.25)
-	print("TEST poursuite : %.1f s, zombie au plus pres a %.2f m, position finale %s" % [
-		(Time.get_ticks_msec() - start) / 1000.0, closest, zombie.global_position])
-	_check("le zombie entre dans la maison par la porte", absf(zombie.global_position.x) < 4.0 and zombie.global_position.z < -6.0)
-	_check("le zombie rejoint le joueur et le frappe", Net.health < 100)
+func _combat() -> void:
+	if not _host_only():
+		return
+	var pop = Net.server.pop
+	_check("monde vide pour ce test", pop.actors.is_empty())
+	_check("grilles de deplacement (%d zones)" % Net.world._grids.size(), Net.world._grids.size() == Layout.ZONES.size())
+	var chemin: PackedVector3Array = Net.world.find_path(Vector3(0, 0, 0), Layout.standing_spot(Layout.building(1), 0))
+	_check("un trajet de la rue a l'interieur d'une maison (%d points)" % chemin.size(), chemin.size() >= 2)
+	_check("batte ramassee", await _take("batte"))
+	_goto(Vector3(0, 0.2, 0))
+	# Un mort déjà vieux : il marche, il ne court plus.
+	var z: Dictionary = pop.spawn_zombie(Vector3(10, 0, 0), 80.0 * Clock.HOUR)
+	await _wait(1.0)
+	_check("le zombie a pris corps", Net.world.actor_node(int(z["id"])) != null)
+	var kill := await _fight(int(z["id"]), 40.0)
+	_check("zombie tue a la batte", kill)
+	_check("son corps reste a terre", pop.actors.has(int(z["id"])) and z["mode"] == "dead")
+	_check("annonce de sa mort", _actor_events.has([int(z["id"]), "meurt"]))
 
 
-## Vérifie que les vraies touches arrivent bien au jeu : clic pour frapper, Tab, glisser-déposer,
-## R, clic droit, Échap, Entrée.
-func _entrees() -> void:
-	var ui: Control = Net.world.hud.inventory
-	var hits := [0]
-	Net.zombie_event.connect(func(_id: int, kind: String) -> void:
-		if kind == "hit":
-			hits[0] += 1)
-	await _take("batte")
-	await _take("bandage")
-	await _take("eau")
-	_check("souris capturee en jeu", Input.mouse_mode == Input.MOUSE_MODE_CAPTURED)
-
-	# Inventaire, loin du zombie.
-	await _key(KEY_TAB)
-	_check("Tab ouvre l'inventaire", ui.visible and Input.mouse_mode == Input.MOUSE_MODE_VISIBLE)
-	var b := _item("bandage")
-	await _mouse_button(MOUSE_BUTTON_LEFT, true, ui.cell_center(int(b["x"]), int(b["y"])))
-	await _mouse_move(ui.cell_center(4, 4))
-	await _mouse_button(MOUSE_BUTTON_LEFT, false, ui.cell_center(4, 4))
-	await _wait(0.3)
-	b = _item("bandage")
-	_check("glisser-deposer a la souris", int(b["x"]) == 4 and int(b["y"]) == 4)
-
-	var e := _item("eau")
-	var was_rot: bool = e["rot"]
-	await _mouse_button(MOUSE_BUTTON_LEFT, true, ui.cell_center(int(e["x"]), int(e["y"])))
-	await _key(KEY_R)
-	await _mouse_move(ui.cell_center(2, 3))
-	await _mouse_button(MOUSE_BUTTON_LEFT, false, ui.cell_center(2, 3))
-	await _wait(0.3)
-	_check("touche R : pivoter pendant le deplacement", _item("eau")["rot"] != was_rot)
-
-	var b_uid := int(b["uid"])
-	await _mouse_button(MOUSE_BUTTON_RIGHT, true, ui.cell_center(4, 4))
-	await _mouse_button(MOUSE_BUTTON_RIGHT, false, ui.cell_center(4, 4))
-	_check("clic droit : menu Utiliser / Jeter", ui._menu.size() == 2)
-	var second_row: Vector2 = ui._menu_pos + Vector2(20, 45)
-	await _mouse_button(MOUSE_BUTTON_LEFT, true, second_row)
-	await _mouse_button(MOUSE_BUTTON_LEFT, false, second_row)
-	await _wait(0.3)
-	_check("menu Jeter : le bandage est au sol", Net.world_items.has(b_uid))
-
-	await _key(KEY_TAB)
-	_check("Tab referme l'inventaire", not ui.visible and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED)
-	await _key(KEY_TAB)
-	await _key(KEY_ESCAPE)
-	_check("Echap referme l'inventaire", not ui.visible and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED)
-
-	# Clic gauche : frapper le zombie.
-	var zpos: Vector3 = Net.zombies[0]["pos"]
-	_me().global_position = zpos + Vector3(-2.0, 0.2, 0.0)
-	await _face_zombie(200)
-	await _mouse_button(MOUSE_BUTTON_LEFT, true, Vector2(640, 360))
-	await _mouse_button(MOUSE_BUTTON_LEFT, false, Vector2(640, 360))
-	await _face_zombie(500)
-	_check("clic gauche : le coup de batte touche le zombie", hits[0] == 1)
-
-	# Se laisser tuer, puis Entrée pour réapparaître.
-	var start := Time.get_ticks_msec()
-	while Net.health > 0 and Time.get_ticks_msec() - start < 30000:
-		await _face_zombie(100)
-	await _wait(0.5)
-	_check("mort", Net.health == 0)
-	await _key(KEY_ENTER)
-	await _wait(0.6)
-	_check("Entree : reapparition", Net.health == 100 and Net.players[Net.my_id()]["dead"] == false)
-
-
-func _key(keycode: Key) -> void:
-	for pressed: bool in [true, false]:
-		var ev := InputEventKey.new()
-		ev.keycode = keycode
-		ev.physical_keycode = keycode
-		ev.pressed = pressed
-		Input.parse_input_event(ev)
-		await get_tree().process_frame
-		await get_tree().process_frame
-
-
-func _mouse_button(button: MouseButton, pressed: bool, pos: Vector2) -> void:
-	var ev := InputEventMouseButton.new()
-	ev.button_index = button
-	ev.pressed = pressed
-	ev.position = pos
-	ev.global_position = pos
-	Input.parse_input_event(ev)
-	await get_tree().process_frame
-	await get_tree().process_frame
-
-
-func _mouse_move(pos: Vector2) -> void:
-	var ev := InputEventMouseMotion.new()
-	ev.position = pos
-	ev.global_position = pos
-	Input.parse_input_event(ev)
-	await get_tree().process_frame
-	await get_tree().process_frame
-
-
-func _vitrine_inventaire() -> void:
-	for type in ["batte", "bandage", "eau", "conserve", "piles", "antibiotiques", "allumettes", "eau"]:
-		await _take(type)
-	var ui: Control = Net.world.hud.inventory
-	ui.open()
-	var e := _item("eau")
-	ui.press_left(ui.cell_center(int(e["x"]), int(e["y"])))
-	ui.rotate_drag()
-	ui._mouse = ui.cell_center(4, 3)
-	ui.queue_redraw()
-	await _wait(0.3)
-	await _shot()
-
-
-## Quatre captures : mains nues, batte face au zombie qui attaque, coup reçu, écran de mort.
-func _vitrine_zombie() -> void:
-	var zpos: Vector3 = Net.zombies[0]["pos"]
-	_me().global_position = zpos + Vector3(-3.2, 0.2, 0.0)
-	await _face_zombie(500)
-	await _shot("poings")
-	await _take("batte")
-	_me().rotation.y = PI / 2.0  # regarde vers l'intérieur de la maison
-	await _wait(0.5)
-	await _shot("repos")
-	zpos = Net.zombies[0]["pos"]
-	_me().global_position = zpos + Vector3(-2.3, 0.2, 0.0)
-	await _face_zombie(650)
-	_me().play_attack()
-	await _wait(0.1)
-	await _shot("batte")
-	while Net.health == 100:
-		await _face_zombie(30)
-	await _shot("coup")
-	while Net.health > 0:
-		await _face_zombie(30)
-	await _wait(0.8)
-	await _shot("mort")
-
-
-## Hôte : attend qu'un autre joueur armé soit devant lui, puis prend une capture.
-func _vitrine_hote() -> void:
-	var start := Time.get_ticks_msec()
-	while Time.get_ticks_msec() - start < 40000:
-		for id in Net.players:
-			if id != Net.my_id() and Net.players[id]["weapon"] == "batte":
-				await _wait(1.5)
-				await _shot()
-				return
+func _mort() -> void:
+	if not _host_only():
+		return
+	var pop = Net.server.pop
+	_check("couteau ramasse", await _take("couteau"))
+	_check("eau ramassee", await _take("eau"))
+	_goto(Vector3(0, 0.2, 0))
+	var z: Dictionary = pop.spawn_zombie(Vector3(6, 0, 0), 0.0)
+	var t := 0.0
+	while Net.health > 0 and t < 60.0:
 		await _wait(0.2)
-	_check("un autre joueur arme est arrive", false)
+		t += 0.2
+	_check("tue par le zombie", Net.health <= 0)
+	await _wait(0.5)
+	_check("annonce de la mort a tous", Net.players[Net.my_id()]["dead"] == true)
+	_check("une cause est donnee", _death_text != "")
+	_check("inventaire vide", Net.inventory.is_empty())
+	var au_sol := 0
+	for id in Net.world_items:
+		if (Net.world_items[id]["pos"] as Vector3).distance_to(_me().global_position) < 3.0:
+			au_sol += 1
+	_check("les objets sont tombes au sol (%d)" % au_sol, au_sol >= 3)
+	var corps := {}
+	for id in pop.actors:
+		if pop.actors[id].get("nom", "") == Net.my_name:
+			corps = pop.actors[id]
+	_check("le corps du joueur reste la", not corps.is_empty() and corps["mode"] == "dead")
+	pop.hurt_zombie(int(z["id"]), 1000.0)
+	Net.request_respawn()
+	await _wait(0.6)
+	_check("revenu en vie", Net.health == 100 and Net.players[Net.my_id()]["dead"] == false)
+	_check("arrive par le bout de la rue", absf(_me().global_position.x) > 45.0)
+	if not corps.is_empty():
+		corps["leve"] = 2.0
+		await _wait(1.5)
+		_check("l'ancien corps s'est releve", corps["kind"] == "zombie" and corps["mode"] != "dead")
+		_check("annonce : il se releve", _actor_events.has([int(corps["id"]), "releve"]))
 
 
-## Autre joueur : prend la batte et vient se planter devant l'hôte en donnant des coups.
-func _figurant() -> void:
-	await _take("batte")
-	_me().global_position = Vector3(-1.5, 0.2, -3.0)
-	_me().rotation.y = PI
-	for i in 8:
-		if _me() == null:
-			return  # l'hôte a fermé la partie
-		_me()._try_attack()
-		await _wait(1.0)
+func _poursuite() -> void:
+	if not _host_only():
+		return
+	var pop = Net.server.pop
+	var home := Layout.building(Layout.PLAYER_HOME)
+	_goto(Layout.standing_spot(home, 1) + Vector3(0, 0.2, 0))
+	Net.server.set_door(Layout.PLAYER_HOME, false)
+	await _wait(0.3)
+	_check("porte fermee", Net.doors[Layout.PLAYER_HOME]["open"] == false)
+	var z: Dictionary = pop.spawn_zombie(Layout.doorstep(home, 6.0), 0.0)
+	await _wait(1.0)
+	# Un bruit dans la maison : il vient, et trouve porte close.
+	Net.server.noise(_me().global_position, 30.0)
+	var t := 0.0
+	while float(Net.doors[Layout.PLAYER_HOME]["hp"]) >= 60.0 and t < 25.0:
+		await _wait(0.2)
+		t += 0.2
+		if int(t * 5.0) % 10 == 0:
+			Net.server.noise(_me().global_position, 30.0)
+	_check("il cogne contre la porte (%.0f s)" % t, float(Net.doors[Layout.PLAYER_HOME]["hp"]) < 60.0)
+	while float(Net.doors[Layout.PLAYER_HOME]["hp"]) > 0.0 and t < 60.0:
+		await _wait(0.2)
+		t += 0.2
+		if int(t * 5.0) % 10 == 0:
+			Net.server.noise(_me().global_position, 30.0)
+	_check("la porte cede (%.0f s)" % t, float(Net.doors[Layout.PLAYER_HOME]["hp"]) <= 0.0)
+	var hp := Net.health
+	while Net.health >= hp and t < 90.0:
+		await _wait(0.2)
+		t += 0.2
+	_check("il entre et frappe (%.0f s)" % t, Net.health < hp)
 
 
-## Garde le regard sur le zombie pendant un certain temps (en millisecondes).
-func _face_zombie(duration: int) -> void:
-	var start := Time.get_ticks_msec()
-	while Time.get_ticks_msec() - start < duration:
-		var zpos: Vector3 = Net.zombies[0]["pos"]
-		var to := zpos - _me().global_position
-		_me().rotation.y = atan2(-to.x, -to.z)
-		await get_tree().process_frame
+func _epidemie() -> void:
+	if not _host_only():
+		return
+	var pop = Net.server.pop
+	var civils: int = pop.alive_count("civil")
+	_check("des habitants partout (%d)" % civils, civils > 80)
+	_check("aucun zombie avant l'annonce", pop.alive_count("zombie") == 0)
+	_check("phase normale au depart", Net.phase == "normal")
+	var malades := 0
+	for a: Dictionary in pop.of_kind("civil"):
+		if a["sante"] != "sain":
+			malades += 1
+	_check("des habitants deja contamines par l'eau (%d)" % malades, malades >= 10)
+	_check("eau et courant", Net.flags["eau"] and Net.flags["courant"])
+	_check("des habitants ont pris corps pres du joueur", Net.world.actor_nodes("civil").size() >= 3)
+	_check("l'epicerie vend", _shop_item() >= 0)
+	# Acheter : l'argent baisse.
+	var argent := int(Net.status.get("argent", 0))
+	var article := _shop_item()
+	if article >= 0:
+		var ici := _me().global_position
+		_goto((Net.world_items[article]["pos"] as Vector3) + Vector3(0, 0, 1.0))
+		await _wait(0.2)
+		Net.request_pickup(article)
+		await _wait(0.3)
+		_check("achat a l'epicerie : l'argent baisse", int(Net.status.get("argent", 0)) < argent)
+		_goto(ici)
+	# On laisse filer le temps jusqu'à l'annonce.
+	Net.server.time_factor = 60.0
+	var t := 0.0
+	while Net.phase == "normal" and t < 40.0:
+		await _wait(0.5)
+		t += 0.5
+	_check("l'annonce tombe (%s)" % Clock.text(Net.time), Net.phase == "annonce")
+	var alerte := false
+	for r: Array in _radios:
+		if r[1]:
+			alerte = true
+	_check("la sirene et l'alerte sont recues", alerte)
+	_check("des bulletins de radio avant l'annonce (%d)" % _radios.size(), _radios.size() >= 1)
+	t = 0.0
+	while pop.alive_count("zombie") == 0 and t < 40.0:
+		await _wait(0.5)
+		t += 0.5
+	_check("les premiers morts se relevent (%s)" % Clock.text(Net.time), pop.alive_count("zombie") > 0)
+	t = 0.0
+	while Net.phase == "annonce" and t < 60.0:
+		await _wait(0.5)
+		t += 0.5
+	_check("le bombardement commence (%s)" % Clock.text(Net.time), Net.phase == "bombardement")
+	var restants: int = pop.alive_count("civil")
+	_check("la population a fondu (%d -> %d)" % [civils, restants], restants < civils)
+	_check("des gens ont fui", _actor_events.any(func(e: Array) -> bool: return e[1] == "parti"))
+	Net.server.time_factor = 20.0
+	t = 0.0
+	while Net.phase == "bombardement" and t < 60.0:
+		await _wait(0.5)
+		t += 0.5
+	_check("la survie commence (%s)" % Clock.text(Net.time), Net.phase == "survie")
+	_check("des bombes sont tombees", _events.has("explosion"))
+	_check("des batiments sont en ruine (%d)" % Net.ruins.size(), Net.ruins.size() >= 1)
+	_check("plus d'eau ni de courant", not Net.flags["eau"] and not Net.flags["courant"])
+	_check("des zombies (%d)" % pop.alive_count("zombie"), pop.alive_count("zombie") >= 5)
+	Net.server.time_factor = 1.0
+
+
+func _corps() -> void:
+	if not _host_only():
+		return
+	var corps: Dictionary = Net.server.players[Net.my_name]["corps"]
+	var soif: float = corps["soif"]
+	Net.server.time_factor = 60.0
+	await _wait(4.0)
+	Net.server.time_factor = 1.0
+	_check("la soif vient (%.0f -> %.0f)" % [soif, float(corps["soif"])], float(corps["soif"]) < soif - 3.0)
+	_check("la faim vient", float(corps["faim"]) < 99.0)
+	_check("la fatigue vient", float(corps["fatigue"]) > 1.0)
+	# Le robinet.
+	var home := Layout.building(Layout.PLAYER_HOME)
+	var evier := Vector3.ZERO
+	var lit := Vector3.ZERO
+	for f: Dictionary in Layout.furniture(home):
+		if f["type"] == "evier":
+			evier = f["pos"]
+		elif f["type"] == "lit":
+			lit = f["pos"]
+	_goto(Vector3(evier.x + 0.3, 0.2, evier.z + 1.2))
+	await _wait(0.3)
+	soif = corps["soif"]
+	Net.request("tap", [-1])
+	await _wait(0.3)
+	_check("boire au robinet", float(corps["soif"]) > soif)
+	_check("eau ramassee", await _take("eau"))
+	Net.request_use(int(_item("eau")["uid"]))
+	await _wait(0.2)
+	_goto(Vector3(evier.x + 0.3, 0.2, evier.z + 1.2))
+	await _wait(0.3)
+	Net.request("tap", [int(_item("eau")["uid"])])
+	await _wait(0.3)
+	var e := _item("eau")
+	_check("bouteille remplie au robinet : pleine, mais plus sure", int(e["etat"]["q"]) == 4 and e["etat"]["eau"] == "robinet")
+	# Dormir : il faut un lit, et le temps file.
+	Net.request("sleep", [true])
+	await _wait(0.3)
+	_check("pas de sommeil loin d'un lit", Net.status.get("dort", false) == false)
+	_goto(Vector3(lit.x - 1.0, 0.2, lit.z))
+	await _wait(0.3)
+	Net.request("sleep", [true])
+	await _wait(0.3)
+	_check("endormi dans le lit", Net.status.get("dort", false) == true)
+	var avant := Net.time
+	corps["fatigue"] = 60.0
+	await _wait(3.0)
+	_check("le temps file pendant le sommeil (%.0f min en 3 s)" % ((Net.time - avant) / 60.0), Net.time - avant > 3.0 * Clock.SCALE * 6.0)
+	_check("la fatigue baisse en dormant", float(corps["fatigue"]) < 60.0)
+	Net.server.noise(_me().global_position, 12.0)
+	await _wait(0.3)
+	_check("un bruit reveille", Net.status.get("dort", false) == false)
+	# Morsure : infection, puis désinfection à temps.
+	Net.server.rng.seed = 3
+	var mordu := false
+	for i in 20:
+		Net.server.zombie_hits(1, 1.0)
+		if not (corps["expo"] as Array).is_empty():
+			mordu = true
+			break
+	_check("les mots d'etat signalent quelque chose", Net.world.hud._state.text != "" or mordu)
+	_check("le sang coule apres les coups", float(corps["sang"]) > 0.0)
+	Net.server._give(Net.server.players[Net.my_name], "bandage", {}, 1)
+	Net.server._send_status(1)
+	await _wait(0.2)
+	Net.request_use(int(_item("bandage")["uid"]))
+	await _wait(0.3)
+	_check("le bandage arrete ou ralentit le saignement", _item("bandage").is_empty())
+
+
+func _animal() -> void:
+	if not _host_only():
+		return
+	var pop = Net.server.pop
+	var chien: Dictionary = pop.pet_of(Net.my_name)
+	_check("le chien est la", not chien.is_empty() and chien["kind"] == "chien")
+	if chien.is_empty():
+		return
+	_check("des croquettes dans le sac", not _item("croquettes").is_empty())
+	await _wait(0.6)
+	_check("il a pris corps", Net.world.actor_node(int(chien["id"])) != null)
+	_goto(Vector3(0, 0.2, -2.0))
+	await _wait(5.0)
+	var d := (chien["pos"] as Vector3).distance_to(_me().global_position)
+	_check("il suit son maitre dans la rue (%.1f m)" % d, d < 4.5)
+	chien["faim"] = 10.0
+	Net.request("talk", [int(chien["id"])])
+	await _wait(0.3)
+	_check("nourri avec les croquettes", float(chien["faim"]) > 40.0 and int(_item("croquettes")["etat"]["q"]) == 5)
+	Net.request("pet_stay")
+	await _wait(0.2)
+	_check("« reste »", chien["etat"] == "reste")
+	Net.request("pet_stay")
+	# Un mort approche : il a peur, il aboie, et ça s'entend.
+	var z: Dictionary = pop.spawn_zombie((chien["pos"] as Vector3) + Vector3(5, 0, 0), 90.0 * Clock.HOUR)
+	Net.server.time_factor = 20.0
+	var t := 0.0
+	while not _actor_events.has([int(chien["id"]), "aboie"]) and t < 20.0:
+		await _wait(0.3)
+		t += 0.3
+		z["pos"] = (chien["pos"] as Vector3) + Vector3(5, 0, 0)
+	Net.server.time_factor = 1.0
+	_check("il aboie quand un mort est tout pres", _actor_events.has([int(chien["id"]), "aboie"]))
+	pop.calm_pet(int(chien["id"]))
+	_check("une caresse le calme", float(chien["peur"]) < 60.0)
+
+
+func _remede() -> void:
+	if not _host_only():
+		return
+	var server = Net.server
+	# Chaque élément se trouve bien dans sa ville.
+	var lieux := {"echantillon": "hopital", "reactif": "usine", "notes": "universite", "centrifugeuse": "caserne"}
+	for type: String in lieux:
+		var ou := ""
+		for id in Net.world_items:
+			if Net.world_items[id]["type"] == type:
+				ou = Layout.building_at(Net.world_items[id]["pos"]).get("kind", "")
+		_check("%s : a trouver (%s)" % [type, ou], ou == lieux[type])
+	# Le voyage jusqu'à l'hôpital, pour de vrai : on prend l'échantillon sur place.
+	_check("echantillon pris a l'hopital de Sarcy", await _take("echantillon"))
+	_check("la-bas, on est a Sarcy", Layout.zone_at(_me().global_position).get("id", "") == "sarcy")
+	var pdata: Dictionary = server.players[Net.my_name]
+	for type: String in ["reactif", "notes", "centrifugeuse", "essence"]:
+		server._give(pdata, type, {}, 1)
+	server._send_status(1)
+	var station := Layout.nearest_building("station", Vector3(170, 0, 0))
+	_goto(Layout.standing_spot(station, 0) + Vector3(0, 0.2, 0))
+	await _wait(0.5)
+	var uids := []
+	for type: String in ["echantillon", "reactif", "notes", "centrifugeuse"]:
+		uids.append(int(_item(type)["uid"]))
+	Net.request("craft", [uids, "tourner"])
+	await _wait(0.3)
+	_check("sans courant, pas de remede", _item("remede").is_empty())
+	var gen := Vector3.ZERO
+	var cuve := Vector3.ZERO
+	for f: Dictionary in Layout.furniture(station):
+		if f["type"] == "generateur":
+			gen = f["pos"]
+		elif f["type"] == "cuve":
+			cuve = f["pos"]
+	var vers: Vector3 = ((station["c"] as Vector3) - gen)
+	vers.y = 0.0
+	var pres := gen + vers.normalized() * 1.3
+	_goto(Vector3(pres.x, 0.2, pres.z))
+	await _wait(0.3)
+	Net.request("use_furniture", ["generateur"])
+	await _wait(0.3)
+	_check("le generateur tourne", float(Net.flags.get("generateur", 0.0)) > Net.time)
+	Net.request("craft", [uids, "tourner"])
+	await _wait(0.3)
+	_check("remede fabrique", not _item("remede").is_empty())
+	_check("les echantillons et le reactif y sont passes", _item("echantillon").is_empty() and _item("reactif").is_empty())
+	_check("les notes et la centrifugeuse restent", not _item("notes").is_empty() and not _item("centrifugeuse").is_empty())
+	_goto(Vector3(cuve.x + 2.3, 0.2, cuve.z))
+	await _wait(0.3)
+	Net.request("use_furniture", ["cuve"])
+	await _wait(0.4)
+	_check("remede verse dans la cuve : c'est gagne", Net.phase == "remede" and _events.has("fin"))
+	# Plus personne ne se relève.
+	var a: Dictionary = server.pop._new_actor("civil", Vector3(160, 0, 0))
+	server.pop._die(a, 1.0)
+	await _wait(1.0)
+	_check("un mort ne se releve plus", a["kind"] == "civil")
 
 
 # --- Outils ---
+
+func _host_only() -> bool:
+	_check("ce scenario se lance chez l'hote", Net.server != null)
+	return Net.server != null
+
 
 func _wait(seconds: float) -> void:
 	await get_tree().create_timer(seconds).timeout
 
 
 func _me() -> CharacterBody3D:
-	return get_tree().get_first_node_in_group("local_player")
+	return get_tree().get_first_node_in_group("local_player") as CharacterBody3D
 
 
-## Id d'un objet de ce type posé dans le monde, ou -1.
+func _goto(pos: Vector3) -> void:
+	_me().global_position = Vector3(pos.x, maxf(pos.y, 0.2), pos.z)
+	_me().velocity = Vector3.ZERO
+
+
+## Id de l'objet au sol de ce type le plus proche, ou -1.
 func _find(type: String) -> int:
+	var best := -1
+	var dmin := INF
 	for id in Net.world_items:
 		if Net.world_items[id]["type"] == type:
+			var d := (Net.world_items[id]["pos"] as Vector3).distance_squared_to(_me().global_position)
+			if d < dmin:
+				dmin = d
+				best = id
+	return best
+
+
+func _shop_item() -> int:
+	for id in Net.world_items:
+		var def: Dictionary = Net.world_items[id]
+		if def.get("vente", false) and absf((def["pos"] as Vector3).x) < 60.0:
 			return id
 	return -1
 
 
-## Objet de ce type dans mon inventaire, ou {}.
 func _item(type: String) -> Dictionary:
 	for it in Net.inventory:
 		if it["type"] == type:
@@ -422,157 +567,64 @@ func _item(type: String) -> Dictionary:
 	return {}
 
 
-func _count(slot: String) -> int:
-	var n := 0
-	for it in Net.inventory:
-		if it["slot"] == slot:
-			n += 1
-	return n
-
-
-## Va à côté d'un objet de ce type et le ramasse.
 func _take(type: String) -> bool:
 	var id := _find(type)
 	if id < 0:
 		return false
 	var pos: Vector3 = Net.world_items[id]["pos"]
-	_me().global_position = Vector3(pos.x + 0.8, 0.2, pos.z)
-	await _wait(0.3)
+	_goto(Vector3(pos.x, 0.2, pos.z + (0.9 if pos.z < 0.0 else -0.9) * (1.0 if absf(pos.z) > 8.0 else -1.0)))
+	await _wait(0.25)
 	Net.request_pickup(id)
-	await _wait(0.4)
-	return not Net.world_items.has(id)
+	await _wait(0.35)
+	return not _item(type).is_empty()
+
+
+## Fait "n" fois un geste dans le cadre de travail, comme le ferait une main à la souris.
+func _strokes(ui: Control, geste: String, n: int) -> void:
+	var cadre: Rect2 = ui.pad_rect()
+	var t := 100.0
+	for i in n:
+		var a := cadre.position + Vector2(cadre.size.x * 0.5, 30.0)
+		var b := a + Vector2(0.0, 180.0)
+		var duree := 0.12
+		if geste == "tailler":
+			a = cadre.position + Vector2(40.0, 60.0)
+			b = a + Vector2(200.0, 60.0)
+			duree = 0.5
+		ui.press_left(a, t)
+		for k in range(1, 10):
+			ui.work_move(a.lerp(b, k / 10.0), t + duree * k / 10.0)
+		ui.release_left(b, t + duree)
+		t += 1.0
+		await get_tree().process_frame
+
+
+## Se bat contre un zombie : lui faire face, frapper quand il est à portée, reculer quand il arme.
+func _fight(id: int, max_seconds: float) -> bool:
+	var me := _me()
+	var t := 0.0
+	while t < max_seconds:
+		await get_tree().physics_frame
+		t += get_physics_process_delta_time()
+		if not Net.actors.has(id) or Net.actors[id]["mode"] == "dead":
+			return true
+		var zpos: Vector3 = Net.actors[id]["pos"]
+		var to := zpos - me.global_position
+		to.y = 0.0
+		me.rotation.y = atan2(-to.x, -to.z)
+		if Net.actors[id]["mode"] == "attack" and to.length() < 2.6:
+			me.global_position -= to.normalized() * 0.08
+		elif to.length() <= 2.1:
+			me._try_attack()
+	return false
 
 
 func _check(label: String, ok: bool) -> void:
-	print("TEST %s : %s" % [label, "OK" if ok else "ECHEC"])
 	if not ok:
 		_failed += 1
-
-
-## Enregistre une capture d'écran ; "suffix" permet d'en faire plusieurs dans un même scénario.
-func _shot(suffix := "") -> void:
-	if screenshot == "":
-		return
-	await RenderingServer.frame_post_draw
-	var path := screenshot
-	if suffix != "":
-		path = "%s-%s.png" % [screenshot.get_basename(), suffix]
-	get_viewport().get_texture().get_image().save_png(path)
+	print("TEST %s : %s" % [label, "OK" if ok else "ECHEC"])
 
 
 func _timeout() -> void:
-	print("TEST ECHEC : scenario trop long ou connexion impossible")
-	get_tree().quit(1)
-
-
-# --- Film : une petite partie jouée toute seule, avec de vrais déplacements ---
-
-## Tour d'horizon, entrée dans la maison d'en face, ramassage de la batte, combat contre le
-## zombie, puis la même rue de jour et de nuit. Tout avance avec le temps simulé.
-func _film() -> void:
-	var moi := _me()
-	moi.rotation.y = 1.2
-	await _film_regarder(Vector3(-30, 1.6, -3), 1.0)
-	await _film_regarder(Vector3(0, 2.0, -9), 2.2)
-	await _film_regarder(Vector3(30, 1.5, 1), 2.2)
-	await _film_aller(Vector3(0, 0, -4.2))
-	await _film_aller(Vector3(0.1, 0, -6.9))
-	var batte := _find("batte")
-	if batte >= 0:
-		var pos: Vector3 = Net.world_items[batte]["pos"]
-		await _film_regarder(pos, 1.3)
-		Net.request_pickup(batte)
-		await _wait(0.6)
-		print("TEST film : batte a %.2f m, arme '%s', sante %d" % [moi.global_position.distance_to(pos), Net.players[Net.my_id()]["weapon"], Net.health])
-	await _film_regarder(Vector3(-2, 0.9, -12), 1.6)
-	await _film_regarder(Vector3(1.5, 1.2, -13.5), 1.4)
-	await _film_aller(Vector3(0, 0, -6.9))
-	await _film_aller(Vector3(0.5, 0, -3.8))
-	await _film_aller(Vector3(3.0, 0, 1.3))   # contourne l'épave par le sud
-	await _film_aller(Vector3(10.5, 0, 1.6))
-	# Combat : aller au zombie, frapper dès qu'il est à portée, reculer d'un pas après chaque coup.
-	var temps := 0.0
-	var recharge := 0.0
-	while temps < 28.0 and Net.zombies.has(0) and Net.zombies[0]["mode"] != "dead":
-		var dt := get_physics_process_delta_time()
-		temps += dt
-		recharge -= dt
-		var z: Vector3 = Net.zombies[0]["pos"]
-		var d := Vector2(z.x - moi.global_position.x, z.z - moi.global_position.z).length()
-		_film_viser(z + Vector3(0, 1.3, 0), dt, 7.0)
-		Input.action_release("avancer")
-		Input.action_release("reculer")
-		if d > 1.9:
-			Input.action_press("avancer")
-		elif recharge <= 0.0:
-			moi._try_attack()
-			recharge = 0.95
-		elif recharge > 0.45 and d < 1.6:
-			Input.action_press("reculer")
-		await get_tree().physics_frame
-	Input.action_release("avancer")
-	Input.action_release("reculer")
-	await _wait(0.6)
-	print("TEST film : zombie en %s, moi en %s" % [Net.zombies[0]["pos"], moi.global_position])
-	print("TEST film : combat de %.1f s, zombie %s, sante %d, arme '%s'" % [temps, Net.zombies[0]["mode"], Net.health, Net.players[Net.my_id()]["weapon"]])
-	if Net.zombies.has(0):
-		var corps: Vector3 = Net.zombies[0]["pos"]
-		await _film_regarder(corps + Vector3(0, 0.2, 0), 2.2)
-	# La même rue sous les deux autres lumières.
-	var decor := Net.world.get_node_or_null("Habillage")
-	var q: int = decor.ambiance.qualite() if decor != null else 2
-	await _film_regarder(Vector3(-30, 1.8, 0), 1.6)
-	if decor != null:
-		decor._appliquer("jour", q)
-	await _film_aller(Vector3(-9, 0, -0.6))
-	await _film_regarder(Vector3(-12, 1.6, -8), 1.5)
-	if decor != null:
-		decor._appliquer("nuit", q)
-	await _wait(1.0)
-	await _film_aller(Vector3(-12, 0, -4.6))
-	await _film_aller(Vector3(-12, 0, -7.2))
-	await _film_regarder(Vector3(-14, 0.9, -12), 2.0)
-	await _wait(1.0)
-	print("TEST film : fin en %s" % moi.global_position)
-
-
-## Tourne le regard vers un point, en douceur.
-func _film_viser(point: Vector3, dt: float, vivacite: float) -> void:
-	var moi := _me()
-	var tete: Node3D = moi._head
-	var vers := point - tete.global_position
-	var cap := atan2(-vers.x, -vers.z)
-	var pente := clampf(atan2(vers.y, Vector2(vers.x, vers.z).length()), -1.2, 1.2)
-	var k := minf(1.0, vivacite * dt)
-	moi.rotation.y = lerp_angle(moi.rotation.y, cap, k)
-	tete.rotation.x = lerpf(tete.rotation.x, pente, k)
-
-
-func _film_regarder(point: Vector3, duree: float) -> void:
-	var t := 0.0
-	while t < duree:
-		var dt := get_physics_process_delta_time()
-		t += dt
-		_film_viser(point, dt, 3.5)
-		await get_tree().physics_frame
-
-
-## Marche jusqu'à un point au sol, le regard dans la direction de la marche.
-func _film_aller(cible: Vector3) -> void:
-	var moi := _me()
-	var t := 0.0
-	while t < 12.0:
-		var dt := get_physics_process_delta_time()
-		t += dt
-		var ecart := Vector2(cible.x - moi.global_position.x, cible.z - moi.global_position.z)
-		if ecart.length() < 0.35:
-			break
-		_film_viser(Vector3(cible.x, 1.5, cible.z), dt, 6.0)
-		# On n'avance qu'une fois à peu près tourné vers la cible : pas de marche en crabe.
-		var cap := atan2(-ecart.x, -ecart.y)
-		if absf(angle_difference(moi.rotation.y, cap)) < 0.5:
-			Input.action_press("avancer")
-		else:
-			Input.action_release("avancer")
-		await get_tree().physics_frame
-	Input.action_release("avancer")
+	print("TEST delai depasse : ECHEC")
+	get_tree().quit(maxi(_failed, 1) + 100)

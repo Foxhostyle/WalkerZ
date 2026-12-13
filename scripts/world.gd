@@ -1,46 +1,72 @@
 extends Node3D
-## Le monde : le quartier (identique chez tous les joueurs), les objets posés,
-## les joueurs et les zombies.
+## Le monde : la vallée (identique chez tous les joueurs), les portes, les objets posés,
+## les joueurs et les personnages (zombies, habitants, animaux).
 
 const Player := preload("res://scripts/player.gd")
-const Zombie := preload("res://scripts/zombie.gd")
+const Actor := preload("res://scripts/actor.gd")
 const Hud := preload("res://scripts/hud.gd")
 const Items := preload("res://scripts/items.gd")
 const Layout := preload("res://scripts/layout.gd")
 const Decor := preload("res://scripts/decor.gd")
+const NavGrid := preload("res://scripts/sim/navgrid.gd")
+const Clock := preload("res://scripts/sim/clock.gd")
+const Geo := preload("res://scripts/vitrine/geo.gd")
+
+const EMBODY_RANGE := 70.0    # hôte : un personnage prend corps à cette distance d'un joueur
+const DISEMBODY_RANGE := 85.0 # … et le perd au-delà
+const MAX_BODIES := 70
+const LAYER_DECOR := 1
+const LAYER_OBJECTS := 2      # visé par le regard, pas par les pieds
+const LAYER_ANIMALS := 16
 
 var hud: CanvasLayer
+var decor: Node3D             # l'habillage (absent sans écran)
 
-var _decor: NavigationRegion3D
+var _solid: Node3D
 var _players: Dictionary = {}     # id réseau -> noeud joueur
-var _zombies: Dictionary = {}     # id de zombie -> noeud zombie
+var _actors: Dictionary = {}      # id de personnage -> noeud
 var _item_nodes: Dictionary = {}  # id d'objet -> noeud
+var _door_nodes: Dictionary = {}  # id de porte -> {pivot, leaf, shape, planks}
+var _ruin_nodes: Dictionary = {}
+var _grids: Array = []            # hôte : [{rect, grid}] par zone
+var _sounds: Node
+var _sync := 0.0
+var _light := ""
+var _rain: GPUParticles3D
 
 
 func _ready() -> void:
 	Net.world = self
+	_solid = Node3D.new()
+	_solid.name = "Solide"
+	add_child(_solid)
+	if ResourceLoader.exists("res://scripts/sounds.gd"):
+		_sounds = (load("res://scripts/sounds.gd") as Script).new()
+		add_child(_sounds)
 	_build_environment()
-	_decor = NavigationRegion3D.new()
-	_decor.name = "Decor"
-	add_child(_decor)
-	_build_block()
+	_build_collisions()
+	_build_doors()
 	if Net.server != null:
-		_bake_navigation()
+		_build_grids()
 
 	hud = Hud.new()
 	add_child(hud)
 
 	for id in Net.world_items:
 		_spawn_item(id)
-	for id in Net.zombies:
-		_spawn_zombie(id)
-
 	Net.item_added.connect(_spawn_item)
 	Net.item_removed.connect(_remove_item)
 	Net.players_changed.connect(_sync_players)
-	Net.player_attacked.connect(_on_player_attacked)
-	Net.zombie_event.connect(_on_zombie_event)
+	Net.player_event.connect(_on_player_event)
+	Net.actor_event.connect(_on_actor_event)
+	Net.world_event.connect(_on_world_event)
+	Net.door_changed.connect(_refresh_door)
+	Net.ruins_changed.connect(_refresh_ruins)
+	Net.clock_changed.connect(_on_clock)
 	_sync_players()
+	_sync_actors()
+	_refresh_ruins()
+	_on_clock()
 
 
 func _exit_tree() -> void:
@@ -52,17 +78,35 @@ func _process(delta: float) -> void:
 	for id in _players:
 		if id != Net.my_id() and Net.states.has(id):
 			_players[id].apply_state(Net.states[id], delta)
+	_sync -= delta
+	if _sync <= 0.0:
+		_sync = 0.25
+		_sync_actors()
+		_update_light()
 
 
 # --- Outils pour la logique de l'hôte ---
 
-func zombie_nodes() -> Array:
-	return _zombies.values()
+## Les corps présents d'un certain genre ("zombie", "civil"…).
+func actor_nodes(kind: String) -> Array:
+	var out := []
+	for id in _actors:
+		if _actors[id].kind == kind:
+			out.append(_actors[id])
+	return out
+
+
+func actor_node(id: int) -> Node:
+	return _actors.get(id)
+
+
+func player_node(id: int) -> Node:
+	return _players.get(id)
 
 
 ## Vrai si rien du décor ne se trouve entre les deux points.
 func line_clear(from: Vector3, to: Vector3) -> bool:
-	var query := PhysicsRayQueryParameters3D.create(from, to, 1)
+	var query := PhysicsRayQueryParameters3D.create(from, to, LAYER_DECOR)
 	return get_world_3d().direct_space_state.intersect_ray(query).is_empty()
 
 
@@ -72,16 +116,40 @@ func place_on_ground(feet: Vector3, offset: Vector3, half_height: float) -> Vect
 	var space := get_world_3d().direct_space_state
 	var chest := feet + Vector3(0, 1.0, 0)
 	var spot := chest + offset
-	var wall := space.intersect_ray(PhysicsRayQueryParameters3D.create(chest, spot, 1))
+	var wall := space.intersect_ray(PhysicsRayQueryParameters3D.create(chest, spot, LAYER_DECOR))
 	if not wall.is_empty():
 		var wall_point: Vector3 = wall["position"]
 		spot = wall_point - offset.normalized() * 0.25
-	var below := space.intersect_ray(PhysicsRayQueryParameters3D.create(spot, spot + Vector3(0, -3.0, 0), 1))
+	var below := space.intersect_ray(PhysicsRayQueryParameters3D.create(spot, spot + Vector3(0, -3.0, 0), LAYER_DECOR))
 	var ground := feet.y
 	if not below.is_empty():
 		var ground_point: Vector3 = below["position"]
 		ground = ground_point.y
 	return Vector3(spot.x, ground + half_height, spot.z)
+
+
+## Trajet au sol entre deux points : par la grille de la zone s'ils sont dans la même,
+## en ligne droite sinon (en rase campagne, rien ne gêne).
+func find_path(from: Vector3, to: Vector3) -> PackedVector3Array:
+	for z: Dictionary in _grids:
+		var rect: Rect2 = z["rect"]
+		if rect.has_point(Vector2(from.x, from.z)):
+			if rect.has_point(Vector2(to.x, to.z)):
+				var path: PackedVector3Array = z["grid"].path(from, to)
+				if not path.is_empty():
+					return path
+			break
+	return PackedVector3Array([Vector3(to.x, 0.0, to.z)])
+
+
+func sound(sound_name: String, pos: Variant = null, volume_db := 0.0) -> void:
+	if _sounds != null:
+		_sounds.play(sound_name, pos, volume_db)
+
+
+func sound_loop(sound_name: String, on: bool, volume_db := 0.0) -> void:
+	if _sounds != null:
+		_sounds.loop(sound_name, on, volume_db)
 
 
 # --- Joueurs ---
@@ -94,7 +162,7 @@ func _sync_players() -> void:
 			p.is_local = id == Net.my_id()
 			p.hud = hud
 			p.name = "Joueur%d" % id
-			p.position = Layout.player_spawn(id)
+			p.position = Net.states[id]["pos"] if Net.states.has(id) else Layout.player_spawn(id)
 			add_child(p)
 			_players[id] = p
 		var info: Dictionary = Net.players[id]
@@ -107,27 +175,76 @@ func _sync_players() -> void:
 			_players.erase(id)
 
 
-func _on_player_attacked(peer: int) -> void:
-	# Le joueur local a déjà joué son geste au moment du clic.
-	if peer != Net.my_id() and _players.has(peer):
-		_players[peer].play_attack()
+func _on_player_event(peer: int, what: String) -> void:
+	if not _players.has(peer):
+		return
+	var p: Node3D = _players[peer]
+	match what:
+		"attaque":
+			# Le joueur local a déjà joué son geste au moment du clic.
+			if peer != Net.my_id():
+				p.play_attack()
+			sound("frappe_air", p.global_position)
+		"toux":
+			sound("toux", p.global_position)
+		"vomit":
+			sound("vomit", p.global_position)
 
 
-# --- Zombies ---
+# --- Personnages ---
 
-func _spawn_zombie(id: int) -> void:
-	var z: CharacterBody3D = Zombie.new()
-	z.zombie_id = id
-	z.name = "Zombie%d" % id
-	z.position = Net.zombies[id]["pos"]
-	z.rotation.y = Net.zombies[id]["yaw"]
-	add_child(z)
-	_zombies[id] = z
+## Donne un corps aux personnages proches, le retire à ceux qui s'éloignent ou disparaissent.
+func _sync_actors() -> void:
+	var host := Net.server != null
+	for id in _actors.keys():
+		var node: Node3D = _actors[id]
+		var gone: bool = not Net.actors.has(id) or Net.actors[id]["kind"] != node.kind
+		if not gone and host and not _near_player(Net.actors[id]["pos"], DISEMBODY_RANGE):
+			gone = true
+		if gone:
+			node.queue_free()
+			_actors.erase(id)
+	if _actors.size() >= MAX_BODIES:
+		return
+	for id in Net.actors:
+		if _actors.has(id):
+			continue
+		var a: Dictionary = Net.actors[id]
+		if host and not _near_player(a["pos"], EMBODY_RANGE):
+			continue
+		var node: CharacterBody3D = Actor.new()
+		node.actor_id = id
+		node.name = "Perso%d" % id
+		var pos: Vector3 = a["pos"]
+		if host:
+			pos = _free_spot(pos)
+		node.position = Vector3(pos.x, 0.05, pos.z)
+		node.rotation.y = a["yaw"]
+		add_child(node)
+		_actors[id] = node
+		if _actors.size() >= MAX_BODIES:
+			break
 
 
-func _on_zombie_event(zombie_id: int, kind: String) -> void:
-	if _zombies.has(zombie_id):
-		_zombies[zombie_id].play_event(kind)
+func _near_player(pos: Vector3, rayon: float) -> bool:
+	for id in Net.states:
+		var p: Vector3 = Net.states[id]["pos"]
+		if absf(p.x - pos.x) < rayon and absf(p.z - pos.z) < rayon:
+			return true
+	return false
+
+
+## Un personnage sans corps a pu traverser un mur : on le remet là où l'on peut se tenir.
+func _free_spot(pos: Vector3) -> Vector3:
+	for z: Dictionary in _grids:
+		if (z["rect"] as Rect2).has_point(Vector2(pos.x, pos.z)):
+			return z["grid"].nearest_free(pos)
+	return pos
+
+
+func _on_actor_event(actor_id: int, what: String) -> void:
+	if _actors.has(actor_id):
+		_actors[actor_id].play_event(what)
 
 
 # --- Objets posés dans le monde ---
@@ -138,7 +255,7 @@ func _spawn_item(id: int) -> void:
 	var def: Dictionary = Net.world_items[id]
 	var info: Dictionary = Items.TYPES[def["type"]]
 	var body := StaticBody3D.new()
-	body.collision_layer = 2  # couche "objets" : visée par le regard, pas par les pieds
+	body.collision_layer = LAYER_OBJECTS
 	body.collision_mask = 0
 	body.position = def["pos"]
 	body.set_meta("item_id", id)
@@ -146,6 +263,14 @@ func _spawn_item(id: int) -> void:
 	if info.has("allonge"):
 		visual.rotation.x = PI / 2.0
 	body.add_child(visual)
+	if def["type"] == "feu":
+		var flamme := OmniLight3D.new()
+		flamme.light_color = Color(1.0, 0.55, 0.2)
+		flamme.light_energy = 3.0
+		flamme.omni_range = 9.0
+		flamme.position.y = 0.4
+		body.add_child(flamme)
+		(visual.mesh as PrimitiveMesh).material = _flat_mat(Color(1.0, 0.5, 0.1), 3.0)
 	var size: Vector3 = info["taille"]
 	var shape := BoxShape3D.new()
 	shape.size = size + Vector3(0.06, 0.06, 0.06)  # un peu plus large : plus facile à viser
@@ -162,51 +287,109 @@ func _remove_item(id: int) -> void:
 		_item_nodes.erase(id)
 
 
+# --- Événements du monde ---
+
+func _on_world_event(what: String, pos: Vector3, _data: Dictionary) -> void:
+	match what:
+		"explosion":
+			sound("explosion", pos, 12.0)
+			var flash := OmniLight3D.new()
+			flash.position = pos + Vector3(0, 4, 0)
+			flash.light_color = Color(1.0, 0.7, 0.4)
+			flash.light_energy = 60.0
+			flash.omni_range = 80.0
+			add_child(flash)
+			var t := create_tween()
+			t.tween_property(flash, "light_energy", 0.0, 1.6)
+			t.tween_callback(flash.queue_free)
+			hud.shake(pos)
+		"tinte":
+			sound("tinte", pos, 4.0)
+		"fin":
+			hud.show_ending()
+
+
+func _on_clock() -> void:
+	sound_loop("pluie", Net.meteo == "pluie", -8.0)
+	if _rain != null:
+		_rain.emitting = Net.meteo == "pluie"
+	if decor != null:
+		decor.set_power(Net.flags.get("courant", true))
+	sound_loop("moteur", float(Net.flags.get("generateur", 0.0)) > Net.time and _local_zone() == "station", -6.0)
+
+
+func _local_zone() -> String:
+	if not Net.states.has(Net.my_id()):
+		return ""
+	return Layout.zone_at(Net.states[Net.my_id()]["pos"]).get("id", "")
+
+
+## La lumière suit l'heure : jour gris, crépuscule, nuit.
+func _update_light() -> void:
+	if _rain != null:
+		var cam := get_viewport().get_camera_3d()
+		if cam != null:
+			_rain.global_position = cam.global_position + Vector3(0, 9, 0)
+	if decor == null:
+		return
+	var h := Clock.hour(Net.time)
+	var voulu := "nuit"
+	if h >= 7.5 and h < 17.5:
+		voulu = "jour"
+	elif (h >= 6.0 and h < 7.5) or (h >= 17.5 and h < 20.0):
+		voulu = "crepuscule"
+	if voulu != _light:
+		_light = voulu
+		decor.set_light(voulu)
+
+
 # --- Décor ---
 
-## Tout ce qui se voit (ciel, brume, sol, maisons, arbres, herbe) vient de scripts/decor.gd.
+## Tout ce qui se voit du lotissement (ciel, brume, sol, maisons, arbres, herbe) vient de
+## scripts/decor.gd ; le reste de la vallée est habillé ici, plus simplement.
 ## Sans écran (tests, serveur), on s'en passe : la partie n'en dépend pas.
 func _build_environment() -> void:
 	if DisplayServer.get_name() == "headless":
 		return
-	add_child(Decor.new())
+	decor = Decor.new()
+	add_child(decor)
+	_build_valley()
+	_build_rain()
 
 
 ## Les volumes qu'on ne traverse pas. Ils sont invisibles : l'habillage les recouvre.
-func _build_block() -> void:
-	_box(Vector3(120, 1, 120), Vector3(0, -0.5, 0))        # terrain
-	_box(Vector3(4.2, 1.4, 1.8), Vector3(-6, 0.7, 1.6))    # voitures
-	_box(Vector3(4.2, 1.4, 1.8), Vector3(7, 0.7, -1.6))
-	for c in Layout.house_centers():
-		_build_house(c)
-	for solide: Array in Decor.solides():                  # poteaux et troncs
-		_box(solide[0], solide[1])
+func _build_collisions() -> void:
+	var lx := Layout.WORLD_X * 2.0 + 40.0
+	_box(Vector3(lx, 1, 140), Vector3(0, -0.5, 0))            # terrain
+	_box(Vector3(lx, 6, 1), Vector3(0, 3, 48.0))              # limites de la vallée
+	_box(Vector3(lx, 6, 1), Vector3(0, 3, -48.0))
+	_box(Vector3(1, 6, 100), Vector3(Layout.WORLD_X + 15.0, 3, 0))
+	_box(Vector3(1, 6, 100), Vector3(-Layout.WORLD_X - 15.0, 3, 0))
+	for s: Array in _loose_solids():
+		_box(s[0], s[1])
+	for b: Dictionary in Layout.buildings():
+		var meubles := Layout.furniture(b)
+		var boites := Layout.building_boxes(b)
+		for i in boites.size() - meubles.size():
+			_box(boites[i][0], boites[i][1])
+		for f: Dictionary in meubles:
+			var body := _box(f["size"], f["pos"])
+			body.set_meta("furniture", f["type"])
+			body.set_meta("building", int(b["id"]))
 
 
-## Une maison : quatre murs, une porte côté rue, une table et une étagère.
-func _build_house(c: Vector3) -> void:
-	var dir := Layout.street_dir(c)
-	var w := Layout.HOUSE_W
-	var d := Layout.HOUSE_D
-	var h := Layout.HOUSE_H
-	var t := Layout.WALL
-	var front_z := c.z + dir * d / 2.0
-	var seg_w := (w - Layout.DOOR_W) / 2.0
-	var seg_x := Layout.DOOR_W / 2.0 + seg_w / 2.0
-
-	_box(Vector3(w, h, t), Vector3(c.x, h / 2.0, c.z - dir * d / 2.0))
-	_box(Vector3(t, h, d), Vector3(c.x - w / 2.0, h / 2.0, c.z))
-	_box(Vector3(t, h, d), Vector3(c.x + w / 2.0, h / 2.0, c.z))
-	_box(Vector3(seg_w, h, t), Vector3(c.x - seg_x, h / 2.0, front_z))
-	_box(Vector3(seg_w, h, t), Vector3(c.x + seg_x, h / 2.0, front_z))
-	_box(Vector3(Layout.DOOR_W, h - Layout.DOOR_H, t), Vector3(c.x, (h + Layout.DOOR_H) / 2.0, front_z))
-	_box(Vector3(w + 0.6, 0.2, d + 0.6), Vector3(c.x, h + 0.1, c.z))  # plafond
-	_box(Vector3(1.6, 0.8, 0.8), Layout.table_pos(c))
-	_box(Vector3(2.0, 1.8, 0.4), Layout.shelf_pos(c))
+## Voitures, poteaux et troncs du lotissement.
+func _loose_solids() -> Array:
+	var out := [
+		[Vector3(4.2, 1.4, 1.8), Vector3(-6, 0.7, 1.6)],
+		[Vector3(4.2, 1.4, 1.8), Vector3(7, 0.7, -1.6)],
+	]
+	out.append_array(Decor.solides())
+	return out
 
 
 ## Un volume du décor qu'on ne traverse pas.
-func _box(size: Vector3, pos: Vector3) -> void:
+func _box(size: Vector3, pos: Vector3) -> StaticBody3D:
 	var shape := BoxShape3D.new()
 	shape.size = size
 	var col := CollisionShape3D.new()
@@ -214,20 +397,239 @@ func _box(size: Vector3, pos: Vector3) -> void:
 	var body := StaticBody3D.new()
 	body.position = pos
 	body.add_child(col)
-	_decor.add_child(body)
+	_solid.add_child(body)
+	return body
 
 
-## Calcule où un zombie peut marcher, à partir des murs et des meubles (hôte uniquement).
-func _bake_navigation() -> void:
-	var nav := NavigationMesh.new()
-	nav.geometry_parsed_geometry_type = NavigationMesh.PARSED_GEOMETRY_STATIC_COLLIDERS
-	nav.geometry_collision_mask = 1
-	nav.cell_size = 0.1
-	nav.agent_radius = 0.3
-	nav.agent_height = 1.75
-	# Seulement le quartier, et sous le niveau des toits pour qu'ils ne comptent pas comme un sol.
-	nav.filter_baking_aabb = AABB(Vector3(-34, -1, -18), Vector3(68, 3.4, 36))
-	var source := NavigationMeshSourceGeometryData3D.new()
-	NavigationServer3D.parse_source_geometry_data(nav, source, _decor)
-	NavigationServer3D.bake_from_source_geometry_data(nav, source)
-	_decor.navigation_mesh = nav
+## Hôte : une grille de déplacement par zone, calculée à partir des murs et des meubles.
+func _build_grids() -> void:
+	var portes := []
+	for d: Dictionary in Layout.doors():
+		portes.append(d["pos"])
+	for z: Dictionary in Layout.zones():
+		var rect: Rect2 = z["rect"]
+		var solides := []
+		for s: Array in _loose_solids():
+			if rect.has_point(Vector2((s[1] as Vector3).x, (s[1] as Vector3).z)):
+				solides.append(s)
+		for b: Dictionary in Layout.buildings():
+			if b["zone"] == z["id"]:
+				solides.append_array(Layout.building_boxes(b))
+		var grid := NavGrid.new()
+		grid.build(rect, solides, portes.filter(func(p: Vector3) -> bool: return rect.has_point(Vector2(p.x, p.z))))
+		_grids.append({"rect": rect, "grid": grid})
+
+
+# --- Portes ---
+
+func _build_doors() -> void:
+	for d: Dictionary in Layout.doors():
+		var id := int(d["id"])
+		var pos: Vector3 = d["pos"]
+		var pivot := Node3D.new()
+		pivot.position = Vector3(pos.x - Layout.DOOR_W / 2.0, 0.0, pos.z)
+		add_child(pivot)
+		var leaf := StaticBody3D.new()
+		leaf.position = Vector3(Layout.DOOR_W / 2.0, Layout.DOOR_H / 2.0, 0.0)
+		leaf.set_meta("door_id", id)
+		var shape := BoxShape3D.new()
+		shape.size = Vector3(Layout.DOOR_W, Layout.DOOR_H, 0.1)
+		var col := CollisionShape3D.new()
+		col.shape = shape
+		leaf.add_child(col)
+		var box := BoxMesh.new()
+		box.size = Vector3(Layout.DOOR_W - 0.04, Layout.DOOR_H - 0.03, 0.05)
+		box.material = _flat_mat(Color(0.3, 0.22, 0.16), 0.0)
+		var mesh := MeshInstance3D.new()
+		mesh.mesh = box
+		leaf.add_child(mesh)
+		pivot.add_child(leaf)
+		var planks := Node3D.new()
+		planks.position = Vector3(pos.x, 0.0, pos.z)
+		add_child(planks)
+		_door_nodes[id] = {"pivot": pivot, "leaf": leaf, "planks": planks, "dir": float(d["dir"]), "open": false}
+		_refresh_door(id, true)
+
+
+func _refresh_door(id: int, silent := false) -> void:
+	if not _door_nodes.has(id) or not Net.doors.has(id):
+		return
+	var n: Dictionary = _door_nodes[id]
+	var d: Dictionary = Net.doors[id]
+	var leaf: StaticBody3D = n["leaf"]
+	var pivot: Node3D = n["pivot"]
+	var broken := float(d["hp"]) <= 0.0
+	var open: bool = d["open"] or broken
+	leaf.visible = not broken
+	leaf.collision_layer = 0 if broken else (LAYER_OBJECTS if open else LAYER_DECOR | LAYER_OBJECTS)
+	var angle := (1.75 * float(n["dir"])) if open else 0.0
+	if silent:
+		pivot.rotation.y = angle
+	else:
+		create_tween().tween_property(pivot, "rotation:y", angle, 0.25)
+		if broken:
+			sound("porte_casse", pivot.global_position, 6.0)
+		elif open != n["open"]:
+			sound("porte", pivot.global_position)
+		else:
+			sound("porte_cogne", pivot.global_position, 6.0)
+	n["open"] = open
+	# Les planches clouées en travers.
+	var planks: Node3D = n["planks"]
+	var voulu := int(d["planches"])
+	while planks.get_child_count() > voulu:
+		var last := planks.get_child(planks.get_child_count() - 1)
+		planks.remove_child(last)
+		last.queue_free()
+	while planks.get_child_count() < voulu:
+		var k := planks.get_child_count()
+		var box := BoxMesh.new()
+		box.size = Vector3(Layout.DOOR_W + 0.5, 0.16, 0.04)
+		box.material = _flat_mat(Color(0.6, 0.47, 0.3), 0.0)
+		var mi := MeshInstance3D.new()
+		mi.mesh = box
+		mi.position = Vector3(0.0, 0.5 + 0.55 * k, -0.09 * float(n["dir"]))
+		mi.rotation.z = [0.08, -0.06, 0.04][k % 3]
+		planks.add_child(mi)
+
+
+# --- Ruines ---
+
+## Un bâtiment touché par une bombe : gravats, murs noircis, plus de toit qui protège.
+func _refresh_ruins() -> void:
+	if decor == null:
+		return
+	for id in Net.ruins:
+		if _ruin_nodes.has(id):
+			continue
+		var b := Layout.building(int(id))
+		if b.is_empty():
+			continue
+		var c: Vector3 = b["c"]
+		var g := Geo.new(900 + int(id))
+		var rng := RandomNumberGenerator.new()
+		rng.seed = int(id) * 13 + 5
+		for k in 26:
+			var s := Vector3(rng.randf_range(0.3, 1.6), rng.randf_range(0.2, 0.9), rng.randf_range(0.3, 1.4))
+			var p := Vector3(c.x + rng.randf_range(-0.6, 0.6) * float(b["w"]), s.y * 0.4, c.z + rng.randf_range(-0.6, 0.6) * float(b["d"]))
+			g.boite(s, Transform3D(Basis.from_euler(Vector3(rng.randf() * 0.6, rng.randf() * TAU, rng.randf() * 0.6)), p), "beton", Color(0.5, 0.48, 0.45))
+		# Un voile de suie sur les murs.
+		g.boite(Vector3(float(b["w"]) + 0.5, float(b["h"]) + 0.6, float(b["d"]) + 0.5), Transform3D(Basis.IDENTITY, Vector3(c.x, float(b["h"]) / 2.0, c.z)), "beton", Color(0.12, 0.11, 0.1), 0.2)
+		_ruin_nodes[id] = g.poser(self, "Ruine%d" % int(id))
+
+
+# --- Le reste de la vallée (vue simple) ---
+
+func _build_valley() -> void:
+	var g := Geo.new(77)
+	var teintes := {"maison": Color(0.85, 0.82, 0.75), "magasin": Color(0.8, 0.7, 0.5), "hopital": Color(0.92, 0.94, 0.95),
+		"usine": Color(0.55, 0.58, 0.6), "universite": Color(0.75, 0.6, 0.5), "caserne": Color(0.5, 0.55, 0.45), "station": Color(0.6, 0.68, 0.72)}
+	# Sol et route au-delà du lotissement.
+	var lx := Layout.WORLD_X + 80.0
+	for cote: float in [-1.0, 1.0]:
+		var x0 := 430.0 * cote
+		var x1 := lx * cote
+		g.boite(Vector3(absf(x1 - x0), 0.2, 700.0), Transform3D(Basis.IDENTITY, Vector3((x0 + x1) / 2.0, -0.12, 0.0)), "sol", Color(0.55, 0.6, 0.45), 0.0)
+		g.boite(Vector3(lx - 64.0, 0.06, 6.0), Transform3D(Basis.IDENTITY, Vector3(cote * (64.0 + lx) / 2.0, 0.0, 0.0)), "beton", Color(0.45, 0.45, 0.46), 0.0)
+	for b: Dictionary in Layout.buildings():
+		var id := int(b["id"])
+		var c: Vector3 = b["c"]
+		var teinte: Color = teintes.get(b["kind"], Color.WHITE)
+		var meubles := Layout.furniture(b)
+		if id >= 6:
+			var boites := Layout.building_boxes(b)
+			for i in boites.size() - meubles.size():
+				g.boite(boites[i][0], Transform3D(Basis.IDENTITY, boites[i][1]), "crepi", teinte if i < boites.size() - meubles.size() - 1 else Color(0.4, 0.38, 0.36), 0.02)
+			g.boite(Vector3(float(b["w"]), 0.08, float(b["d"])), Transform3D(Basis.IDENTITY, Vector3(c.x, 0.0, c.z)), "plancher", Color.WHITE, 0.0)
+			# Une allée jusqu'à la route.
+			g.boite(Vector3(1.6, 0.05, absf(c.z) - float(b["d"]) / 2.0 - 2.5), Transform3D(Basis.IDENTITY, Vector3(c.x, 0.0, signf(c.z) * (absf(c.z) - float(b["d"]) / 2.0 + 3.0) / 2.0)), "beton", Color(0.6, 0.58, 0.55), 0.0)
+		for f: Dictionary in meubles:
+			# Dans les six maisons du lotissement, la table et l'étagère sont déjà dessinées.
+			if id < 6 and f["type"] in ["table", "etagere"]:
+				continue
+			_furniture_visual(g, f)
+	g.poser(self, "Vallee")
+	# Un panneau à l'entrée de chaque lieu.
+	for z: Dictionary in Layout.ZONES:
+		for cote: float in [-1.0, 1.0]:
+			var label := Label3D.new()
+			label.text = z["nom"]
+			label.font_size = 96
+			label.pixel_size = 0.01
+			label.modulate = Color(0.1, 0.1, 0.1)
+			label.outline_modulate = Color(0.95, 0.95, 0.9)
+			label.outline_size = 24
+			label.position = Vector3(float(z["cx"]) + cote * (float(z["demi"]) + 4.0), 2.2, 4.5)
+			label.rotation.y = -cote * PI / 2.0
+			add_child(label)
+
+
+func _furniture_visual(g: Geo, f: Dictionary) -> void:
+	var size: Vector3 = f["size"]
+	var pos: Vector3 = f["pos"]
+	var xf := Transform3D(Basis.IDENTITY, pos)
+	match f["type"]:
+		"lit":
+			g.boite(Vector3(size.x, 0.3, size.z), Transform3D(Basis.IDENTITY, Vector3(pos.x, 0.15, pos.z)), "bois_meuble")
+			g.boite(Vector3(size.x - 0.06, 0.2, size.z - 0.06), Transform3D(Basis.IDENTITY, Vector3(pos.x, 0.4, pos.z)), "tissu", Color(0.75, 0.75, 0.8), 0.05)
+			g.boite(Vector3(size.x - 0.2, 0.12, 0.4), Transform3D(Basis.IDENTITY, Vector3(pos.x, 0.54, pos.z - size.z / 2.0 + 0.3)), "tissu", Color(0.95, 0.95, 0.92), 0.05)
+		"evier":
+			g.boite(size, xf, "bois_meuble", Color(0.9, 0.9, 0.88))
+			g.boite(Vector3(size.x * 0.6, 0.06, size.z * 0.7), Transform3D(Basis.IDENTITY, Vector3(pos.x, size.y + 0.01, pos.z)), "email")
+			g.cylindre(Vector3(pos.x, size.y, pos.z - size.z * 0.3), Vector3(pos.x, size.y + 0.25, pos.z - size.z * 0.3), 0.02, 6, "fer_blanc")
+		"comptoir":
+			g.boite(size, xf, "bois_meuble", Color(0.8, 0.7, 0.55))
+		"cuve":
+			g.cylindre(Vector3(pos.x, 0.0, pos.z), Vector3(pos.x, size.y, pos.z), size.x / 2.0, 20, "beton", Color(0.6, 0.65, 0.68))
+			g.cylindre(Vector3(pos.x, size.y - 0.1, pos.z), Vector3(pos.x, size.y - 0.05, pos.z), size.x / 2.0 - 0.15, 20, "email", Color(0.2, 0.35, 0.4))
+		"generateur":
+			g.boite(size, xf, "peint", Color(0.8, 0.55, 0.1))
+			g.boite(Vector3(0.3, 0.2, 0.3), Transform3D(Basis.IDENTITY, Vector3(pos.x - 0.2, size.y + 0.1, pos.z)), "fer")
+		"etagere":
+			for k in 4:
+				g.boite(Vector3(size.x, 0.04, size.z), Transform3D(Basis.IDENTITY, Vector3(pos.x, 0.05 + (size.y - 0.07) * k / 3.0, pos.z)), "bois_meuble")
+			for cote: float in [-1.0, 1.0]:
+				g.boite(Vector3(0.04, size.y, size.z), Transform3D(Basis.IDENTITY, Vector3(pos.x + cote * (size.x / 2.0 - 0.02), size.y / 2.0, pos.z)), "bois_meuble")
+		_:
+			g.boite(Vector3(size.x, 0.05, size.z), Transform3D(Basis.IDENTITY, Vector3(pos.x, size.y - 0.025, pos.z)), "bois_meuble")
+			for cx: float in [-1.0, 1.0]:
+				for cz: float in [-1.0, 1.0]:
+					g.boite(Vector3(0.06, size.y - 0.05, 0.06), Transform3D(Basis.IDENTITY, Vector3(pos.x + cx * (size.x / 2.0 - 0.08), (size.y - 0.05) / 2.0, pos.z + cz * (size.z / 2.0 - 0.08))), "bois_meuble")
+
+
+func _build_rain() -> void:
+	_rain = GPUParticles3D.new()
+	_rain.amount = 1400
+	_rain.lifetime = 0.9
+	_rain.visibility_aabb = AABB(Vector3(-20, -12, -20), Vector3(40, 24, 40))
+	var mat := ParticleProcessMaterial.new()
+	mat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	mat.emission_box_extents = Vector3(16, 0.5, 16)
+	mat.direction = Vector3(0.05, -1, 0)
+	mat.spread = 2.0
+	mat.initial_velocity_min = 13.0
+	mat.initial_velocity_max = 16.0
+	mat.gravity = Vector3(0, -6, 0)
+	_rain.process_material = mat
+	var goutte := QuadMesh.new()
+	goutte.size = Vector2(0.012, 0.5)
+	var gm := StandardMaterial3D.new()
+	gm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	gm.albedo_color = Color(0.75, 0.8, 0.85, 0.35)
+	gm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	gm.billboard_mode = BaseMaterial3D.BILLBOARD_FIXED_Y
+	goutte.material = gm
+	_rain.draw_pass_1 = goutte
+	_rain.emitting = false
+	add_child(_rain)
+
+
+func _flat_mat(color: Color, emission: float) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = color
+	m.roughness = 0.85
+	if emission > 0.0:
+		m.emission_enabled = true
+		m.emission = color
+		m.emission_energy_multiplier = emission
+	return m

@@ -1,0 +1,407 @@
+extends RefCounted
+## Le corps d'un joueur : faim, soif, fatigue, température, blessures, maladies, infection.
+## Fonctions pures sur un dictionnaire, pour que l'hôte (et les tests) les fassent avancer
+## sans rien d'autre. Les durées sont en secondes de jeu.
+##
+## Le corps :
+##   faim, soif    : 100 = rassasié, 0 = à bout
+##   fatigue       : 0 = reposé, 100 = épuisé
+##   temp          : température du corps (°C)
+##   mouille       : 0 à 1
+##   sang          : saignement, en points de vie perdus par heure
+##   infection     : -1 = sain, sinon avancée de 0 à 100 (mort à 100)
+##   expo          : morsures pas encore déclarées [{reste, chance}]
+##   antibio       : secondes pendant lesquelles l'infection n'avance plus
+##   intox, rhume  : secondes de maladie restantes
+##   toux          : secondes avant la prochaine quinte
+##   cause         : ce qui a fait perdre de la vie en dernier (pour dire de quoi on est mort)
+
+const Traits := preload("res://scripts/traits.gd")
+
+const HOUR := 3600.0
+const MAX_HP := 100.0
+const THIRST_PER_HOUR := 3.3       # à vide en 30 h
+const HUNGER_PER_HOUR := 1.7       # à vide en 2 jours et demi
+const FATIGUE_PER_HOUR := 5.0      # épuisé après 20 h debout
+const SLEEP_PER_HOUR := 12.5       # reposé en 8 h
+const INFECTION_HOURS := 36.0      # de la morsure à la mort, sans traitement
+const EXPOSURE_WINDOW := HOUR      # temps pour désinfecter une morsure
+const BITE_CHANCE := 0.6           # une morsure non soignée s'infecte 6 fois sur 10
+const DISINFECT_FACTOR := 0.25     # désinfectée à temps : 4 fois moins
+const ANTIBIO_HOURS := 12.0        # une dose bloque l'infection une demi-journée
+const COMFORT := 16.0              # en dessous de cette température ressentie, le corps se refroidit
+
+
+static func new_body() -> Dictionary:
+	return {
+		"faim": 85.0, "soif": 85.0, "fatigue": 10.0, "temp": 37.0, "mouille": 0.0,
+		"sang": 0.0, "infection": -1.0, "expo": [], "antibio": 0.0,
+		"intox": 0.0, "rhume": 0.0, "toux": 1800.0, "cause": "",
+	}
+
+
+## Complète un corps venu d'une ancienne sauvegarde.
+static func repair(body: Dictionary) -> Dictionary:
+	var neuf := new_body()
+	for cle: String in neuf:
+		if not body.has(cle):
+			body[cle] = neuf[cle]
+	return body
+
+
+## Fait avancer le corps de "dt" secondes de jeu. Renvoie {hp, events}.
+## ctx : air (°C là où il se trouve), abri, feu, pluie, isolation (°C apportés par les vêtements),
+##       effort (0 au repos, 1 en pleine course), dort, lit, profile, rng.
+static func update(body: Dictionary, hp: float, dt: float, ctx: Dictionary) -> Dictionary:
+	var events: Array = []
+	var h := dt / HOUR
+	var profile: Dictionary = ctx.get("profile", {})
+	var rng: RandomNumberGenerator = ctx.get("rng", null)
+	var effort: float = ctx.get("effort", 0.0)
+	var dort: bool = ctx.get("dort", false)
+	var repos := 0.6 if dort else 1.0
+	var stade := stage(body)
+	var fievre := stade >= 1 or float(body["rhume"]) > 0.0
+
+	# Soif et faim.
+	var soif := THIRST_PER_HOUR * (1.0 + effort * 0.8) * repos
+	if fievre:
+		soif *= 1.5
+	var faim := HUNGER_PER_HOUR * Traits.factor(profile, "faim") * (1.0 + effort * 0.5) * repos
+	if float(body["temp"]) < 36.0:
+		faim *= 1.25   # le corps brûle davantage pour se réchauffer
+	if float(body["intox"]) > 0.0:
+		body["intox"] = maxf(0.0, float(body["intox"]) - dt)
+		soif += 8.0
+		faim += 6.0
+		if rng != null and rng.randf() < h * 1.5:
+			events.append("vomit")
+	body["soif"] = maxf(0.0, float(body["soif"]) - soif * h)
+	body["faim"] = maxf(0.0, float(body["faim"]) - faim * h)
+
+	# Fatigue.
+	if dort:
+		var qualite := Traits.factor(profile, "sommeil") * (1.0 if ctx.get("lit", false) else 0.7)
+		body["fatigue"] = maxf(0.0, float(body["fatigue"]) - SLEEP_PER_HOUR * qualite * h)
+	else:
+		var f := FATIGUE_PER_HOUR * Traits.factor(profile, "fatigue") * (1.0 + effort * 0.6)
+		if float(body["rhume"]) > 0.0:
+			f *= 1.3
+		body["fatigue"] = minf(100.0, float(body["fatigue"]) + f * h)
+
+	# Humidité.
+	if ctx.get("pluie", false) and not ctx.get("abri", false):
+		body["mouille"] = minf(1.0, float(body["mouille"]) + 2.0 * h)
+	else:
+		body["mouille"] = maxf(0.0, float(body["mouille"]) - (2.5 if ctx.get("feu", false) else 0.5) * h)
+
+	# Température du corps : elle tend vers une cible qui dépend de ce qu'on ressent.
+	var ressenti := felt_temperature(body, ctx)
+	var cible := 37.0
+	if ressenti < COMFORT:
+		cible -= (COMFORT - ressenti) * 0.14
+	if stade >= 1:
+		cible += 1.9 if stade == 1 else 2.6
+	elif float(body["rhume"]) > 0.0:
+		cible += 0.8
+	body["temp"] = lerpf(float(body["temp"]), cible, 1.0 - exp(-h * 0.9))
+	if float(body["rhume"]) > 0.0:
+		body["rhume"] = maxf(0.0, float(body["rhume"]) - dt)
+	elif float(body["temp"]) < 35.6 and rng != null and rng.randf() < h * 0.08:
+		body["rhume"] = 30.0 * HOUR
+		events.append("rhume")
+
+	# Morsures : passé le délai, on sait (sans le dire) si l'infection a pris.
+	var expo: Array = body["expo"]
+	for i in range(expo.size() - 1, -1, -1):
+		var e: Dictionary = expo[i]
+		e["reste"] = float(e["reste"]) - dt
+		if float(e["reste"]) <= 0.0:
+			expo.remove_at(i)
+			var chance := float(e["chance"]) * Traits.factor(profile, "infection")
+			if float(body["infection"]) < 0.0 and rng != null and rng.randf() < chance:
+				body["infection"] = 0.0
+	if float(body["infection"]) >= 0.0:
+		if float(body["antibio"]) > 0.0:
+			body["antibio"] = maxf(0.0, float(body["antibio"]) - dt)
+		else:
+			body["infection"] = float(body["infection"]) + 100.0 / INFECTION_HOURS * Traits.factor(profile, "progression") * h
+	else:
+		body["antibio"] = maxf(0.0, float(body["antibio"]) - dt)
+
+	# Toux : la fièvre, un rhume ou le tabac. Elle s'entend.
+	var tousse := fievre or Traits.has(profile, "toux")
+	if tousse and not dort:
+		body["toux"] = float(body["toux"]) - dt
+		if float(body["toux"]) <= 0.0:
+			events.append("toux")
+			var attente := 30.0 * 60.0 if fievre else 3.0 * HOUR
+			body["toux"] = attente * (rng.randf_range(0.6, 1.6) if rng != null else 1.0)
+
+	# Ce qui fait perdre de la vie. On retient la cause qui pèse le plus.
+	var pertes := {"hemorragie": 0.0, "soif": 0.0, "faim": 0.0, "froid": 0.0, "infection": 0.0}
+	if float(body["sang"]) > 0.0:
+		pertes["hemorragie"] = float(body["sang"])
+		if float(body["sang"]) <= 4.0:
+			body["sang"] = maxf(0.0, float(body["sang"]) - 0.5 * h)   # une petite plaie finit par se fermer
+	if float(body["soif"]) <= 0.0:
+		pertes["soif"] = 4.0
+	if float(body["faim"]) <= 0.0:
+		pertes["faim"] = 1.2
+	if float(body["temp"]) < 32.0:
+		pertes["froid"] = 20.0
+	elif float(body["temp"]) < 34.0:
+		pertes["froid"] = 5.0
+	if stade >= 2:
+		pertes["infection"] = 3.0
+	var perte := 0.0
+	var cause: String = body["cause"]
+	var pire := 0.0
+	for nom: String in pertes:
+		perte += float(pertes[nom]) * h
+		if float(pertes[nom]) > pire:
+			pire = pertes[nom]
+			cause = nom
+	if perte > 0.0:
+		hp -= perte
+		body["cause"] = cause
+	elif float(body["faim"]) > 40.0 and float(body["soif"]) > 40.0 and float(body["temp"]) > 35.5 and stade < 1:
+		hp = minf(MAX_HP, hp + (3.0 if dort else 1.5) * h)
+	if float(body["infection"]) >= 100.0:
+		hp = 0.0
+		body["cause"] = "infection"
+	return {"hp": maxf(0.0, hp), "events": events}
+
+
+## Température ressentie (°C) : l'air, les vêtements, l'effort, l'humidité, un feu.
+static func felt_temperature(body: Dictionary, ctx: Dictionary) -> float:
+	var profile: Dictionary = ctx.get("profile", {})
+	var t: float = ctx.get("air", 12.0)
+	t += float(ctx.get("isolation", 0.0)) + Traits.bonus(profile, "froid")
+	t += float(ctx.get("effort", 0.0)) * 9.0
+	t -= float(body["mouille"]) * 8.0
+	if ctx.get("feu", false):
+		t += 15.0
+	if ctx.get("dort", false) and ctx.get("lit", false):
+		t += 5.0
+	return t
+
+
+## Stade de l'infection : -1 sain, 0 incubation (rien ne se voit), 1 fièvre, 2 grave.
+static func stage(body: Dictionary) -> int:
+	var inf: float = body["infection"]
+	if inf < 0.0:
+		return -1
+	if inf < 33.0:
+		return 0
+	if inf < 66.0:
+		return 1
+	return 2
+
+
+# --- Ce qui arrive au corps ---
+
+## Un zombie touche le joueur. Renvoie {hp, mordu}. Une morsure peut s'infecter ; un coup fait saigner.
+static func zombie_hit(body: Dictionary, hp: float, damage: float, profile: Dictionary, rng: RandomNumberGenerator) -> Dictionary:
+	hp -= damage * Traits.factor(profile, "degats")
+	body["cause"] = "zombie"
+	var mordu := rng.randf() < 0.35
+	if mordu:
+		body["expo"].append({"reste": EXPOSURE_WINDOW, "chance": BITE_CHANCE})
+		body["sang"] = float(body["sang"]) + 4.0 * Traits.factor(profile, "saignement")
+	elif rng.randf() < 0.4:
+		body["sang"] = float(body["sang"]) + 2.0 * Traits.factor(profile, "saignement")
+	return {"hp": maxf(0.0, hp), "mordu": mordu}
+
+
+## Une coupure en bricolant.
+static func cut(body: Dictionary, hp: float, profile: Dictionary) -> float:
+	body["sang"] = float(body["sang"]) + 2.0 * Traits.factor(profile, "saignement")
+	body["cause"] = "hemorragie"
+	return maxf(0.0, hp - 3.0)
+
+
+## Poser un pansement : arrête (ou réduit) le saignement. Renvoie faux s'il n'y avait rien à panser.
+static func bandage(body: Dictionary, profile: Dictionary, strength := 6.0) -> bool:
+	if float(body["sang"]) <= 0.0:
+		return false
+	body["sang"] = maxf(0.0, float(body["sang"]) - strength * Traits.factor(profile, "soin"))
+	return true
+
+
+## Désinfecter : divise le risque des morsures encore fraîches. Renvoie vrai s'il y en avait.
+static func disinfect(body: Dictionary, profile: Dictionary) -> bool:
+	var utile := false
+	for e: Dictionary in body["expo"]:
+		if not e.get("soignee", false):
+			e["chance"] = float(e["chance"]) * DISINFECT_FACTOR / Traits.factor(profile, "desinfection")
+			e["soignee"] = true
+			utile = true
+	return utile
+
+
+## Une dose d'antibiotiques : l'infection cesse d'avancer pendant une demi-journée, sans guérir.
+static func antibiotics(body: Dictionary) -> void:
+	body["antibio"] = minf(float(body["antibio"]) + ANTIBIO_HOURS * HOUR, 2.0 * ANTIBIO_HOURS * HOUR)
+	if float(body["rhume"]) > 0.0:
+		body["rhume"] = float(body["rhume"]) * 0.5
+
+
+## Le remède : il guérit pour de bon.
+static func cure(body: Dictionary) -> void:
+	body["infection"] = -1.0
+	body["expo"] = []
+
+
+## Boire. "source" : "sure", "robinet", "riviere", "pluie". "risque" : chance que l'eau du robinet contamine.
+static func drink(body: Dictionary, amount: float, source: String, risque: float, profile: Dictionary, rng: RandomNumberGenerator) -> Array:
+	var events: Array = []
+	body["soif"] = minf(100.0, float(body["soif"]) + amount)
+	if source == "robinet" and rng.randf() < risque * Traits.factor(profile, "infection"):
+		if float(body["infection"]) < 0.0:
+			body["infection"] = 0.0
+	elif source == "riviere" and rng.randf() < 0.3 * Traits.factor(profile, "intox"):
+		body["intox"] = maxf(float(body["intox"]), 10.0 * HOUR)
+		events.append("intox")
+	return events
+
+
+## Manger. "avarie" : vrai si l'aliment est gâté.
+static func eat(body: Dictionary, amount: float, water: float, avarie: bool, profile: Dictionary, rng: RandomNumberGenerator) -> Array:
+	var events: Array = []
+	body["faim"] = minf(100.0, float(body["faim"]) + amount * Traits.factor(profile, "cuisine"))
+	body["soif"] = clampf(float(body["soif"]) + water, 0.0, 100.0)
+	if avarie and rng.randf() < 0.7 * Traits.factor(profile, "intox"):
+		body["intox"] = maxf(float(body["intox"]), 12.0 * HOUR)
+		events.append("intox")
+	return events
+
+
+# --- Ce que le joueur en perçoit ---
+
+## Effets sur le jeu : {vitesse, endurance, flou, tremble}.
+static func effects(body: Dictionary, hp: float, profile: Dictionary) -> Dictionary:
+	var vitesse := 1.0
+	var endurance := Traits.factor(profile, "endurance")
+	var flou := 0.0
+	var tremble := 0.0
+	var faim: float = body["faim"]
+	var soif: float = body["soif"]
+	var fatigue: float = body["fatigue"]
+	var temp: float = body["temp"]
+	if faim < 30.0:
+		endurance *= lerpf(0.5, 1.0, faim / 30.0)
+	if faim < 10.0:
+		vitesse *= 0.85
+	if soif < 30.0:
+		endurance *= lerpf(0.4, 1.0, soif / 30.0)
+	if soif < 12.0:
+		vitesse *= 0.85
+		flou = maxf(flou, 0.35)
+	if fatigue > 70.0:
+		endurance *= lerpf(1.0, 0.4, (fatigue - 70.0) / 30.0)
+		flou = maxf(flou, (fatigue - 70.0) / 30.0 * 0.5)
+	if temp < 36.0:
+		tremble = maxf(tremble, clampf((36.0 - temp) / 2.0, 0.0, 1.0))
+	if temp < 35.0:
+		vitesse *= 0.85
+		endurance *= 0.7
+	match stage(body):
+		1:
+			endurance *= 0.7
+			flou = maxf(flou, 0.2)
+		2:
+			endurance *= 0.4
+			vitesse *= 0.75
+			flou = maxf(flou, 0.6)
+	if float(body["intox"]) > 0.0:
+		endurance *= 0.6
+	if hp < 30.0:
+		vitesse *= 0.85
+		flou = maxf(flou, 0.3)
+	return {"vitesse": vitesse, "endurance": endurance, "flou": flou, "tremble": tremble}
+
+
+## L'état du joueur dit en mots, sans chiffres. Avec "precis" (thermomètre ou savoir médical),
+## la température s'affiche et la fièvre est nommée.
+static func describe(body: Dictionary, hp: float, precis: bool) -> Array[String]:
+	var out: Array[String] = []
+	if hp < 25.0:
+		out.append("Tu tiens à peine debout.")
+	elif hp < 55.0:
+		out.append("Tu es mal en point.")
+	elif hp < 85.0:
+		out.append("Tu as mal.")
+	var sang: float = body["sang"]
+	if sang > 6.0:
+		out.append("Tu saignes beaucoup.")
+	elif sang > 0.0:
+		out.append("Tu saignes.")
+	var soif: float = body["soif"]
+	if soif < 12.0:
+		out.append("Tu es déshydraté : ta bouche est sèche, ta tête tourne.")
+	elif soif < 35.0:
+		out.append("Tu as très soif.")
+	elif soif < 60.0:
+		out.append("Tu as soif.")
+	var faim: float = body["faim"]
+	if faim < 10.0:
+		out.append("Tu es affamé : tes jambes flageolent.")
+	elif faim < 30.0:
+		out.append("Tu as très faim.")
+	elif faim < 55.0:
+		out.append("Tu as faim.")
+	var fatigue: float = body["fatigue"]
+	if fatigue > 90.0:
+		out.append("Tu tombes de sommeil.")
+	elif fatigue > 70.0:
+		out.append("Tu es épuisé.")
+	elif fatigue > 50.0:
+		out.append("Tu es fatigué.")
+	var temp: float = body["temp"]
+	if temp < 33.0:
+		out.append("Tu ne sens plus tes doigts. Tu ne trembles même plus.")
+	elif temp < 35.0:
+		out.append("Tu grelottes sans pouvoir t'arrêter.")
+	elif temp < 36.2:
+		out.append("Tu as froid.")
+	elif temp > 38.3:
+		out.append("Tu as de la fièvre." if precis else "Tu as chaud, puis froid. Tu transpires.")
+	if float(body["mouille"]) > 0.5:
+		out.append("Tu es trempé.")
+	elif float(body["mouille"]) > 0.15:
+		out.append("Tes vêtements sont humides.")
+	if float(body["intox"]) > 0.0:
+		out.append("Ton ventre se tord.")
+	if float(body["rhume"]) > 0.0:
+		out.append("Tu as pris froid : ta gorge gratte.")
+	if not (body["expo"] as Array).is_empty():
+		out.append("La morsure te lance.")
+	if stage(body) >= 2:
+		out.append("Ta vue se trouble. Quelque chose ne va vraiment pas.")
+	if precis:
+		out.append("Température : %.1f °C." % temp)
+	if out.is_empty():
+		out.append("Tu te sens bien.")
+	return out
+
+
+## De quoi on est mort, en mots.
+static func death_text(cause: String) -> String:
+	match cause:
+		"soif":
+			return "Tu es mort de soif."
+		"faim":
+			return "Tu es mort de faim."
+		"froid":
+			return "Le froid t'a emporté."
+		"hemorragie":
+			return "Tu t'es vidé de ton sang."
+		"infection":
+			return "La maladie t'a emporté."
+		"bombe":
+			return "Tu étais trop près quand la bombe est tombée."
+		"feu":
+			return "Tu as brûlé."
+		_:
+			return "Ils t'ont eu."

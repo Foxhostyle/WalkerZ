@@ -58,6 +58,8 @@ var _lampes: Array[OmniLight3D] = []
 var _herbe_fine: Array[MultiMeshInstance3D] = []
 var _torche: SpotLight3D
 var _torche_voulue := false
+var lampe_permise := true     # le jeu la retire à qui n'a pas de lampe en main
+var _courant := true
 var _camera_fixe: Camera3D
 var _choix_qualite := 0      # 0 = automatique, sinon 1 à 3 imposé par le joueur
 var _cout_ms := 0.0          # coût moyen d'une image (processeur + carte graphique)
@@ -102,7 +104,10 @@ static func hauteur(x: float, z: float) -> float:
 	h += Terrain.bruit(x, z, 0.02) * 1.5 * smoothstep(0.0, 40.0, dehors)
 	h += (Terrain.bruit(x, z, 0.0032) * 22.0 + Terrain.bruit(x + 300.0, z, 0.0011) * 30.0) * smoothstep(90.0, 400.0, az)
 	h += pow(maxf(ax - 150.0, 0.0), 1.2) * 0.012 * smoothstep(0.0, 60.0, az)
-	return h * smoothstep(0.0, 14.0, dehors)
+	# La route et ses abords restent plats d'un bout à l'autre de la vallée, comme la station des eaux.
+	var plat := smoothstep(20.0, 48.0, az)
+	var station := maxf(maxf(absf(x - 170.0) - 40.0, az - 36.0), 0.0)
+	return h * smoothstep(0.0, 14.0, dehors) * plat * smoothstep(0.0, 12.0, station)
 
 
 static func _maison_proche(x: float, z: float) -> Vector3:
@@ -561,6 +566,24 @@ func _appliquer(lumiere: String, qualite: int) -> void:
 	_torche_voulue = ambiance.lampe_voulue()
 
 
+## Le jeu règle la lumière d'après l'heure.
+func set_light(lumiere: String) -> void:
+	if Ambiance.LUMIERES.has(lumiere) and ambiance.lumiere != lumiere:
+		_appliquer(lumiere, ambiance.qualite())
+		set_power(_courant)
+
+
+## Plus de courant : les lanternes des maisons s'éteignent.
+func set_power(on: bool) -> void:
+	_courant = on
+	for l in _lampes:
+		l.visible = on
+
+
+func lampe_allumee() -> bool:
+	return _torche_voulue and lampe_permise
+
+
 func _enregistrer() -> void:
 	var cfg := ConfigFile.new()
 	cfg.set_value("image", "lumiere", ambiance.lumiere)
@@ -650,7 +673,7 @@ func _process(delta: float) -> void:
 		_torche.shadow_bias = 0.04
 		_torche.light_volumetric_fog_energy = 2.2
 		cam.add_child(_torche)
-	_torche.visible = _torche_voulue
+	_torche.visible = _torche_voulue and lampe_permise
 
 
 ## Pour les captures : --cam=x,y,z,vx,vy,vz place une caméra fixe qui regarde le point v.

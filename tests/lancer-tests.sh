@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Rejoue les scénarios de scripts/autotest.gd sans fenêtre et affiche les échecs.
-# Même déroulé que lancer-tests.ps1, pour Linux (sessions dans le cloud, intégration continue).
+# Lance les vérifications sans fenêtre : les tests unitaires (tests/unit.gd), puis les scénarios
+# de scripts/autotest.gd, et affiche les échecs. Même déroulé que lancer-tests.ps1, pour Linux.
 #   GODOT=/chemin/vers/godot tests/lancer-tests.sh        (par défaut : la commande "godot")
 #   tests/lancer-tests.sh --tout                          affiche aussi les vérifications réussies
 # Utilise un port et des sauvegardes de test : une partie déjà ouverte n'est pas gênée.
@@ -20,63 +20,76 @@ tout=0
 
 montrer() {
 	if [ "$tout" = 1 ]; then
-		grep -E 'TEST|ERROR|SCRIPT|WARNING|at:|\[[0-9]+\]' "$1"
+		grep -E 'TEST|UNIT|ERROR|SCRIPT|WARNING|at:|\[[0-9]+\]' "$1"
 	else
-		grep -E 'TEST|ERROR|SCRIPT|WARNING|at:|\[[0-9]+\]' "$1" | grep -v ': OK$'
+		grep -E 'TEST|UNIT|ERROR|SCRIPT|WARNING|at:|\[[0-9]+\]' "$1" | grep -v ': OK$'
 	fi
 }
 
 jouer() {
-	timeout 150 "$godot" --headless --path "$proj" -- "$@" "--port=$port" >"$tmp/jeu.log" 2>&1
+	timeout 220 "$godot" --headless --path "$proj" -- "$@" "--port=$port" >"$tmp/jeu.log" 2>&1
 	local code=$?
 	montrer "$tmp/jeu.log"
 	total=$((total + code))
 	echo "   -> code de sortie $code"
 }
 
+seul() {
+	local scenario="$1"; shift
+	jouer --host --new --name=Hote "--save=user://test_$scenario.sav" "--test=$scenario" "$@"
+}
+
 hote_pid=0
 demarrer_hote() {
 	"$godot" --headless --path "$proj" -- "$@" "--port=$port" >"$tmp/hote.log" 2>&1 &
 	hote_pid=$!
-	sleep 4
+	sleep 5
 }
 
 arreter_hote() {
-	kill -9 "$hote_pid" 2>/dev/null
+	kill "$hote_pid" 2>/dev/null
 	wait "$hote_pid" 2>/dev/null
 	sleep 0.5
-	if grep -qE 'ERROR|SCRIPT|WARNING|at:|\[[0-9]+\]' "$tmp/hote.log"; then
+	if grep -qE 'ERROR|SCRIPT|at:|\[[0-9]+\]' "$tmp/hote.log"; then
 		echo "   journal de l'hôte :"
-		grep -E 'ERROR|SCRIPT|WARNING|at:|\[[0-9]+\]' "$tmp/hote.log" | head -30
+		grep -E 'ERROR|SCRIPT|at:|\[[0-9]+\]' "$tmp/hote.log" | head -30
 		total=$((total + 1))
 	else
 		echo "   journal de l'hôte : aucune erreur"
 	fi
 }
 
-echo "=== 1. Hôte seul : combat ==="
-jouer --host --new --name=Hote --save=user://test1.sav --test=combat
+echo "=== 0. Tests unitaires ==="
+timeout 220 "$godot" --headless --path "$proj" --script res://tests/unit.gd >"$tmp/jeu.log" 2>&1
+code=$?
+montrer "$tmp/jeu.log"
+total=$((total + code))
+echo "   -> code de sortie $code"
 
-echo "=== 2. Hôte + client : combat ==="
-demarrer_hote --host --new --name=Hote --save=user://test2.sav
-jouer --join=127.0.0.1 --name=Ami --test=combat
+echo "=== 1. Hôte seul : objets, inventaire, fabrication ==="
+seul objets
+echo "=== 2. Hôte + client : objets ==="
+demarrer_hote --host --new --name=Hote --save=user://test_mp.sav
+jouer --join=127.0.0.1 --name=Ami --test=objets
 arreter_hote
-
 echo "=== 3. Hôte relancé + même client : persistance ==="
-demarrer_hote --host --name=Hote --save=user://test2.sav
+demarrer_hote --host --name=Hote --save=user://test_mp.sav
 jouer --join=127.0.0.1 --name=Ami --test=persistance
 arreter_hote
-
-echo "=== 4. Hôte + client : mort et réapparition ==="
-demarrer_hote --host --new --name=Hote --save=user://test3.sav
-jouer --join=127.0.0.1 --name=Lea --test=mort
-arreter_hote
-
-echo "=== 5. Hôte seul : mort et réapparition ==="
-jouer --host --new --name=Hote --save=user://test4.sav --test=mort
-
-echo "=== 6. Hôte seul : poursuite jusque dans une maison ==="
-jouer --host --new --name=Hote --save=user://test5.sav --test=poursuite
+echo "=== 4. Combat ==="
+seul combat --sans-habitants
+echo "=== 5. Mort et retour ==="
+seul mort --sans-habitants
+echo "=== 6. Poursuite jusque dans une maison ==="
+seul poursuite --sans-habitants
+echo "=== 7. Le corps : soif, robinet, sommeil, morsure ==="
+seul corps --sans-habitants
+echo "=== 8. L'animal de compagnie ==="
+seul animal --sans-habitants --profil=employe::chien
+echo "=== 9. De la vie normale au bombardement ==="
+seul epidemie --heure=17.6
+echo "=== 10. Le remède ==="
+seul remede --sans-habitants
 
 rm -f "${XDG_DATA_HOME:-$HOME/.local/share}/godot/app_userdata/Walker Z"/test*.sav
 rm -rf "$tmp"

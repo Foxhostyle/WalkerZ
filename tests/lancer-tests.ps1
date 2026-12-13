@@ -32,7 +32,7 @@ function Start-TestHost {
     param([string[]]$GameArgs)
     $all = @('--headless', '--path', "`"$proj`"", '--') + $GameArgs + @("--port=$port")
     $p = Start-Process -FilePath $godot -ArgumentList $all -RedirectStandardOutput "$tmp\host.log" -RedirectStandardError "$tmp\host.err" -PassThru -WindowStyle Hidden
-    Start-Sleep -Seconds 4
+    Start-Sleep -Seconds 6
     return $p
 }
 
@@ -45,29 +45,44 @@ function Stop-TestHost {
     if ($bad) { "   journal de l'hote :"; $bad | Select-Object -First 30; $script:total += 1 } else { "   journal de l'hote : aucune erreur" }
 }
 
-"=== 1. Hote seul : combat ==="
-Invoke-Game @('--host', '--new', '--name=Hote', '--save=user://test1.sav', '--test=combat')
+function Invoke-Solo {
+    param([string]$Scenario, [string[]]$More = @())
+    Invoke-Game (@('--host', '--new', '--name=Hote', "--save=user://test_$Scenario.sav", "--test=$Scenario") + $More)
+}
 
-"=== 2. Hote + client : combat ==="
-$h = Start-TestHost @('--host', '--new', '--name=Hote', '--save=user://test2.sav')
-Invoke-Game @('--join=127.0.0.1', '--name=Ami', '--test=combat')
+"=== 0. Tests unitaires ==="
+$out = & $godot --headless --path $proj --script res://tests/unit.gd 2>&1 | ForEach-Object { "$_" }
+$out | Where-Object { $_ -match 'UNIT|ERROR|SCRIPT' }
+$total += $LASTEXITCODE
+"   -> code de sortie $LASTEXITCODE"
+
+"=== 1. Hote seul : objets, inventaire, fabrication ==="
+Invoke-Solo 'objets'
+
+"=== 2. Hote + client : objets ==="
+$h = Start-TestHost @('--host', '--new', '--name=Hote', '--save=user://test_mp.sav')
+Invoke-Game @('--join=127.0.0.1', '--name=Ami', '--test=objets')
 Stop-TestHost $h
 
 "=== 3. Hote relance + meme client : persistance ==="
-$h = Start-TestHost @('--host', '--name=Hote', '--save=user://test2.sav')
+$h = Start-TestHost @('--host', '--name=Hote', '--save=user://test_mp.sav')
 Invoke-Game @('--join=127.0.0.1', '--name=Ami', '--test=persistance')
 Stop-TestHost $h
 
-"=== 4. Hote + client : mort et reapparition ==="
-$h = Start-TestHost @('--host', '--new', '--name=Hote', '--save=user://test3.sav')
-Invoke-Game @('--join=127.0.0.1', '--name=Lea', '--test=mort')
-Stop-TestHost $h
-
-"=== 5. Hote seul : mort et reapparition ==="
-Invoke-Game @('--host', '--new', '--name=Hote', '--save=user://test4.sav', '--test=mort')
-
-"=== 6. Hote seul : poursuite jusque dans une maison ==="
-Invoke-Game @('--host', '--new', '--name=Hote', '--save=user://test5.sav', '--test=poursuite')
+"=== 4. Combat ==="
+Invoke-Solo 'combat' @('--sans-habitants')
+"=== 5. Mort et retour ==="
+Invoke-Solo 'mort' @('--sans-habitants')
+"=== 6. Poursuite jusque dans une maison ==="
+Invoke-Solo 'poursuite' @('--sans-habitants')
+"=== 7. Le corps : soif, robinet, sommeil, morsure ==="
+Invoke-Solo 'corps' @('--sans-habitants')
+"=== 8. L'animal de compagnie ==="
+Invoke-Solo 'animal' @('--sans-habitants', '--profil=employe::chien')
+"=== 9. De la vie normale au bombardement ==="
+Invoke-Solo 'epidemie' @('--heure=17.6')
+"=== 10. Le remede ==="
+Invoke-Solo 'remede' @('--sans-habitants')
 
 Remove-Item "$env:APPDATA\Godot\app_userdata\Walker Z\test*.sav" -ErrorAction SilentlyContinue
 "=== Total des echecs : $total ==="

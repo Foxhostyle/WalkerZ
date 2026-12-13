@@ -11,8 +11,15 @@ extends Node
 ##   --test=SCENARIO       lance un scénario de scripts/autotest.gd, puis quitte
 ##   --screenshot=CHEMIN   enregistre une capture d'écran, puis quitte
 ##   --delay=SECONDES      attente avant la capture (2 par défaut)
+##   --profil=METIER:TRAIT,TRAIT:ANIMAL   personnage (ex. infirmier:discret,fumeur:chien)
+##   --heure=17.5          avec --new : heure de départ du monde (7 par défaut)
+##   --vie-normale=HEURES  avec --new : durée de la vie normale avant l'annonce (11 par défaut)
+##   --temps=FACTEUR       fait passer le temps du jeu plus vite (pour les tests)
+##   --graine=NOMBRE       avec --new : graine du monde
+##   --sans-habitants      avec --new : un monde vide (pour les tests)
 
 const World := preload("res://scripts/world.gd")
+const Traits := preload("res://scripts/traits.gd")
 const SETTINGS_FILE := "user://reglages.cfg"
 
 var _world: Node3D
@@ -23,6 +30,14 @@ var _host_button: Button
 var _new_button: Button
 var _status: Label
 var _confirm_new := false
+var _profile: Dictionary = Traits.default_profile()
+var _sheet: Control
+var _sheet_points: Label
+var _sheet_ok: Button
+var _trait_boxes: Dictionary = {}
+var _metier_pick: OptionButton
+var _animal_pick: OptionButton
+var _profile_button: Button
 
 
 func _ready() -> void:
@@ -40,7 +55,7 @@ func _setup_inputs() -> void:
 	# Touches physiques : ZQSD sur un clavier AZERTY, WASD sur un QWERTY.
 	var keys := {
 		"avancer": [KEY_W], "reculer": [KEY_S], "gauche": [KEY_A], "droite": [KEY_D],
-		"sauter": [KEY_SPACE], "courir": [KEY_SHIFT], "interagir": [KEY_E],
+		"sauter": [KEY_SPACE], "courir": [KEY_SHIFT], "interagir": [KEY_E], "interagir2": [KEY_F], "accroupi": [KEY_CTRL],
 		"inventaire": [KEY_TAB, KEY_I],
 	}
 	for action in keys:
@@ -79,6 +94,10 @@ func _build_menu() -> void:
 	_name_edit.max_length = 20
 	box.add_child(_name_edit)
 
+	_profile_button = Button.new()
+	_profile_button.pressed.connect(_open_sheet)
+	box.add_child(_profile_button)
+
 	_host_button = Button.new()
 	_host_button.pressed.connect(_on_host_pressed)
 	box.add_child(_host_button)
@@ -100,6 +119,123 @@ func _build_menu() -> void:
 	_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(_status)
+	_build_sheet()
+
+
+# --- Création du personnage ---
+
+## Qui on était avant : un métier, des qualités payées par des défauts, un animal.
+## La fiche ne sert qu'à la création du personnage dans un monde ; ensuite, il reste ce qu'il est.
+func _build_sheet() -> void:
+	_sheet = ColorRect.new()
+	(_sheet as ColorRect).color = Color(0.07, 0.08, 0.08)
+	_menu.add_child(_sheet)
+	_sheet.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_sheet.visible = false
+	var center := CenterContainer.new()
+	_sheet.add_child(center)
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var box := VBoxContainer.new()
+	box.custom_minimum_size.x = 900
+	box.add_theme_constant_override("separation", 8)
+	center.add_child(box)
+	var title := Label.new()
+	title.text = "QUI ÉTAIS-TU, AVANT ?"
+	title.add_theme_font_size_override("font_size", 28)
+	box.add_child(title)
+
+	_metier_pick = OptionButton.new()
+	for id: String in Traits.METIERS:
+		_metier_pick.add_item("%s — %s" % [Traits.METIERS[id]["nom"], Traits.METIERS[id]["desc"]])
+		_metier_pick.set_item_metadata(_metier_pick.item_count - 1, id)
+	_metier_pick.item_selected.connect(func(_i: int) -> void: _read_sheet())
+	box.add_child(_metier_pick)
+	_animal_pick = OptionButton.new()
+	for id: String in Traits.ANIMAUX:
+		var a: Dictionary = Traits.ANIMAUX[id]
+		_animal_pick.add_item(a["nom"] + (" — " + a["desc"] if a.has("desc") else ""))
+		_animal_pick.set_item_metadata(_animal_pick.item_count - 1, id)
+	_animal_pick.item_selected.connect(func(_i: int) -> void: _read_sheet())
+	box.add_child(_animal_pick)
+
+	var cols := HBoxContainer.new()
+	cols.add_theme_constant_override("separation", 30)
+	box.add_child(cols)
+	var qualites := VBoxContainer.new()
+	var defauts := VBoxContainer.new()
+	cols.add_child(qualites)
+	cols.add_child(defauts)
+	var tq := Label.new()
+	tq.text = "Qualités (coûtent des points)"
+	qualites.add_child(tq)
+	var td := Label.new()
+	td.text = "Défauts (rendent des points, %d au plus)" % Traits.MAX_DEFAUTS
+	defauts.add_child(td)
+	for id: String in Traits.TRAITS:
+		var t: Dictionary = Traits.TRAITS[id]
+		var check := CheckBox.new()
+		check.text = "%s (%+d) — %s" % [t["nom"], -int(t["cout"]), t["desc"]]
+		check.add_theme_font_size_override("font_size", 13)
+		check.toggled.connect(func(_on: bool) -> void: _read_sheet())
+		(qualites if int(t["cout"]) > 0 else defauts).add_child(check)
+		_trait_boxes[id] = check
+
+	_sheet_points = Label.new()
+	box.add_child(_sheet_points)
+	_sheet_ok = Button.new()
+	_sheet_ok.text = "Valider"
+	_sheet_ok.pressed.connect(_close_sheet)
+	box.add_child(_sheet_ok)
+
+
+func _open_sheet() -> void:
+	for i in _metier_pick.item_count:
+		if _metier_pick.get_item_metadata(i) == _profile["metier"]:
+			_metier_pick.select(i)
+	for i in _animal_pick.item_count:
+		if _animal_pick.get_item_metadata(i) == _profile["animal"]:
+			_animal_pick.select(i)
+	for id: String in _trait_boxes:
+		(_trait_boxes[id] as CheckBox).set_pressed_no_signal((_profile["traits"] as Array).has(id))
+	_sheet.visible = true
+	_read_sheet()
+
+
+## Relit les cases cochées et dit si la fiche tient dans le budget.
+func _read_sheet() -> void:
+	var p := {"metier": _metier_pick.get_selected_metadata(), "animal": _animal_pick.get_selected_metadata(), "traits": []}
+	for id: String in _trait_boxes:
+		if (_trait_boxes[id] as CheckBox).button_pressed:
+			p["traits"].append(id)
+	var points := Traits.points(p)
+	var trop := Traits.defauts(p) > Traits.MAX_DEFAUTS
+	var allergie: bool = Traits.has(p, "sans_animal") and p["animal"] != "aucun"
+	_sheet_points.text = "Points restants : %d" % points
+	if trop:
+		_sheet_points.text += "    Trop de défauts."
+	if allergie:
+		_sheet_points.text += "    Allergique : pas d'animal."
+	_sheet_ok.disabled = points < 0 or trop or allergie
+	if not _sheet_ok.disabled:
+		_profile = p
+
+
+func _close_sheet() -> void:
+	_sheet.visible = false
+	_save_settings()
+	_refresh_menu()
+
+
+func _profile_text() -> String:
+	var noms: Array[String] = []
+	for t: String in _profile["traits"]:
+		noms.append(Traits.TRAITS[t]["nom"])
+	var texte: String = "Personnage : %s" % Traits.METIERS[_profile["metier"]]["nom"]
+	if not noms.is_empty():
+		texte += " · " + ", ".join(noms)
+	if _profile["animal"] != "aucun":
+		texte += " · " + _profile["animal"]
+	return texte
 
 
 func _refresh_menu() -> void:
@@ -107,6 +243,7 @@ func _refresh_menu() -> void:
 	_host_button.text = "Continuer la partie" if Net.has_save() else "Héberger une partie"
 	_new_button.text = "Nouveau monde"
 	_new_button.visible = Net.has_save()
+	_profile_button.text = _profile_text()
 
 
 func _on_host_pressed() -> void:
@@ -125,12 +262,14 @@ func _on_new_pressed() -> void:
 func _start_host(new_world: bool) -> void:
 	_save_settings()
 	Net.my_name = _name_edit.text
+	Net.my_profile = _profile
 	_status.text = Net.host(new_world)
 
 
 func _on_join_pressed() -> void:
 	_save_settings()
 	Net.my_name = _name_edit.text
+	Net.my_profile = _profile
 	var ip := _ip_edit.text.strip_edges()
 	if ip == "":
 		ip = "127.0.0.1"
@@ -159,12 +298,14 @@ func _load_settings() -> void:
 	if cfg.load(SETTINGS_FILE) == OK:
 		_name_edit.text = cfg.get_value("joueur", "pseudo", "")
 		_ip_edit.text = cfg.get_value("joueur", "adresse", "")
+		_profile = Traits.sanitize(cfg.get_value("joueur", "profil", {}))
 
 
 func _save_settings() -> void:
 	var cfg := ConfigFile.new()
 	cfg.set_value("joueur", "pseudo", _name_edit.text)
 	cfg.set_value("joueur", "adresse", _ip_edit.text)
+	cfg.set_value("joueur", "profil", _profile)
 	cfg.save(SETTINGS_FILE)
 
 
@@ -173,6 +314,14 @@ func _handle_args() -> void:
 	for arg in OS.get_cmdline_user_args():
 		var parts := arg.trim_prefix("--").split("=", true, 1)
 		args[parts[0]] = parts[1] if parts.size() > 1 else ""
+	Net.options = args
+	Net.my_profile = _profile
+	if args.has("profil"):
+		var morceaux: PackedStringArray = str(args["profil"]).split(":")
+		var p := {"metier": morceaux[0], "traits": [], "animal": morceaux[2] if morceaux.size() > 2 else "aucun"}
+		if morceaux.size() > 1 and morceaux[1] != "":
+			p["traits"] = Array(morceaux[1].split(","))
+		Net.my_profile = Traits.sanitize(p)
 	if args.has("name"):
 		Net.my_name = args["name"]
 	if args.has("save"):

@@ -3,14 +3,19 @@ extends CharacterBody3D
 ## les autres sont des "marionnettes" déplacées d'après le réseau.
 
 const Items := preload("res://scripts/items.gd")
+const Traits := preload("res://scripts/traits.gd")
 const Layout := preload("res://scripts/layout.gd")
 
 const WALK_SPEED := 3.5
 const SPRINT_SPEED := 6.0
+const CROUCH_SPEED := 1.6
 const JUMP_SPEED := 4.5
 const MOUSE_SENSITIVITY := 0.0025
 const REACH := 3.0
 const EYE_HEIGHT := 1.6
+const CROUCH_EYE := 1.0
+const STAMINA_DRAIN := 11.0   # souffle perdu par seconde de course (sur 100)
+const STAMINA_GAIN := 7.0
 const HIT_DELAY := 0.15  # temps entre le début du geste et l'impact
 const BAT_REST := Vector3(-60, 0, 8)     # batte tenue au repos (degrés)
 const BAT_STRIKE := Vector3(-95, 55, 20)  # batte en fin de coup : elle balaie l'écran vers la gauche
@@ -22,6 +27,7 @@ const Personnage := preload("res://scripts/vitrine/personnage.gd")
 var peer_id := 1
 var is_local := false
 var hud: Node = null
+var stamina := 100.0
 
 var _head: Node3D
 var _camera: Camera3D
@@ -31,8 +37,12 @@ var _hand: Node3D   # ce que le joueur tient
 var _hand_rest := Vector3.ZERO
 var _weapon := "?"  # valeur impossible : force le premier affichage
 var _dead := false
+var _crouch := false
+var _winded := false          # à bout de souffle : il faut récupérer avant de recourir
 var _next_attack := 0.0
 var _swing: Tween
+var _stride := 0.0
+var _shake := 0.0
 var _gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity")
 
 
@@ -53,8 +63,9 @@ func _ready() -> void:
 	if is_local:
 		add_to_group("local_player")
 		collision_layer = 4     # couche "joueurs"
-		collision_mask = 1 | 8  # bloqué par le décor et par les zombies
+		collision_mask = 1 | 8  # bloqué par le décor, les zombies et les habitants
 		_camera = Camera3D.new()
+		_camera.far = 1200.0
 		_head.add_child(_camera)
 		_camera.make_current()
 		_camera.add_child(_hand)
@@ -86,7 +97,7 @@ func set_display_name(pname: String) -> void:
 		_label.text = pname
 
 
-## Affiche ce que le joueur tient : une arme, ou son poing s'il n'a rien.
+## Affiche ce que le joueur tient : une arme, une lampe, ou son poing s'il n'a rien.
 func set_weapon(type: String) -> void:
 	if type == _weapon:
 		return
@@ -94,12 +105,13 @@ func set_weapon(type: String) -> void:
 	if not is_local:
 		_model.batte_visible = type != ""
 		return
+	if Net.world != null and Net.world.decor != null:
+		Net.world.decor.lampe_permise = Items.TYPES.get(type, {}).has("lumiere")
 	if _swing != null:
 		_swing.kill()
 	for child in _hand.get_children():
 		child.queue_free()
-	if is_local:
-		_hand_rest = FIST_VIEW if type == "" else WEAPON_VIEW
+	_hand_rest = FIST_VIEW if type == "" else WEAPON_VIEW
 	_hand.position = _hand_rest
 	if type == "":
 		_hand.rotation_degrees = Vector3.ZERO
@@ -155,6 +167,11 @@ func play_attack() -> void:
 		_swing.tween_property(_hand, "rotation_degrees", BAT_REST, 0.35)
 
 
+## Une explosion proche secoue la vue.
+func shake(force: float) -> void:
+	_shake = maxf(_shake, force)
+
+
 ## Marionnette : se rapproche en douceur de la dernière position reçue.
 func apply_state(state: Dictionary, delta: float) -> void:
 	var target: Vector3 = state["pos"]
@@ -170,12 +187,16 @@ func apply_state(state: Dictionary, delta: float) -> void:
 	_model.regarder(global_position + Vector3(0, EYE_HEIGHT, 0) + (devant * cos(pitch) + Vector3.UP * sin(pitch)) * 6.0)
 
 
+func _asleep() -> bool:
+	return bool(Net.status.get("dort", false))
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if not is_local:
 		return
 	var captured := Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
 	if event is InputEventMouseMotion:
-		if captured and not _dead:
+		if captured and not _dead and not _asleep():
 			rotate_y(-event.relative.x * MOUSE_SENSITIVITY)
 			_head.rotation.x = clampf(_head.rotation.x - event.relative.y * MOUSE_SENSITIVITY, -1.5, 1.5)
 	elif event.is_action_pressed("ui_cancel"):
@@ -191,13 +212,18 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _try_attack() -> void:
-	if _dead:
+	if _dead or _asleep():
 		return
 	var now := Time.get_ticks_msec() / 1000.0
 	if now < _next_attack:
 		return
 	var weapon: Dictionary = Items.arme(_weapon)
-	_next_attack = now + float(weapon["delai"])
+	# Frapper essouffle, d'autant plus que l'arme est lourde ; à bout de souffle, les coups sont lents.
+	var profil: Dictionary = Net.status.get("profil", {})
+	_next_attack = now + float(weapon["delai"]) * (1.6 if _winded else 1.0)
+	stamina = maxf(0.0, stamina - (3.0 + 8.0 * float(weapon["delai"])) * Traits.factor(profil, "combat"))
+	if stamina <= 0.0:
+		_winded = true
 	play_attack()
 	await get_tree().create_timer(HIT_DELAY).timeout
 	Net.request_attack()
@@ -206,51 +232,187 @@ func _try_attack() -> void:
 func _physics_process(delta: float) -> void:
 	if not is_on_floor():
 		velocity.y -= _gravity * delta
+	var effets: Dictionary = Net.status.get("effets", {})
 	var dir := Vector3.ZERO
 	var speed := WALK_SPEED
-	if not _dead:
-		if is_on_floor() and Input.is_action_just_pressed("sauter"):
+	var sprinting := false
+	var libre := not _dead and not _asleep()
+	if libre:
+		if is_on_floor() and Input.is_action_just_pressed("sauter") and stamina > 8.0:
 			velocity.y = JUMP_SPEED
+			stamina -= 6.0
 		var input := Input.get_vector("gauche", "droite", "avancer", "reculer")
 		dir = (transform.basis * Vector3(input.x, 0, input.y)).normalized()
-		if Input.is_action_pressed("courir"):
+		_crouch = Input.is_action_pressed("accroupi")
+		if _crouch:
+			speed = CROUCH_SPEED
+		elif Input.is_action_pressed("courir") and not _winded and dir != Vector3.ZERO:
 			speed = SPRINT_SPEED
+			sprinting = true
+	else:
+		_crouch = false
+	speed *= float(effets.get("vitesse", 1.0))
+	# Le souffle : courir l'épuise, d'autant plus vite que le corps va mal.
+	var endurance := maxf(0.2, float(effets.get("endurance", 1.0)))
+	if sprinting:
+		stamina = maxf(0.0, stamina - STAMINA_DRAIN / endurance * delta)
+		if stamina <= 0.0:
+			_winded = true
+	else:
+		stamina = minf(100.0, stamina + STAMINA_GAIN * endurance * delta)
+		if stamina > 30.0:
+			_winded = false
 	velocity.x = dir.x * speed
 	velocity.z = dir.z * speed
 	move_and_slide()
 
-	Net.send_state(global_position, rotation.y, _head.rotation.x, Vector2(velocity.x, velocity.z).length())
+	var flat_speed := Vector2(velocity.x, velocity.z).length()
+	Net.send_state(global_position, rotation.y, _head.rotation.x, flat_speed, _crouch)
+	_view(delta, effets, flat_speed)
 
-	var item_id := -1
-	if not _dead and not _inventory_open():
-		item_id = _looked_item()
+	var target := {}
+	if libre and not _ui_open():
+		target = _looked()
 	if hud != null:
-		hud.show_prompt(item_id)
-	if item_id >= 0 and Input.is_action_just_pressed("interagir"):
-		Net.request_pickup(item_id)
+		hud.show_target(target, _asleep())
+		hud.set_stamina(stamina, _winded)
+	if _asleep():
+		if Input.is_action_just_pressed("interagir"):
+			Net.request("sleep", [false])
+	elif not target.is_empty():
+		if Input.is_action_just_pressed("interagir"):
+			_interact(target, false)
+		elif Input.is_action_just_pressed("interagir2"):
+			_interact(target, true)
 
 
-func _inventory_open() -> bool:
+## La lumière tenue en main : il faut une pile qui marche, et l'hôte sait si elle est allumée.
+var _light_sent := false
+
+func _light() -> void:
+	if Net.world == null or Net.world.decor == null:
+		return
+	var charge := false
+	for it: Dictionary in Net.inventory:
+		if it["slot"] == "main" and Items.TYPES.get(it["type"], {}).has("lumiere"):
+			charge = float((it.get("etat", {}) as Dictionary).get("pile", 1.0)) > 0.0
+	Net.world.decor.lampe_permise = charge
+	var on: bool = Net.world.decor.lampe_allumee()
+	if on != _light_sent:
+		_light_sent = on
+		Net.request("light", [on])
+
+
+## Le myope sans ses lunettes : tout ce qui est à plus de quelques mètres est flou.
+func _myopia(on: bool) -> void:
+	if on == (_camera.attributes != null):
+		return
+	if not on:
+		_camera.attributes = null
+		return
+	var attr := CameraAttributesPractical.new()
+	attr.dof_blur_far_enabled = true
+	attr.dof_blur_far_distance = 5.0
+	attr.dof_blur_far_transition = 12.0
+	attr.dof_blur_amount = 0.14
+	_camera.attributes = attr
+
+
+## Hauteur des yeux, tremblements, secousses, bruits de pas.
+func _view(delta: float, effets: Dictionary, flat_speed: float) -> void:
+	if _dead:
+		return
+	var hauteur := CROUCH_EYE if _crouch else EYE_HEIGHT
+	if _asleep():
+		hauteur = 0.6
+	_head.position.y = lerpf(_head.position.y, hauteur, minf(1.0, 10.0 * delta))
+	var tremble := float(effets.get("tremble", 0.0)) * 0.006 + _shake * 0.05
+	_light()
+	_myopia(effets.get("myope", false))
+	_shake = maxf(0.0, _shake - delta * 1.5)
+	_camera.h_offset = randf_range(-1.0, 1.0) * tremble
+	_camera.v_offset = randf_range(-1.0, 1.0) * tremble
+	if is_on_floor() and flat_speed > 0.5:
+		_stride += flat_speed * delta
+		if _stride > (2.2 if flat_speed > 4.5 else 1.5):
+			_stride = 0.0
+			if Net.world != null:
+				var dehors := Layout.building_at(global_position).is_empty() and absf(global_position.z) > 3.2
+				Net.world.sound("pas_herbe" if dehors else "pas", null, -18.0 if _crouch else (-6.0 if flat_speed > 4.5 else -11.0))
+
+
+func _ui_open() -> bool:
 	return hud != null and hud.inventory.visible
 
 
-func _on_respawned() -> void:
-	global_position = Layout.player_spawn(peer_id)
+func _on_respawned(pos: Vector3) -> void:
+	global_position = pos
 	velocity = Vector3.ZERO
-	rotation.y = 0.0
+	rotation.y = PI / 2.0 if pos.x > 0.0 else -PI / 2.0
 	_head.rotation.x = 0.0
+	stamina = 100.0
 
 
-## Renvoie l'id de l'objet visé, ou -1.
-func _looked_item() -> int:
+## Ce que le joueur regarde et peut toucher : {kind, …} ou {}.
+##   item (id)  ·  door (id)  ·  furniture (type, building)  ·  actor (id)
+func _looked() -> Dictionary:
 	var from := _camera.global_position
 	var to := from - _camera.global_transform.basis.z * REACH
-	var query := PhysicsRayQueryParameters3D.create(from, to, 3)
+	var query := PhysicsRayQueryParameters3D.create(from, to, 1 | 2 | 8 | 16)
 	query.exclude = [get_rid()]
 	var hit := get_world_3d().direct_space_state.intersect_ray(query)
 	if hit.is_empty():
-		return -1
+		return {}
 	var collider: Object = hit["collider"]
 	if collider.has_meta("item_id"):
-		return int(collider.get_meta("item_id"))
-	return -1
+		return {"kind": "item", "id": int(collider.get_meta("item_id"))}
+	if collider.has_meta("door_id"):
+		return {"kind": "door", "id": int(collider.get_meta("door_id"))}
+	if collider.has_meta("furniture"):
+		return {"kind": "furniture", "type": str(collider.get_meta("furniture")), "building": int(collider.get_meta("building"))}
+	if collider.get("actor_id") != null:
+		return {"kind": "actor", "id": int(collider.get("actor_id"))}
+	return {}
+
+
+## E : l'action évidente. F : l'autre (remplir une bouteille, dire à son animal de rester).
+func _interact(target: Dictionary, second: bool) -> void:
+	match target["kind"]:
+		"item":
+			var id: int = target["id"]
+			if not Net.world_items.has(id):
+				return
+			if Items.TYPES[Net.world_items[id]["type"]].has("fixe"):
+				Net.request("use_placed", [id])
+			elif not second:
+				Net.request_pickup(id)
+				Net.world.sound("ramasse")
+		"door":
+			if not second:
+				Net.request("toggle_door", [target["id"]])
+		"furniture":
+			match target["type"]:
+				"lit":
+					if not second:
+						Net.request("sleep", [true])
+				"evier":
+					var uid := -1
+					if second:
+						for it: Dictionary in Net.inventory:
+							if it["type"] in ["bouteille", "casserole"] or (it["type"] in ["eau", "casserole_eau"] and Items.quantity(it["type"], it["etat"]) < int(Items.TYPES[it["type"]]["q"])):
+								uid = int(it["uid"])
+								break
+						if uid < 0:
+							Net.notice.emit("Rien à remplir.")
+							return
+					Net.request("tap", [uid])
+					if Net.flags.get("eau", true):
+						Net.world.sound("robinet" if second else "boit")
+				"cuve", "generateur":
+					if not second:
+						Net.request("use_furniture", [target["type"]])
+		"actor":
+			if second:
+				Net.request("pet_stay")
+			else:
+				Net.request("talk", [target["id"]])
