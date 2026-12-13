@@ -76,6 +76,10 @@ echo "=== 3. Hôte relancé + même client : persistance ==="
 demarrer_hote --host --name=Hote --save=user://test_mp.sav
 jouer --join=127.0.0.1 --name=Ami --test=persistance
 arreter_hote
+echo "=== 3 bis. Hôte + client : les demandes d'un joueur qui a rejoint ==="
+demarrer_hote --host --new --name=Hote --save=user://test_mp2.sav
+jouer --join=127.0.0.1 --name=Ami --test=reseau
+arreter_hote
 echo "=== 4. Combat ==="
 seul combat --sans-habitants
 echo "=== 5. Mort et retour ==="

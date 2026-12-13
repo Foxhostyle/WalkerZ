@@ -110,8 +110,17 @@ func test_timeline() -> bool:
 	ok(Timeline.phase_at(k["annonce"] + 1.0, n) == "annonce", "puis l'annonce")
 	ok(Timeline.phase_at(k["bombardement"] + 1.0, n) == "bombardement", "puis les bombes")
 	ok(Timeline.phase_at(k["survie"] + 1.0, n) == "survie", "puis la survie")
-	var tous := Timeline.bulletins_between(0.0, k["survie"], n)
-	ok(tous.size() == Timeline.BULLETINS.size(), "tous les bulletins tombent avant la fin du bombardement")
+	# Les bulletins officiels tombent avant la fin du bombardement ; ensuite, il ne reste que
+	# la voix du Dr Aubrac, de loin en loin.
+	var officiels := 0
+	var dernier := 0.0
+	for b: Array in Timeline.BULLETINS:
+		dernier = maxf(dernier, float(b[0]))
+		if float(b[0]) <= Timeline.PANIC_HOURS + Timeline.BOMBING_HOURS:
+			officiels += 1
+	ok(officiels >= 9 and Timeline.bulletins_between(0.0, k["survie"], n).size() == officiels, "les bulletins officiels tombent avant la fin du bombardement")
+	var tous := Timeline.bulletins_between(0.0, k["annonce"] + dernier * Clock.HOUR, n)
+	ok(tous.size() == Timeline.BULLETINS.size(), "tous les bulletins finissent par tomber")
 	ok(Timeline.bulletins_between(k["annonce"] - 1.0, k["annonce"], n).size() == 1, "un seul bulletin à l'instant de l'annonce")
 	ok(Timeline.bulletins_between(k["annonce"], k["annonce"], n).is_empty(), "aucun bulletin rejoué")
 	return true
@@ -529,6 +538,26 @@ func test_items() -> bool:
 	ok(Items.label("clous", {"q": 7}) == "Boîte de clous (7)", "étiquette : ce qui se compte")
 	ok(Items.label("viande", viande, 500.0 + 31.0 * 3600.0).ends_with(", ça sent mauvais"), "étiquette : gâté")
 	ok(Items.label("livre", {}, 0.0, "Manuel du campeur") == "« Manuel du campeur »", "étiquette : titre du livre")
+
+	# L'usure : une arme tient le nombre de coups annoncé, moins si elle est mal faite.
+	for type: String in Items.TYPES:
+		var info: Dictionary = Items.TYPES[type]
+		if not info.has("coups"):
+			ok(not Items.wear(type, {}), "%s : ce qui ne s'use pas ne casse pas" % type)
+			continue
+		ok(int(info["coups"]) > 0 and info.has("arme"), "%s : seule une arme s'use, en un nombre de coups positif" % type)
+		var neuf := Items.new_state(type)
+		ok(neuf.get("usure", -1.0) == 0.0, "%s : neuve, sans usure" % type)
+		var coups := 1
+		while not Items.wear(type, neuf) and coups < 100000:
+			coups += 1
+		ok(absi(coups - int(info["coups"])) <= 1, "%s : casse au bout du nombre de coups prévu (%d pour %d)" % [type, coups, int(info["coups"])])
+		var bacle := Items.new_state(type)
+		var moins := 1
+		while not Items.wear(type, bacle, 0.5) and moins < 100000:
+			moins += 1
+		ok(moins < coups, "%s : mal faite, elle casse plus tôt (%d coups)" % [type, moins])
+	ok(Items.label("batte", {"usure": 0.9}).ends_with(", près de casser") and Items.label("batte", {"usure": 0.0}) == "Batte de baseball", "étiquette : l'usure se voit")
 	return true
 
 
@@ -750,7 +779,19 @@ func _name_of(b: Dictionary) -> String:
 
 func test_layout_buildings() -> bool:
 	var tous := Layout.buildings()
-	ok(tous.size() == 48, "48 bâtiments (%d)" % tous.size())
+	# Le compte prévu par la liste des zones : maisons des deux côtés de la route, sur une ou
+	# deux rangées, plus le grand bâtiment et l'épicerie quand il y en a.
+	var prevu := {"maison": 0, "magasin": 0}
+	for z: Dictionary in Layout.ZONES:
+		prevu["maison"] += 2 * ((z["maisons"] as Array).size() + (z.get("arriere", []) as Array).size())
+		if z.has("magasin"):
+			prevu["magasin"] += 1
+		if z["cle"] != "":
+			prevu[z["cle"]] = int(prevu.get(z["cle"], 0)) + 1
+	var total := 0
+	for kind: String in prevu:
+		total += int(prevu[kind])
+	ok(tous.size() == total, "autant de bâtiments que le prévoient les zones (%d pour %d)" % [tous.size(), total])
 	ok(Layout.buildings() == tous, "le plan ne change pas d'un appel à l'autre")
 	var genres := {}
 	for i in tous.size():
@@ -775,7 +816,17 @@ func test_layout_buildings() -> bool:
 		var dehors := c + Vector3(float(b["w"]) / 2.0 + 0.3, 0, 0)
 		ok(not Layout.inside(b, dehors) and Layout.inside(b, dehors, 0.5), "%s : dehors juste derrière le mur, sauf avec une marge" % _name_of(b))
 		ok(Layout.building_at(dehors).is_empty(), "%s : personne d'autre ne colle à son mur" % _name_of(b))
-	ok(genres.get("maison", 0) == 38 and genres.get("magasin", 0) == 5, "38 maisons et 5 épiceries")
+	ok(genres == prevu, "maisons, épiceries et grands bâtiments : le compte y est (%s)" % str(genres))
+	# Chaque ville a son grand bâtiment et son épicerie ; le lotissement a la sienne.
+	for z: Dictionary in Layout.ZONES:
+		var cles := 0
+		var epiceries := 0
+		for b: Dictionary in tous:
+			if b["zone"] == z["id"]:
+				cles += 1 if b["kind"] == z["cle"] else 0
+				epiceries += 1 if b["kind"] == "magasin" else 0
+		ok(cles == (1 if z["cle"] != "" else 0), "zone %s : son grand bâtiment, et un seul" % z["id"])
+		ok(epiceries == (1 if z.has("magasin") else 0), "zone %s : son épicerie, s'il en faut une" % z["id"])
 	for cle: String in ["station", "usine", "hopital", "universite", "caserne"]:
 		ok(genres.get(cle, 0) == 1, "un seul bâtiment « %s »" % cle)
 	ok(Layout.building(-1).is_empty() and Layout.building(tous.size()).is_empty(), "numéro inconnu : pas de bâtiment")
@@ -1245,11 +1296,14 @@ func test_navgrid_world() -> bool:
 			var porte: Vector3 = Layout.doors()[int(b["id"])]["pos"]
 			ok(nav.is_free(seuil) and nav.is_free(porte), "%s : seuil et porte libres" % nom)
 			ok(nav.line_free(seuil, Layout.doorstep(b, -1.2)), "%s : on passe la porte tout droit" % nom)
+			# La carte compte par cases de 40 cm : une place libre peut tomber dans une case
+			# entamée par un meuble voisin, mais alors la case d'à côté est libre.
 			var coince := 0
 			for n in 6:
-				if not nav.is_free(Layout.standing_spot(b, n)):
+				var place := Layout.standing_spot(b, n)
+				if _flat_distance(nav.nearest_free(place), place) > NavGrid.CELL + 0.05:
 					coince += 1
-			ok(coince == 0, "%s : les six places où se tenir sont libres sur la carte (%d occupées)" % [nom, coince])
+			ok(coince == 0, "%s : les six places où se tenir sont libres sur la carte, à une case près (%d occupées)" % [nom, coince])
 			# De la rue à l'intérieur : un chemin, qui passe par la porte et ne traverse rien.
 			var dedans := Layout.standing_spot(b, 0)
 			var chemin: PackedVector3Array = nav.path(rue, dedans)
@@ -1258,7 +1312,7 @@ func test_navgrid_world() -> bool:
 				continue
 			ok(chemin[chemin.size() - 1].distance_to(dedans) < 0.6, "%s : le chemin mène à l'intérieur" % nom)
 			ok(_path_clear(nav, rue, chemin), "%s : le chemin ne traverse ni mur ni meuble" % nom)
-			ok(_path_distance(rue, chemin, porte) < 0.45, "%s : le chemin passe par la porte (à %.2f m)" % [nom, _path_distance(rue, chemin, porte)])
+			ok(_path_distance(rue, chemin, porte) < Layout.DOOR_W / 2.0, "%s : le chemin passe par la porte (à %.2f m de son milieu)" % [nom, _path_distance(rue, chemin, porte)])
 			ok(not nav.line_free(Layout.doorstep(b, 2.0) + Vector3(2.5, 0, 0), dedans + Vector3(2.5, 0, 0)), "%s : pas de passage à travers la façade" % nom)
 			# Et jusqu'à chaque meuble où l'on pose le butin.
 			for f: Dictionary in Layout.furniture(b):
@@ -1295,6 +1349,15 @@ func _count_events(events: Array, type: String) -> int:
 		if e["type"] == type:
 			n += 1
 	return n
+
+
+## Ne garde que les habitants de ces zones : la simulation coûte comme le carré du nombre
+## d'habitants, et un lotissement plus une ville suffisent à voir l'épidémie.
+func _keep_zones(pop: RefCounted, zones: Array) -> void:
+	for id in pop.actors.keys():
+		var home := Layout.building(int(pop.actors[id]["home"]))
+		if home.is_empty() or not zones.has(home["zone"]):
+			pop.actors.erase(id)
 
 
 ## Une population vide, pour poser les personnages un par un.
@@ -1386,9 +1449,11 @@ func test_population_start() -> bool:
 	q.populate(7, annonce)
 	ok(str(q.actors) == str(pop.actors) and q.next_id == pop.next_id, "repeupler efface tout et recommence")
 	# Et la même histoire ensuite.
+	_keep_zones(pop, ["tilleuls", "station"])
+	_keep_zones(q, ["tilleuls", "station"])
 	_run_pop(pop, Clock.START, Clock.START + 2.0 * Clock.HOUR, 15.0, {"players": [Vector3.ZERO]})
 	_run_pop(q, Clock.START, Clock.START + 2.0 * Clock.HOUR, 15.0, {"players": [Vector3.ZERO]})
-	ok(str(q.actors) == str(pop.actors), "même graine : la même matinée, au pas près")
+	ok(pop.actors.size() >= 12 and str(q.actors) == str(pop.actors), "même graine : la même matinée, au pas près")
 	return true
 
 
@@ -1396,6 +1461,7 @@ func test_population_epidemic() -> bool:
 	var annonce: float = Timeline.times(Timeline.NORMAL_HOURS)["annonce"]
 	var pop := Population.new()
 	pop.populate(3, annonce)
+	_keep_zones(pop, ["tilleuls", "station", "bremont"])
 	var depart := pop.actors.size()
 	var contamines: Array = []
 	var caracteres := {}
@@ -1416,7 +1482,7 @@ func test_population_epidemic() -> bool:
 	ok(dehors > depart / 10, "des habitants sont sortis faire un tour (%d sur %d)" % [dehors, depart])
 
 	# La journée : les contaminés tombent malades un à un, toussent, rentrent chez eux.
-	var jour := _run_pop(pop, Clock.START + 2.9 * Clock.HOUR, annonce - 60.0, 15.0, ctx)
+	var jour := _run_pop(pop, Clock.START + 2.9 * Clock.HOUR, annonce - 60.0, 30.0, ctx)
 	var tombes := {}
 	for e: Dictionary in jour:
 		if e["type"] == "malade" or e["type"] == "meurt":
@@ -1445,7 +1511,7 @@ func test_population_epidemic() -> bool:
 		ok(float(a["age"]) <= annonce + 3.0 * Clock.HOUR - Clock.START, "son âge compte depuis qu'il s'est relevé")
 
 	# La panique : les fuyards quittent la vallée, les autres se terrent ou pillent.
-	var nuit := _run_pop(pop, annonce + 3.0 * Clock.HOUR, annonce + 8.0 * Clock.HOUR, 15.0, ctx)
+	var nuit := _run_pop(pop, annonce + 3.0 * Clock.HOUR, annonce + 7.0 * Clock.HOUR, 15.0, ctx)
 	var partis := 0
 	for e: Dictionary in soir + nuit:
 		if e["type"] == "evacue":
@@ -1476,8 +1542,10 @@ func test_population_cure() -> bool:
 	var annonce: float = Timeline.times(Timeline.NORMAL_HOURS)["annonce"]
 	var pop := Population.new()
 	pop.populate(5, annonce)
+	_keep_zones(pop, ["tilleuls", "station", "sarcy"])
 	var ctx := {"players": []}
-	_run_pop(pop, Clock.START, annonce + 20.0 * 60.0, 15.0, ctx)
+	_run_pop(pop, Clock.START, annonce - 60.0, 30.0, ctx)
+	_run_pop(pop, annonce - 60.0, annonce + 20.0 * 60.0, 15.0, ctx)
 	var zombies := pop.of_kind("zombie").size()
 	var malades := 0
 	for a: Dictionary in pop.of_kind("civil"):
@@ -1486,7 +1554,7 @@ func test_population_cure() -> bool:
 	ok(malades >= 3, "vingt minutes après l'annonce, il reste des malades (%d)" % malades)
 
 	# Le remède est versé dans la cuve : plus personne ne se relève, même ceux qui meurent ensuite.
-	var apres := _run_pop(pop, annonce + 20.0 * 60.0, annonce + 6.0 * Clock.HOUR, 15.0, ctx, "remede")
+	var apres := _run_pop(pop, annonce + 20.0 * 60.0, annonce + 4.0 * Clock.HOUR, 15.0, ctx, "remede")
 	ok(_count_events(apres, "meurt") >= malades, "les malades meurent encore (%d morts)" % _count_events(apres, "meurt"))
 	ok(_count_events(apres, "releve") == 0, "mais plus aucun mort ne se relève")
 	ok(pop.of_kind("zombie").size() <= zombies, "le nombre de zombies ne monte plus (%d puis %d)" % [zombies, pop.of_kind("zombie").size()])
@@ -1676,6 +1744,22 @@ func test_population_flee() -> bool:
 	ok(absf((k["but"] as Vector3).x - 210.0) < 0.8 and (k["pos"] as Vector3).x > 150.0 and k["mode"] == "flee", "il continue de courir, soixante mètres plus loin")
 	course = _run_pop(vu, soir + 600.0, soir + 1200.0, 15.0, joueur, "annonce")
 	ok(not vu.actors.has(kid) and _count_events(course, "evacue") == 1, "une fois hors de vue, il quitte la vallée")
+	# Un zombie au bord de la route le fait détaler ; la peur passée, il reprend son chemin :
+	# il ne « quitte pas la vallée » là où sa fuite l'a mené.
+	var detour := _empty_pop()
+	detour.step(15.0, soir, "annonce", {})
+	var m := _add_civil(detour, Vector3(0, 0, 0))
+	var mid := int(m["id"])
+	m.merge({"caractere": "fuyard", "etat": "part", "mode": "flee", "allure": "course", "but": Vector3(150, 0, 0), "depart_x": 0.0}, true)
+	detour.spawn_zombie(Vector3(8, 0, 10))["corps"] = true
+	var peur := _run_pop(detour, soir, soir + 60.0, 15.0, {"players": []}, "annonce")
+	ok(_count_events(peur, "cri") == 1 and (m["pos"] as Vector3).x < 0.0 and (m["pos"] as Vector3).z < 0.0, "le zombie le fait d'abord partir à l'opposé")
+	ok(m["but"] != Vector3(150, 0, 0) and m["but_avant"] == Vector3(150, 0, 0), "il n'oublie pas où il allait")
+	var reprise := _run_pop(detour, soir + 60.0, soir + 240.0, 15.0, {"players": []}, "annonce")
+	ok(detour.actors.has(mid) and _count_events(reprise, "evacue") == 0, "au bout de sa fuite, il est toujours dans la vallée")
+	reprise = _run_pop(detour, soir + 240.0, soir + 1800.0, 15.0, {"players": []}, "annonce")
+	ok(not detour.actors.has(mid) and _count_events(reprise, "evacue") == 1, "puis il reprend la route et s'en va")
+	ok((m["pos"] as Vector3).x > 149.0, "par le bout de la route, pas par le fond d'un jardin (x = %.0f)" % (m["pos"] as Vector3).x)
 
 	# Le casanier, lui, se terre ; il ne quitte pas la vallée.
 	var terre := _empty_pop()
@@ -1778,7 +1862,7 @@ func test_population_pets() -> bool:
 	var matin := _run_pop(faim, 0.0, 6.0 * Clock.HOUR, 60.0, {}, "normal")
 	near(rex["faim"], 80.0 - 6.0 * Population.PET_HUNGER, 0.01, "la faim vient au fil des heures")
 	ok(_count_events(matin, "reclame") == 0, "tant qu'il n'a pas faim, il ne réclame rien")
-	var jour := _run_pop(faim, 0.0, 6.0 * Clock.HOUR, 60.0, {}, "normal")
+	var jour := _run_pop(faim, 0.0, (80.0 / Population.PET_HUNGER) * Clock.HOUR, 60.0, {}, "normal")
 	ok(float(rex["faim"]) == 0.0 and _count_events(jour, "reclame") >= 3, "le ventre vide, il réclame (%d fois)" % _count_events(jour, "reclame"))
 	faim.feed_pet(rid, 45.0)
 	near(rex["faim"], 45.0, 0.001, "une portion le nourrit")

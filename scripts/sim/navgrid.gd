@@ -35,8 +35,11 @@ func build(zone_rect: Rect2, solids: Array, doors: Array) -> void:
 					grid.set_point_solid(Vector2i(x, y), true)
 	# Une porte est un passage : on rouvre les cases de part et d'autre du mur.
 	for d: Vector3 in doors:
+		# On compte en cases à partir de celle de la porte : ajouter des mètres puis arrondir
+		# sautait une case quand la porte tombe juste sur une limite de case.
+		var seuil := _cell(d)
 		for k in range(-2, 3):
-			var c := _cell(Vector3(d.x, 0, d.z + float(k) * CELL))
+			var c := Vector2i(seuil.x, seuil.y + k)
 			if grid.is_in_boundsv(c):
 				grid.set_point_solid(c, false)
 

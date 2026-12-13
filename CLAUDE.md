@@ -43,14 +43,14 @@ Simulation d'épidémie de zombies en coopération (jusqu'à 6 joueurs), à la p
 
 Les options du jeu se passent après `--` (liste en tête de `scripts/main.gd`) ; celles de la vitrine sont en tête de `scripts/vitrine/vitrine.gd`.
 
-**Tests** (tests unitaires puis dix scénarios, sans fenêtre, une dizaine de minutes) :
+**Tests** (tests unitaires puis onze scénarios, sans fenêtre, une douzaine de minutes) :
 
 - Windows : `powershell -ExecutionPolicy Bypass -File tests\lancer-tests.ps1`
 - Linux : `GODOT=/chemin/vers/godot tests/lancer-tests.sh` (ajouter `--tout` pour voir aussi les réussites)
 
 Les tests unitaires seuls (quelques secondes) : `godot --headless --path . --script res://tests/unit.gd`. Un scénario seul : `godot --headless --path . -- --host --new --save=user://t.sav --port=24990 --test=corps --sans-habitants` (les options de chaque scénario sont dans `tests/lancer-tests.sh`).
 
-Le code de sortie est le nombre d'échecs. Les scénarios se jouent en temps réel (combat, poursuite) : sur la machine du cloud ils sont **instables**. Le 9 décembre 2026, deux séries complètes sur quatre ont eu un échec, pas toujours le même (« zombie tué à la batte », « les 2 objets sont tombés au sol »), et le scénario en cause repassait seul trois fois de suite. La cause n'est pas trouvée. Avant de conclure à une régression, relancer.
+Le code de sortie est le nombre d'échecs. Les scénarios se jouent en temps réel (combat, poursuite) : sur la machine du cloud, une machine chargée peut en faire échouer un. Le 13 décembre 2026, trois séries complètes de suite sont passées sans échec ; les anciens scénarios, eux, échouaient une fois sur deux sans cause trouvée. Avant de conclure à une régression, relancer le scénario seul.
 
 **Dans une session cloud**, Godot n'est pas installé. Le télécharger dans le dossier temporaire de la session :
 

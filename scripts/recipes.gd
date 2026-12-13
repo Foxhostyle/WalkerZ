@@ -87,9 +87,13 @@ static func any(types: Array, Items: Script) -> bool:
 static func _fits(types: Array, r: Dictionary, Items: Script) -> bool:
 	var reste := types.duplicate()
 	for type: String in r["consomme"]:
-		if not reste.has(type):
-			return false
-		reste.erase(type)
+		# Ce qui se compte en unités (clous, alcool) tient dans un seul objet ; le reste se pose
+		# en autant d'exemplaires qu'il en faut (deux planches, deux boîtes vides).
+		var exemplaires := 1 if (Items.TYPES.get(type, {}) as Dictionary).has("q") else int(r["consomme"][type])
+		for n in exemplaires:
+			if not reste.has(type):
+				return false
+			reste.erase(type)
 	for type: String in r.get("garde", []):
 		if not reste.has(type):
 			return false

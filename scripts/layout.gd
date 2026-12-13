@@ -198,7 +198,7 @@ static func furniture(b: Dictionary) -> Array:
 			out.append({"type": "etagere", "size": Vector3(2.0, 1.8, 0.4), "pos": Vector3(c.x + 4.0, 0.9, fond)})
 			out.append({"type": "etagere", "size": Vector3(2.0, 1.8, 0.4), "pos": Vector3(c.x + 6.5, 0.9, fond)})
 			out.append({"type": "evier", "size": Vector3(1.0, 0.9, 0.6), "pos": Vector3(c.x + 7.5, 0.45, c.z + dir * 2.0)})
-			out.append({"type": "table", "size": Vector3(1.6, 0.8, 0.8), "pos": Vector3(c.x + 2.0, 0.4, c.z)})
+			out.append({"type": "table", "size": Vector3(1.6, 0.8, 0.8), "pos": Vector3(c.x + 2.5, 0.4, c.z)})   # à l'écart des places de standing_spot
 		"usine":
 			for k in 3:
 				out.append({"type": "etagere", "size": Vector3(2.0, 1.8, 0.4), "pos": Vector3(c.x - 6.0 + 4.0 * k, 0.9, fond)})
@@ -214,11 +214,11 @@ static func furniture(b: Dictionary) -> Array:
 			out.append({"type": "etagere", "size": Vector3(2.0, 1.8, 0.4), "pos": Vector3(c.x - 3.0, 0.9, fond)})
 			out.append({"type": "lit", "size": Vector3(0.9, 0.5, 2.0), "pos": Vector3(c.x + 5.0, 0.25, c.z - dir * 3.0)})
 			out.append({"type": "lit", "size": Vector3(0.9, 0.5, 2.0), "pos": Vector3(c.x + 7.0, 0.25, c.z - dir * 3.0)})
-			out.append({"type": "table", "size": Vector3(1.6, 0.8, 0.8), "pos": Vector3(c.x, 0.4, c.z)})
+			out.append({"type": "table", "size": Vector3(1.6, 0.8, 0.8), "pos": Vector3(c.x - 3.0, 0.4, c.z)})   # pas au milieu : c'est là qu'on se tient (standing_spot)
 		"station":
 			out.append({"type": "cuve", "size": Vector3(3.0, 1.2, 3.0), "pos": Vector3(c.x - 5.0, 0.6, c.z - dir * 2.5)})
-			out.append({"type": "generateur", "size": Vector3(1.2, 0.9, 0.7), "pos": Vector3(c.x + 6.0, 0.45, fond)})
-			out.append({"type": "table", "size": Vector3(2.0, 0.8, 0.9), "pos": Vector3(c.x + 2.0, 0.4, c.z)})
+			out.append({"type": "generateur", "size": Vector3(1.2, 0.9, 0.7), "pos": Vector3(c.x + 6.0, 0.45, fond + dir * 0.05)})   # 5 cm en avant : il entrait dans le mur du fond
+			out.append({"type": "table", "size": Vector3(2.0, 0.8, 0.9), "pos": Vector3(c.x + 2.6, 0.4, c.z)})   # à l'écart des places de standing_spot
 			out.append({"type": "etagere", "size": Vector3(2.0, 1.8, 0.4), "pos": Vector3(c.x + 1.0, 0.9, fond)})
 	_furniture[id] = out
 	return out
@@ -329,6 +329,10 @@ static func initial_items(graine := 0) -> Array:
 		var types: Array = []
 		if int(b["id"]) == PLAYER_HOME:
 			types = ["conserve", "eau", "pain", "couteau", "casserole", "allumettes", "livre", "pomme"]
+			# Huit objets pour sept endroits : sans cela la pomme n'était jamais posée.
+			# Elle va au milieu de la table.
+			var table := table_pos(b["c"])
+			spots.append(Vector3(table.x, table.y * 2.0, table.z))
 		else:
 			types = (BUTIN_SUR.get(kind, []) as Array).duplicate()
 			var combien := spots.size() if kind != "maison" else rng.randi_range(4, spots.size())

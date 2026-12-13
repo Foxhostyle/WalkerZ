@@ -25,6 +25,10 @@ const BULLETINS := [
 	[6.0, "Radio : « Les routes sont saturées. Ceux qui le peuvent doivent se barricader pour la nuit. »"],
 	[14.0, "Radio : « L'armée annonce le traitement des zones habitées à midi. Éloignez-vous des bâtiments. »"],
 	[17.5, "Radio : « Dernier message. Frappes dans quelques minutes. Abritez-vous loin des rues. Bonne chance. »"],
+	# Après les bombes, plus de radio officielle : seulement une voix, de loin en loin, pour qui a un poste à piles.
+	[23.0, "Radio, une voix lasse sur une fréquence vide : « Ici le docteur Aubrac. Ce n'est pas dans l'air, c'est dans l'eau. Si quelqu'un m'entend : j'ai laissé une copie de mon carnet à l'hôpital de Sarcy. Tout y est. »"],
+	[38.0, "Radio, la même voix : « …le carnet, à l'hôpital de Sarcy. Il faut tout réunir à la station des eaux. Je ne tiendrai plus longtemps. »"],
+	[62.0, "Radio, presque inaudible : « …Sarcy… le carnet… la station des eaux… »"],
 ]
 
 

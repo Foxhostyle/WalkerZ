@@ -6,6 +6,7 @@
 |---|---|
 | ![La fiche de personnage](simulation/fiche.jpg) | ![Le sac et l'établi](simulation/inventaire.jpg) |
 | ![Des voisins, chez eux](simulation/habitant.jpg) | ![La rue, le soir de l'annonce](simulation/panique.jpg) |
+| ![Brémont, une des quatre villes](simulation/ville.jpg) | ![La station des eaux](simulation/station.jpg) |
 
 *Images calculées sans carte graphique, en rendu logiciel.*
 
@@ -19,7 +20,7 @@
 | **Jour 2, midi** | Le bombardement, une heure et demie : maisons et magasins tombent en ruine, ce qu'ils contenaient est en grande partie perdu. Plus d'eau, plus de courant. |
 | **Ensuite** | La survie. Le carnet du Dr Aubrac (une photocopie traîne au lotissement et à l'hôpital) dit quoi réunir : des échantillons à l'hôpital de Sarcy, un réactif à l'usine de Brémont, une centrifugeuse à la caserne de Valdor, ses notes à l'université de Saint-Aurèle. Tout se rassemble à la station des eaux, à l'est des Tilleuls : il faut de l'essence pour le générateur, fabriquer le remède, le verser dans la cuve. Après ça, plus aucun mort ne se relève. |
 
-Une heure de jeu dure deux minutes ; une journée, quarante-huit. Dormir fait passer le temps douze fois plus vite.
+Une heure de jeu dure deux minutes ; une journée, quarante-huit. Dormir fait passer le temps douze fois plus vite, à condition que tous les joueurs dorment.
 
 La vallée fait un peu plus de deux kilomètres de long, le long d'une seule route : Sarcy, Brémont, les Tilleuls, la station, Saint-Aurèle, Valdor. Chaque ville compte une trentaine de bâtiments : des maisons sur deux rangées, une épicerie et le grand bâtiment qui fait sa raison d'être. Une carte routière traîne dans la maison de départ.
 
@@ -71,8 +72,8 @@ Le jeu ne dit jamais quelle recette existe ni quel geste faire. Tout est faisabl
 
 Sans écran, sur la machine du cloud :
 
-- **Tests unitaires** (`tests/unit.gd`) : horloge, calendrier de l'épidémie, traits, corps, gestes, recettes, objets, plan du monde, chemins, population.
-- **Dix scénarios joués à la place du joueur** (`tests/lancer-tests.sh`) : objets et inventaire, fabrication par gestes, partie à deux et retour après relance, combat, mort et corps qui se relève, poursuite à travers une porte, corps (soif, robinet, sommeil, morsure, visée), animal, journée complète de la vie normale au bombardement, remède de bout en bout.
+- **Tests unitaires** (`tests/unit.gd`, plus de 33 000 vérifications en dix secondes) : horloge, calendrier de l'épidémie, traits, corps, gestes, recettes, objets, plan du monde, chemins, population.
+- **Onze scénarios joués à la place du joueur** (`tests/lancer-tests.sh`) : objets et inventaire, fabrication par gestes, partie à deux et retour après relance, demandes d'un joueur qui a rejoint (porte, robinet, lit), combat, mort et corps qui se relève, poursuite à travers une porte, corps (soif, robinet, sommeil, morsure, visée), animal, journée complète de la vie normale au bombardement, remède de bout en bout.
 
 Avec écran, en rendu logiciel : des images fixes de la maison, de la rue, d'une ville, de l'inventaire et de la fiche de personnage.
 

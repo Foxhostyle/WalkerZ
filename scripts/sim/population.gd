@@ -36,7 +36,7 @@ const INITIAL_SICK := 0.2      # part des habitants déjà contaminés par l'eau
 const CITY_SICK := 0.4         # dans les villes
 const CORPSE_DAYS := 2.0       # un zombie abattu finit par disparaître
 
-const PET_HUNGER := 7.0        # points de faim par heure : un repas matin et soir
+const PET_HUNGER := 3.6        # points de faim par heure : un repas matin et soir (45 points chacun)
 const PET_LEAVES := 18.0       # heures le ventre vide avant qu'il s'en aille
 const PET_NAMES := {"chien": ["Rex", "Nouky", "Filou", "Balto", "Mirza"], "chat": ["Moka", "Pacha", "Grisou", "Nina", "Félix"]}
 const PRENOMS := ["Marc", "Julie", "Paul", "Nadia", "Luc", "Inès", "Hugo", "Claire", "Rémi", "Léa", "Yann", "Sophie", "Karim", "Anne", "Denis", "Maud"]
@@ -233,8 +233,12 @@ func _step_civil(a: Dictionary, dt: float, ctx: Dictionary) -> void:
 				a["toux"] = rng.randf_range(600.0, 2400.0)
 				events.append({"type": "toux", "id": a["id"]})
 			if float(a["inf"]) <= 0.0:
-				_die(a, rng.randf_range(600.0, 2400.0))
-				return
+				if _phase == "normal":
+					# Personne ne meurt avant l'annonce : les malades tiennent jusqu'au soir, puis tombent un à un.
+					a["inf"] = rng.randf_range(0.1, 1.5) * Clock.HOUR
+				else:
+					_die(a, rng.randf_range(600.0, 2400.0))
+					return
 		"sain":
 			# Tant que l'eau coule, elle continue de contaminer ceux qui en boivent.
 			if _phase == "annonce" and rng.randf() < dt / Clock.HOUR * 0.012:
@@ -264,6 +268,11 @@ func _think_civil(a: Dictionary, ctx: Dictionary) -> void:
 		loin.y = 0.0
 		if loin.length() < 0.1:
 			loin = Vector3(1, 0, 0)
+		# Là où il allait : il reprendra son chemin, la peur passée. Sans cela, le bout de sa
+		# fuite passait pour sa destination (un fuyard « quittait la vallée » à vingt mètres de
+		# chez lui, un pillard « pillait » une maison où il n'était pas).
+		if not a.has("but_avant"):
+			a["but_avant"] = a["but"]
 		a["but"] = _clamp_zone(pos + loin.normalized() * 18.0)
 		# Sa maison, si elle est plus près de lui que du zombie.
 		var home := Layout.building(int(a["home"]))
@@ -276,6 +285,9 @@ func _think_civil(a: Dictionary, ctx: Dictionary) -> void:
 		a["fuite"] = float(a["fuite"]) - THINK
 		if float(a["fuite"]) > 0.0:
 			return
+	if a.has("but_avant"):
+		a["but"] = a["but_avant"]
+		a.erase("but_avant")
 	a["allure"] = "marche"
 
 	if a["sante"] == "malade":

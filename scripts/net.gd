@@ -148,6 +148,14 @@ func send_state(pos: Vector3, yaw: float, pitch: float, speed: float, crouch := 
 const REQUESTS := ["pickup", "move_item", "use_item", "drop_item", "attack", "respawn", "sleep", "tap",
 	"toggle_door", "craft", "use_placed", "use_furniture", "talk", "pet_stay", "light"]
 
+## Rang d'un joueur parmi ceux qui sont là (0 pour le premier) : sert à ne pas faire
+## apparaître deux joueurs au même endroit, les numéros du réseau étant tirés au hasard.
+func spawn_rank(id: int) -> int:
+	var ids := players.keys()
+	ids.sort()
+	return maxi(0, ids.find(id))
+
+
 func request(methode: String, args: Array = []) -> void:
 	if server != null:
 		server.callv(methode, [1] + args)

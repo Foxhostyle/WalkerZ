@@ -483,7 +483,7 @@ func _consume_whole(peer: int, pdata: Dictionary, it: Dictionary) -> void:
 
 
 func _body_context(peer: int, pdata: Dictionary) -> Dictionary:
-	var pos: Vector3 = Net.states[peer]["pos"] if Net.states.has(peer) else Layout.player_spawn(peer)
+	var pos: Vector3 = Net.states[peer]["pos"] if Net.states.has(peer) else Layout.player_spawn(Net.spawn_rank(peer))
 	var speed: float = Net.states[peer]["speed"] if Net.states.has(peer) else 0.0
 	var b := Layout.building_at(pos)
 	var dedans := not b.is_empty() and not ruins.has(int(b.get("id", -1)))
@@ -754,7 +754,7 @@ func _add_world_item(item_id: int, type: String, pos: Vector3, etat := {}) -> vo
 
 ## Endroit où poser un objet au sol, à côté d'un joueur.
 func _ground_spot(peer: int, type: String, offset: Vector3) -> Vector3:
-	var feet: Vector3 = Net.states[peer]["pos"] if Net.states.has(peer) else Layout.player_spawn(peer)
+	var feet: Vector3 = Net.states[peer]["pos"] if Net.states.has(peer) else Layout.player_spawn(Net.spawn_rank(peer))
 	var size: Vector3 = Items.TYPES[type]["taille"]
 	if Net.world == null:
 		return feet + offset + Vector3(0, size.y / 2.0, 0)
@@ -1221,13 +1221,18 @@ func craft(peer: int, uids: Array, geste: String) -> void:
 	# On consomme.
 	var restants := its.duplicate()
 	for type: String in consomme:
-		var it: Dictionary = restants[_index_type(restants, type)]
-		restants.erase(it)
 		if Items.TYPES[type].has("q"):
+			var it: Dictionary = restants[_index_type(restants, type)]
+			restants.erase(it)
 			for n in int(consomme[type]):
 				_consume(inv, it)
 		else:
-			inv.erase(it)
+			# Ce qui ne se compte pas en unités part en autant d'exemplaires qu'il en faut
+			# (deux planches pour un feu) : Recipes.find a vérifié qu'ils sont sur l'établi.
+			for n in int(consomme[type]):
+				var it: Dictionary = restants[_index_type(restants, type)]
+				restants.erase(it)
+				inv.erase(it)
 	for type: String in r.get("garde", []):
 		restants.remove_at(_index_type(restants, type))
 	for usage: String in r.get("outil", []):

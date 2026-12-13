@@ -162,7 +162,7 @@ func _sync_players() -> void:
 			p.is_local = id == Net.my_id()
 			p.hud = hud
 			p.name = "Joueur%d" % id
-			p.position = Net.states[id]["pos"] if Net.states.has(id) else Layout.player_spawn(id)
+			p.position = Net.states[id]["pos"] if Net.states.has(id) else Layout.player_spawn(Net.spawn_rank(id))
 			add_child(p)
 			_players[id] = p
 		var info: Dictionary = Net.players[id]
@@ -532,6 +532,10 @@ func _build_valley() -> void:
 		var x1 := lx * cote
 		g.boite(Vector3(absf(x1 - x0), 0.2, 700.0), Transform3D(Basis.IDENTITY, Vector3((x0 + x1) / 2.0, -0.12, 0.0)), "sol", Color(0.55, 0.6, 0.45), 0.0)
 		g.boite(Vector3(lx - 64.0, 0.06, 6.0), Transform3D(Basis.IDENTITY, Vector3(cote * (64.0 + lx) / 2.0, 0.0, 0.0)), "beton", Color(0.45, 0.45, 0.46), 0.0)
+		# Les versants de la vallée, de part et d'autre : on ne les gravit pas (mur invisible à 48 m).
+		for versant: float in [-1.0, 1.0]:
+			var pente := Basis(Vector3.RIGHT, -versant * deg_to_rad(20.0))
+			g.boite(Vector3(absf(x1 - x0), 0.5, 130.0), Transform3D(pente, Vector3((x0 + x1) / 2.0, 21.0, versant * 108.0)), "sol", Color(0.4, 0.46, 0.34), 0.0)
 	for b: Dictionary in Layout.buildings():
 		var id := int(b["id"])
 		var c: Vector3 = b["c"]
@@ -562,7 +566,8 @@ func _build_valley() -> void:
 			label.outline_modulate = Color(0.95, 0.95, 0.9)
 			label.outline_size = 24
 			label.position = Vector3(float(z["cx"]) + cote * (float(z["demi"]) + 4.0), 2.2, 4.5)
-			label.rotation.y = -cote * PI / 2.0
+			label.rotation.y = cote * PI / 2.0     # lisible par qui arrive
+			label.double_sided = false
 			add_child(label)
 
 

@@ -3,6 +3,7 @@ extends CanvasLayer
 ## et quelques mots sur son état quand quelque chose ne va pas. Pas de jauges.
 ## S'y ajoutent les messages, la radio, l'écran de mort, le sommeil et l'inventaire.
 
+const Clock := preload("res://scripts/sim/clock.gd")
 const Items := preload("res://scripts/items.gd")
 const Layout := preload("res://scripts/layout.gd")
 const Recipes := preload("res://scripts/recipes.gd")
@@ -99,7 +100,8 @@ func _process(delta: float) -> void:
 	var dort := bool(Net.status.get("dort", false))
 	_sleep.visible = dort
 	if dort:
-		_sleep_text.text = "Tu dors.\n%s\n\n[E] Se lever" % InventoryUI.time_text()
+		var seul := Net.time_rate > Clock.SCALE * 1.5
+		_sleep_text.text = "%s\n%s\n\n[E] Se lever" % ["Tu dors." if seul else "Tu somnoles : la nuit ne file que si tout le monde dort.", InventoryUI.time_text()]
 
 
 ## Ce qu'on peut faire de ce qu'on regarde.

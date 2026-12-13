@@ -10,6 +10,7 @@ extends Node
 ##   corps        : soif, robinet, sommeil qui accélère le temps
 ##   animal       : le chien suit, a faim, se nourrit, aboie quand un mort approche
 ##   remede       : réunir les éléments, lancer le générateur, fabriquer et verser le remède
+##   reseau       : chez un joueur qui a rejoint : porte, robinet, lit, lampe, tout passe par l'hôte
 ##   vue-inventaire, vue-rue : pas de vérification, seulement une capture (--screenshot=CHEMIN)
 ## Les scénarios qui s'appuient sur la logique de l'hôte (tous sauf objets et persistance)
 ## ne se lancent que chez l'hôte.
@@ -59,6 +60,8 @@ func _ready() -> void:
 			await _animal()
 		"remede":
 			await _remede()
+		"reseau":
+			await _reseau()
 		"vue-inventaire":
 			await _vue_inventaire()
 		"vue-rue":
@@ -411,6 +414,25 @@ func _corps() -> void:
 		await _wait(0.3)
 		vu = await _aim(ou + Vector3(0, 0.03, 0))
 		_check("viser un objet pose (%s)" % [vu], vu.get("kind", "") == "item")
+	# Un feu à l'abri : deux planches et des allumettes, en frottant. Une seule planche ne suffit pas.
+	var moi: Dictionary = Net.server.players[Net.my_name]
+	for type: String in ["planche", "planche", "allumettes"]:
+		Net.server._give(moi, type, {}, 1)
+	Net.server._send_status(1)
+	await _wait(0.2)
+	var planches := []
+	for it: Dictionary in Net.inventory:
+		if it["type"] == "planche":
+			planches.append(int(it["uid"]))
+	var allum := int(_item("allumettes")["uid"])
+	Net.request("craft", [[planches[0], allum], "frotter"])
+	await _wait(0.3)
+	_check("une seule planche ne fait pas un feu", _find("feu") < 0)
+	Net.request("craft", [[planches[0], planches[1], allum], "frotter"])
+	await _wait(0.4)
+	_check("deux planches et des allumettes : le feu prend", _find("feu") >= 0)
+	_check("les deux planches y sont passees", _item("planche").is_empty())
+	_check("une allumette de moins", int(_item("allumettes")["etat"]["q"]) == 7)
 	# Dormir : il faut un lit, et le temps file.
 	Net.request("sleep", [true])
 	await _wait(0.3)
@@ -541,6 +563,58 @@ func _remede() -> void:
 	server.pop._die(a, 1.0)
 	await _wait(1.0)
 	_check("un mort ne se releve plus", a["kind"] == "civil")
+
+
+## Les demandes d'un joueur qui a rejoint la partie : elles partent chez l'hôte et le résultat revient.
+func _reseau() -> void:
+	_check("on n'est pas l'hote", Net.server == null)
+	_check("l'heure est recue (%s)" % Clock.text(Net.time), Net.time > 0.0 and Net.phase == "normal")
+	_check("les portes sont recues", Net.doors.size() == Layout.doors().size())
+	_check("des habitants sont recus", Net.actors.size() >= 1)
+	var home := Layout.building(Layout.PLAYER_HOME)
+	var seuil := Layout.doorstep(home, -1.2)
+	_goto(Vector3(seuil.x, 0.2, seuil.z))
+	await _wait(0.5)
+	var ouverte: bool = Net.doors[Layout.PLAYER_HOME]["open"]
+	Net.request("toggle_door", [Layout.PLAYER_HOME])
+	await _wait(0.6)
+	_check("porte actionnee a distance", Net.doors[Layout.PLAYER_HOME]["open"] != ouverte)
+	var evier := Vector3.ZERO
+	var lit := Vector3.ZERO
+	for f: Dictionary in Layout.furniture(home):
+		if f["type"] == "evier":
+			evier = f["pos"]
+		elif f["type"] == "lit":
+			lit = f["pos"]
+	_check("eau ramassee", await _take("eau"))
+	var eau := int(_item("eau")["uid"])
+	Net.request_use(eau)
+	await _wait(0.4)
+	_check("une gorgee bue", int(_item("eau")["etat"]["q"]) == 3)
+	_goto(Vector3(evier.x + 0.3, 0.2, evier.z + 1.2))
+	await _wait(0.5)
+	Net.request("tap", [eau])
+	await _wait(0.5)
+	_check("bouteille remplie au robinet", int(_item("eau")["etat"]["q"]) == 4 and _item("eau")["etat"]["eau"] == "robinet")
+	_goto(Vector3(lit.x - 1.0, 0.2, lit.z))
+	await _wait(0.5)
+	Net.request("sleep", [true])
+	await _wait(0.6)
+	_check("endormi", Net.status.get("dort", false) == true)
+	var avant := Net.time
+	await _wait(2.0)
+	_check("la nuit ne file pas tant que l'hote veille", Net.time - avant < 2.0 * Clock.SCALE * 2.0)
+	Net.request("sleep", [false])
+	await _wait(0.6)
+	_check("reveille", Net.status.get("dort", false) == false)
+	Net.request("light", [true])
+	Net.request("pet_stay")
+	Net.request("use_furniture", ["cuve"])
+	Net.request("talk", [int(Net.actors.keys()[0])])
+	Net.request("use_placed", [-5])
+	Net.request("craft", [[eau], "tourner"])
+	await _wait(0.6)
+	_check("un geste sans recette est refuse proprement", _crafts.size() >= 1 and _crafts[-1][0] == false)
 
 
 # --- Captures : rien n'est vérifié, on regarde l'image ---
