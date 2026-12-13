@@ -75,6 +75,7 @@ const NOMS := ["crepuscule", "jour", "nuit"]
 var env: Environment
 var soleil: DirectionalLight3D
 var lumiere := "crepuscule"
+var brume_facteur := 1.0        # le jeu l'allège par temps clair, la vitrine n'y touche pas
 var lampes_interieur: Array[Light3D] = []   # éclairages de la maison, allumés au crépuscule et la nuit
 var flammes: Array[Node3D] = []
 
@@ -192,6 +193,13 @@ func appliquer(nom: String) -> void:
 	_brume()
 
 
+## Épaisseur de la brume selon le temps qu'il fait : 1 = celle de la vitrine.
+func regler_brume(facteur: float) -> void:
+	if not is_equal_approx(facteur, brume_facteur):
+		brume_facteur = facteur
+		_brume()
+
+
 func lampe_voulue() -> bool:
 	return LUMIERES[lumiere]["lampe"]
 
@@ -230,7 +238,7 @@ func _brume() -> void:
 	var p: Dictionary = LUMIERES[lumiere]
 	var volume: bool = _qualite >= 2 and effets["brume_volume"]
 	env.volumetric_fog_enabled = volume
-	env.volumetric_fog_density = p["brume_volume"]
-	env.fog_density = p["brume"] * (0.55 if volume else 1.5)
+	env.volumetric_fog_density = p["brume_volume"] * brume_facteur
+	env.fog_density = p["brume"] * (0.55 if volume else 1.5) * brume_facteur
 	# Sans brume volumétrique, le ciel est voilé davantage pour rester accordé aux lointains.
 	env.fog_sky_affect = 0.55 if volume else 0.85

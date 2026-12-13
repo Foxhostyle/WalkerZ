@@ -10,6 +10,7 @@ extends Node
 ##   corps        : soif, robinet, sommeil qui accélère le temps
 ##   animal       : le chien suit, a faim, se nourrit, aboie quand un mort approche
 ##   remede       : réunir les éléments, lancer le générateur, fabriquer et verser le remède
+##   vue-inventaire, vue-rue : pas de vérification, seulement une capture (--screenshot=CHEMIN)
 ## Les scénarios qui s'appuient sur la logique de l'hôte (tous sauf objets et persistance)
 ## ne se lancent que chez l'hôte.
 
@@ -30,7 +31,7 @@ var _death_text := ""
 
 
 func _ready() -> void:
-	get_tree().create_timer(170.0).timeout.connect(_timeout)
+	get_tree().create_timer(170.0 if not scenario.begins_with("vue-") else 1500.0).timeout.connect(_timeout)
 	Net.radio.connect(func(text: String, alerte: bool) -> void: _radios.append([text, alerte]))
 	Net.world_event.connect(func(what: String, _pos: Vector3, _data: Dictionary) -> void: _events.append(what))
 	Net.actor_event.connect(func(id: int, what: String) -> void: _actor_events.append([id, what]))
@@ -58,6 +59,12 @@ func _ready() -> void:
 			await _animal()
 		"remede":
 			await _remede()
+		"vue-inventaire":
+			await _vue_inventaire()
+		"vue-rue":
+			await _vue_rue()
+		"vue-habitant":
+			await _vue_habitant()
 		_:
 			_check("scenario connu", false)
 	print("TEST termine : %d echec(s)" % _failed)
@@ -374,6 +381,7 @@ func _corps() -> void:
 			lit = f["pos"]
 	_goto(Vector3(evier.x + 0.3, 0.2, evier.z + 1.2))
 	await _wait(0.3)
+	_check("viser l'evier", (await _aim(evier)).get("type", "") == "evier")
 	soif = corps["soif"]
 	Net.request("tap", [-1])
 	await _wait(0.3)
@@ -387,6 +395,22 @@ func _corps() -> void:
 	await _wait(0.3)
 	var e := _item("eau")
 	_check("bouteille remplie au robinet : pleine, mais plus sure", int(e["etat"]["q"]) == 4 and e["etat"]["eau"] == "robinet")
+	# Viser la porte depuis l'intérieur, puis un objet posé.
+	var seuil := Layout.doorstep(home, -1.2)
+	_goto(Vector3(seuil.x, 0.2, seuil.z))
+	await _wait(0.3)
+	if Net.doors[Layout.PLAYER_HOME]["open"]:
+		Net.request("toggle_door", [Layout.PLAYER_HOME])
+		await _wait(0.8)
+	var vu: Dictionary = await _aim(Layout.doorstep(home, 0.0) + Vector3(0.2, 1.1, 0))
+	_check("viser la porte (%s)" % [vu], vu.get("kind", "") == "door" and int(vu.get("id", -1)) == Layout.PLAYER_HOME)
+	var pain := _find("pain")
+	if pain >= 0:
+		var ou: Vector3 = Net.world_items[pain]["pos"]
+		_goto(Vector3(ou.x, 0.2, ou.z + 1.0))
+		await _wait(0.3)
+		vu = await _aim(ou + Vector3(0, 0.03, 0))
+		_check("viser un objet pose (%s)" % [vu], vu.get("kind", "") == "item")
 	# Dormir : il faut un lit, et le temps file.
 	Net.request("sleep", [true])
 	await _wait(0.3)
@@ -519,7 +543,68 @@ func _remede() -> void:
 	_check("un mort ne se releve plus", a["kind"] == "civil")
 
 
+# --- Captures : rien n'est vérifié, on regarde l'image ---
+
+func _shot() -> void:
+	for i in 3:
+		await RenderingServer.frame_post_draw
+	if screenshot != "":
+		get_viewport().get_texture().get_image().save_png(screenshot)
+
+
+## L'inventaire ouvert, une conserve et un couteau sur l'établi, quelques gestes faits.
+func _vue_inventaire() -> void:
+	for type: String in ["couteau", "conserve", "eau", "pain", "livre", "allumettes"]:
+		await _take(type)
+	var ui: Control = Net.world.hud.inventory
+	ui.open()
+	ui.put_on_bench(int(_item("conserve")["uid"]))
+	ui.put_on_bench(int(_item("couteau")["uid"]))
+	await _wait(0.5)
+	await _shot()
+
+
+## Face à l'habitant (ou au mort) le plus proche.
+func _vue_habitant() -> void:
+	await _wait(6.0)
+	var best: Node3D = null
+	for kind: String in ["zombie", "civil"]:
+		for n: Node3D in Net.world.actor_nodes(kind):
+			if best == null or n.global_position.distance_to(_me().global_position) < best.global_position.distance_to(_me().global_position):
+				best = n
+		if best != null:
+			break
+	if best == null:
+		_check("quelqu'un a regarder", false)
+		return
+	var p := best.global_position
+	_goto(Vector3(p.x + 2.2, 0.2, p.z + 2.2))
+	await _aim(p + Vector3(0, 1.2, 0))
+	await _shot()
+
+
+## Sur le pas de la porte, tourné vers la rue.
+func _vue_rue() -> void:
+	var home := Layout.building(Layout.PLAYER_HOME)
+	var p := Layout.doorstep(home, 2.0)
+	_goto(Vector3(p.x, 0.2, p.z))
+	_me().rotation.y = PI if float(home["dir"]) > 0.0 else 0.0
+	await _wait(25.0)
+	await _shot()
+
+
 # --- Outils ---
+
+## Tourne le regard du joueur vers un point et renvoie ce qu'il vise.
+func _aim(point: Vector3) -> Dictionary:
+	var me := _me()
+	var d: Vector3 = point - (me._camera as Camera3D).global_position
+	me.rotation.y = atan2(-d.x, -d.z)
+	me._head.rotation.x = atan2(d.y, Vector2(d.x, d.z).length())
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	return me._looked()
+
 
 func _host_only() -> bool:
 	_check("ce scenario se lance chez l'hote", Net.server != null)

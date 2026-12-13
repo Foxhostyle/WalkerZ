@@ -462,7 +462,11 @@ func _draw() -> void:
 	# Emplacement "En main"
 	draw_rect(slot, C_CELL)
 	draw_rect(slot, C_LINE, false, 1.0)
-	_text("EN MAIN", slot.position + Vector2(10.0, 33.0), 13, C_DIM)
+	var tenu := false
+	for it: Dictionary in Net.inventory:
+		tenu = tenu or it["slot"] == "main"
+	if not tenu:
+		_text("EN MAIN", slot.position + Vector2(10.0, 33.0), 13, C_DIM)
 
 	# Vêtements portés
 	_text("Vêtements", slot.position + Vector2(0.0, CELL + 24.0), 12, C_DIM)

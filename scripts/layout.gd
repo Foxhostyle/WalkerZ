@@ -17,14 +17,15 @@ const PLAYER_HOME := 4   # la maison des joueurs : celle du milieu, côté sud
 const ZONE_DEPTH := 34.0 # demi-profondeur d'une zone, de part et d'autre de la route
 
 ## Les lieux. "maisons" : décalages en x des maisons (une au nord, une au sud à chaque fois) ;
+## "arriere" : pareil pour la seconde rangée, derrière ;
 ## "cle" : grand bâtiment côté nord ; "magasin" : décalage en x de l'épicerie, côté sud.
 const ZONES := [
 	{"id": "tilleuls", "nom": "Les Tilleuls", "cx": 0.0, "demi": 60.0, "maisons": [-12.0, 0.0, 12.0], "cle": "", "magasin": 30.0},
 	{"id": "station", "nom": "La station des eaux", "cx": 170.0, "demi": 36.0, "maisons": [], "cle": "station"},
-	{"id": "bremont", "nom": "Brémont", "cx": -520.0, "demi": 60.0, "maisons": [-40.0, -28.0, 28.0, 40.0], "cle": "usine", "magasin": 0.0},
-	{"id": "sarcy", "nom": "Sarcy", "cx": -1040.0, "demi": 60.0, "maisons": [-40.0, -28.0, 28.0, 40.0], "cle": "hopital", "magasin": 0.0},
-	{"id": "aurele", "nom": "Saint-Aurèle", "cx": 520.0, "demi": 60.0, "maisons": [-40.0, -28.0, 28.0, 40.0], "cle": "universite", "magasin": 0.0},
-	{"id": "valdor", "nom": "Valdor", "cx": 1040.0, "demi": 60.0, "maisons": [-40.0, -28.0, 28.0, 40.0], "cle": "caserne", "magasin": 0.0},
+	{"id": "bremont", "nom": "Brémont", "cx": -520.0, "demi": 60.0, "maisons": [-52.0, -40.0, -28.0, -16.0, 16.0, 28.0, 40.0, 52.0], "arriere": [-46.0, -34.0, -22.0, 22.0, 34.0, 46.0], "cle": "usine", "magasin": 0.0},
+	{"id": "sarcy", "nom": "Sarcy", "cx": -1040.0, "demi": 60.0, "maisons": [-52.0, -40.0, -28.0, -16.0, 16.0, 28.0, 40.0, 52.0], "arriere": [-46.0, -34.0, -22.0, 22.0, 34.0, 46.0], "cle": "hopital", "magasin": 0.0},
+	{"id": "aurele", "nom": "Saint-Aurèle", "cx": 520.0, "demi": 60.0, "maisons": [-52.0, -40.0, -28.0, -16.0, 16.0, 28.0, 40.0, 52.0], "arriere": [-46.0, -34.0, -22.0, 22.0, 34.0, 46.0], "cle": "universite", "magasin": 0.0},
+	{"id": "valdor", "nom": "Valdor", "cx": 1040.0, "demi": 60.0, "maisons": [-52.0, -40.0, -28.0, -16.0, 16.0, 28.0, 40.0, 52.0], "arriere": [-46.0, -34.0, -22.0, 22.0, 34.0, 46.0], "cle": "caserne", "magasin": 0.0},
 ]
 const WORLD_X := 1110.0   # demi-longueur du monde
 
@@ -127,6 +128,10 @@ static func buildings() -> Array:
 		if z["id"] != "tilleuls":
 			for cz: float in [10.0, -10.0]:
 				for dx: float in z["maisons"]:
+					out.append(_building(out.size(), z["id"], "maison", Vector3(cx + dx, 0, cz), HOUSE_W, HOUSE_D))
+			# Une seconde rangée derrière la première : c'est ce qui fait une ville d'un hameau.
+			for cz: float in [26.0, -26.0]:
+				for dx: float in z.get("arriere", []):
 					out.append(_building(out.size(), z["id"], "maison", Vector3(cx + dx, 0, cz), HOUSE_W, HOUSE_D))
 		if z["cle"] != "":
 			out.append(_building(out.size(), z["id"], z["cle"], Vector3(cx, 0, 13.0), 18.0, 12.0))
@@ -338,6 +343,9 @@ static func initial_items(graine := 0) -> Array:
 	out.append({"type": "batte", "pos": _resting("batte", Vector3(1.3, 0.0, 6.7))})
 	# Le carnet du Dr Aubrac : une photocopie traîne chez un voisin, une autre à l'hôpital.
 	out.append({"type": "livre", "livre": "aubrac", "pos": _resting("livre", Vector3(-12.0, 0.0, 8.0))})
+	# Une carte routière chez les joueurs, comme dans toutes les maisons.
+	var chez_soi := building(PLAYER_HOME)
+	out.append({"type": "livre", "livre": "carte", "pos": _resting("livre", standing_spot(chez_soi, 5) + Vector3(1.6, 0.0, 0.0))})
 	var hopital := nearest_building("hopital", Vector3(-1040, 0, 0))
 	if not hopital.is_empty():
 		out.append({"type": "livre", "livre": "aubrac", "pos": _resting("livre", (hopital["c"] as Vector3) + Vector3(0, 0, -2.0))})

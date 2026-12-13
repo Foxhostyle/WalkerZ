@@ -2,6 +2,8 @@
 
 *Le vrai jeu (`Jouer.bat`) porte maintenant le décor, la lumière et les personnages de la vitrine. Les règles n'ont pas changé.*
 
+> **Depuis le 13 décembre 2026**, les règles ont beaucoup changé : voir [`simulation.md`](simulation.md). Ce document reste juste pour le décor du lotissement et les personnages ; la partie « Vérifications » et l'entrée « Au bord du terrain » des défauts connus sont dépassées.
+
 | Avant | Maintenant |
 |---|---|
 | ![La rue du prototype](vitrine/avant-rue.jpg) | ![La rue du jeu](jeu/rue.jpg) |

@@ -573,6 +573,11 @@ func set_light(lumiere: String) -> void:
 		set_power(_courant)
 
 
+## Le temps qu'il fait : la brume s'épaissit ou se lève.
+func set_fog(facteur: float) -> void:
+	ambiance.regler_brume(facteur)
+
+
 ## Plus de courant : les lanternes des maisons s'éteignent.
 func set_power(on: bool) -> void:
 	_courant = on

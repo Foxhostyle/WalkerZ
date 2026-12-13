@@ -35,6 +35,7 @@ var time := Clock.START
 var phase := "normal"
 var normal_hours := Timeline.NORMAL_HOURS
 var meteo := "couvert"
+var _gen_noise := 0.0
 var flags := {"eau": true, "courant": true}
 var graine := 0
 var time_factor := 1.0         # pour les tests : fait passer le temps plus vite
@@ -1306,6 +1307,14 @@ func _update_placed(dt: float) -> void:
 
 ## Une alarme de fortune tinte quand un mort bute dedans.
 func _alarms() -> void:
+	# Le générateur qui tourne s'entend de loin, tout le temps qu'il tourne.
+	if float(flags.get("generateur", 0.0)) > time:
+		_gen_noise -= 0.5
+		if _gen_noise <= 0.0:
+			_gen_noise = 6.0
+			var station := Layout.nearest_building("station", Vector3(170, 0, 0))
+			if not station.is_empty():
+				noise(station["c"], 45.0)
 	for id in items:
 		var def: Dictionary = items[id]
 		if def["type"] != "alarme" or float(def["etat"].get("muet", 0.0)) > time:

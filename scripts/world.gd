@@ -334,10 +334,11 @@ func _update_light() -> void:
 		return
 	var h := Clock.hour(Net.time)
 	var voulu := "nuit"
-	if h >= 7.5 and h < 17.5:
+	if h >= 6.5 and h < 18.5:
 		voulu = "jour"
-	elif (h >= 6.0 and h < 7.5) or (h >= 17.5 and h < 20.0):
+	elif (h >= 5.5 and h < 6.5) or (h >= 18.5 and h < 20.5):
 		voulu = "crepuscule"
+	decor.set_fog({"clair": 0.22, "couvert": 0.35, "pluie": 0.6, "brouillard": 1.3}.get(Net.meteo, 0.35))
 	if voulu != _light:
 		_light = voulu
 		decor.set_light(voulu)
@@ -541,6 +542,7 @@ func _build_valley() -> void:
 			for i in boites.size() - meubles.size():
 				g.boite(boites[i][0], Transform3D(Basis.IDENTITY, boites[i][1]), "crepi", teinte if i < boites.size() - meubles.size() - 1 else Color(0.4, 0.38, 0.36), 0.02)
 			g.boite(Vector3(float(b["w"]), 0.08, float(b["d"])), Transform3D(Basis.IDENTITY, Vector3(c.x, 0.0, c.z)), "plancher", Color.WHITE, 0.0)
+			_building_dress(g, b, teinte)
 			# Une allée jusqu'à la route.
 			g.boite(Vector3(1.6, 0.05, absf(c.z) - float(b["d"]) / 2.0 - 2.5), Transform3D(Basis.IDENTITY, Vector3(c.x, 0.0, signf(c.z) * (absf(c.z) - float(b["d"]) / 2.0 + 3.0) / 2.0)), "beton", Color(0.6, 0.58, 0.55), 0.0)
 		for f: Dictionary in meubles:
@@ -562,6 +564,48 @@ func _build_valley() -> void:
 			label.position = Vector3(float(z["cx"]) + cote * (float(z["demi"]) + 4.0), 2.2, 4.5)
 			label.rotation.y = -cote * PI / 2.0
 			add_child(label)
+
+
+## Ce qui donne l'air d'un bâtiment à une boîte : un toit à deux pentes pour les maisons et
+## les magasins, des fenêtres sur les murs. Seulement pour l'œil : on ne passe pas par les vitres.
+func _building_dress(g: Geo, b: Dictionary, teinte: Color) -> void:
+	var c: Vector3 = b["c"]
+	var w: float = b["w"]
+	var d: float = b["d"]
+	var h: float = b["h"]
+	var dir: float = b["dir"]
+	if b["kind"] in ["maison", "magasin"]:
+		var profil := PackedVector2Array([Vector2(-w / 2.0 - 0.5, 0.0), Vector2(w / 2.0 + 0.5, 0.0), Vector2(0.0, 1.7)])
+		g.extrusion(profil, d + 0.8, Transform3D(Basis.IDENTITY, Vector3(c.x, h + 0.2, c.z)), "tuiles", Color(0.55, 0.45, 0.4))
+	var verre := Color(0.16, 0.2, 0.24)
+	var haut := minf(1.6, h - 1.2)
+	# Mur du fond et façade (de part et d'autre de la porte).
+	var n := maxi(1, int(w / 3.5))
+	for i in n:
+		var x := c.x - w / 2.0 + w * (float(i) + 0.5) / float(n)
+		g.boite(Vector3(1.1, 1.1, 0.05), Transform3D(Basis.IDENTITY, Vector3(x, haut, c.z - dir * (d / 2.0 + Layout.WALL / 2.0 + 0.02))), "verre_sale", verre, 0.0)
+		g.boite(Vector3(1.3, 0.08, 0.1), Transform3D(Basis.IDENTITY, Vector3(x, haut - 0.6, c.z - dir * (d / 2.0 + Layout.WALL / 2.0 + 0.03))), "beton", teinte.darkened(0.3), 0.0)
+		if absf(x - c.x) > Layout.DOOR_W / 2.0 + 0.9:
+			g.boite(Vector3(1.1, 1.1, 0.05), Transform3D(Basis.IDENTITY, Vector3(x, haut, c.z + dir * (d / 2.0 + Layout.WALL / 2.0 + 0.02))), "verre_sale", verre, 0.0)
+			g.boite(Vector3(1.3, 0.08, 0.1), Transform3D(Basis.IDENTITY, Vector3(x, haut - 0.6, c.z + dir * (d / 2.0 + Layout.WALL / 2.0 + 0.03))), "beton", teinte.darkened(0.3), 0.0)
+	# Pignons.
+	var m := maxi(1, int(d / 3.5))
+	for i in m:
+		var z := c.z - d / 2.0 + d * (float(i) + 0.5) / float(m)
+		for cote: float in [-1.0, 1.0]:
+			g.boite(Vector3(0.05, 1.1, 1.1), Transform3D(Basis.IDENTITY, Vector3(c.x + cote * (w / 2.0 + Layout.WALL / 2.0 + 0.02), haut, z)), "verre_sale", verre, 0.0)
+	# Une enseigne de couleur au-dessus de la porte des lieux qui comptent.
+	if b["kind"] != "maison":
+		var enseigne := Label3D.new()
+		enseigne.text = Layout.building_name(b)
+		enseigne.font_size = 64
+		enseigne.pixel_size = 0.008
+		enseigne.modulate = Color(0.12, 0.12, 0.12)
+		enseigne.outline_modulate = Color(0.92, 0.92, 0.88)
+		enseigne.outline_size = 16
+		enseigne.position = Vector3(c.x, minf(h - 0.3, Layout.DOOR_H + 0.45), c.z + dir * (d / 2.0 + Layout.WALL / 2.0 + 0.06))
+		enseigne.rotation.y = 0.0 if dir > 0.0 else PI
+		add_child(enseigne)
 
 
 func _furniture_visual(g: Geo, f: Dictionary) -> void:

@@ -17,6 +17,7 @@ extends Node
 ##   --temps=FACTEUR       fait passer le temps du jeu plus vite (pour les tests)
 ##   --graine=NOMBRE       avec --new : graine du monde
 ##   --sans-habitants      avec --new : un monde vide (pour les tests)
+##   --fiche               ouvre la fiche de personnage au lancement (pour les captures)
 
 const World := preload("res://scripts/world.gd")
 const Traits := preload("res://scripts/traits.gd")
@@ -136,7 +137,7 @@ func _build_sheet() -> void:
 	_sheet.add_child(center)
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var box := VBoxContainer.new()
-	box.custom_minimum_size.x = 900
+	box.custom_minimum_size.x = 1120
 	box.add_theme_constant_override("separation", 8)
 	center.add_child(box)
 	var title := Label.new()
@@ -163,6 +164,9 @@ func _build_sheet() -> void:
 	box.add_child(cols)
 	var qualites := VBoxContainer.new()
 	var defauts := VBoxContainer.new()
+	for col: VBoxContainer in [qualites, defauts]:
+		col.custom_minimum_size.x = 545
+		col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	cols.add_child(qualites)
 	cols.add_child(defauts)
 	var tq := Label.new()
@@ -176,6 +180,10 @@ func _build_sheet() -> void:
 		var check := CheckBox.new()
 		check.text = "%s (%+d) — %s" % [t["nom"], -int(t["cout"]), t["desc"]]
 		check.add_theme_font_size_override("font_size", 13)
+		check.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		check.add_theme_color_override("font_color", Color(0.72, 0.72, 0.7))
+		check.add_theme_color_override("font_pressed_color", Color(1.0, 0.86, 0.55))
+		check.add_theme_color_override("font_hover_pressed_color", Color(1.0, 0.9, 0.65))
 		check.toggled.connect(func(_on: bool) -> void: _read_sheet())
 		(qualites if int(t["cout"]) > 0 else defauts).add_child(check)
 		_trait_boxes[id] = check
@@ -337,6 +345,8 @@ func _handle_args() -> void:
 		_status.text = Net.host(args.has("new"))
 	elif args.has("join"):
 		_status.text = Net.join(args["join"])
+	if args.has("fiche"):
+		_open_sheet()
 	if args.has("screenshot") and not args.has("test"):
 		await get_tree().create_timer(float(args.get("delay", "2"))).timeout
 		get_viewport().get_texture().get_image().save_png(args["screenshot"])
