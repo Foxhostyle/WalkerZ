@@ -26,6 +26,9 @@ Simulation d'épidémie de zombies en coopération (jusqu'à 6 joueurs), à la p
 | `scripts/sim/body.gd` | Le corps : faim, soif, fatigue, froid, sang, infection, mots d'état |
 | `scripts/sim/population.gd` | Habitants, malades, zombies et animaux en données ; seuls ceux proches d'un joueur ont un corps |
 | `scripts/sim/navgrid.gd` | Grille de chemins par lieu |
+| `scripts/sim/wounds.gd` | Blessures localisées et soins (règles pures, branchées dans `body.gd`) |
+| `scripts/sim/containers.gd` | Meubles qui contiennent le butin : grilles, répartition, fouille, froid |
+| `scripts/sim/horde.gd`, `windows.gd` | Variétés de morts, coups, groupes et bruit ; fenêtres (places, états, passage) |
 | `scripts/towns.gd`, `decor_ville.gd` | Plan des quatre villes (rues, îlots, genres de bâtiments, mobilier de rue) ; leur habillage |
 | `scripts/sim/forest.gd`, `forest_view.gd` | Forêt, rivière, sentiers, cueillette (calcul pur, mêmes arbres chez tous) ; leur habillage |
 | `scripts/traits.gd` | Métiers, traits, défauts, animaux |
@@ -45,7 +48,7 @@ Simulation d'épidémie de zombies en coopération (jusqu'à 6 joueurs), à la p
 
 Les options du jeu se passent après `--` (liste en tête de `scripts/main.gd`) ; celles de la vitrine sont en tête de `scripts/vitrine/vitrine.gd`.
 
-**Tests** (tests unitaires puis douze scénarios, sans fenêtre, une quinzaine de minutes) :
+**Tests** (tests unitaires puis vingt-deux étapes de scénarios, sans fenêtre, une vingtaine de minutes) :
 
 - Windows : `powershell -ExecutionPolicy Bypass -File tests\lancer-tests.ps1`
 - Linux : `GODOT=/chemin/vers/godot tests/lancer-tests.sh` (ajouter `--tout` pour voir aussi les réussites)

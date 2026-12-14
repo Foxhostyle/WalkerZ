@@ -90,10 +90,14 @@ Le jeu ne dit jamais quelle recette existe ni quel geste faire. Tout est faisabl
 
 Sans écran, sur la machine du cloud :
 
-- **Tests unitaires** (`tests/unit.gd`, plus de 140 000 vérifications) : horloge, calendrier de l'épidémie, traits, corps, gestes, recettes, objets, poches et sacs, poids, reprise d'une ancienne sauvegarde, plan du monde, chemins, population.
+- **Tests unitaires** (`tests/unit.gd`, plus de 156 000 vérifications) : horloge, calendrier de l'épidémie, traits, corps, blessures et soins, gestes, recettes, objets, poches et sacs, poids, meubles et froid, reprise d'une ancienne sauvegarde, plan du monde, fenêtres, chemins, population, variétés de morts.
 - **Douze scénarios joués à la place du joueur** (`tests/lancer-tests.sh`) : objets et inventaire à poches (sac posé puis repris avec son contenu), fabrication par gestes, partie à deux et retour après relance, demandes d'un joueur qui a rejoint (porte, robinet, lit), combat, mort et corps qui se relève, poursuite à travers une porte, corps (soif, robinet, sommeil, morsure, visée), animal, journée complète de la vie normale au bombardement, remède de bout en bout.
 
 Le douzième scénario se passe en forêt : troncs qui arrêtent, cueillette, champignon qui rend malade, bouteille remplie à la rivière, mort qui ne voit pas un joueur immobile sous les arbres.
+
+Dix étapes de plus depuis le 14 décembre : fouiller un placard et un frigo (révélation progressive, courant coupé, épicerie, pillards, bombe), seul puis à deux, et après relance de l'hôte ; se faire mordre au bras par un vrai mort, nettoyer, panser, changer le pansement, fabriquer et poser une attelle, boiter ; un joueur infirmier qui en soigne un autre ; un groupe attiré par un bruit, le dernier endroit connu, tête contre corps, un rampant ; ouvrir, briser, enjamber et barricader une fenêtre, un mort qui entre par là, l'état des fenêtres gardé après relance et reçu par un joueur qui rejoint.
+
+La série entière (tests unitaires et vingt-deux étapes) est passée sans échec le 14 décembre 2026, une fois. Les scénarios de combat se jouent en temps réel : pendant le travail, sur une machine chargée, « mort » et « blessures » ont chacun échoué une fois puis repassé seuls.
 
 Avec écran, en rendu logiciel : des images fixes de la maison, des rues des quatre villes, d'intérieurs, de la forêt, de la rivière, de l'inventaire et de la fiche de personnage.
 
@@ -106,6 +110,8 @@ Avec écran, en rendu logiciel : des images fixes de la maison, des rues des qua
 - **La fluidité** avec soixante-dix personnages à l'écran et un monde de deux kilomètres.
 - **Les gestes à la vraie souris** : le reconnaisseur est testé avec des trajectoires calculées, pas avec une main.
 - **Une partie à plusieurs à l'écran** : seulement deux joueurs sans fenêtre.
+- **La fouille, le panneau de santé, la boiterie, le coup à la tête à la souris, le verre des fenêtres** : vérifiés par scénarios et images fixes, jamais ressentis en jouant. La fiche de personnage avec le trait Fouineur n'a pas été recapturée.
+- **Une horde qui enfonce une porte en direct**, et la dérive d'un groupe sur plusieurs jours : seules les règles sont testées.
 - **Le lanceur de tests Windows** (`tests\lancer-tests.ps1`) a été réécrit sans pouvoir être lancé.
 
 ## Défauts connus
