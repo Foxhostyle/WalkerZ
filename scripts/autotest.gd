@@ -24,6 +24,15 @@ extends Node
 ##                  le frigo, l'épicerie ; chez l'hôte : deux joueurs sur un meuble, le noir, pillards, bombe
 ##   fouille-suite: après "fouille" et relance de l'hôte, ce qui était rangé l'est resté
 ##   vue-inventaire, vue-rue, vue-fouille : pas de vérification, seulement une capture (--screenshot=CHEMIN)
+##   horde        : un grand bruit déplace un groupe loin de tout joueur ; un mort perd le joueur et va
+##                  au dernier endroit connu ; coups à la tête contre coups au corps ; un rampant ;
+##                  un mort jeté à terre se relève
+##   fenetres     : ouvrir, tirer le rideau, briser, enjamber, se couper, dégager le verre ; un mort
+##                  entre par la fenêtre brisée ; planches clouées ; la barricade tient
+##   fenetres-suite : après "fenetres" et relance de l'hôte (ou chez un joueur qui rejoint), l'état
+##                  des fenêtres est resté
+##   vue-horde, vue-fenetre : captures d'un groupe de morts dans la rue, d'une fenêtre brisée et
+##                  d'une fenêtre barricadée vues de l'intérieur
 ## Les scénarios qui s'appuient sur la logique de l'hôte (tous sauf objets et persistance)
 ## ne se lancent que chez l'hôte.
 
@@ -35,6 +44,8 @@ const Forest := preload("res://scripts/sim/forest.gd")
 const Body := preload("res://scripts/sim/body.gd")
 const Wounds := preload("res://scripts/sim/wounds.gd")
 const Containers := preload("res://scripts/sim/containers.gd")
+const Windows := preload("res://scripts/sim/windows.gd")
+const Horde := preload("res://scripts/sim/horde.gd")
 
 var scenario := ""
 var screenshot := ""
@@ -108,6 +119,16 @@ func _ready() -> void:
 			await _fouille_suite()
 		"vue-fouille":
 			await _vue_fouille()
+		"horde":
+			await _horde()
+		"fenetres":
+			await _fenetres()
+		"fenetres-suite":
+			await _fenetres_suite()
+		"vue-horde":
+			await _vue_horde()
+		"vue-fenetre":
+			await _vue_fenetre()
 		_:
 			_check("scenario connu", false)
 	print("TEST termine : %d echec(s)" % _failed)
@@ -1952,4 +1973,473 @@ func _vue_fouille() -> void:
 		ui._mouse = ui._store_item_rect(_stored("pain")).get_center()
 	ui.queue_redraw()
 	await _wait(0.5)
+	await _shot()
+
+
+# --- Les morts en nombre, les fenêtres ---
+
+func _centre_de(fiches: Array) -> Vector3:
+	var c := Vector3.ZERO
+	for a: Dictionary in fiches:
+		c += a["pos"]
+	return c / float(maxi(1, fiches.size()))
+
+
+## Un mort tout simple pour un essai : traînant, vieux, d'une solidité choisie.
+func _mort_simple(pos: Vector3, hp: float, genre := "traine") -> Dictionary:
+	var z: Dictionary = Net.server.pop.spawn_zombie(pos, 80.0 * Clock.HOUR, genre)
+	z["hp"] = hp
+	z["hp_max"] = hp
+	z["vue"] = 1.0
+	z["ouie"] = 1.0
+	z["rapide"] = 1.0
+	z["jambes"] = hp * Horde.LEGS_LIMIT if genre == "rampant" else 0.0
+	return z
+
+
+## Se bat en visant une hauteur précise sur le mort (1,7 m : la tête ; 1,1 m : le corps) ; un mort
+## à terre se frappe vers le bas. Renvoie le nombre de coups qui ont porté, ou -1 s'il vit encore.
+func _frapper(id: int, hauteur: float, max_seconds: float) -> int:
+	var me := _me()
+	var avant := _actor_events.count([id, "touche"])
+	var t := 0.0
+	while t < max_seconds:
+		await get_tree().physics_frame
+		t += get_physics_process_delta_time()
+		if not Net.actors.has(id) or Net.actors[id]["mode"] == "dead":
+			return _actor_events.count([id, "touche"]) - avant + 1
+		var node: Node = Net.world.actor_node(id)
+		var zpos: Vector3 = Net.actors[id]["pos"]
+		var to := zpos - me.global_position
+		to.y = 0.0
+		me.rotation.y = atan2(-to.x, -to.z)
+		var vise := 0.3 if node != null and node.is_lying() else hauteur
+		me._head.rotation.x = atan2(vise - 1.6, maxf(0.3, to.length()))
+		if Net.actors[id]["mode"] == "attack" and to.length() < 2.6:
+			me.global_position -= to.normalized() * 0.08
+		elif to.length() <= 1.7:
+			me._try_attack()
+	return -1
+
+
+func _horde() -> void:
+	if not _host_only():
+		return
+	var pop = Net.server.pop
+	var moi := Net.my_id()
+	_check("batte ramassee", await _take("batte"))
+	_goto(Vector3(0, 0.2, 0))
+	await _wait(0.3)
+
+	# Un grand bruit, loin de tout joueur : le groupe se met en route, sans corps, en données.
+	var groupe := []
+	for i in 6:
+		var z := _mort_simple(Vector3(150.0 + float(i % 3) * 2.5, 0.0, -3.0 + float(i / 3) * 4.0), 100.0)
+		z["age"] = 30.0 * Clock.HOUR
+		groupe.append(z)
+	var temoin := _mort_simple(Vector3(420.0, 0.0, 0.0), 100.0)
+	await _wait(0.6)
+	var sans_corps := 0
+	for z: Dictionary in groupe:
+		if Net.world.actor_node(int(z["id"])) == null and not z["corps"]:
+			sans_corps += 1
+	_check("six morts loin du joueur, sans corps (%d)" % sans_corps, sans_corps == 6)
+	var bruit := Vector3(95.0, 0.0, 0.0)
+	var d0 := _centre_de(groupe).distance_to(bruit)
+	Net.server.noise(bruit, 90.0)
+	var appeles := 0
+	for z: Dictionary in groupe:
+		if z["mode"] == "chase":
+			appeles += 1
+	_check("un grand bruit a soixante metres : tous l'entendent (%d sur 6)" % appeles, appeles == 6)
+	_check("un mort a trois cents metres n'entend rien", temoin["mode"] != "chase")
+	await _wait(10.0)
+	var d1 := _centre_de(groupe).distance_to(bruit)
+	_check("dix secondes plus tard le groupe s'est rapproche du bruit (%.0f m -> %.0f m)" % [d0, d1], d1 < d0 - 9.0)
+	var ecart := 0.0
+	for z: Dictionary in groupe:
+		ecart = maxf(ecart, (z["pos"] as Vector3).distance_to(_centre_de(groupe)))
+	_check("il est reste groupe (%.0f m)" % ecart, ecart < 12.0)
+	for z: Dictionary in groupe + [temoin]:
+		pop.actors.erase(int(z["id"]))
+
+	# Il perd le joueur : il va au dernier endroit où il l'a perçu, et cherche là.
+	var z1 := _mort_simple(Vector3(13.0, 0.0, 0.0), 100.0)
+	await _wait(1.0)
+	var n1: Node = Net.world.actor_node(int(z1["id"]))
+	_check("un mort prend corps dans la rue", n1 != null)
+	if n1 == null:
+		return
+	Net.server.noise(_me().global_position, 30.0)
+	var t := 0.0
+	while n1._target != moi and t < 8.0:
+		await _wait(0.2)
+		t += 0.2
+	_check("il a vu le joueur (%.1f s)" % t, n1._target == moi)
+	var vu: Vector3 = Net.states[moi]["pos"]
+	_goto(Vector3(-46.0, 0.2, 0.0))
+	t = 0.0
+	while (z1["pos"] as Vector3).distance_to(Vector3(vu.x, 0.0, vu.z)) > 1.6 and t < 25.0:
+		await _wait(0.2)
+		t += 0.2
+	var arrive := (z1["pos"] as Vector3).distance_to(Vector3(vu.x, 0.0, vu.z))
+	_check("le joueur disparu, il va la ou il l'a vu en dernier (%.1f m, %.0f s)" % [arrive, t], arrive <= 1.6)
+	t = 0.0
+	while n1._search <= 0.0 and t < 12.0:
+		await _wait(0.2)
+		t += 0.2
+	_check("arrive, il cherche sur place (%.0f s)" % t, n1._search > 0.0 and n1._target == 0)
+	await _wait(2.0)
+	_check("il ne sait pas ou est le joueur", (z1["pos"] as Vector3).distance_to(Vector3(vu.x, 0.0, vu.z)) < 6.0)
+	n1.hurt(999.0, _me().global_position, 0.0, moi, "tete")
+	await _wait(0.3)
+	_check("un grand coup a la tete : mort", z1["mode"] == "dead")
+
+	# La tête ou le corps : deux morts pareils, l'un frappé au corps, l'autre à la tête.
+	_goto(Vector3(-46.0, 0.2, 0.0))
+	var z2 := _mort_simple(Vector3(-38.0, 0.0, 0.0), 180.0)
+	await _wait(1.0)
+	var au_corps := await _frapper(int(z2["id"]), 1.1, 40.0)
+	_check("abattu de coups au corps (%d coups)" % au_corps, au_corps > 0)
+	_goto(Vector3(-46.0, 0.2, 4.0))
+	var z3 := _mort_simple(Vector3(-38.0, 0.0, 4.0), 180.0)
+	await _wait(1.0)
+	var a_la_tete := await _frapper(int(z3["id"]), 1.7, 40.0)
+	_check("abattu de coups a la tete (%d coups)" % a_la_tete, a_la_tete > 0)
+	_check("la tete : moins de coups que le corps (%d contre %d)" % [a_la_tete, au_corps], a_la_tete > 0 and a_la_tete < au_corps)
+	_check("leurs corps restent au sol", pop.actors.has(int(z2["id"])) and pop.actors.has(int(z3["id"])) and Net.world.actor_node(int(z3["id"])) != null)
+
+	# Un rampant : au ras du sol, lent, et un coup porté à hauteur d'homme passe au-dessus.
+	_goto(Vector3(-46.0, 0.2, -4.0))
+	var z4 := _mort_simple(Vector3(-40.0, 0.0, -4.0), 60.0, "rampant")
+	await _wait(1.0)
+	var n4: Node = Net.world.actor_node(int(z4["id"]))
+	_check("un rampant prend corps, a terre", n4 != null and n4.is_lying() and n4._lying)
+	Net.server.noise(_me().global_position, 20.0)
+	var depart: Vector3 = z4["pos"]
+	await _wait(4.0)
+	var fait := depart.distance_to(z4["pos"])
+	_check("il se traine vers le joueur, lentement (%.1f m en 4 s)" % fait, fait > 0.4 and fait < 4.5 and (z4["pos"] as Vector3).x < depart.x)
+	t = 0.0
+	while (z4["pos"] as Vector3).distance_to(Vector3(-46.0, 0.0, -4.0)) > 1.6 and t < 12.0:
+		await _wait(0.2)
+		t += 0.2
+	await _aim((z4["pos"] as Vector3) + Vector3(0, 1.6, 0))
+	_me()._next_attack = 0.0
+	Net.server._last_attack.erase(moi)
+	_me()._try_attack()
+	await _wait(0.4)
+	_check("un coup a hauteur d'homme passe au-dessus de lui", float(z4["hp"]) == 60.0)
+	var au_sol := await _frapper(int(z4["id"]), 0.3, 30.0)
+	_check("frappe vers le bas, il meurt (%d coups)" % au_sol, au_sol > 0)
+
+	# Jeté à terre, un mort se relève.
+	_goto(Vector3(-60.0, 0.2, 0.0))
+	var z5 := _mort_simple(Vector3(-52.0, 0.0, 0.0), 100.0)
+	await _wait(1.0)
+	var n5: Node = Net.world.actor_node(int(z5["id"]))
+	z5["terre"] = 3.0
+	z5["mode"] = "down"
+	await _wait(1.0)
+	_check("un mort a terre ne bouge plus", n5 != null and n5.mode == "down" and n5.is_lying() and Net.actors[int(z5["id"])]["mode"] == "down")
+	await _wait(3.5)
+	_check("puis il se releve", n5.mode != "down" and z5["mode"] != "dead" and not n5.is_lying())
+	n5.hurt(999.0, _me().global_position, 0.0, moi, "tete")
+
+
+## Les fenêtres de la maison des joueurs qui servent aux essais : celle du pignon ouest (brisée,
+## enjambée), celle du pignon est (barricadée), les deux de façade (rideau ; vitre cognée).
+func _fen(nom: String) -> Dictionary:
+	var c: Vector3 = Layout.building(Layout.PLAYER_HOME)["c"]
+	var facade := []
+	var ouest := {}
+	var est := {}
+	for w: Dictionary in Windows.of_building(Layout.PLAYER_HOME):
+		if w["le_long"] == "x" and float((w["n"] as Vector3).z) == float(Layout.building(Layout.PLAYER_HOME)["dir"]):
+			facade.append(w)
+		elif w["le_long"] == "z" and (w["pos"] as Vector3).x < c.x:
+			ouest = w
+		elif w["le_long"] == "z":
+			est = w
+	match nom:
+		"ouest":
+			return ouest
+		"est":
+			return est
+		"rideau":
+			return facade[0] if facade.size() > 0 else {}
+	return facade[1] if facade.size() > 1 else {}
+
+
+func _fen_etat(w: Dictionary) -> Dictionary:
+	return Windows.state(Net.windows, int(w["id"]))
+
+
+func _pres(w: Dictionary, cote: float, recul := 0.0) -> void:
+	var p := Windows.landing(w, cote) + (w["n"] as Vector3) * (cote * recul)
+	_goto(Vector3(p.x, 0.2, p.z))
+
+
+func _oeil(w: Dictionary, cote: float) -> Vector3:
+	return Windows.landing(w, cote) + Vector3(0, 1.5, 0)
+
+
+func _fenetres() -> void:
+	if not _host_only():
+		return
+	var server: Node = Net.server
+	var pop = server.pop
+	var moi := Net.my_id()
+	var home := Layout.building(Layout.PLAYER_HOME)
+	var a := _fen("ouest")
+	var b := _fen("est")
+	var r := _fen("rideau")
+	var c := _fen("vitre")
+	_check("la maison a ses quatre fenetres", not a.is_empty() and not b.is_empty() and not r.is_empty() and not c.is_empty())
+	if a.is_empty() or b.is_empty() or r.is_empty() or c.is_empty():
+		return
+	var ida := int(a["id"])
+	var idb := int(b["id"])
+	_check("au depart, aucune fenetre n'a change", Net.windows.is_empty())
+	_check("batte ramassee", await _take("batte"))
+	server.set_door(Layout.PLAYER_HOME, false)
+
+	# De l'intérieur : on la vise, on voit au travers, on l'ouvre, on tire le rideau.
+	_pres(a, -1.0)
+	await _wait(0.4)
+	var vise := await _aim((a["pos"] as Vector3) + Vector3(0, 1.5, 0))
+	_check("on vise la fenetre", vise.get("kind", "") == "window" and int(vise.get("id", -1)) == ida)
+	_check("on voit au travers d'une vitre", Net.world.line_clear(_oeil(a, -1.0), _oeil(a, 1.0)))
+	_check("mais elle arrete les coups", not Net.world.line_clear(_oeil(a, -1.0), _oeil(a, 1.0), true))
+	_check("a cote, le mur bouche la vue", not Net.world.line_clear(_oeil(a, -1.0) + Vector3(0, 0, 1.4), _oeil(a, 1.0) + Vector3(0, 0, 1.4)))
+	Net.request("climb_window", [ida])
+	await _wait(0.5)
+	_check("fermee, on ne l'enjambe pas", Windows.side(a, _me().global_position) < 0.0 and _noticed("Elle est fermée."))
+	Net.request("toggle_window", [ida, "ouvrir"])
+	await _wait(0.4)
+	_check("ouverte de l'interieur", _fen_etat(a)["etat"] == "ouverte" and Windows.passable(_fen_etat(a)))
+	_check("ouverte, plus rien n'arrete un coup", Net.world.line_clear(_oeil(a, -1.0), _oeil(a, 1.0), true))
+	Net.request("toggle_window", [ida, "ouvrir"])
+	await _wait(0.4)
+	_check("refermee", _fen_etat(a)["etat"] == "intacte")
+	Net.request("toggle_window", [ida, "rideau"])
+	await _wait(0.4)
+	_check("rideau tire : on ne voit plus au travers", _fen_etat(a)["rideau"] == true and not Net.world.line_clear(_oeil(a, -1.0), _oeil(a, 1.0)))
+	Net.request("toggle_window", [ida, "rideau"])
+	await _wait(0.4)
+	_check("rideau ouvert", _fen_etat(a)["rideau"] == false and Net.world.line_clear(_oeil(a, -1.0), _oeil(a, 1.0)))
+
+	# Du dehors : fermée de l'intérieur. On la brise : cela s'entend de loin.
+	_pres(a, 1.0)
+	await _wait(0.4)
+	Net.request("toggle_window", [ida, "ouvrir"])
+	await _wait(0.4)
+	_check("du dehors, on ne l'ouvre pas", _fen_etat(a)["etat"] == "intacte" and _noticed("fermée de l'intérieur"))
+	var loin := _mort_simple((a["pos"] as Vector3) + Vector3(-24.0, 0.0, 14.0), 100.0)
+	await _aim((a["pos"] as Vector3) + Vector3(0, 1.6, 0))
+	_events.clear()
+	_me()._try_attack()
+	await _wait(0.5)
+	_check("un coup de batte : la vitre est brisee", _fen_etat(a)["etat"] == "brisee" and _fen_etat(a)["eclats"] == true)
+	_check("le bris s'entend chez tous", _events.has("vitre"))
+	var n_loin: Node = Net.world.actor_node(int(loin["id"]))
+	_check("un mort a vingt-huit metres l'a entendu", loin["mode"] == "chase" or (n_loin != null and n_loin._alert >= 1.0))
+	if n_loin != null:
+		n_loin.hurt(999.0, _me().global_position, 0.0, moi, "tete")
+	else:
+		pop.hurt_zombie(int(loin["id"]), 999.0)
+
+	# On l'enjambe sans dégager le verre : lentement, et l'on s'y coupe.
+	var hp0 := Net.health
+	var passages := 0
+	var cote := 1.0
+	var t0 := Time.get_ticks_msec()
+	Net.request("climb_window", [ida])
+	await _wait(1.0)
+	_check("enjamber prend du temps : a mi-chemin au bout d'une seconde", absf(Windows.side(a, _me().global_position) * (a["n"] as Vector3).dot(_me().global_position - (a["pos"] as Vector3))) < Windows.RECUL * 0.9)
+	await _wait(1.8)
+	passages += 1
+	cote = -cote
+	_check("on est passe de l'autre cote (%.1f s)" % ((Time.get_ticks_msec() - t0) / 1000.0), Windows.side(a, _me().global_position) == cote and _me()._climb <= 0.0)
+	while not _noticed("Tu t'entailles") and passages < 6:
+		Net.request("climb_window", [ida])
+		await _wait(2.8)
+		passages += 1
+		cote = -cote
+	_check("on s'entaille sur le verre reste dans le cadre (%d passages)" % passages, _noticed("Tu t'entailles") and Net.health < hp0)
+	var corps: Dictionary = server.players[Net.my_name]["corps"]
+	_check("la blessure est sur le corps", not (corps.get("plaies", corps.get("blessures", [1])) as Array).is_empty())
+	_pres(a, cote)
+	await _wait(0.3)
+	Net.request("toggle_window", [ida, "ouvrir"])
+	await _wait(0.4)
+	_check("on degage le verre", _fen_etat(a)["eclats"] == false and _fen_etat(a)["etat"] == "brisee" and _noticed("Tu fais tomber le verre"))
+	var entailles := 0
+	for n: String in _notices:
+		if n.contains("Tu t'entailles"):
+			entailles += 1
+	for i in 2:
+		Net.request("climb_window", [ida])
+		await _wait(2.8)
+		cote = -cote
+	var apres := 0
+	for n: String in _notices:
+		if n.contains("Tu t'entailles"):
+			apres += 1
+	_check("cadre degage : on passe sans se couper", apres == entailles)
+
+	# Porte close, fenêtre brisée : le mort entre par la fenêtre.
+	var dedans := Layout.standing_spot(home, 1)
+	_goto(dedans + Vector3(0, 0.2, 0))
+	var porte_hp := float(Net.doors[Layout.PLAYER_HOME]["hp"])
+	var z := _mort_simple(Windows.landing(a, 1.0) + (a["n"] as Vector3) * 5.0, 100.0)
+	await _wait(1.0)
+	var t := 0.0
+	var grimpe := false
+	while not Layout.inside(home, z["pos"], 0.3) and t < 40.0:
+		if int(t * 5.0) % 10 == 0:
+			server.noise(_me().global_position, 30.0)
+		await _wait(0.2)
+		t += 0.2
+		if z["mode"] == "climb":
+			grimpe = true
+	_check("le mort entre dans la maison (%.0f s)" % t, Layout.inside(home, z["pos"], 0.3))
+	_check("… en enjambant la fenetre brisee, la porte intacte", grimpe and float(Net.doors[Layout.PLAYER_HOME]["hp"]) == porte_hp and Net.doors[Layout.PLAYER_HOME]["open"] == false)
+	var nz: Node = Net.world.actor_node(int(z["id"]))
+	if nz != null:
+		nz.hurt(999.0, _me().global_position, 0.0, moi, "tete")
+	await _wait(0.3)
+
+	# Planches, clous, marteau : la fenêtre du pignon est, barricadée planche après planche.
+	var pdata: Dictionary = server.players[Net.my_name]
+	server._give(pdata, "marteau", {}, 1)
+	server._give(pdata, "clous", {}, 1)
+	_pres(b, -1.0)
+	await _wait(0.4)
+	for i in Windows.PLANCHES_MAX:
+		server._give(pdata, "planche", {}, 1)
+		server._send_status(1)
+		await _wait(0.3)
+		if _item("planche").is_empty():
+			# Pas de place sur soi : elle est tombée au sol, on la reprend en main.
+			var id := _find("planche")
+			if id >= 0:
+				Net.request_pickup(id)
+				await _wait(0.4)
+		if _item("planche").is_empty() or _item("clous").is_empty() or _item("marteau").is_empty():
+			break
+		Net.request("craft", [[int(_item("planche")["uid"]), int(_item("clous")["uid"]), int(_item("marteau")["uid"])], "frapper"])
+		await _wait(0.5)
+		if i == 0:
+			_check("une planche clouee en travers", int(_fen_etat(b)["planches"]) == 1 and not Windows.blocks_sight(_fen_etat(b)))
+			_check("on voit encore entre les planches", Net.world.line_clear(_oeil(b, -1.0), _oeil(b, 1.0)))
+	_check("trois planches : barricadee", int(_fen_etat(b)["planches"]) == Windows.PLANCHES_MAX and Windows.describe(_fen_etat(b)).contains("barricadée"))
+	_check("la porte, elle, n'a pas ete touchee", int(Net.doors[Layout.PLAYER_HOME]["planches"]) == 0)
+	_check("on ne voit plus au travers", not Net.world.line_clear(_oeil(b, -1.0), _oeil(b, 1.0)))
+	Net.request("climb_window", [idb])
+	await _wait(0.5)
+	_check("on ne l'enjambe pas", Windows.side(b, _me().global_position) < 0.0 and _noticed("Elle est barricadée."))
+	server.windows[idb]["etat"] = "brisee"    # la vitre derrière les planches ne compte plus
+	server._window_changed(idb)
+
+	# Un mort contre la barricade : dix secondes plus tard, il est toujours dehors.
+	var z2 := _mort_simple(Windows.landing(b, 1.0) + (b["n"] as Vector3) * 3.0, 100.0)
+	await _wait(1.0)
+	t = 0.0
+	while t < 10.0:
+		if int(t * 5.0) % 10 == 0:
+			server.noise(_me().global_position, 30.0)
+		await _wait(0.2)
+		t += 0.2
+	_check("la barricade tient : le mort est reste dehors", not Layout.inside(home, z2["pos"], 0.1) and not Windows.passable(_fen_etat(b)))
+	var nz2: Node = Net.world.actor_node(int(z2["id"]))
+	if nz2 != null:
+		nz2.hurt(999.0, _me().global_position, 0.0, moi, "tete")
+	# Coup pour coup : deux coups de poing d'un mort brisent une vitre nue, pas une barricade.
+	server.windows[idb]["planches"] = Windows.PLANCHES_MAX
+	var passe_nue: bool = server.bash_window(int(c["id"]), 12.0)
+	_check("un coup : la vitre nue tient encore", not passe_nue and _fen_etat(c)["etat"] == "intacte")
+	passe_nue = server.bash_window(int(c["id"]), 12.0)
+	var passe_barricade: bool = server.bash_window(idb, 12.0) or server.bash_window(idb, 12.0)
+	_check("deux coups : la vitre nue cede, la barricade non", passe_nue and _fen_etat(c)["etat"] == "brisee" and not passe_barricade and int(_fen_etat(b)["planches"]) >= 1)
+	_check("le chemin des morts passe par la fenetre brisee, pas par la barricadee", Net.world._grids[home["zone"]].window_open(ida) and not Net.world._grids[home["zone"]].window_open(idb))
+
+	# Ce qui doit rester après une relance.
+	_pres(r, -1.0)
+	await _wait(0.4)
+	Net.request("toggle_window", [int(r["id"]), "rideau"])
+	await _wait(0.4)
+	_check("un rideau tire en facade", _fen_etat(r)["rideau"] == true)
+	server.save()
+
+
+## Après "fenetres" : chez l'hôte relancé comme chez un joueur qui rejoint, tout est resté.
+func _fenetres_suite() -> void:
+	var a := _fen("ouest")
+	var b := _fen("est")
+	var r := _fen("rideau")
+	var c := _fen("vitre")
+	_check("des fenetres ont un etat retenu (%d)" % Net.windows.size(), Net.windows.size() >= 4)
+	_check("pignon ouest : brisee, cadre degage", _fen_etat(a)["etat"] == "brisee" and _fen_etat(a)["eclats"] == false and int(_fen_etat(a)["planches"]) == 0)
+	_check("pignon est : toujours des planches", int(_fen_etat(b)["planches"]) >= 1 and not Windows.passable(_fen_etat(b)))
+	_check("facade : le rideau est reste tire", _fen_etat(r)["rideau"] == true and _fen_etat(r)["etat"] == "intacte")
+	_check("facade : l'autre vitre est restee brisee, avec son verre", _fen_etat(c)["etat"] == "brisee" and _fen_etat(c)["eclats"] == true)
+	# Le monde est bâti d'après cet état : on voit, on passe, ou non.
+	_check("le rideau bouche la vue", not Net.world.line_clear(_oeil(r, -1.0), _oeil(r, 1.0)))
+	_check("rien n'arrete un coup par la fenetre brisee", Net.world.line_clear(_oeil(a, -1.0), _oeil(a, 1.0), true))
+	_check("les planches arretent le passage", not Net.world.line_clear(_oeil(b, -1.0) + Vector3(0, -0.3, 0), _oeil(b, 1.0) + Vector3(0, -0.3, 0), true))
+	if Net.server != null:
+		return
+	# Chez celui qui a rejoint : ses demandes passent par l'hôte, le résultat revient.
+	_pres(r, -1.0)
+	await _wait(0.6)
+	Net.request("toggle_window", [int(r["id"]), "rideau"])
+	await _wait(0.8)
+	_check("rideau ouvert a distance", _fen_etat(r)["rideau"] == false and Net.world.line_clear(_oeil(r, -1.0), _oeil(r, 1.0)))
+	Net.request("toggle_window", [int(r["id"]), "rideau"])
+	await _wait(0.8)
+	_check("et tire de nouveau", _fen_etat(r)["rideau"] == true)
+	_pres(a, -1.0)
+	await _wait(0.6)
+	Net.request("climb_window", [int(a["id"])])
+	await _wait(3.2)
+	_check("enjamber, chez celui qui a rejoint : il est dehors", Windows.side(a, _me().global_position) > 0.0)
+
+
+## Un groupe de morts dans la rue : traînants, un vif, un rampant.
+func _vue_horde() -> void:
+	if Net.server == null:
+		return
+	_goto(Vector3(-2.0, 0.2, 1.0))
+	var places := [Vector3(7, 0, 0.5), Vector3(8.5, 0, -1.6), Vector3(9.5, 0, 2.2), Vector3(11, 0, 0), Vector3(12, 0, -2.6),
+		Vector3(13, 0, 1.8), Vector3(14.5, 0, -0.8), Vector3(16, 0, 2.8), Vector3(17, 0, -2.0), Vector3(19, 0, 0.6)]
+	for i in places.size():
+		var z: Dictionary = Net.server.pop.spawn_zombie(places[i], float(10 + i * 9) * Clock.HOUR, "rampant" if i == 1 else "traine")
+		z["yaw"] = PI / 2.0
+	await _wait(2.5)
+	await _aim(Vector3(11.0, 1.1, 0.0))
+	await _shot()
+
+
+## De l'intérieur de la maison : une fenêtre brisée, une fenêtre barricadée, un mort derrière.
+func _vue_fenetre() -> void:
+	if Net.server == null:
+		return
+	var server: Node = Net.server
+	var r := _fen("rideau")
+	var c := _fen("vitre")
+	Windows.smash(server._window_state(int(c["id"])))
+	server._window_changed(int(c["id"]))
+	server._window_state(int(r["id"]))["planches"] = 2
+	server._window_changed(int(r["id"]))
+	var milieu := ((r["pos"] as Vector3) + (c["pos"] as Vector3)) / 2.0
+	var n: Vector3 = r["n"]
+	var ici := milieu - n * 3.4
+	_goto(Vector3(ici.x, 0.2, ici.z))
+	for w: Dictionary in [r, c]:
+		var p := Windows.landing(w, 1.0) + n * 0.5
+		var z: Dictionary = server.pop.spawn_zombie(p, 30.0 * Clock.HOUR, "traine")
+		z["yaw"] = atan2(n.x, n.z)
+	await _wait(2.0)
+	await _aim(milieu + Vector3(0, 1.35, 0))
 	await _shot()
