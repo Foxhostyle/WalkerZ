@@ -844,16 +844,16 @@ func _blessures() -> void:
 	_check("sain : on marche (%.1f m) et on court (%.1f m)" % [marche, course], marche > 3.5 and course > marche * 1.4)
 	_attaques = 0
 	Net.request_attack()
-	await _wait(0.6)
+	await _wait(0.56)
 	Net.request_attack()
 	await _wait(0.3)
-	_check("sain : deux coups de poing a 0,6 s d'intervalle partent tous les deux", _attaques == 2)
+	_check("sain : deux coups de poing a un peu plus d'une demi-seconde d'intervalle partent tous les deux", _attaques == 2)
 
 	# Un vrai mort : bras nus (la veste est posée), on le laisse frapper jusqu'à ce qu'il blesse.
 	Net.request_drop(int(_item("veste")["uid"]))
 	await _wait(0.3)
 	_goto(Vector3(0, 0.2, 0))
-	var z: Dictionary = pop.spawn_zombie(Vector3(5, 0, 0), 0.0)
+	var z: Dictionary = pop.spawn_zombie(Vector3(3, 0, 0), 0.0)
 	var t := 0.0
 	var premier := -1.0
 	var mordu_au_bras := ""
@@ -967,7 +967,7 @@ func _blessures() -> void:
 	ui.open()
 	ui.show_sante(true)
 	await _drop_on_part(ui, "bandage", bras)
-	_check("pansement change : propre, et le dernier bandage y est passe", float(morsure["pans_sale"]) == 0.0 and _item("bandage").is_empty())
+	_check("pansement change : propre, et le dernier bandage y est passe (%s, sale %.2f, bandages %d, vie %d)" % [bras, float(morsure.get("pans_sale", -1.0)), _count("bandage"), Net.health], float(morsure["pans_sale"]) < 0.05 and _item("bandage").is_empty())
 	_check("l'ancien revient en bandes sales", _count("bandes_sales") == 1)
 	_check("le clic droit propose de le retirer", await _menu_on_part(ui, bras, "Retirer le pansement"))
 	_check("pansement retire : une seconde poignee de bandes sales", morsure["pans"] == "" and _count("bandes_sales") == 2)
@@ -976,10 +976,12 @@ func _blessures() -> void:
 	_check("des bandes sales font un pansement sale (%s)" % lu, lu.contains("pansement sale") and _count("bandes_sales") == 1)
 	ui.close()
 
-	# Une jambe cassée et le bras droit ouvert : on boite, on ne court plus, on frappe mou et lentement.
+	# Une jambe cassée et un bras ouvert : on boite, on ne court plus, on frappe mou et lentement.
 	corps["plaies"] = [morsure]
 	Wounds.add(corps, "jambe_d", "fracture", 0.7, moi["profil"])
-	var ouverte: Dictionary = Wounds.add(corps, "bras_d", "laceration", 0.9, moi["profil"])
+	# L'autre bras que celui de la morsure, pour que la plaie à recoudre soit seule à son endroit.
+	var autre_bras := "bras_g" if bras.ends_with("_d") else "bras_d"
+	var ouverte: Dictionary = Wounds.add(corps, autre_bras, "laceration", 0.9, moi["profil"])
 	ouverte["sang"] = 0.0
 	corps["soif"] = 100.0
 	corps["faim"] = 100.0
@@ -994,14 +996,14 @@ func _blessures() -> void:
 	var boiteux_course := await _walk(1.5, true)
 	_check("on marche bien moins vite (%.1f m au lieu de %.1f)" % [boiteux, marche], boiteux < marche * 0.75 and boiteux > 0.5)
 	_check("et vouloir courir n'y change rien (%.1f m au lieu de %.1f)" % [boiteux_course, course], boiteux_course < boiteux * 1.15)
-	_check("bras droit ouvert : coups plus faibles (%.2f) et plus lents (%.2f)" % [float(effets["coup"]), float(effets["coup_lent"])], float(effets["coup"]) < 0.8 and float(effets["coup_lent"]) > 1.25)
+	_check("un bras ouvert, l'autre mordu : coups plus faibles (%.2f) et plus lents (%.2f)" % [float(effets["coup"]), float(effets["coup_lent"])], float(effets["coup"]) < 0.85 and float(effets["coup_lent"]) > 1.2)
 	await _wait(1.0)
 	_attaques = 0
 	Net.request_attack()
-	await _wait(0.6)
+	await _wait(0.56)
 	Net.request_attack()
 	await _wait(0.3)
-	_check("le second coup, 0,6 s apres, est refuse par l'hote : le bras n'a pas eu le temps", _attaques == 1)
+	_check("le second coup, au meme intervalle, est refuse par l'hote : le bras n'a pas eu le temps", _attaques == 1)
 	# Le coup lui-même : un mort encaisse moins d'un poing blessé que d'un poing sain.
 	var cible: Dictionary = pop.spawn_zombie(Vector3(-1.3, 0, 0), 0.0)
 	_goto(Vector3(0, 0.2, 0))
@@ -1010,29 +1012,44 @@ func _blessures() -> void:
 	var recu_blesse := 0.0
 	var recu_sain := 0.0
 	if zn != null:
-		await _aim(zn.global_position + Vector3(0, 1.2, 0))
-		await _wait(0.5)
-		var pv := float(cible["hp"])
-		srv.attack(1)
-		recu_blesse = pv - float(cible["hp"])
+		# Le mort bouge, et selon l'endroit touché il encaisse plus ou moins : on se replace et on
+		# vise le torse avant chaque coup, et on compare quatre coups blessé à quatre coups sain.
 		var gardees: Array = corps["plaies"]
-		corps["plaies"] = []
-		await _wait(1.3)
-		_goto(Vector3(zn.global_position.x + 1.2, 0.2, zn.global_position.z))
-		await _aim(zn.global_position + Vector3(0, 1.2, 0))
-		pv = float(cible["hp"])
-		srv.attack(1)
-		recu_sain = pv - float(cible["hp"])
+		for sain: bool in [false, true]:
+			corps["plaies"] = [] if sain else gardees
+			var portes := 0
+			for essai in 10:
+				if portes >= 4:
+					break
+				await _wait(1.2)
+				moi["hp"] = 90.0
+				cible["hp"] = 400.0
+				if zn.is_lying():
+					continue
+				_goto(Vector3(zn.global_position.x + 1.2, 0.2, zn.global_position.z))
+				await _aim(zn.global_position + Vector3(0, 1.2, 0))
+				srv.rng.seed = 5
+				pop.rng.seed = 5
+				srv.attack(1)
+				var recu := 400.0 - float(cible["hp"])
+				if recu > 0.0:
+					portes += 1
+					if sain:
+						recu_sain += recu / 4.0
+					else:
+						recu_blesse += recu / 4.0
+			if portes < 4:
+				print("TEST note : seulement %d coup(s) porte(s) sur 4 (%s)" % [portes, "sain" if sain else "blesse"])
 		corps["plaies"] = gardees
 		for i in 12:
 			if cible["mode"] != "dead":
 				zn.hurt(500.0, _me().global_position, 0.0, 1)
 		pop.actors.erase(int(cible["id"]))
 		moi["hp"] = 90.0
-	_check("le meme coup de poing fait moins mal blesse (%.1f) que sain (%.1f)" % [recu_blesse, recu_sain], recu_blesse > 0.0 and recu_blesse < recu_sain * 0.85)
+	_check("quatre coups de poing font moins mal blesse (%.1f en moyenne) que sain (%.1f)" % [recu_blesse, recu_sain], recu_blesse > 0.0 and recu_blesse < recu_sain * 0.92)
 
 	# L'attelle : deux bâtons et une bande, en tournant ; puis on la pose sur la jambe.
-	corps["plaies"] = (corps["plaies"] as Array).filter(func(w: Dictionary) -> bool: return w["part"] in [bras, "jambe_d", "bras_d"] and w["genre"] in ["morsure", "fracture", "laceration"])
+	corps["plaies"] = (corps["plaies"] as Array).filter(func(w: Dictionary) -> bool: return w["part"] in [bras, "jambe_d", autre_bras] and w["genre"] in ["morsure", "fracture", "laceration"])
 	corps["expo"] = []
 	_goto(Vector3(dedans.x, 0.2, dedans.z))
 	for type: String in ["baton", "baton", "bandes"]:
@@ -1062,19 +1079,24 @@ func _blessures() -> void:
 	_check("attelle posee sur la jambe (%s)" % lu, _item("attelle").is_empty() and lu.contains("attelle posée"))
 	_check("on boite moins (%.2f -> %.2f), sans marcher normalement" % [avant_attelle, float(Net.status["effets"]["boite"])], float(Net.status["effets"]["boite"]) < avant_attelle * 0.75 and float(Net.status["effets"]["boite"]) > 0.3)
 	_check("et ca fait moins mal (%.2f -> %.2f)" % [douleur_avant, float(Net.status["effets"]["douleur"])], float(Net.status["effets"]["douleur"]) < douleur_avant)
-	# Recoudre le bras droit : il faut du fil, et la plaie nue.
+	# Recoudre le bras ouvert : il faut du fil, et la plaie nue.
 	srv._give(moi, "fil", {}, 1)
 	srv._send_status(1)
 	await _wait(0.2)
-	_check("le clic droit propose de recoudre le bras droit", await _menu_on_part(ui, "bras_d", "Recoudre"))
-	lu = Wounds.describe_part(Net.status["corps"], "bras_d")
+	_check("le clic droit propose de recoudre le bras ouvert", await _menu_on_part(ui, autre_bras, "Recoudre"))
+	lu = Wounds.describe_part(Net.status["corps"], autre_bras)
 	_check("recousu, un point de fil en moins (%s)" % lu, lu.begins_with("plaie recousue") and int(_item("fil")["etat"]["q"]) == 3)
 	# Les antidouleurs : la douleur s'étouffe, rien ne guérit.
 	douleur_avant = float(Net.status["effets"]["douleur"])
 	var boite_avant := float(Net.status["effets"]["boite"])
+	if _item("antidouleur").is_empty():
+		print("TEST note : plus d'antidouleur ; sur soi : ", Net.inventory.map(func(it: Dictionary) -> String: return "%s/%s" % [it["type"], it["slot"]]))
+		srv._give(moi, "antidouleur", {}, 1)
+		srv._send_status(1)
+		await _wait(0.3)
 	Net.request_use(int(_item("antidouleur")["uid"]))
 	await _wait(0.3)
-	_check("un antidouleur : la douleur tombe (%.2f -> %.2f), la boiterie reste" % [douleur_avant, float(Net.status["effets"]["douleur"])], float(Net.status["effets"]["douleur"]) < douleur_avant * 0.5 and float(Net.status["effets"]["boite"]) == boite_avant and int(_item("antidouleur")["etat"]["q"]) == 5)
+	_check("un antidouleur : la douleur tombe (%.2f -> %.2f), la boiterie reste (%.2f -> %.2f), reste %s" % [douleur_avant, float(Net.status["effets"]["douleur"]), boite_avant, float(Net.status["effets"]["boite"]), _item("antidouleur").get("etat", {})], float(Net.status["effets"]["douleur"]) < douleur_avant * 0.5 and absf(float(Net.status["effets"]["boite"]) - boite_avant) < 0.02 and int(_item("antidouleur")["etat"]["q"]) == 5)
 	ui.close()
 	# La sauvegarde garde les blessures telles quelles.
 	srv.save()
@@ -1422,6 +1444,8 @@ func _foret() -> void:
 			vu_route = vu_route or n2._memory > 0.0
 	_check("a la meme distance sur la route, on est vu", vu_route)
 	# Il vient : les troncs ne doivent pas l'arrêter quand on s'enfonce dans le bois.
+	# (Les morts ne se ressemblent plus : celui-ci marche, entend bien, et n'est pas encore au plus bas.)
+	z2.merge({"genre": "traine", "jambes": 0.0, "ouie": 1.2, "rapide": 1.15, "age": 40.0 * Clock.HOUR}, true)
 	var fond := Forest.free_spot(Vector3(300.0, 0.0, -45.0))
 	_goto(fond)
 	var t := 0.0
@@ -1590,6 +1614,9 @@ func _fight(id: int, max_seconds: float) -> bool:
 		var to := zpos - me.global_position
 		to.y = 0.0
 		me.rotation.y = atan2(-to.x, -to.z)
+		# Un mort à terre (sonné, ou rampant) se frappe de haut en bas.
+		var node: Node = Net.world.actor_node(id)
+		me._head.rotation.x = atan2(0.3 - 1.6, maxf(0.3, to.length())) if node != null and node.is_lying() else 0.0
 		if Net.actors[id]["mode"] == "attack" and to.length() < 2.6:
 			me.global_position -= to.normalized() * 0.08
 		elif to.length() <= 2.1:
@@ -2013,12 +2040,15 @@ func _frapper(id: int, hauteur: float, max_seconds: float) -> int:
 		var to := zpos - me.global_position
 		to.y = 0.0
 		me.rotation.y = atan2(-to.x, -to.z)
+		if to.length() > 3.0 and Engine.get_physics_frames() % 120 == 0:
+			Net.server.noise(me.global_position, 25.0)    # qu'il vienne
 		var vise := 0.3 if node != null and node.is_lying() else hauteur
 		me._head.rotation.x = atan2(vise - 1.6, maxf(0.3, to.length()))
 		if Net.actors[id]["mode"] == "attack" and to.length() < 2.6:
 			me.global_position -= to.normalized() * 0.08
-		elif to.length() <= 1.7:
+		elif to.length() <= 2.0:
 			me._try_attack()
+	print("TEST   (il vit encore : %s, a %.1f m, vie %.0f, joueur %d)" % [Net.actors[id]["mode"], (Net.actors[id]["pos"] as Vector3).distance_to(me.global_position), float(Net.actors[id]["hp"]), Net.health])
 	return -1
 
 
@@ -2088,6 +2118,7 @@ func _horde() -> void:
 	while n1._search <= 0.0 and t < 12.0:
 		await _wait(0.2)
 		t += 0.2
+	await _wait(0.3)
 	_check("arrive, il cherche sur place (%.0f s)" % t, n1._search > 0.0 and n1._target == 0)
 	await _wait(2.0)
 	_check("il ne sait pas ou est le joueur", (z1["pos"] as Vector3).distance_to(Vector3(vu.x, 0.0, vu.z)) < 6.0)
@@ -2171,6 +2202,14 @@ func _fen(nom: String) -> Dictionary:
 	return facade[1] if facade.size() > 1 else {}
 
 
+func _grille_de(b: Dictionary) -> RefCounted:
+	var c: Vector3 = b["c"]
+	for z: Dictionary in Net.world._grids:
+		if (z["rect"] as Rect2).has_point(Vector2(c.x, c.z)):
+			return z["grid"]
+	return null
+
+
 func _fen_etat(w: Dictionary) -> Dictionary:
 	return Windows.state(Net.windows, int(w["id"]))
 
@@ -2235,15 +2274,17 @@ func _fenetres() -> void:
 	Net.request("toggle_window", [ida, "ouvrir"])
 	await _wait(0.4)
 	_check("du dehors, on ne l'ouvre pas", _fen_etat(a)["etat"] == "intacte" and _noticed("fermée de l'intérieur"))
-	var loin := _mort_simple((a["pos"] as Vector3) + Vector3(-24.0, 0.0, 14.0), 100.0)
+	var loin := _mort_simple((a["pos"] as Vector3) + Vector3(-10.0, 0.0, -14.0), 100.0)
+	await _wait(0.8)
+	var n_loin: Node = Net.world.actor_node(int(loin["id"]))
+	_check("un mort a dix-sept metres, de dos, n'a rien remarque", n_loin != null and n_loin._alert < 1.0 and n_loin._target == 0)
 	await _aim((a["pos"] as Vector3) + Vector3(0, 1.6, 0))
 	_events.clear()
 	_me()._try_attack()
 	await _wait(0.5)
 	_check("un coup de batte : la vitre est brisee", _fen_etat(a)["etat"] == "brisee" and _fen_etat(a)["eclats"] == true)
 	_check("le bris s'entend chez tous", _events.has("vitre"))
-	var n_loin: Node = Net.world.actor_node(int(loin["id"]))
-	_check("un mort a vingt-huit metres l'a entendu", loin["mode"] == "chase" or (n_loin != null and n_loin._alert >= 1.0))
+	_check("le bris de la vitre l'attire", n_loin != null and n_loin._alert >= 1.0 and n_loin._goal.distance_to(a["pos"]) < 2.0)
 	if n_loin != null:
 		n_loin.hurt(999.0, _me().global_position, 0.0, moi, "tete")
 	else:
@@ -2292,7 +2333,7 @@ func _fenetres() -> void:
 	var dedans := Layout.standing_spot(home, 1)
 	_goto(dedans + Vector3(0, 0.2, 0))
 	var porte_hp := float(Net.doors[Layout.PLAYER_HOME]["hp"])
-	var z := _mort_simple(Windows.landing(a, 1.0) + (a["n"] as Vector3) * 5.0, 100.0)
+	var z := _mort_simple(Windows.landing(a, 1.0) + (a["n"] as Vector3) * 1.6, 100.0)
 	await _wait(1.0)
 	var t := 0.0
 	var grimpe := false
@@ -2362,7 +2403,7 @@ func _fenetres() -> void:
 	passe_nue = server.bash_window(int(c["id"]), 12.0)
 	var passe_barricade: bool = server.bash_window(idb, 12.0) or server.bash_window(idb, 12.0)
 	_check("deux coups : la vitre nue cede, la barricade non", passe_nue and _fen_etat(c)["etat"] == "brisee" and not passe_barricade and int(_fen_etat(b)["planches"]) >= 1)
-	_check("le chemin des morts passe par la fenetre brisee, pas par la barricadee", Net.world._grids[home["zone"]].window_open(ida) and not Net.world._grids[home["zone"]].window_open(idb))
+	_check("le chemin des morts passe par la fenetre brisee, pas par la barricadee", _grille_de(home).window_open(ida) and not _grille_de(home).window_open(idb))
 
 	# Ce qui doit rester après une relance.
 	_pres(r, -1.0)

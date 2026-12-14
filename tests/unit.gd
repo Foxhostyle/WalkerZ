@@ -3853,13 +3853,15 @@ func test_horde_varietes() -> bool:
 	var pop := _empty_pop(4)
 	var genres := {}
 	for i in 200:
-		var z: Dictionary = pop.spawn_zombie(Vector3(float(i), 0, 0))
+		var z: Dictionary = pop.spawn_stranger(Vector3(float(i), 0, 0), 20.0 * Clock.HOUR)
 		genres[z["genre"]] = true
 		if i == 0:
 			ok(z.has("hp_max") and z.has("vue") and z.has("ouie") and float(z["hp"]) == float(z["hp_max"]), "un zombie apparu a sa fiche complète")
 	ok(genres.has("traine") and genres.has("rampant") and not genres.has("vif"), "les arrivants : traînants et rampants")
 	var r: Dictionary = pop.spawn_zombie(Vector3.ZERO, 0.0, "rampant")
 	ok(Horde.crawls(r) and float(r["jambes"]) > 0.0, "on peut demander un rampant")
+	var o: Dictionary = pop.spawn_zombie(Vector3.ZERO)
+	ok(o["genre"] == "traine" and float(o["hp_max"]) == Horde.HP and float(o["vue"]) == 1.0 and float(o["ouie"]) == 1.0, "sans rien demander : un mort ordinaire, toujours le même")
 	return true
 
 

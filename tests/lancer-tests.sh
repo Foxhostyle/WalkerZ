@@ -125,6 +125,17 @@ demarrer_hote --host --new --name=Hote --save=user://test_mp4.sav --test=blesse 
 jouer --join=127.0.0.1 --name=Ami --test=soigneur --profil=infirmier::aucun
 attendre_hote
 
+echo "=== 18. Les morts en nombre : bruit, dernier endroit connu, tête ou corps, rampant ==="
+seul horde --sans-habitants
+echo "=== 19. Les fenêtres : ouvrir, briser, enjamber, se couper, barricader ==="
+seul fenetres --sans-habitants
+echo "=== 20. Hôte relancé : l'état des fenêtres est resté ==="
+jouer --host --name=Hote --save=user://test_fenetres.sav --test=fenetres-suite --sans-habitants
+echo "=== 21. Hôte relancé + client : celui qui rejoint reçoit l'état des fenêtres ==="
+demarrer_hote --host --name=Hote --save=user://test_fenetres.sav --sans-habitants
+jouer --join=127.0.0.1 --name=Ami --test=fenetres-suite
+arreter_hote
+
 rm -f "${XDG_DATA_HOME:-$HOME/.local/share}/godot/app_userdata/Walker Z"/test*.sav
 rm -rf "$tmp"
 echo "=== Total des échecs : $total ==="

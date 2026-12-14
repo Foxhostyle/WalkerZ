@@ -126,14 +126,21 @@ func _new_actor(kind: String, pos: Vector3) -> Dictionary:
 	return a
 
 
-## Un mort de plus. "genre" : "traine", "vif" ou "rampant" pour l'imposer ; sinon tiré au sort
-## (jamais « vif » : ceux-là sont des habitants qu'on a vus mourir).
-func spawn_zombie(pos: Vector3, age := 0.0, genre := "") -> Dictionary:
+## Un mort de plus, posé là (essais, scénarios). "genre" : "traine", "vif" ou "rampant".
+func spawn_zombie(pos: Vector3, age := 0.0, genre := "traine") -> Dictionary:
 	var a := _new_actor("zombie", pos)
 	a["age"] = age
-	if genre != "":
-		a["genre"] = genre
-		a["jambes"] = float(a["hp_max"]) * Horde.LEGS_LIMIT if genre == "rampant" else 0.0
+	# Un mort « ordinaire », toujours le même : solidité et sens moyens, du genre demandé.
+	a.merge({"genre": genre, "hp": Horde.HP, "hp_max": Horde.HP, "vue": 1.0, "ouie": 1.0, "rapide": 1.0,
+		"jambes": Horde.HP * Horde.LEGS_LIMIT if genre == "rampant" else 0.0}, true)
+	events.append({"type": "apparait", "id": a["id"]})
+	return a
+
+
+## Un inconnu arrivé de loin, déjà mort : usé par la route, tiré au sort comme tous les autres.
+func spawn_stranger(pos: Vector3, age: float) -> Dictionary:
+	var a := _new_actor("zombie", pos)
+	a["age"] = age
 	events.append({"type": "apparait", "id": a["id"]})
 	return a
 
@@ -797,7 +804,7 @@ func _arrivals(dt: float) -> void:
 				# Qui se cache en forêt n'y est pas seul : les morts y errent aussi.
 				var bois := pres.z if Forest.in_forest(pres) else 0.0
 				for i in rng.randi_range(1, 2 + int(jours * 0.5)):
-					var z := spawn_zombie(_clamp_zone(Vector3(cote, 0.0, bois + rng.randf_range(-12.0, 12.0))), rng.randf_range(12.0, 70.0) * Clock.HOUR)
+					var z := spawn_stranger(_clamp_zone(Vector3(cote, 0.0, bois + rng.randf_range(-12.0, 12.0))), rng.randf_range(12.0, 70.0) * Clock.HOUR)
 					z["mode"] = "walk"
 					z["but"] = _clamp_zone(Vector3(pres.x + rng.randf_range(-30.0, 30.0), 0.0, bois + rng.randf_range(-12.0, 12.0)))
 		_:

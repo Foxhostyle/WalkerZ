@@ -120,6 +120,17 @@ $h = Start-TestHost @('--host', '--new', '--name=Hote', '--save=user://test_mp4.
 Invoke-Game @('--join=127.0.0.1', '--name=Ami', '--test=soigneur', '--profil=infirmier::aucun')
 Wait-TestHost $h
 
+"=== 18. Les morts en nombre : bruit, dernier endroit connu, tete ou corps, rampant ==="
+Invoke-Solo 'horde' @('--sans-habitants')
+"=== 19. Les fenetres : ouvrir, briser, enjamber, se couper, barricader ==="
+Invoke-Solo 'fenetres' @('--sans-habitants')
+"=== 20. Hote relance : l'etat des fenetres est reste ==="
+Invoke-Game @('--host', '--name=Hote', '--save=user://test_fenetres.sav', '--test=fenetres-suite', '--sans-habitants')
+"=== 21. Hote relance + client : celui qui rejoint recoit l'etat des fenetres ==="
+$h = Start-TestHost @('--host', '--name=Hote', '--save=user://test_fenetres.sav', '--sans-habitants')
+Invoke-Game @('--join=127.0.0.1', '--name=Ami', '--test=fenetres-suite')
+Stop-TestHost $h
+
 Remove-Item "$env:APPDATA\Godot\app_userdata\Walker Z\test*.sav" -ErrorAction SilentlyContinue
 "=== Total des echecs : $total ==="
 exit $total

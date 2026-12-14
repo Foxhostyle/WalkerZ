@@ -59,6 +59,7 @@ var _wait := 2.0
 var _walk_time := 0.0
 var _bash := 0.0
 var _groan := 0.0
+var _sees := false             # il perçoit sa proie en ce moment même
 var _persist := 0.0          # temps qu'il lui reste pour atteindre le dernier endroit connu
 var _alert := 0.0            # 1 : il a perçu lui-même ; moins : il suit un autre mort
 var _pack := 0
@@ -237,6 +238,7 @@ func _perceive() -> void:
 			if Net.world.line_clear(oeil, apos + EYE):
 				best = -(int(id) + 1)
 				best_dist = dist
+	_sees = best != 0
 	if best != 0:
 		_target = best
 		_goal = _target_pos()
@@ -274,7 +276,8 @@ func _perceive() -> void:
 func hear(pos: Vector3, radius: float) -> void:
 	if kind != "zombie" or mode in ["dead", "down"] or _flat(pos - global_position).length() > radius * Horde.hearing_factor(_data):
 		return
-	if _memory <= 0.0 or not _target_alive():
+	# Tant qu'il voit ou entend sa proie, un bruit ne l'en détourne pas ; sinon il y va.
+	if not _sees or not _target_alive():
 		_goal = Vector3(pos.x, 0.0, pos.z)
 		_window = -1
 	_memory = maxf(_memory, MEMORY + radius * 0.3)

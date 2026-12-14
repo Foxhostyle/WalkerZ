@@ -21,9 +21,10 @@ const DETRUIT := 0.7         # part du contenu perdue quand une bombe touche le 
 
 ## Ce qui se garde au frais, ce qui se pend dans une armoire, ce qui traîne dans un tiroir de chevet.
 const FRAIS := ["viande", "pomme", "soda", "eau", "pain", "antibiotiques"]
-const LINGE := ["pull", "bonnet", "veste", "impermeable", "tissu", "lunettes", "banane", "sac_ecole", "sac_sport", "sac_rando", "sac_militaire"]
+const LINGE := ["pull", "bonnet", "veste", "impermeable", "tissu", "lunettes", "banane", "sac_ecole", "sac_sport", "sac_rando", "sac_militaire",
+	"blouson_cuir", "jean_epais", "gants", "bottes", "casque"]
 const CHEVET := ["livre", "montre", "lampe", "piles", "bandage", "desinfectant", "thermometre", "antibiotiques", "lunettes",
-	"telephone", "allumettes", "briquet", "fil"]
+	"telephone", "allumettes", "briquet", "fil", "antidouleur"]
 
 ## Les genres de meubles qui s'ouvrent.
 ##   nom     : titre du panneau ; invite : ce qu'on lit en le visant (« [E] Fouiller le placard »)
