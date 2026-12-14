@@ -7,6 +7,7 @@ extends CharacterBody3D
 const Population := preload("res://scripts/sim/population.gd")
 const Clock := preload("res://scripts/sim/clock.gd")
 const Layout := preload("res://scripts/layout.gd")
+const Forest := preload("res://scripts/sim/forest.gd")
 const Personnage := preload("res://scripts/vitrine/personnage.gd")
 
 const WANDER_SPEED := 0.9
@@ -167,6 +168,7 @@ func _perceive() -> void:
 		var heard: bool = dist <= Net.server.move_noise(id)
 		var seen := false
 		var portee := sight * (0.6 if state.get("crouch", false) else 1.0)
+		portee *= Forest.sight_factor(global_position, ppos, state.get("crouch", false))   # le sous-bois cache
 		if Net.server.light_on(id) and Clock.is_night(Net.server.time):
 			portee = SIGHT_DAY * 1.3    # une lumière dans le noir se voit de très loin
 		if dist <= portee and (dist <= CLOSE_RANGE or forward.dot(to / maxf(dist, 0.01)) >= SIGHT_DOT):
@@ -181,7 +183,7 @@ func _perceive() -> void:
 		var apos: Vector3 = a["pos"]
 		var to := _flat(apos - global_position)
 		var dist := to.length()
-		if dist >= best_dist or dist > sight:
+		if dist >= best_dist or dist > sight * Forest.sight_factor(global_position, apos):
 			continue
 		if dist <= CLOSE_RANGE or forward.dot(to / maxf(dist, 0.01)) >= SIGHT_DOT:
 			if Net.world.line_clear(global_position + EYE, apos + EYE):
@@ -378,7 +380,8 @@ func _steer(goal: Vector3, delta: float) -> Vector3:
 			_path_goal = Vector3.INF
 	else:
 		_stuck = 0.0
-	return _flat(_path[_path_index] - global_position).normalized()
+	# Hors des lieux habités, rien ne trace de chemin : on contourne les troncs à vue.
+	return Forest.steer(global_position, _flat(_path[_path_index] - global_position).normalized())
 
 
 func _face(dir: Vector3, delta: float) -> void:

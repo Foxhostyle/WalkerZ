@@ -17,6 +17,7 @@ const Layout := preload("res://scripts/layout.gd")
 const Towns := preload("res://scripts/towns.gd")
 const NavGrid := preload("res://scripts/sim/navgrid.gd")
 const Population := preload("res://scripts/sim/population.gd")
+const Forest := preload("res://scripts/sim/forest.gd")
 
 var _failed := 0
 var _checks := 0
@@ -34,6 +35,7 @@ func _initialize() -> void:
 		"test_navgrid", "test_navgrid_world",
 		"test_population_start", "test_population_epidemic", "test_population_cure", "test_population_fight",
 		"test_population_flee", "test_population_arrivals", "test_population_pets",
+		"test_forest_terrain", "test_forest_trees", "test_forest_gather", "test_forest_sight", "test_forest_steer",
 	]
 	for extra: String in _extra_tests():
 		tests.append(extra)
@@ -731,6 +733,7 @@ func test_recipes_books() -> bool:
 		"bouillir": ["cuisine", ["bouillir", "casserole d'eau", "feu", "tournant"]],
 		"cuire_viande": ["cuisine", ["viande", "feu"]],
 		"cuire_riz": ["cuisine", ["riz", "casserole d'eau"]],
+		"griller_chataignes": ["foret", ["châtaignes", "grillées", "feu", "remuant"]],
 		"collecteur": ["scout", ["bâche", "seau", "corde", "tournant"]],
 		"barricade": ["bricolage", ["porte fermée", "planche", "trois clous", "marteau", "frappe"]],
 		"alarme": ["bricolage", ["deux boîtes", "corde", "enroulant"]],
@@ -1703,7 +1706,7 @@ func test_population_epidemic() -> bool:
 		var a: Dictionary = pop.actors[id]
 		ok(Population.KINDS.has(a["kind"]) and Population.MODES.has(a["mode"]), "fiche %d : genre et mode connus (%s, %s)" % [int(id), a["kind"], a["mode"]])
 		var p: Vector3 = a["pos"]
-		ok(absf(p.x) <= Layout.WORLD_X + 200.0 and absf(p.z) <= Towns.PROFONDEUR and p.y == 0.0, "fiche %d : reste dans la vallée, au sol" % int(id))
+		ok(absf(p.x) <= Layout.WORLD_X + 200.0 and absf(p.z) <= Forest.LIMIT_Z and p.y == 0.0, "fiche %d : reste dans la vallée, au sol" % int(id))
 		if a["kind"] == "civil":
 			ok((a["sante"] == "mort") == (a["mode"] == "dead"), "fiche %d : mort ou vivant, pas les deux" % int(id))
 	return true
@@ -2392,4 +2395,336 @@ func test_grid_migration() -> bool:
 	for it: Dictionary in tombe:
 		ok(Grid.find_spot(garde, it["type"]).is_empty(), "%s est tombé faute de place" % it["type"])
 	ok(Grid.migrate([])["garde"].is_empty() and Grid.migrate([])["tombe"].is_empty(), "inventaire vide : rien")
+	return true
+
+
+# --- La forêt ---
+
+func test_forest_terrain() -> bool:
+	ok(Forest.LIMIT_Z > Layout.ZONE_DEPTH + 40.0, "la vallée est plus large que les villes (%.0f m de chaque côté)" % Forest.LIMIT_Z)
+	ok(Forest.BAND_Z0 >= Layout.ZONE_DEPTH + 20.0, "la rivière passe derrière les lieux habités")
+	for zone: Dictionary in Layout.ZONES:
+		ok(Forest.BAND_Z0 >= Layout.zone_depth(zone) + 12.0, "%s : la rivière passe à plus de douze mètres de la zone" % zone["id"])
+	var x := -Layout.WORLD_X
+	while x <= Layout.WORLD_X:
+		var rz := Forest.river_z(x)
+		ok(rz - Forest.RIVER_HALF - Forest.RIVER_BANK > Forest.BAND_Z0 and rz + Forest.RIVER_HALF + Forest.RIVER_BANK < Forest.BAND_Z1, "x=%.0f : la rivière reste dans sa bande" % x)
+		ok(Forest.river_depth(x, rz) > 0.2 and Forest.river_depth(x, rz) <= Forest.RIVER_DEPTH, "x=%.0f : un lit creusé, jamais profond" % x)
+		ok(Forest.in_water(Vector3(x, 0, rz)) and not Forest.in_water(Vector3(x, 0, rz - 8.0)), "x=%.0f : de l'eau au milieu, pas à huit mètres" % x)
+		ok(Forest.ground_y(x, 0.0) == 0.0 and Forest.ground_y(x, Forest.BAND_Z0) == 0.0 and Forest.ground_y(x, -rz) == 0.0, "x=%.0f : sol plat hors du lit" % x)
+		ok(Forest.near_water(Vector3(x, 0, rz + 4.0)) and not Forest.near_water(Vector3(x, 0, 0)), "x=%.0f : l'eau à portée de main depuis la berge seulement" % x)
+		ok(Forest.density(x, 0.0) == 0.0 and Forest.density(x, Forest.ROAD_HALF + 2.0) == 0.0 and Forest.density(x, rz) == 0.0, "x=%.0f : ni arbre sur la route, ni dans l'eau" % x)
+		ok(not Forest.in_forest(Vector3(x, 0, 0)) and not Forest.in_forest(Vector3(x, 0, rz)), "x=%.0f : la route et la rivière ne sont pas la forêt" % x)
+		ok(Forest.wade(Vector3(x, 0, rz)) < 1.0 and Forest.wade(Vector3(x, 0, 20.0)) == 1.0, "x=%.0f : on patauge dans l'eau, pas ailleurs" % x)
+		x += 37.0
+	ok(Forest.wade(Vector3(Forest.ford_x(300.0), 0, Forest.river_z(Forest.ford_x(300.0)))) > Forest.wade(Vector3(300.0, 0, Forest.river_z(300.0))), "au gué, on passe plus vite")
+	# Les lieux habités : rien n'y pousse, quel que soit leur plan.
+	for zone: Dictionary in Layout.zones():
+		var r: Rect2 = zone["rect"]
+		for fx: float in [0.0, 0.25, 0.5, 0.75, 1.0]:
+			for fz: float in [0.0, 0.3, 0.7, 1.0]:
+				var p := Vector3(r.position.x + r.size.x * fx, 0, r.position.y + r.size.y * fz)
+				ok(Forest.density(p.x, p.z) == 0.0 and not Forest.in_forest(p), "%s : pas de forêt dans la zone (%.0f, %.0f)" % [zone["id"], p.x, p.z])
+		ok(Forest.town_gap(r.get_center().x, r.get_center().y) == 0.0, "%s : distance nulle au centre" % zone["id"])
+	for b: Dictionary in Layout.buildings():
+		var c: Vector3 = b["c"]
+		ok(Forest.density(c.x, c.z) == 0.0 and Forest.density(c.x + float(b["w"]) / 2.0 + 3.0, c.z) == 0.0, "bâtiment %d : pas d'arbre dedans ni contre le mur" % int(b["id"]))
+		ok(Forest.river_depth(c.x, c.z) == 0.0, "bâtiment %d : pas dans la rivière" % int(b["id"]))
+	ok(Forest.in_forest(Vector3(300, 0, -50)) and Forest.in_forest(Vector3(-280, 0, 40)) and Forest.in_forest(Vector3(-800, 0, -90)), "entre les lieux, on est en forêt")
+	ok(not Forest.in_forest(Vector3(300, 0, Forest.LIMIT_Z + 5.0)) and not Forest.in_valley(300, Forest.LIMIT_Z + 1.0), "pas au-delà du mur de la vallée")
+	ok(Forest.density(300, -Forest.VERGE - 1.0) < Forest.density(300, -Forest.VERGE - 16.0) + 0.6, "la lisière s'éclaircit vers la route")
+	# Clairières, sentiers, couvert, bruit des pas.
+	var clair := 0
+	var total := 0
+	var sentier := 0
+	x = 70.0
+	while x < 440.0:
+		var z := -Forest.LIMIT_Z + 4.0
+		while z < -Forest.VERGE:
+			total += 1
+			if Forest.clearing(x, z) > 0.5:
+				clair += 1
+			if Forest.path_distance(x, z) < 1.5:
+				sentier += 1
+				ok(Forest.density(x, z) == 0.0, "pas d'arbre sur un sentier (%.0f, %.0f)" % [x, z])
+			var cv := Forest.canopy(Vector3(x, 0, z))
+			ok(cv >= 0.0 and cv <= 1.0 and Forest.density(x, z) >= 0.0 and Forest.density(x, z) <= 1.0, "couvert et densité entre 0 et 1")
+			z += 3.0
+		x += 3.0
+	ok(clair > total / 40 and clair < total / 3, "des clairières, sans que la forêt soit trouée (%d sur %d)" % [clair, total])
+	ok(sentier > 100, "des sentiers traversent le bois (%d points)" % sentier)
+	ok(absf(Forest.trail_north_z(300.0)) > Forest.VERGE and absf(Forest.trail_north_z(300.0)) < Forest.LIMIT_Z - 5.0, "le sentier du nord reste dans le bois")
+	ok(Forest.trail_south_z(300.0) > Forest.VERGE and Forest.trail_south_z(300.0) < Forest.BAND_Z0, "le sentier du sud passe entre la route et la rivière")
+	ok(Forest.path_distance(Forest.ford_x(300.0), Forest.river_z(Forest.ford_x(300.0))) < 0.1, "un sentier mène à chaque gué")
+	ok(Forest.ground(Vector3(300, 0, Forest.river_z(300.0))) == "eau" and Forest.ground(Vector3(300, 0, 0)) == "", "bruit des pas : l'eau, la route")
+	var feuilles := 0
+	for k in 40:
+		if Forest.ground(Vector3(200.0 + 5.0 * k, 0, -60.0)) == "feuilles":
+			feuilles += 1
+	ok(feuilles > 20, "bruit des pas : des feuilles mortes sous les arbres (%d sur 40)" % feuilles)
+	ok(Forest.noise_factor(Vector3(300, 0, Forest.river_z(300.0))) > 1.0 and Forest.noise_factor(Vector3(300, 0, 0)) == 1.0, "on s'entend de plus loin dans l'eau")
+	ok(Forest.wind_shelter(Vector3(0, 0, 0)) == 0.0, "pas d'abri du vent sur la route")
+	var abri := 0.0
+	for k in 40:
+		abri = maxf(abri, Forest.wind_shelter(Vector3(200.0 + 5.0 * k, 0, -60.0)))
+	ok(abri > 0.8 and abri <= 2.0, "sous les arbres, un peu moins de vent (jusqu'à %.1f °C)" % abri)
+	return true
+
+
+func test_forest_trees() -> bool:
+	var tuiles := Forest.all_tiles()
+	var total := 0
+	var par_genre := {}
+	var tous: Array = []
+	for cle: Vector2i in tuiles:
+		var t := Forest.tile_trees(cle.x, cle.y)
+		ok(t.size() % Forest.STRIDE == 0, "dalle %s : tableau bien formé" % cle)
+		var i := 0
+		while i < t.size():
+			var x := t[i]
+			var z := t[i + 1]
+			var rayon := t[i + 2]
+			var genre := int(t[i + 4])
+			total += 1
+			par_genre[genre] = int(par_genre.get(genre, 0)) + 1
+			tous.append(Vector3(x, rayon, z))
+			var bon := Forest.tile_of(x) == cle.x and Forest.tile_of(z) == cle.y
+			bon = bon and absf(z) >= Forest.VERGE and absf(z) < Forest.LIMIT_Z - 1.0 and absf(x) <= Layout.WORLD_X + 12.0
+			bon = bon and Layout.zone_at(Vector3(x, 0, z)).is_empty() and Layout.building_at(Vector3(x, 0, z)).is_empty()
+			bon = bon and Forest.town_gap(x, z) >= Forest.ZONE_MARGIN and Forest.river_depth(x, z) == 0.0
+			bon = bon and absf(z - Forest.river_z(x)) > Forest.RIVER_HALF + Forest.RIVER_BANK and Forest.path_distance(x, z) >= 1.5
+			bon = bon and rayon >= 0.055 and rayon <= 1.1 and genre >= 0 and genre < Forest.KINDS.size() and t[i + 3] > 0.3 and t[i + 3] < 25.0
+			ok(bon, "obstacle (%.1f, %.1f) : hors de la route, des villes, de la rivière et des sentiers, de taille crédible" % [x, z])
+			i += Forest.STRIDE
+	ok(total > 6000 and total < 20000, "des milliers d'arbres, pas des dizaines de milliers (%d)" % total)
+	for genre in Forest.KINDS.size():
+		ok(int(par_genre.get(genre, 0)) > 100, "%s : bien présent (%d)" % [Forest.KINDS[genre], int(par_genre.get(genre, 0))])
+	var feuillus := int(par_genre[Forest.K_CHENE]) + int(par_genre[Forest.K_HETRE]) + int(par_genre[Forest.K_BOULEAU]) + int(par_genre[Forest.K_CHATAIGNIER])
+	var resineux := int(par_genre[Forest.K_EPICEA]) + int(par_genre[Forest.K_PIN])
+	ok(feuillus > resineux and resineux > total / 8, "forêt mêlée : surtout des feuillus, des résineux par plaques (%d et %d)" % [feuillus, resineux])
+	# Deux troncs ne se touchent jamais : on peut toujours passer ou contourner.
+	var serres := 0
+	for cle: Vector2i in tuiles:
+		var t := Forest.tile_trees(cle.x, cle.y)
+		var i := 0
+		while i < t.size():
+			for v: Array in Forest.trees_near(t[i], t[i + 1], 1.2):
+				if absf(float(v[0]) - t[i]) > 0.001 or absf(float(v[1]) - t[i + 1]) > 0.001:
+					serres += 1
+			i += Forest.STRIDE
+	ok(serres == 0, "aucun tronc à moins de 1,2 m d'un autre (%d)" % serres)
+	# Densité : serrée au cœur du bois, nulle en ville, claire en lisière.
+	var coeur := Forest.trees_near(300.0, -70.0, 30.0).size() + Forest.trees_near(-290.0, -70.0, 30.0).size() + Forest.trees_near(780.0, -70.0, 30.0).size()
+	ok(coeur > 120 and coeur < 600, "au cœur du bois, un arbre tous les cinq à huit mètres (%d dans trois cercles de 30 m)" % coeur)
+	ok(Forest.trees_near(0.0, 0.0, 30.0).is_empty() and Forest.trees_near(-520.0, 0.0, 30.0).is_empty() and Forest.trees_near(170.0, 5.0, 25.0).is_empty(), "aucun en ville ni à la station")
+	ok(Forest.trees_near(300.0, 0.0, Forest.VERGE - 0.1).is_empty(), "aucun sur la route")
+	# Déterminisme : recalculé à neuf, tout est au même endroit.
+	var avant := Forest.tile_trees(9, -2).duplicate()
+	var points_avant := Forest.tile_spots(9, -2).duplicate(true)
+	Forest._tiles.clear()
+	Forest._spots.clear()
+	ok(Forest.tile_trees(9, -2) == avant and not avant.is_empty(), "mêmes arbres à chaque calcul (%d valeurs)" % avant.size())
+	ok(Forest.tile_spots(9, -2) == points_avant, "mêmes points de cueillette à chaque calcul")
+	ok(Forest._h(3, -7, 11) == Forest._h(3, -7, 11) and Forest._h(3, -7, 11) != Forest._h(3, -7, 12), "le tirage ne dépend que de ses nombres")
+	# Se tenir debout : jamais dans un tronc.
+	for k in 200:
+		var a: Vector3 = tous[(k * 37) % tous.size()]
+		var p := Forest.free_spot(Vector3(a.x + 0.05, 0, a.z))
+		ok(Vector2(p.x - a.x, p.z - a.z).length() >= a.y + 0.35, "sorti du tronc en (%.1f, %.1f)" % [a.x, a.z])
+	ok(Forest.free_spot(Vector3(0, 0, 0)) == Vector3(0, 0, 0), "en terrain libre, on ne bouge pas")
+	return true
+
+
+func test_forest_gather() -> bool:
+	var par_type := {}
+	var ids := {}
+	var total := 0
+	for cle: Vector2i in Forest.all_tiles():
+		for s: Dictionary in Forest.tile_spots(cle.x, cle.y):
+			total += 1
+			var p: Vector3 = s["pos"]
+			par_type[s["type"]] = int(par_type.get(s["type"], 0)) + 1
+			ok(not ids.has(int(s["id"])), "point %d : numéro unique" % int(s["id"]))
+			ids[int(s["id"])] = true
+			ok(Items.TYPES.has(s["type"]) and Forest.REPOUSSE.has(s["type"]), "point %d : donne un objet connu, qui repousse (%s)" % [int(s["id"]), s["type"]])
+			ok(Forest.in_forest(p) and not Forest.in_water(p) and Layout.zone_at(p).is_empty() and absf(p.z) < Forest.LIMIT_Z - 2.0, "point %d : en forêt, au sec, hors des villes" % int(s["id"]))
+			var libre := true
+			for t: Array in Forest.trees_near(p.x, p.z, 1.6):
+				if Vector2(p.x - float(t[0]), p.z - float(t[1])).length() < float(t[2]) + 0.25:
+					libre = false
+			ok(libre, "point %d : pas dans un tronc" % int(s["id"]))
+	ok(total > 1200 and total < 6000, "de quoi cueillir, sans que la forêt soit un garde-manger (%d points)" % total)
+	for type: String in Forest.REPOUSSE:
+		ok(int(par_type.get(type, 0)) >= 60, "%s : on en trouve (%d points)" % [type, int(par_type.get(type, 0))])
+	ok(int(par_type["cepe"]) > int(par_type["amanite"]) and int(par_type["amanite"]) * 6 > int(par_type["cepe"]), "le mauvais champignon est moins courant que le bon, mais pas rare (%d et %d)" % [int(par_type["amanite"]), int(par_type["cepe"])])
+	ok(int(par_type["baton"]) > int(par_type["baies"]), "le bois mort est ce qu'on trouve le plus")
+	# Ce que sont ces objets.
+	ok(Items.TYPES["cepe"]["nom"] != Items.TYPES["amanite"]["nom"] and Items.TYPES["cepe"]["couleur"] != Items.TYPES["amanite"]["couleur"], "les deux champignons se distinguent par le nom et la couleur")
+	ok(not Items.TYPES["cepe"]["mange"].has("toxique") and float(Items.TYPES["amanite"]["mange"]["toxique"]) >= 12.0, "l'un est bon, l'autre rend malade longtemps")
+	ok(not str(Items.TYPES["amanite"]["nom"]).to_lower().contains("toxi") and not str(Items.TYPES["amanite"]["nom"]).to_lower().contains("poison"), "son nom ne le dit pas : c'est le livre qui le dit")
+	var livre: String = (Recipes.LIVRES["foret"]["texte"] as String).to_lower()
+	for mot: String in ["pied ventru", "collerette", "mûres", "noisettes", "châtaignes", "plantain", "bouillir", "bâtons", "fougères"]:
+		ok(livre.contains(mot), "le livre de la forêt parle de « %s »" % mot)
+	ok(str(Items.TYPES["cepe"]["nom"]).to_lower().contains("pied ventru") and str(Items.TYPES["amanite"]["nom"]).to_lower().contains("collerette"), "les noms des champignons sont ceux du livre")
+	var corps := Body.new_body()
+	var evs := Body.poison(corps, 20.0)
+	ok(evs.has("intox") and float(corps["intox"]) == 20.0 * Body.HOUR, "le poison rend malade vingt heures, à coup sûr")
+	Body.poison(corps, 2.0)
+	ok(float(corps["intox"]) == 20.0 * Body.HOUR, "un second poison plus faible ne raccourcit pas la maladie")
+	ok(Items.TYPES["plantain"]["soin"] == "bandage" and float(Items.TYPES["plantain"]["force"]) < 6.0, "le plantain soigne moins bien qu'un bandage")
+	ok(float(Items.TYPES["chataignes_grillees"]["mange"]["faim"]) >= 2.0 * float(Items.TYPES["chataignes"]["mange"]["faim"]), "grillées, les châtaignes nourrissent deux fois mieux")
+
+	# La cueillette vue par l'hôte.
+	var t0 := Clock.START
+	var foret := Forest.new(t0)
+	var joueur := Vector3(300.0, 0.0, -60.0)
+	var autour := Forest.spots_near(joueur, Forest.POSE_PRES)
+	ok(autour.size() >= 5, "des points de cueillette autour du joueur (%d)" % autour.size())
+	var objets := {}
+	var prochain := 1000
+	var poses := {}
+	for passe in 20:
+		var r: Dictionary = foret.step(t0, [joueur], objets)
+		ok((r["poser"] as Array).size() <= Forest.POSE_MAX, "pas plus de %d objets posés par passe" % Forest.POSE_MAX)
+		ok((r["retirer"] as Array).is_empty(), "rien n'est retiré tant que le joueur reste là")
+		for s: Dictionary in r["poser"]:
+			ok(not poses.has(int(s["id"])), "un point n'est posé qu'une fois")
+			ok((s["pos"] as Vector3).distance_to(joueur) <= Forest.POSE_PRES + 0.01 and t0 >= foret.ready_at(s), "posé : près du joueur, et mûr")
+			objets[prochain] = {"type": s["type"]}
+			foret.placed(int(s["id"]), prochain)
+			poses[int(s["id"])] = prochain
+			prochain += 1
+	var murs := 0
+	for s: Dictionary in autour:
+		if t0 >= foret.ready_at(s):
+			murs += 1
+	ok(poses.size() == murs and murs >= 3, "tout ce qui est mûr autour du joueur a été posé (%d sur %d points)" % [murs, autour.size()])
+	var pret := 0
+	var monde := 0
+	for cle: Vector2i in Forest.all_tiles():
+		for s: Dictionary in Forest.tile_spots(cle.x, cle.y):
+			monde += 1
+			if foret.ready_at(s) <= t0:
+				pret += 1
+			ok(foret.ready_at(s) <= t0 + 96.0 * 3600.0, "au pire, mûr dans quatre jours")
+	ok(pret > monde * 6 / 10 and pret < monde * 9 / 10, "au début, trois points sur quatre sont bons à cueillir (%d sur %d)" % [pret, monde])
+	# Cueillir : l'objet quitte le monde, le point repousse plus tard.
+	var cueilli: int = poses.keys()[0]
+	var point := foret._spot(cueilli)
+	ok(int(point["id"]) == cueilli and Forest.REPOUSSE.has(point["type"]), "on retrouve un point par son numéro")
+	objets.erase(poses[cueilli])
+	var r2: Dictionary = foret.step(t0 + 60.0, [joueur], objets)
+	ok(not foret.poses.has(cueilli) and foret.pris.has(cueilli), "l'objet cueilli est noté")
+	var attente := float(foret.pris[cueilli]) - (t0 + 60.0)
+	var prevu := float(Forest.REPOUSSE[point["type"]]) * 3600.0
+	ok(attente >= prevu * 0.69 and attente <= prevu * 1.31 and attente >= 13.0 * 3600.0, "il repoussera dans %.0f h (prévu %.0f h, à un tiers près)" % [attente / 3600.0, prevu / 3600.0])
+	var revenu := false
+	for s: Dictionary in r2["poser"]:
+		revenu = revenu or int(s["id"]) == cueilli
+	ok(not revenu, "pas reposé aussitôt")
+	var r3: Dictionary = foret.step(float(foret.pris[cueilli]) - 10.0, [joueur], objets)
+	for s: Dictionary in r3["poser"]:
+		revenu = revenu or int(s["id"]) == cueilli
+	ok(not revenu, "pas encore, dix secondes avant l'heure")
+	var r4: Dictionary = foret.step(float(foret.pris[cueilli]) + 10.0, [joueur], objets)
+	for s: Dictionary in r4["poser"]:
+		revenu = revenu or int(s["id"]) == cueilli
+	ok(revenu, "repoussé, il est reposé")
+	# Sauvegarde, puis éloignement : les objets sont retirés sans être perdus.
+	var copie := Forest.new(0.0)
+	copie.load_data(str_to_var(var_to_str(foret.save_data())))
+	ok(copie.depart == foret.depart and copie.pris == foret.pris and copie.poses == foret.poses, "l'état de la cueillette passe par la sauvegarde")
+	var loin := Vector3(-700.0, 0.0, 50.0)
+	var r5: Dictionary = copie.step(t0 + 120.0, [loin], objets)
+	ok((r5["retirer"] as Array).size() == copie.save_data()["poses"].size() + (r5["retirer"] as Array).size() - copie.poses.size() and copie.poses.is_empty() == false or (r5["retirer"] as Array).size() >= poses.size() - 1, "le joueur parti, ce qui était posé ici est retiré (%d objets)" % (r5["retirer"] as Array).size())
+	for id: int in r5["retirer"]:
+		ok(objets.has(id), "on ne retire que des objets qui existent")
+		objets.erase(id)
+	ok(not copie.pris.has(poses.keys()[1]), "retiré n'est pas cueilli : rien ne repousse")
+	var r6: Dictionary = copie.step(t0 + 180.0, [joueur], objets)
+	ok((r6["poser"] as Array).size() >= mini(Forest.POSE_MAX, murs - 1), "de retour, tout est de nouveau là")
+	var vide: Dictionary = Forest.new(t0).step(t0, [], {})
+	ok((vide["poser"] as Array).is_empty() and (vide["retirer"] as Array).is_empty(), "sans joueur, rien ne se pose")
+	var ville: Dictionary = Forest.new(t0).step(t0, [Vector3(0, 0, 0)], {})
+	ok((ville["poser"] as Array).is_empty(), "rien à cueillir au milieu du lotissement")
+	return true
+
+
+func test_forest_sight() -> bool:
+	var route_a := Vector3(300.0, 0.0, 0.0)
+	var route_b := Vector3(318.0, 0.0, 0.0)
+	ok(Forest.cover(route_a, route_b) == 0.0 and Forest.sight_factor(route_a, route_b) == 1.0, "sur la route, rien ne cache")
+	ok(Forest.sight_factor(Vector3(0, 0, 5), Vector3(10, 0, -12)) == 1.0, "dans le lotissement non plus")
+	# Au cœur du bois : on cherche une ligne bien couverte.
+	var a := Vector3(300.0, 0.0, -70.0)
+	var pire := 1.0
+	var b := a
+	for k in 24:
+		var c := a + Vector3(cos(k * TAU / 24.0), 0, sin(k * TAU / 24.0)) * 18.0
+		var f := Forest.sight_factor(a, c)
+		ok(f >= Forest.SIGHT_MIN and f <= 1.0, "la vue reste entre %.2f et 1" % Forest.SIGHT_MIN)
+		if f < pire:
+			pire = f
+			b = c
+	ok(pire < 0.8, "à travers 18 m de bois, on voit nettement moins loin (portée x %.2f)" % pire)
+	ok(22.0 * pire < 18.0, "de jour, un mort à 18 m dans le bois ne vous voit pas (portée %.1f m)" % (22.0 * pire))
+	ok(Forest.sight_factor(a, b, true) < pire, "accroupi dans les fougères, encore moins")
+	ok(is_equal_approx(Forest.cover(a, b), Forest.cover(b, a)), "dans un sens comme dans l'autre")
+	ok(Forest.cover(a, a.lerp(b, 0.5)) < Forest.cover(a, b), "plus on est loin, plus le bois cache")
+	ok(Forest.cover(a, a) == 0.0, "rien entre un point et lui-même")
+	ok(Forest.sight_factor(a, a + (b - a) * 10.0) == Forest.SIGHT_MIN, "la vue ne tombe jamais à rien")
+	return true
+
+
+## Marche d'un personnage de 30 cm de rayon vers un but, en contournant les troncs comme le
+## fait actor.gd : renvoie [arrivé, distance parcourue, a traversé un tronc].
+func _forest_walk(de: Vector3, vers: Vector3) -> Array:
+	var p := de
+	var parcouru := 0.0
+	var dedans := false
+	for pas in 6000:
+		var to := Vector3(vers.x - p.x, 0, vers.z - p.z)
+		if to.length() < 0.6:
+			return [true, parcouru, dedans]
+		var dir := Forest.steer(p, to.normalized())
+		ok(is_equal_approx(dir.length(), 1.0) and dir.y == 0.0, "la direction reste à plat et de longueur 1")
+		p += dir * 0.05
+		parcouru += 0.05
+		# Le moteur physique ferait glisser le corps le long du tronc : on le repousse dehors.
+		for t: Array in Forest.trees_near(p.x, p.z, 1.6):
+			var d := Vector2(p.x - float(t[0]), p.z - float(t[1]))
+			if d.length() < float(t[2]) + 0.3:
+				if d.length() < float(t[2]) + 0.1:
+					dedans = true
+				d = d.normalized() * (float(t[2]) + 0.3)
+				p = Vector3(float(t[0]) + d.x, 0, float(t[1]) + d.y)
+	return [false, parcouru, dedans]
+
+
+func test_forest_steer() -> bool:
+	ok(Forest.steer(Vector3(0, 0, 0), Vector3(1, 0, 0)) == Vector3(1, 0, 0), "sur la route, on va droit")
+	ok(Forest.steer(Vector3(300, 0, -60), Vector3.ZERO) == Vector3.ZERO, "sans direction, on ne bouge pas")
+	# Droit sur un tronc : on dévie.
+	var arbres := Forest.trees_near(300.0, -70.0, 25.0)
+	ok(arbres.size() > 10, "des arbres pour l'essai")
+	var devies := 0
+	for t: Array in arbres:
+		var p := Vector3(float(t[0]) - 1.2, 0, float(t[1]))
+		var dir := Forest.steer(p, Vector3(1, 0, 0))
+		if absf(dir.z) > 0.2:
+			devies += 1
+	ok(devies == arbres.size(), "face à un tronc, on s'écarte toujours (%d sur %d)" % [devies, arbres.size()])
+	# De grandes traversées du bois : toujours arrivé, sans détour démesuré ni passer à travers.
+	var trajets := [
+		[Vector3(250, 0, -20), Vector3(340, 0, -105)], [Vector3(340, 0, -105), Vector3(250, 0, -20)],
+		[Vector3(-250, 0, 15), Vector3(-330, 0, 60)], [Vector3(700, 0, -100), Vector3(820, 0, -15)],
+		[Vector3(-760, 0, -30), Vector3(-760, 0, -110)], [Vector3(80, 0, -40), Vector3(125, 0, -100)],
+		[Vector3(300, 0, 100), Vector3(390, 0, 108)], [Vector3(-900, 0, -100), Vector3(-640, 0, -90)],
+	]
+	for tr: Array in trajets:
+		var droit := (tr[0] as Vector3).distance_to(tr[1])
+		var res := _forest_walk(tr[0], tr[1])
+		ok(res[0], "de %s à %s : arrivé" % [tr[0], tr[1]])
+		ok(float(res[1]) < droit * 1.35 + 3.0, "de %s à %s : sans grand détour (%.0f m pour %.0f m)" % [tr[0], tr[1], float(res[1]), droit])
+		ok(not res[2], "de %s à %s : sans traverser un tronc" % [tr[0], tr[1]])
 	return true

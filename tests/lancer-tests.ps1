@@ -88,6 +88,8 @@ Invoke-Solo 'animal' @('--sans-habitants', '--profil=employe::chien')
 Invoke-Solo 'epidemie' @('--heure=17.6')
 "=== 10. Le remede ==="
 Invoke-Solo 'remede' @('--sans-habitants')
+"=== 11. La foret : cueillette, riviere, vue sous les arbres ==="
+Invoke-Solo 'foret' @('--sans-habitants')
 
 Remove-Item "$env:APPDATA\Godot\app_userdata\Walker Z\test*.sav" -ErrorAction SilentlyContinue
 "=== Total des echecs : $total ==="

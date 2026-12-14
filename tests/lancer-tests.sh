@@ -94,6 +94,8 @@ echo "=== 9. De la vie normale au bombardement ==="
 seul epidemie --heure=17.6
 echo "=== 10. Le remède ==="
 seul remede --sans-habitants
+echo "=== 11. La forêt : cueillette, rivière, vue sous les arbres ==="
+seul foret --sans-habitants
 
 rm -f "${XDG_DATA_HOME:-$HOME/.local/share}/godot/app_userdata/Walker Z"/test*.sav
 rm -rf "$tmp"

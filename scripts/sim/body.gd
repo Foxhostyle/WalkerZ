@@ -277,6 +277,12 @@ static func eat(body: Dictionary, amount: float, water: float, avarie: bool, pro
 	return events
 
 
+## Un poison avalé (champignon) : malade à coup sûr, pendant "heures" heures.
+static func poison(body: Dictionary, heures: float) -> Array:
+	body["intox"] = maxf(float(body["intox"]), heures * HOUR)
+	return ["intox"]
+
+
 # --- Ce que le joueur en perçoit ---
 
 ## Effets sur le jeu : {vitesse, endurance, flou, tremble}.

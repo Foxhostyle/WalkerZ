@@ -13,6 +13,7 @@ const Terrain := preload("res://scripts/vitrine/terrain.gd")
 const Vegetation := preload("res://scripts/vitrine/vegetation.gd")
 const MaisonJeu := preload("res://scripts/decor_maison.gd")
 const Layout := preload("res://scripts/layout.gd")
+const Forest := preload("res://scripts/sim/forest.gd")
 
 const REGLAGES := "user://image.cfg"
 const ROUTE := 3.0          # demi-largeur de la chaussée
@@ -105,9 +106,21 @@ static func hauteur(x: float, z: float) -> float:
 	h += (Terrain.bruit(x, z, 0.0032) * 22.0 + Terrain.bruit(x + 300.0, z, 0.0011) * 30.0) * smoothstep(90.0, 400.0, az)
 	h += pow(maxf(ax - 150.0, 0.0), 1.2) * 0.012 * smoothstep(0.0, 60.0, az)
 	# La route et ses abords restent plats d'un bout à l'autre de la vallée, comme la station des eaux.
-	var plat := smoothstep(20.0, 48.0, az)
+	# Toute la vallée où l'on marche est plate, jusqu'au bout de la forêt.
+	var plat := smoothstep(Forest.LIMIT_Z + 3.0, Forest.LIMIT_Z + 30.0, az)
 	var station := maxf(maxf(absf(x - 170.0) - 40.0, az - 36.0), 0.0)
-	return h * smoothstep(0.0, 14.0, dehors) * plat * smoothstep(0.0, 12.0, station)
+	return h * smoothstep(0.0, 14.0, dehors) * plat * smoothstep(0.0, 12.0, station) - _sous_la_foret(x, z)
+
+
+## Là où la forêt dessine son propre sol, celui-ci passe juste en dessous (et bien en dessous
+## du lit de la rivière).
+static func _sous_la_foret(x: float, z: float) -> float:
+	var az := absf(z)
+	if az < Forest.ROAD_HALF + 0.3 or az > Forest.LIMIT_Z + 6.0 or maxf(absf(x), az) < Forest.DECOR_HALF + 0.8:
+		return 0.0
+	if Forest.town_gap(x, z) < 0.8:
+		return 0.0
+	return 1.3 if absf(z - Forest.river_z(x)) < 14.0 else 0.08
 
 
 static func _maison_proche(x: float, z: float) -> Vector3:
@@ -374,8 +387,8 @@ func _foret() -> void:
 		var x := r.randf_range(-390.0, 390.0)
 		var z := r.randf_range(-390.0, 390.0)
 		var loin := maxf(absf(x), absf(z))
-		if loin < BORD + 6.0 or absf(z) < ROUTE + 7.0:
-			continue
+		if loin < BORD + 6.0 or absf(z) < Forest.LIMIT_Z + 3.0:
+			continue   # dans la vallée, les arbres sont ceux de la forêt (sim/forest.gd) : de vrais obstacles
 		var bois := Terrain.bruit(x, z, 0.006) * 0.5 + 0.5
 		var pente := smoothstep(BORD + 4.0, 120.0, absf(z))
 		var haie := 1.0 - smoothstep(0.0, 4.0, absf(fposmod(x + Terrain.bruit(z, 0.0, 0.02) * 18.0, 62.0) - 31.0))

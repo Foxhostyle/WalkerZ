@@ -18,11 +18,11 @@ const POOL_FLAT := 8
 const PEAK := 0.8
 
 ## Sons en boucle : durée exacte et fondu enchaîné entre la fin et le début.
-const LOOPS: Array[String] = ["pluie", "vent", "feu", "moteur", "nuit"]
+const LOOPS: Array[String] = ["pluie", "vent", "feu", "moteur", "nuit", "riviere"]
 
 ## Tous les noms connus.
 const NAMES: Array[String] = [
-	"pas", "pas_herbe", "frappe_air", "coup", "chute",
+	"pas", "pas_herbe", "pas_feuilles", "pas_eau", "riviere", "frappe_air", "coup", "chute",
 	"rale", "grogne_zombie", "cri", "toux", "vomit",
 	"aboie", "grogne_chien", "couine", "miaule",
 	"porte", "porte_cogne", "porte_casse",
@@ -35,7 +35,7 @@ const NAMES: Array[String] = [
 
 ## Niveau de crête des sons qui doivent rester discrets (les autres : PEAK).
 const QUIET := {
-	"pas": 0.5, "pas_herbe": 0.4, "ramasse": 0.35, "tissu": 0.4, "page": 0.4,
+	"pas": 0.5, "pas_herbe": 0.4, "pas_feuilles": 0.45, "pas_eau": 0.5, "riviere": 0.4, "ramasse": 0.35, "tissu": 0.4, "page": 0.4,
 	"frappe_air": 0.5, "craft_frotte": 0.5, "craft_tourne": 0.5, "craft_taille": 0.5,
 	"craft_ok": 0.6, "mange": 0.5, "boit": 0.5, "robinet": 0.5, "battement": 0.7,
 	"pluie": 0.5, "vent": 0.5, "feu": 0.5, "moteur": 0.6, "nuit": 0.15,
@@ -399,6 +399,38 @@ func _build(sound: String) -> PackedFloat32Array:
 			_decay(b, 0.02, 1.0)
 			_mix(b, _thump(0.1, 80.0, 50.0), 0.25)
 			return b
+		"pas_feuilles":
+			# Feuilles mortes : un froissement sec, fait de petits craquements.
+			var b := _noise(0.22, 1800.0, 7000.0)
+			_rough(b, 55.0, 1.0)
+			_decay(b, 0.015, 0.8)
+			for i in 5:
+				_mix(b, _click(_rng.randf_range(0.004, 0.012), 2500.0, 8000.0), _rng.randf_range(0.3, 0.8), _rng.randf_range(0.0, 0.15))
+			_mix(b, _thump(0.1, 75.0, 45.0), 0.2)
+			return b
+		"pas_eau":
+			# Un pied dans l'eau : clapotis et gouttes qui retombent.
+			var b := _noise(0.4, 300.0, 2600.0)
+			_rough(b, 22.0, 0.7)
+			_decay(b, 0.03, 0.7)
+			for i in 6:
+				var goutte := _tone(0.03, [_rng.randf_range(900.0, 2200.0)])
+				_bump(goutte, 1.0)
+				_mix(b, goutte, _rng.randf_range(0.1, 0.3), _rng.randf_range(0.08, 0.34))
+			_mix(b, _thump(0.12, 110.0, 60.0), 0.35)
+			return b
+		"riviere":
+			# L'eau qui court sur les galets : un souffle continu, des glouglous par-dessus.
+			var b := _noise(4.2, 700.0, 5200.0)
+			_rough(b, 5.0, 0.25)
+			var grave := _noise(4.2, 120.0, 520.0)
+			_rough(grave, 2.3, 0.5)
+			_mix(b, grave, 0.6)
+			for i in 40:
+				var bulle := _tone(_rng.randf_range(0.03, 0.07), [_rng.randf_range(420.0, 1300.0)])
+				_bump(bulle, 1.0)
+				_mix(b, bulle, _rng.randf_range(0.05, 0.16), _rng.randf_range(0.0, 4.1))
+			return _make_loop(b, 0.4)
 		"frappe_air":
 			var b := _noise(0.25, 500.0, 2200.0)
 			_bump(b, 2.5)

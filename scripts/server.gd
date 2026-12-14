@@ -12,6 +12,7 @@ const Body := preload("res://scripts/sim/body.gd")
 const Traits := preload("res://scripts/traits.gd")
 const Population := preload("res://scripts/sim/population.gd")
 const Recipes := preload("res://scripts/recipes.gd")
+const Forest := preload("res://scripts/sim/forest.gd")
 
 const SAVE_VERSION := 4
 const PICKUP_RANGE := 4.0
@@ -29,6 +30,7 @@ var next_id := 0
 var items: Dictionary = {}     # id d'objet -> {type, pos, etat} : objets posés dans le monde
 var players: Dictionary = {}   # pseudo -> fiche (voir player_data)
 var pop := Population.new()
+var foret := Forest.new()      # la cueillette : ce qui a été pris, ce qui repousse
 var doors: Dictionary = {}     # id de porte -> {open, hp, planches}
 var ruins: Dictionary = {}     # id de bâtiment -> vrai s'il a été touché par une bombe
 var time := Clock.START
@@ -93,6 +95,7 @@ func _process(delta: float) -> void:
 	if _slow >= 0.5:
 		_slow = 0.0
 		_alarms()
+		_forage(vivants)
 	_drain_events()
 	if phase == "bombardement":
 		_bombing(dt)
@@ -138,6 +141,7 @@ func new_world() -> void:
 		next_id += 1
 	for d: Dictionary in Layout.doors():
 		doors[int(d["id"])] = {"open": int(d["building"]) == Layout.PLAYER_HOME, "hp": DOOR_HP, "planches": 0}
+	foret = Forest.new(time)
 	pop = Population.new()
 	pop.populate(graine, Timeline.times(normal_hours)["annonce"])
 	_apply_options()
@@ -187,6 +191,8 @@ func load_world() -> bool:
 	pop.rng.seed = graine + int(time) + 1
 	pop._phase = phase
 	pop.after_load()
+	foret = Forest.new(Clock.START)
+	foret.load_data(data.get("foret", {}))
 	for pname: String in players:
 		players[pname]["dort"] = false
 		Body.repair(players[pname]["corps"])
@@ -242,7 +248,7 @@ func save() -> void:
 		"version": SAVE_VERSION, "next_id": next_id, "items": items, "players": players,
 		"doors": doors, "ruins": ruins, "time": time, "phase": phase, "normal_hours": normal_hours,
 		"meteo": meteo, "flags": flags, "graine": graine,
-		"actors": pop.actors, "next_actor": pop.next_id,
+		"actors": pop.actors, "next_actor": pop.next_id, "foret": foret.save_data(),
 	}))
 
 
@@ -550,6 +556,8 @@ func _body_context(peer: int, pdata: Dictionary) -> Dictionary:
 	var air := Clock.air_temperature(time, meteo)
 	if dedans:
 		air = 19.0 if flags["courant"] else air + 4.0
+	else:
+		air += Forest.wind_shelter(pos)   # sous les arbres, moins de vent ; la pluie, elle, passe
 	var pluie := meteo == "pluie" and not dedans and rng.randf() > _rain_cover(pdata)
 	# Marcher chargé demande plus d'effort : on a plus vite faim, soif et chaud.
 	var charge := Body.burden(Grid.felt_weight(pdata["items"]), pdata["profil"])
@@ -725,6 +733,8 @@ func use_item(peer: int, uid: int) -> void:
 		var m: Dictionary = info["mange"]
 		var avarie: bool = Items.is_spoiled(etat, time) or m.get("cru", false)
 		var evs: Array = Body.eat(body, float(m["faim"]), float(m["eau"]), avarie, profil, rng)
+		if m.has("toxique"):
+			evs = Body.poison(body, float(m["toxique"]))
 		if evs.has("intox"):
 			Net.notify(peer, "Ça avait un goût bizarre.")
 		_consume(inv, it)
@@ -844,10 +854,22 @@ func _ground_spot(peer: int, type: String, offset: Vector3) -> Vector3:
 	return Net.world.place_on_ground(feet, offset, size.y / 2.0)
 
 
-## L'évier : boire au robinet, ou remplir une bouteille.
+## L'évier : boire au robinet, ou remplir une bouteille. Au bord de la rivière, c'est elle qu'on boit.
 func tap(peer: int, uid: int) -> void:
 	var pdata := _alive(peer)
 	if pdata.is_empty() or not Net.states.has(peer):
+		return
+	if Forest.near_water(Net.states[peer]["pos"]):
+		noise(Net.states[peer]["pos"], 3.0)
+		if uid < 0:
+			var evs: Array = Body.drink(pdata["corps"], 30.0, "riviere", 0.0, pdata["profil"], rng)
+			if evs.has("intox"):
+				Net.notify(peer, "Cette eau avait un goût de vase.")
+		else:
+			var recipient := _find(pdata["items"], uid)
+			if recipient.is_empty() or not _fill(recipient, "riviere"):
+				Net.notify(peer, "Rien à remplir.")
+		_changed(peer, pdata)
 		return
 	if not _near_furniture(Net.states[peer]["pos"], "evier"):
 		return
@@ -984,7 +1006,23 @@ func move_noise(peer: int) -> float:
 		r *= Traits.factor(pdata["profil"], "bruit")
 	if meteo == "pluie":
 		r *= 0.7
-	return r
+	return r * Forest.noise_factor(state["pos"])
+
+
+## La cueillette : pose près des joueurs ce que la forêt donne, retire ce dont ils s'éloignent,
+## et note ce qui a été pris pour que cela repousse (les règles sont dans sim/forest.gd).
+func _forage(joueurs: Array) -> void:
+	var passe: Dictionary = foret.step(time, joueurs, items)
+	for id: int in passe["retirer"]:
+		if items.has(id):
+			items.erase(id)
+			Net.broadcast_item_removed(id)
+	for s: Dictionary in passe["poser"]:
+		var type: String = s["type"]
+		var sol: Vector3 = s["pos"]
+		_add_world_item(next_id, type, sol + Vector3(0, float((Items.TYPES[type]["taille"] as Vector3).y) / 2.0, 0), Items.new_state(type, time))
+		foret.placed(int(s["id"]), next_id)
+		next_id += 1
 
 
 func _line_clear(a: Vector3, b: Vector3) -> bool:

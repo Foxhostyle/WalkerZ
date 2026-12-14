@@ -9,9 +9,12 @@ const Items := preload("res://scripts/items.gd")
 const Layout := preload("res://scripts/layout.gd")
 const Decor := preload("res://scripts/decor.gd")
 const DecorVille := preload("res://scripts/decor_ville.gd")
+const Towns := preload("res://scripts/towns.gd")
 const NavGrid := preload("res://scripts/sim/navgrid.gd")
 const Clock := preload("res://scripts/sim/clock.gd")
 const Geo := preload("res://scripts/vitrine/geo.gd")
+const Forest := preload("res://scripts/sim/forest.gd")
+const ForestView := preload("res://scripts/forest_view.gd")
 
 const EMBODY_RANGE := 70.0    # hôte : un personnage prend corps à cette distance d'un joueur
 const DISEMBODY_RANGE := 85.0 # … et le perd au-delà
@@ -240,7 +243,7 @@ func _free_spot(pos: Vector3) -> Vector3:
 	for z: Dictionary in _grids:
 		if (z["rect"] as Rect2).has_point(Vector2(pos.x, pos.z)):
 			return z["grid"].nearest_free(pos)
-	return pos
+	return Forest.free_spot(pos)
 
 
 func _on_actor_event(actor_id: int, what: String) -> void:
@@ -362,11 +365,14 @@ func _build_environment() -> void:
 ## Les volumes qu'on ne traverse pas. Ils sont invisibles : l'habillage les recouvre.
 func _build_collisions() -> void:
 	var lx := Layout.WORLD_X * 2.0 + 40.0
-	_box(Vector3(lx, 1, 140), Vector3(0, -0.5, 0))            # terrain
-	_box(Vector3(lx, 6, 1), Vector3(0, 3, 48.0))              # limites de la vallée
-	_box(Vector3(lx, 6, 1), Vector3(0, 3, -48.0))
-	_box(Vector3(1, 6, 100), Vector3(Layout.WORLD_X + 15.0, 3, 0))
-	_box(Vector3(1, 6, 100), Vector3(-Layout.WORLD_X - 15.0, 3, 0))
+	# Le sol (creusé par la rivière), les troncs et les rochers viennent de la forêt.
+	var foret := ForestView.new()
+	foret.visuel = decor != null
+	add_child(foret)
+	_box(Vector3(lx, 6, 1), Vector3(0, 3, Forest.LIMIT_Z))    # limites de la vallée
+	_box(Vector3(lx, 6, 1), Vector3(0, 3, -Forest.LIMIT_Z))
+	_box(Vector3(1, 6, Forest.LIMIT_Z * 2.0 + 4.0), Vector3(Layout.WORLD_X + 15.0, 3, 0))
+	_box(Vector3(1, 6, Forest.LIMIT_Z * 2.0 + 4.0), Vector3(-Layout.WORLD_X - 15.0, 3, 0))
 	for s: Array in _loose_solids():
 		_box(s[0], s[1])
 	for b: Dictionary in Layout.buildings():
@@ -519,7 +525,14 @@ func _refresh_ruins() -> void:
 			var p := Vector3(c.x + rng.randf_range(-0.6, 0.6) * float(b["w"]), s.y * 0.4, c.z + rng.randf_range(-0.6, 0.6) * float(b["d"]))
 			g.boite(s, Transform3D(Basis.from_euler(Vector3(rng.randf() * 0.6, rng.randf() * TAU, rng.randf() * 0.6)), p), "beton", Color(0.5, 0.48, 0.45))
 		# Un voile de suie sur les murs.
-		g.boite(Vector3(float(b["w"]) + 0.5, float(b["h"]) + 0.6, float(b["d"]) + 0.5), Transform3D(Basis.IDENTITY, Vector3(c.x, float(b["h"]) / 2.0, c.z)), "beton", Color(0.12, 0.11, 0.1), 0.2)
+		# En ville, le voile monte jusqu'au faîte : étages et toit compris.
+		var haut: float = float(b["h"]) + 0.6
+		if b.has("plan"):
+			var plan: Dictionary = Towns.PLANS[b["plan"]]
+			haut += DecorVille.ETAGE * float(plan.get("etages", 0))
+			if plan.get("toit", "plat") != "plat":
+				haut += minf(float(b["w"]), float(b["d"])) * 0.27 + 0.2
+		g.boite(Vector3(float(b["w"]) + 0.7, haut, float(b["d"]) + 0.7), Transform3D(Basis.IDENTITY, Vector3(c.x, haut / 2.0 - 0.3, c.z)), "beton", Color(0.12, 0.11, 0.1), 0.2)
 		_ruin_nodes[id] = g.poser(self, "Ruine%d" % int(id))
 
 
@@ -534,12 +547,14 @@ func _build_valley() -> void:
 	for cote: float in [-1.0, 1.0]:
 		var x0 := 430.0 * cote
 		var x1 := lx * cote
-		g.boite(Vector3(absf(x1 - x0), 0.2, 700.0), Transform3D(Basis.IDENTITY, Vector3((x0 + x1) / 2.0, -0.12, 0.0)), "sol", Color(0.55, 0.6, 0.45), 0.0)
+		# Le sol s'interrompt sous la rivière : c'est la forêt qui dessine son lit.
+		for bande: Array in [[-350.0, Forest.BAND_Z0], [Forest.BAND_Z1, 350.0]]:
+			g.boite(Vector3(absf(x1 - x0), 0.2, float(bande[1]) - float(bande[0])), Transform3D(Basis.IDENTITY, Vector3((x0 + x1) / 2.0, -0.12, (float(bande[0]) + float(bande[1])) / 2.0)), "sol", Color(0.55, 0.6, 0.45), 0.0)
 		g.boite(Vector3(lx - 64.0, 0.06, 6.0), Transform3D(Basis.IDENTITY, Vector3(cote * (64.0 + lx) / 2.0, 0.0, 0.0)), "beton", Color(0.45, 0.45, 0.46), 0.0)
-		# Les versants de la vallée, de part et d'autre : on ne les gravit pas (mur invisible à 48 m).
+		# Les versants de la vallée, de part et d'autre : on ne les gravit pas (mur invisible au bout de la forêt).
 		for versant: float in [-1.0, 1.0]:
 			var pente := Basis(Vector3.RIGHT, -versant * deg_to_rad(20.0))
-			g.boite(Vector3(absf(x1 - x0), 0.5, 130.0), Transform3D(pente, Vector3((x0 + x1) / 2.0, 21.0, versant * 108.0)), "sol", Color(0.4, 0.46, 0.34), 0.0)
+			g.boite(Vector3(absf(x1 - x0), 0.5, 130.0), Transform3D(pente, Vector3((x0 + x1) / 2.0, 21.0, versant * (Forest.LIMIT_Z + 60.0))), "sol", Color(0.4, 0.46, 0.34), 0.0)
 	for b: Dictionary in Layout.buildings():
 		var id := int(b["id"])
 		var c: Vector3 = b["c"]

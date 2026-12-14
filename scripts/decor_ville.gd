@@ -81,6 +81,11 @@ func _ville(z: Dictionary) -> void:
 ## Passages pour piétons au débouché des rues transversales.
 func _marquages(g: Geo, z: Dictionary) -> void:
 	var cx: float = z["cx"]
+	# La ligne discontinue au milieu de la grand-rue.
+	var lx := -Towns.DEMI + 2.0
+	while lx < Towns.DEMI - 2.0:
+		g.boite(Vector3(2.0, 0.012, 0.14), Transform3D(Basis.IDENTITY, Vector3(cx + lx, 0.026, 0.0)), "peint", BLANC, 0.0)
+		lx += 5.0
 	for r: Array in Towns.VILLES[z["id"]]["rues"]:
 		var x: float = cx + float(r[0])
 		var cote: float = r[1]

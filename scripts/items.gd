@@ -38,6 +38,21 @@ const TYPES := {
 		"taille": Vector3(0.18, 0.05, 0.14), "cases": Vector2i(1, 1), "mange": {"faim": 40.0, "eau": 0.0}, "frais": 40.0},
 	"croquettes": {"nom": "Croquettes", "court": "Croq.", "couleur": Color(0.5, 0.35, 0.2),
 		"taille": Vector3(0.2, 0.28, 0.1), "cases": Vector2i(2, 2), "mange": {"faim": 8.0, "eau": -4.0}, "q": 6, "prix": 5},
+	# --- Ce que donne la forêt (voir sim/forest.gd) ; "toxique" : heures de maladie à coup sûr ---
+	"baies": {"nom": "Mûres", "court": "Mûres", "couleur": Color(0.14, 0.05, 0.16), "foret": true,
+		"taille": Vector3(0.14, 0.05, 0.14), "cases": Vector2i(1, 1), "mange": {"faim": 5.0, "eau": 4.0}, "q": 3, "vide": "", "frais": 48.0},
+	"cepe": {"nom": "Champignon à pied ventru", "court": "Champ. v.", "couleur": Color(0.42, 0.26, 0.13), "foret": true,
+		"taille": Vector3(0.14, 0.14, 0.14), "cases": Vector2i(1, 1), "mange": {"faim": 9.0, "eau": 2.0}, "frais": 60.0},
+	"amanite": {"nom": "Champignon à collerette", "court": "Champ. c.", "couleur": Color(0.62, 0.66, 0.42), "foret": true,
+		"taille": Vector3(0.14, 0.15, 0.14), "cases": Vector2i(1, 1), "mange": {"faim": 6.0, "eau": 2.0, "toxique": 20.0}, "frais": 60.0},
+	"noisettes": {"nom": "Noisettes", "court": "Noisettes", "couleur": Color(0.55, 0.36, 0.18), "foret": true,
+		"taille": Vector3(0.13, 0.04, 0.13), "cases": Vector2i(1, 1), "mange": {"faim": 8.0, "eau": -1.0}, "q": 3, "vide": ""},
+	"chataignes": {"nom": "Châtaignes", "court": "Châtaig.", "couleur": Color(0.33, 0.17, 0.08), "foret": true,
+		"taille": Vector3(0.15, 0.05, 0.15), "cases": Vector2i(1, 1), "mange": {"faim": 7.0, "eau": 0.0}},
+	"chataignes_grillees": {"nom": "Châtaignes grillées", "court": "Chât. gr.", "couleur": Color(0.2, 0.12, 0.07), "foret": true,
+		"taille": Vector3(0.15, 0.05, 0.15), "cases": Vector2i(1, 1), "mange": {"faim": 16.0, "eau": -1.0}, "frais": 96.0},
+	"plantain": {"nom": "Feuilles de plantain", "court": "Plantain", "couleur": Color(0.2, 0.36, 0.14), "foret": true,
+		"taille": Vector3(0.16, 0.04, 0.2), "cases": Vector2i(1, 1), "soin": "bandage", "force": 2.5, "frais": 72.0},
 	# --- Boire ---
 	"eau": {"nom": "Bouteille d'eau", "court": "Eau", "couleur": Color(0.3, 0.6, 0.95),
 		"taille": Vector3(0.12, 0.3, 0.12), "cases": Vector2i(1, 2), "boit": 22.0, "q": 4, "vide": "bouteille", "prix": 1},
@@ -219,6 +234,7 @@ const POIDS := {
 	"batte": 0.9, "batte_cloutee": 1.0, "lance": 0.6, "lance_couteau": 0.8, "torche": 0.7,
 	"veste": 1.2, "pull": 0.5, "bonnet": 0.08, "impermeable": 0.4, "lunettes": 0.03,
 	"banane": 0.2, "sac_ecole": 0.6, "sac_sport": 0.8, "sac_rando": 1.8, "sac_militaire": 2.4,
+	"baies": 0.15, "cepe": 0.1, "amanite": 0.08, "noisettes": 0.12, "chataignes": 0.3, "chataignes_grillees": 0.25, "plantain": 0.03,
 	"livre": 0.4, "echantillon": 0.3, "reactif": 0.8, "notes": 0.3, "centrifugeuse": 6.0, "remede": 0.3,
 }
 
@@ -381,6 +397,8 @@ static func make_mesh(type: String) -> MeshInstance3D:
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = info["couleur"]
 	mat.roughness = 0.8
+	if info.has("foret"):
+		return (load("res://scripts/forest_view.gd") as Script).item_mesh(type, info)
 	var visual := MeshInstance3D.new()
 	var taille: Vector3 = info["taille"]
 	if type == "batte" or type == "batte_cloutee":

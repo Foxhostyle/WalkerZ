@@ -139,6 +139,8 @@ func show_target(target: Dictionary, asleep: bool) -> void:
 					text = "[E] Dormir"
 				"evier":
 					text = "[E] Boire au robinet    [F] Remplir un récipient"
+				"riviere":
+					text = "[E] Boire à la rivière    [F] Remplir un récipient"
 				"cuve":
 					text = "[E] La cuve du réseau d'eau"
 				"generateur":

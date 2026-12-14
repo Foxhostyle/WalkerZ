@@ -17,6 +17,9 @@ extends Node
 ##   --temps=FACTEUR       fait passer le temps du jeu plus vite (pour les tests)
 ##   --graine=NOMBRE       avec --new : graine du monde
 ##   --sans-habitants      avec --new : un monde vide (pour les tests)
+##   --cam=x,y,z,vx,vy,vz  pour les captures : le joueur est posé en x,z et une caméra fixe, en x,y,z,
+##                         regarde vers vx,vy,vz
+##   --meteo=brouillard    pour les captures, chez l'hôte : impose le temps qu'il fait
 ##   --fiche               ouvre la fiche de personnage au lancement (pour les captures)
 
 const World := preload("res://scripts/world.gd")
@@ -347,7 +350,35 @@ func _handle_args() -> void:
 		_status.text = Net.join(args["join"])
 	if args.has("fiche"):
 		_open_sheet()
+	if args.has("cam"):
+		_place_camera(str(args["cam"]), str(args.get("meteo", "")))
 	if args.has("screenshot") and not args.has("test"):
 		await get_tree().create_timer(float(args.get("delay", "2"))).timeout
 		get_viewport().get_texture().get_image().save_png(args["screenshot"])
 		get_tree().quit()
+
+
+## Pour les captures (--cam) : pose le joueur à cet endroit et regarde par une caméra fixe.
+func _place_camera(texte: String, meteo: String) -> void:
+	var n := texte.split_floats(",")
+	if n.size() < 6:
+		return
+	await Net.started
+	await get_tree().create_timer(0.6).timeout
+	if meteo != "" and Net.server != null:
+		Net.server.meteo = meteo
+	var joueur := get_tree().get_first_node_in_group("local_player") as Node3D
+	var ancienne := get_viewport().get_camera_3d()
+	var cam := Camera3D.new()
+	if ancienne != null:
+		cam.fov = ancienne.fov
+		cam.near = ancienne.near
+		cam.far = ancienne.far
+		cam.attributes = ancienne.attributes
+		cam.environment = ancienne.environment
+	add_child(cam)
+	cam.look_at_from_position(Vector3(n[0], n[1], n[2]), Vector3(n[3], n[4], n[5]))
+	if joueur != null:
+		joueur.global_position = Vector3(n[0], 0.2, n[2])
+		joueur.set("velocity", Vector3.ZERO)
+	cam.make_current()

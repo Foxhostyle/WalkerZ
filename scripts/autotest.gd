@@ -11,6 +11,8 @@ extends Node
 ##   corps        : soif, robinet, sommeil qui accélère le temps
 ##   animal       : le chien suit, a faim, se nourrit, aboie quand un mort approche
 ##   remede       : réunir les éléments, lancer le générateur, fabriquer et verser le remède
+##   foret        : ramasser du bois et des mûres, manger le mauvais champignon, boire à la rivière,
+##                  un mort qui voit moins loin sous les arbres
 ##   reseau       : chez un joueur qui a rejoint : porte, robinet, lit, lampe, tout passe par l'hôte
 ##   vue-inventaire, vue-rue : pas de vérification, seulement une capture (--screenshot=CHEMIN)
 ## Les scénarios qui s'appuient sur la logique de l'hôte (tous sauf objets et persistance)
@@ -20,6 +22,8 @@ const Grid := preload("res://scripts/grid.gd")
 const Items := preload("res://scripts/items.gd")
 const Layout := preload("res://scripts/layout.gd")
 const Clock := preload("res://scripts/sim/clock.gd")
+const Forest := preload("res://scripts/sim/forest.gd")
+const Body := preload("res://scripts/sim/body.gd")
 
 var scenario := ""
 var screenshot := ""
@@ -61,6 +65,8 @@ func _ready() -> void:
 			await _animal()
 		"remede":
 			await _remede()
+		"foret":
+			await _foret()
 		"reseau":
 			await _reseau()
 		"vue-inventaire":
@@ -784,6 +790,187 @@ func _vue_habitant() -> void:
 	_goto(Vector3(p.x + 2.2, 0.2, p.z + 2.2))
 	await _aim(p + Vector3(0, 1.2, 0))
 	await _shot()
+
+
+## La forêt entre les villes : troncs, cueillette, champignon douteux, rivière, vue des morts.
+func _foret() -> void:
+	if not _host_only():
+		return
+	var pop = Net.server.pop
+	var corps: Dictionary = Net.server.players[Net.my_name]["corps"]
+	while Clock.is_night(Net.server.time):
+		Net.server.time += 1800.0
+	_check("une bouteille d'eau prise a la maison", await _take("eau"))
+	Net.request_use(int(_item("eau")["uid"]))
+	await _wait(0.2)
+	var avant := 0
+	for id in Net.world_items:
+		if Items.TYPES[Net.world_items[id]["type"]].has("foret"):
+			avant += 1
+	_check("rien de la foret n'est pose tant qu'on est en ville", avant == 0)
+
+	# Au cœur du bois, entre le lotissement et la station.
+	var ici := Forest.free_spot(Vector3(300.0, 0.0, -60.0))
+	_goto(ici)
+	await _wait(2.5)
+	_check("on est en foret, sur des feuilles ou de la mousse", Forest.in_forest(_me().global_position))
+	_check("le joueur tient debout sur le sol du bois (y = %.2f)" % _me().global_position.y, absf(_me().global_position.y) < 0.3)
+	# Les troncs arrêtent : un rayon tiré à hauteur de poitrine vers l'arbre le plus proche le touche.
+	var arbres := Forest.trees_near(ici.x, ici.z, 12.0)
+	_check("des arbres autour (%d a moins de 12 m)" % arbres.size(), arbres.size() >= 4)
+	var touches := 0
+	var espace := _me().get_world_3d().direct_space_state
+	for t: Array in arbres:
+		var pied := Vector3(float(t[0]), 0.4, float(t[1]))
+		var de := pied + Vector3(float(t[2]) + 0.6, 0, 0)
+		var q := PhysicsRayQueryParameters3D.create(de, pied, 1)
+		q.exclude = [_me().get_rid()]
+		var hit := espace.intersect_ray(q)
+		if not hit.is_empty() and absf((hit["position"] as Vector3).distance_to(pied) - float(t[2])) < 0.15:
+			touches += 1
+	_check("chaque tronc est un obstacle (%d sur %d)" % [touches, arbres.size()], touches == arbres.size())
+	var libre: Vector3 = Net.world._free_spot(Vector3(float(arbres[0][0]), 0, float(arbres[0][1])))
+	_check("on ne peut pas apparaitre dans un tronc", Vector2(libre.x - float(arbres[0][0]), libre.z - float(arbres[0][1])).length() > float(arbres[0][2]) + 0.3)
+
+	# La cueillette : posée par l'hôte autour du joueur.
+	var par_type := {}
+	for id in Net.world_items:
+		var type: String = Net.world_items[id]["type"]
+		if Items.TYPES[type].has("foret") or type == "baton":
+			if (Net.world_items[id]["pos"] as Vector3).distance_to(ici) < Forest.POSE_PRES + 1.0:
+				par_type[type] = int(par_type.get(type, 0)) + 1
+	_check("la foret donne de quoi cueillir autour du joueur (%s)" % [par_type], par_type.size() >= 3 and par_type.has("baton"))
+	_check("branche morte ramassee", await _take("baton"))
+	var branche := _find("baton")
+	await _wait(1.2)
+	_check("elle ne repousse pas aussitot", Net.server.foret.pris.size() == 1 and (branche < 0 or (Net.world_items[branche]["pos"] as Vector3).distance_to(_me().global_position) > 1.0))
+	# Les mûres : on va les chercher où il y en a.
+	var mures := _spot_near("baies", ici)
+	_check("un roncier dans les environs", not mures.is_empty())
+	if not mures.is_empty():
+		_goto((mures["pos"] as Vector3) + Vector3(0.8, 0, 0))
+		await _wait(1.5)
+		_check("mures cueillies", await _take("baies"))
+		corps["faim"] = 50.0
+		Net.request_use(int(_item("baies")["uid"]))
+		await _wait(0.3)
+		_check("les mures nourrissent un peu, sans mal", float(corps["faim"]) > 50.0 and float(corps["intox"]) == 0.0)
+	# Le champignon à collerette : rien ne dit qu'il est mauvais, sauf le livre.
+	var mauvais := _spot_near("amanite", ici)
+	_check("un champignon douteux dans les environs", not mauvais.is_empty())
+	if not mauvais.is_empty():
+		_goto((mauvais["pos"] as Vector3) + Vector3(0.8, 0, 0))
+		await _wait(1.5)
+		_check("champignon a collerette cueilli", await _take("amanite"))
+		_check("son nom ne previent pas", not str(Items.TYPES["amanite"]["nom"]).to_lower().contains("tox"))
+		Net.request_use(int(_item("amanite")["uid"]))
+		await _wait(0.3)
+		_check("mange : le ventre se tord pour des heures (%.0f h)" % (float(corps["intox"]) / 3600.0), float(corps["intox"]) > 10.0 * 3600.0)
+		_check("le corps le dit en mots", "\n".join(Body.describe(corps, 100.0, false)).contains("ventre"))
+		_check("on s'essouffle plus vite", float(Body.effects(corps, 100.0, {})["endurance"]) < 1.0)
+
+	# La rivière.
+	var rx := 300.0
+	var rz := Forest.river_z(rx)
+	var berge := Vector3(rx, 0.0, rz - Forest.RIVER_HALF - 1.4)
+	_goto(berge + Vector3(0, 0.3, 0))
+	await _wait(0.8)
+	_check("au bord de l'eau", Forest.near_water(_me().global_position) and not Forest.in_water(_me().global_position))
+	var vu: Dictionary = await _aim(Vector3(rx, Forest.WATER_Y, rz - Forest.RIVER_HALF + 0.2))
+	_check("viser l'eau (%s)" % [vu], vu.get("type", "") == "riviere")
+	corps["soif"] = 40.0
+	corps["intox"] = 0.0
+	Net.request("tap", [-1])
+	await _wait(0.3)
+	_check("boire a la riviere", float(corps["soif"]) > 40.0)
+	Net.request("tap", [int(_item("eau")["uid"])])
+	await _wait(0.3)
+	var e := _item("eau")
+	_check("bouteille remplie a la riviere : pleine, d'une eau qu'il faudrait bouillir", int(e["etat"]["q"]) == 4 and e["etat"]["eau"] == "riviere")
+	_goto(Vector3(rx, 0.3, rz))
+	await _wait(1.0)
+	var dans: Vector3 = _me().global_position
+	_check("dans le lit, on a de l'eau aux mollets (y = %.2f)" % dans.y, dans.y < -0.2 and dans.y > -1.3 and Forest.in_water(dans))
+	_check("on y patauge et on s'y entend", Forest.wade(dans) < 1.0 and Forest.noise_factor(dans) > 1.0)
+	_goto(Vector3(0, 0.3, 0))
+	await _wait(0.6)
+	Net.request("tap", [-1])
+	await _wait(0.2)
+
+	# Un mort tourné vers le joueur, à 17 m : sous les arbres il ne le voit pas, sur la route si.
+	var portee := 22.0 * (0.6 if Net.meteo == "brouillard" else 1.0)
+	var dist := portee * 0.78
+	var a := Forest.free_spot(Vector3(300.0, 0.0, -70.0))
+	var b := a
+	var pire := 1.0
+	for k in 48:
+		var c := a + Vector3(cos(k * TAU / 48.0), 0, sin(k * TAU / 48.0)) * dist
+		if Forest.sight_factor(a, c) < pire:
+			pire = Forest.sight_factor(a, c)
+			b = Forest.free_spot(c)
+	_check("sous les arbres, la vue porte moins loin (x %.2f)" % pire, portee * pire < dist * 0.95)
+	_goto(a)
+	await _wait(0.5)
+	var z1: Dictionary = pop.spawn_zombie(b, 80.0 * Clock.HOUR)
+	await _wait(0.6)
+	var n1: Node3D = Net.world.actor_node(int(z1["id"]))
+	_check("le mort a pris corps dans le bois", n1 != null)
+	var vu_bois := false
+	if n1 != null:
+		for k in 8:
+			n1.look_at(Vector3(a.x, n1.global_position.y, a.z))
+			await _wait(0.25)
+			vu_bois = vu_bois or n1._memory > 0.0
+	_check("a %.0f m dans le bois, immobile, on n'est pas vu" % dist, not vu_bois)
+	pop.hurt_zombie(int(z1["id"]), 1000.0)
+	var r := Vector3(300.0, 0.0, 0.0)
+	_goto(r)
+	await _wait(0.5)
+	var z2: Dictionary = pop.spawn_zombie(r + Vector3(dist, 0, 0), 80.0 * Clock.HOUR)
+	await _wait(0.6)
+	var n2: Node3D = Net.world.actor_node(int(z2["id"]))
+	var vu_route := false
+	if n2 != null:
+		for k in 8:
+			n2.look_at(Vector3(r.x, n2.global_position.y, r.z))
+			await _wait(0.25)
+			vu_route = vu_route or n2._memory > 0.0
+	_check("a la meme distance sur la route, on est vu", vu_route)
+	# Il vient : les troncs ne doivent pas l'arrêter quand on s'enfonce dans le bois.
+	var fond := Forest.free_spot(Vector3(300.0, 0.0, -45.0))
+	_goto(fond)
+	var t := 0.0
+	var proche := INF
+	while t < 45.0 and proche > 3.0:
+		await _wait(0.25)
+		t += 0.25
+		if int(t * 4.0) % 8 == 0:
+			Net.server.noise(_me().global_position, 70.0)
+		proche = ((z2["pos"] as Vector3) - _me().global_position).length()
+	_check("le mort traverse le bois jusqu'au joueur sans rester coince (%.0f s, a %.1f m)" % [t, proche], proche <= 3.0)
+	pop.hurt_zombie(int(z2["id"]), 1000.0)
+	# En repartant, ce qui était posé loin est retiré.
+	_goto(Vector3(0, 0.3, 0))
+	await _wait(1.5)
+	var reste := 0
+	for id in Net.world_items:
+		var type: String = Net.world_items[id]["type"]
+		if Items.TYPES[type].has("foret") and (Net.world_items[id]["pos"] as Vector3).distance_to(ici) < 40.0:
+			reste += 1
+	_check("revenu en ville, la cueillette laissee au bois n'encombre plus le monde (%d)" % reste, reste == 0)
+
+
+## Le point de cueillette mûr de ce type le plus proche d'ici.
+func _spot_near(type: String, ici: Vector3) -> Dictionary:
+	var best := {}
+	var dmin := INF
+	for s: Dictionary in Forest.spots_near(ici, 160.0):
+		if s["type"] == type and Net.server.foret.ready_at(s) <= Net.server.time and not Net.server.foret.pris.has(int(s["id"])):
+			var d := (s["pos"] as Vector3).distance_to(ici)
+			if d < dmin:
+				dmin = d
+				best = s
+	return best
 
 
 ## Sur le pas de la porte, tourné vers la rue.

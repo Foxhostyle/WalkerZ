@@ -5,6 +5,7 @@ extends CharacterBody3D
 const Items := preload("res://scripts/items.gd")
 const Traits := preload("res://scripts/traits.gd")
 const Layout := preload("res://scripts/layout.gd")
+const Forest := preload("res://scripts/sim/forest.gd")
 
 const WALK_SPEED := 3.5
 const SPRINT_SPEED := 6.0
@@ -253,7 +254,7 @@ func _physics_process(delta: float) -> void:
 			sprinting = true
 	else:
 		_crouch = false
-	speed *= float(effets.get("vitesse", 1.0))
+	speed *= float(effets.get("vitesse", 1.0)) * Forest.wade(global_position)   # dans la rivière, on patauge
 	# Le souffle : courir l'épuise, d'autant plus vite que le corps va mal.
 	var endurance := maxf(0.2, float(effets.get("endurance", 1.0)))
 	if sprinting:
@@ -340,7 +341,8 @@ func _view(delta: float, effets: Dictionary, flat_speed: float) -> void:
 			_stride = 0.0
 			if Net.world != null:
 				var dehors := Layout.building_at(global_position).is_empty() and absf(global_position.z) > 3.2
-				Net.world.sound("pas_herbe" if dehors else "pas", null, -18.0 if _crouch else (-6.0 if flat_speed > 4.5 else -11.0))
+				var pas: String = {"eau": "pas_eau", "feuilles": "pas_feuilles"}.get(Forest.ground(global_position), "pas_herbe" if dehors else "pas")
+				Net.world.sound(pas, null, -18.0 if _crouch else (-6.0 if flat_speed > 4.5 else -11.0))
 
 
 func _ui_open() -> bool:
@@ -397,7 +399,7 @@ func _interact(target: Dictionary, second: bool) -> void:
 				"lit":
 					if not second:
 						Net.request("sleep", [true])
-				"evier":
+				"evier", "riviere":
 					var uid := -1
 					if second:
 						for it: Dictionary in Net.inventory:
@@ -408,7 +410,7 @@ func _interact(target: Dictionary, second: bool) -> void:
 							Net.notice.emit("Rien à remplir.")
 							return
 					Net.request("tap", [uid])
-					if Net.flags.get("eau", true):
+					if Net.flags.get("eau", true) or target["type"] == "riviere":
 						Net.world.sound("robinet" if second else "boit")
 				"cuve", "generateur":
 					if not second:

@@ -737,7 +737,7 @@ static func _rue(e: Dictionary, ville: Dictionary, batis: Array) -> void:
 	for cote: float in [1.0, -1.0]:
 		x = -DEMI + 9.0
 		while x < DEMI - 8.0:
-			if rng.randf() < 0.3 and _hors_rues(ville, cote, x, RUE_DEMI + 3.0):
+			if rng.randf() < 0.45 and _hors_rues(ville, cote, x, RUE_DEMI + 3.0):
 				_objet(e, "voiture", x, cote * 2.5, 0, {"teinte": rng.randi() % 8, "cap": rng.randf_range(-0.04, 0.04) + (PI if cote < 0.0 else 0.0)})
 			x += 9.0 + rng.randf_range(0.0, 3.0)
 		x = -DEMI + 8.0

@@ -18,6 +18,7 @@ extends RefCounted
 
 const Layout := preload("res://scripts/layout.gd")
 const Clock := preload("res://scripts/sim/clock.gd")
+const Forest := preload("res://scripts/sim/forest.gd")
 
 const KINDS := ["zombie", "civil", "chien", "chat"]
 const MODES := ["idle", "walk", "chase", "attack", "stagger", "dead", "flee", "hide", "sleep", "sick", "sit", "follow"]
@@ -682,10 +683,12 @@ func _arrivals(dt: float) -> void:
 			var jours := maxf(0.0, (_t - annonce_t) / Clock.DAY)
 			_arrival = rng.randf_range(1.0, 3.0) * Clock.HOUR / (1.0 + jours * 0.25)
 			if _count_near("zombie", pres, 90.0) < 10 + int(jours * 2.0):
+				# Qui se cache en forêt n'y est pas seul : les morts y errent aussi.
+				var bois := pres.z if Forest.in_forest(pres) else 0.0
 				for i in rng.randi_range(1, 2 + int(jours * 0.5)):
-					var z := spawn_zombie(Vector3(cote, 0.0, rng.randf_range(-12.0, 12.0)), rng.randf_range(12.0, 70.0) * Clock.HOUR)
+					var z := spawn_zombie(_clamp_zone(Vector3(cote, 0.0, bois + rng.randf_range(-12.0, 12.0))), rng.randf_range(12.0, 70.0) * Clock.HOUR)
 					z["mode"] = "walk"
-					z["but"] = Vector3(pres.x + rng.randf_range(-30.0, 30.0), 0.0, rng.randf_range(-12.0, 12.0))
+					z["but"] = _clamp_zone(Vector3(pres.x + rng.randf_range(-30.0, 30.0), 0.0, bois + rng.randf_range(-12.0, 12.0)))
 		_:
 			_arrival = Clock.HOUR
 
@@ -710,8 +713,10 @@ static func _arrived(pos: Vector3, but: Vector3) -> bool:
 	return Vector2(pos.x - but.x, pos.z - but.z).length() < 0.7
 
 
+## Garde un but dans la vallée. Entre les lieux habités, on peut errer jusqu'au fond de la forêt.
 static func _clamp_zone(p: Vector3) -> Vector3:
-	return Vector3(clampf(p.x, -Layout.WORLD_X, Layout.WORLD_X), 0.0, clampf(p.z, -30.0, 30.0))
+	var fond := Forest.LIMIT_Z - 6.0 if Forest.in_forest(p) else 30.0
+	return Vector3(clampf(p.x, -Layout.WORLD_X, Layout.WORLD_X), 0.0, clampf(p.z, -fond, fond))
 
 
 func _near_player(pos: Vector3, rayon: float) -> bool:
