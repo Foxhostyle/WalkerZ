@@ -8,6 +8,7 @@ const Hud := preload("res://scripts/hud.gd")
 const Items := preload("res://scripts/items.gd")
 const Layout := preload("res://scripts/layout.gd")
 const Decor := preload("res://scripts/decor.gd")
+const DecorVille := preload("res://scripts/decor_ville.gd")
 const NavGrid := preload("res://scripts/sim/navgrid.gd")
 const Clock := preload("res://scripts/sim/clock.gd")
 const Geo := preload("res://scripts/vitrine/geo.gd")
@@ -386,6 +387,9 @@ func _loose_solids() -> Array:
 		[Vector3(4.2, 1.4, 1.8), Vector3(7, 0.7, -1.6)],
 	]
 	out.append_array(Decor.solides())
+	# Les rues des villes : clôtures, voitures, lampadaires, bancs… (scripts/towns.gd)
+	for z: Dictionary in Layout.ZONES:
+		out.append_array(Layout.street_solids(z["id"]))
 	return out
 
 
@@ -541,6 +545,8 @@ func _build_valley() -> void:
 		var c: Vector3 = b["c"]
 		var teinte: Color = teintes.get(b["kind"], Color.WHITE)
 		var meubles := Layout.furniture(b)
+		if b.has("plan"):
+			continue    # les villes ont leur propre habillage (scripts/decor_ville.gd)
 		if id >= 6:
 			var boites := Layout.building_boxes(b)
 			for i in boites.size() - meubles.size():
@@ -555,6 +561,7 @@ func _build_valley() -> void:
 				continue
 			_furniture_visual(g, f)
 	g.poser(self, "Vallee")
+	DecorVille.new().construire(self, decor)
 	# Un panneau à l'entrée de chaque lieu.
 	for z: Dictionary in Layout.ZONES:
 		for cote: float in [-1.0, 1.0]:

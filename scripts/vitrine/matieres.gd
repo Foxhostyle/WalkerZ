@@ -58,6 +58,7 @@ const MUR := """
 shader_type spatial;
 uniform int mode = 0; // 0 crépi extérieur, 1 pierre, 2 plâtre intérieur
 uniform vec3 teinte : source_color = vec3(0.62, 0.58, 0.5);
+uniform float sommet = 0.0; // 1 : la couleur de la pièce teinte le mur (façades des villes)
 """ + COMMUN + VERTEX_MONDE + """
 void fragment(){
 	vec2 q = plan(wp, wn);
@@ -72,7 +73,7 @@ void fragment(){
 	} else {
 		float grain = fbm(wp * 42.0);
 		float large = fbm(wp * 1.1 + 3.0);
-		col = teinte * (0.82 + 0.3 * large) * (0.94 + 0.12 * grain);
+		col = teinte * mix(vec3(1.0), COLOR.rgb, sommet) * (0.82 + 0.3 * large) * (0.94 + 0.12 * grain);
 		h = grain * 0.004 + fbm2(wp * 6.0) * 0.003;
 		rough = 0.96;
 		if (mode == 0) {
@@ -321,6 +322,10 @@ const TABLE := {
 	"crepi": [MUR, {"mode": 0, "teinte": Color(0.56, 0.52, 0.44)}],
 	"pierre": [MUR, {"mode": 1}],
 	"platre": [MUR, {"mode": 2, "teinte": Color(0.5, 0.47, 0.4)}],
+	"mur_ville": [MUR, {"mode": 0, "teinte": Color(1, 1, 1), "sommet": 1.0}],
+	"platre_ville": [MUR, {"mode": 2, "teinte": Color(1, 1, 1), "sommet": 1.0}],
+	"sol_ville": [SIMPLE, {"teinte": Color(1, 1, 1), "rugosite": 0.92, "salissure": 0.22, "grain": 1.0}],
+	"feuillage": [SIMPLE, {"teinte": Color(1, 1, 1), "rugosite": 1.0, "salissure": 0.08, "grain": 1.0}],
 	"tuiles": [TOIT, {}],
 	"sol": [SOL, {}],
 	"sol_jeu": [SOL, {"droite": 1.0}],

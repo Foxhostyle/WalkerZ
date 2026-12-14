@@ -66,13 +66,9 @@ func populate(graine: int, annonce: float) -> void:
 	for b: Dictionary in Layout.buildings():
 		if int(b["id"]) == Layout.PLAYER_HOME:
 			continue
-		var habitants := rng.randi_range(2, 3)
-		if b["kind"] == "magasin":
-			habitants = 1
-		elif b["kind"] == "station":
-			habitants = 2
-		elif b["kind"] != "maison":
-			habitants = 4
+		# Deux ou trois par maison, davantage dans un immeuble, ceux qui y travaillent ailleurs.
+		var prevus: Array = Layout.residents(b)
+		var habitants := rng.randi_range(int(prevus[0]), int(prevus[1]))
 		for n in habitants:
 			var a := _new_actor("civil", Layout.standing_spot(b, n))
 			a["home"] = int(b["id"])
@@ -420,10 +416,13 @@ func _stroll_point(a: Dictionary) -> Vector3:
 	var home := Layout.building(int(a["home"]))
 	var cx: float = (home["c"] as Vector3).x if not home.is_empty() else (a["pos"] as Vector3).x
 	if rng.randf() < 0.35:
-		var magasin := Layout.nearest_building("magasin", a["pos"])
-		if not magasin.is_empty() and absf((magasin["c"] as Vector3).x - cx) < 70.0:
+		# Un commerce du coin : l'épicerie, le bar, la pharmacie… Pas toujours le plus proche.
+		var magasin := Layout.nearest_shop(Vector3(cx + rng.randf_range(-45.0, 45.0), 0.0, rng.randf_range(-12.0, 12.0)))
+		if not magasin.is_empty() and absf((magasin["c"] as Vector3).x - cx) < 70.0 and int(magasin["id"]) != int(a["home"]):
 			return Layout.standing_spot(magasin, int(a["id"]))
-	return Vector3(cx + rng.randf_range(-40.0, 40.0), 0.0, (3.8 if rng.randf() < 0.5 else -3.8) + rng.randf_range(-0.4, 0.4))
+	# Le trottoir est plus large en ville.
+	var trottoir := 4.6 if home.has("plan") else 3.8
+	return Vector3(cx + rng.randf_range(-40.0, 40.0), 0.0, (trottoir if rng.randf() < 0.5 else -trottoir) + rng.randf_range(-0.4, 0.4))
 
 
 ## Le zombie debout le plus proche que ce civil peut voir, ou {}.

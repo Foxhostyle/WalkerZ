@@ -1200,9 +1200,10 @@ func _bombing(dt: float) -> void:
 		return
 	_strike_dans = rng.randf_range(90.0, 260.0)
 	# Les bombes visent les lieux habités : les villes d'abord, le lotissement moins souvent.
+	# Logements, commerces, école, mairie, entrepôts : tout y passe, sauf les bâtiments du remède.
 	var cibles := []
 	for b: Dictionary in Layout.buildings():
-		if not ruins.has(int(b["id"])) and int(b["id"]) != Layout.PLAYER_HOME and b["kind"] in ["maison", "magasin"]:
+		if not ruins.has(int(b["id"])) and int(b["id"]) != Layout.PLAYER_HOME and not Layout.BATIMENTS_CLES.has(b["kind"]):
 			cibles.append(b)
 	if not cibles.is_empty() and rng.randf() < 0.8:
 		var b: Dictionary = cibles[rng.randi() % cibles.size()]

@@ -84,20 +84,20 @@ const PLANS := {
 		"murs": [[7.5, 0.1, 7.5, 2.5], [7.5, 4.0, 7.5, 5.5], [0.1, 5.5, 1.5, 5.5], [3.0, 5.5, 5.5, 5.5], [7.0, 5.5, 9.5, 5.5],
 			[11.0, 5.5, 11.9, 5.5], [4.45, 5.5, 4.45, 9.9], [8.45, 5.5, 8.45, 9.9]],
 		"meubles": [["placard", 10.6, 0.42, 0, "cuisine"], ["table", 9.8, 3.4, 0, "cuisine"], ["etagere", 2.5, 0.32, 0, "salon"],
-			["table", 3.6, 3.8, 0, "salon"], ["chevet", 1.1, 9.68, 0, "chambre"], ["chevet", 3.4, 9.68, 0, "chambre"],
+			["table", 3.6, 3.8, 0, "salon"], ["chevet", 1.1, 9.68, 0, "chambre"],
 			["bureau", 6.45, 9.53, 0, "chambre"], ["etabli", 10.2, 9.53, 0, "atelier"], ["etagere", 11.68, 7.2, 1, "atelier"],
 			["evier", 9.0, 0.42, 0], ["frigo", 11.53, 1.6, 0], ["canape", 0.57, 2.5, 1], ["lit2", 2.25, 8.88, 0],
-			["armoire", 0.42, 7.0, 1], ["lit", 5.0, 8.88, 0], ["lit", 7.9, 8.88, 0]],
+			["armoire", 4.07, 7.0, 1], ["lit", 5.0, 8.88, 0], ["lit", 7.9, 8.88, 0]],
 		"tenir": [6.0, 2.0], "sol": [[2.0, 4.6], [8.6, 4.6]]},
 	"m_longue": {"genre": "maison", "w": 12.0, "d": 7.0, "porte": 4.5, "recul": 7.5, "toit": "long",
 		"murs": [[7.0, 0.1, 7.0, 2.6], [7.0, 4.1, 7.0, 6.9], [0.1, 4.2, 2.2, 4.2]],
 		"meubles": [["placard", 2.4, 6.58, 0, "cuisine"], ["table", 4.6, 5.0, 0, "cuisine"], ["etagere", 6.71, 5.5, 1, "salon"],
-			["chevet", 8.9, 6.68, 0, "chambre"], ["bureau", 11.53, 2.6, 1, "chambre"], ["evier", 0.8, 6.58, 0], ["frigo", 0.47, 4.9, 0],
-			["canape", 1.3, 0.57, 0], ["lit2", 10.0, 5.88, 0], ["armoire", 9.5, 0.42, 0], ["lit", 7.6, 5.88, 0]],
+			["chevet", 8.7, 6.68, 0, "chambre"], ["bureau", 11.53, 2.6, 1, "chambre"], ["evier", 0.8, 6.58, 0], ["frigo", 0.47, 4.9, 0],
+			["canape", 1.3, 0.57, 0], ["lit2", 10.0, 5.88, 0], ["armoire", 9.5, 0.42, 0], ["lit", 7.6, 1.2, 0]],
 		"tenir": [4.5, 2.3], "sol": [[2.8, 3.0], [8.5, 3.3]]},
 	"m_ouvriere": {"genre": "maison", "w": 6.5, "d": 9.0, "porte": 1.6, "recul": 6.5, "toit": "long",
 		"murs": [[2.3, 4.5, 3.9, 4.5], [5.4, 4.5, 6.4, 4.5], [3.2, 4.5, 3.2, 8.9]],
-		"meubles": [["placard", 0.42, 6.6, 1, "cuisine"], ["table", 4.6, 2.4, 0, "cuisine"], ["etagere", 6.18, 3.0, 1, "salon"],
+		"meubles": [["placard", 0.42, 6.6, 1, "cuisine"], ["table", 4.2, 2.9, 0, "cuisine"], ["etagere", 6.18, 3.0, 1, "salon"],
 			["chevet", 5.1, 8.68, 0, "chambre"], ["evier", 0.8, 8.58, 0], ["frigo", 2.75, 8.53, 0], ["canape", 4.6, 0.57, 0],
 			["lit", 5.93, 7.88, 0], ["armoire", 4.0, 8.58, 0]],
 		"tenir": [1.9, 2.4], "sol": [[1.2, 3.8], [4.6, 5.6]]},
@@ -118,9 +118,8 @@ const PLANS := {
 		"tenir": [5.0, 2.2], "sol": [[1.2, 6.6], [8.6, 6.2]]},
 	"superette": {"genre": "superette", "w": 16.0, "d": 10.0, "porte": 8.0, "recul": 6.0, "toit": "plat",
 		"murs": [[0.1, 7.5, 12.0, 7.5], [13.5, 7.5, 15.9, 7.5]],
-		"meubles": [["comptoir", 5.2, 1.6, 1], ["comptoir", 11.0, 1.6, 1], ["rayon", 2.2, 3.9, 0], ["rayon", 6.0, 3.9, 0],
-			["rayon", 9.8, 3.9, 0], ["rayon", 13.6, 3.9, 0], ["rayon", 2.2, 5.6, 0], ["rayon", 6.0, 5.6, 0], ["rayon", 9.8, 5.6, 0],
-			["rayon", 13.6, 5.6, 0], ["etagere", 2.0, 9.68, 0], ["etagere", 5.0, 9.68, 0], ["etagere", 14.5, 9.68, 0],
+		"meubles": [["comptoir", 5.2, 1.5, 1], ["comptoir", 11.0, 1.5, 1], ["rayon", 3.0, 4.1, 0], ["rayon", 8.0, 4.1, 0],
+			["rayon", 13.0, 4.1, 0], ["rayon", 3.0, 5.9, 0], ["rayon", 8.0, 5.9, 0], ["rayon", 13.0, 5.9, 0], ["etagere", 2.0, 9.68, 0], ["etagere", 5.0, 9.68, 0], ["etagere", 14.5, 9.68, 0],
 			["caisse", 8.0, 9.28, 0], ["caisse", 9.4, 9.28, 0], ["frigo", 0.47, 1.0, 0], ["frigo", 0.47, 1.8, 0]],
 		"tenir": [8.0, 2.2], "sol": [[2.0, 2.0], [14.0, 2.0]]},
 	"pharmacie": {"genre": "pharmacie", "w": 9.0, "d": 8.0, "porte": 4.5, "recul": 6.0, "toit": "pignon",
@@ -154,9 +153,9 @@ const PLANS := {
 			["cuisiniere", 2.2, 8.58, 0], ["frigo", 9.53, 8.53, 0], ["frigo", 8.7, 8.53, 0]],
 		"tenir": [3.0, 2.0], "sol": [[1.0, 2.6], [6.0, 7.2]]},
 	"police": {"genre": "police", "w": 12.0, "d": 9.0, "porte": 3.5, "recul": 6.0, "toit": "plat",
-		"murs": [[7.0, 0.1, 7.0, 1.8], [7.0, 3.3, 7.0, 5.0], [0.1, 5.0, 1.0, 5.0], [2.5, 5.0, 5.4, 5.0], [6.9, 5.0, 9.5, 5.0],
+		"murs": [[7.0, 0.1, 7.0, 3.4], [0.1, 5.0, 1.0, 5.0], [2.5, 5.0, 5.4, 5.0], [6.9, 5.0, 9.5, 5.0],
 			[11.0, 5.0, 11.9, 5.0], [5.0, 5.0, 5.0, 8.9], [8.5, 5.0, 8.5, 8.9]],
-		"meubles": [["comptoir", 5.9, 2.2, 1], ["bureau", 9.5, 1.6, 0], ["bureau", 9.5, 3.6, 0], ["etagere", 11.68, 2.6, 1],
+		"meubles": [["comptoir", 5.9, 2.2, 1], ["bureau", 9.5, 1.4, 0], ["bureau", 10.4, 3.4, 0], ["etagere", 11.68, 1.6, 1],
 			["etagere", 4.71, 7.4, 1], ["canape", 1.2, 0.57, 0], ["casier", 0.62, 8.63, 0], ["casier", 1.7, 8.63, 0],
 			["casier", 2.8, 8.63, 0], ["lit", 5.55, 7.88, 0], ["lit", 11.43, 7.88, 0]],
 		"tenir": [3.4, 2.0], "sol": [[1.5, 3.6], [9.6, 6.2]]},
@@ -665,7 +664,7 @@ static func _place(e: Dictionary, ville: Dictionary) -> void:
 		"armes":
 			_sol(e, "cour", x0, z0, x1, z1, 0.03)
 			_enceinte(e, x0, x1, z0, z1, mx)
-			_objet(e, "guerite", mx + 4.6, z0 + cote * 1.6, 0)
+			_objet(e, "guerite", mx + 4.6, z0 + cote * 2.4, 0)
 			_objet(e, "mat", mx - 4.6, z0 + cote * 2.2, 0)
 			_objet(e, "camion", x0 + 6.0, cote * 16.5, 0, {"teinte": 9})
 			_objet(e, "camion", x0 + 6.0, cote * 12.0, 0, {"teinte": 9})
@@ -710,17 +709,17 @@ static func _rue(e: Dictionary, ville: Dictionary, batis: Array) -> void:
 				_objet(e, "totem", x - s * 7.8, cote * 6.4, 0)
 				_objet(e, "voiture", x - s * 6.6, cote * 11.6, 1, {"teinte": rng.randi() % 8, "cap": 0.05})
 			"mairie":
-				_objet(e, "boite_lettres", x + 5.6, cote * (TROTTOIR + 0.4), 0)
-				_objet(e, "mat", x - 5.6, cote * (TROTTOIR + 0.5), 0)
+				_objet(e, "boite_lettres", x + 5.6, cote * (TROTTOIR - 0.55), 0)
+				_objet(e, "mat", x - 5.6, cote * (TROTTOIR - 0.5), 0)
 			"bar":
-				_objet(e, "jardiniere", x + float(b["px"]) + float(b["miroir"]) * 3.4, cote * (TROTTOIR + 0.1), 0)
+				_objet(e, "jardiniere", x + float(b["px"]) + float(b["miroir"]) * 3.4, cote * (TROTTOIR - 0.65), 0)
 			"ecole":
 				_objet(e, "panneau", x - 11.5, cote * (TROTTOIR - 0.4), 0, {"texte": "ÉCOLE", "fond": Color(0.75, 0.6, 0.15)})
 	# Un abribus par ville, sur le trottoir d'en face de la place.
 	var abri: float = -float(place["cote"])
-	for essai: float in [-8.0, -2.0, 4.0, 12.0, -14.0, 20.0]:
-		var x: float = (float(place["x0"]) + float(place["x1"])) / 2.0 + essai
-		if _hors_rues(ville, abri, x, 4.5) and _objet(e, "abribus", x, abri * (TROTTOIR - 0.25), 0):
+	for essai in 120:
+		var x: float = (float(place["x0"]) + float(place["x1"])) / 2.0 + float((essai + 1) / 2) * (0.75 if essai % 2 == 0 else -0.75)
+		if absf(x) < DEMI - 6.0 and _hors_rues(ville, abri, x, 4.5) and _objet(e, "abribus", x, abri * (TROTTOIR - 0.6), 0):
 			break
 	# Deux épaves en travers de la route : on passe à côté.
 	for i in 2:
@@ -752,10 +751,10 @@ static func _rue(e: Dictionary, ville: Dictionary, batis: Array) -> void:
 		while x < DEMI - 10.0:
 			if _hors_rues(ville, cote, x, RUE_DEMI + 1.6):
 				var tirage := rng.randf()
-				if tirage < 0.3:
-					_objet(e, "banc", x, cote * (TROTTOIR - 0.45), 0)
-				elif tirage < 0.6:
-					_objet(e, "poubelle", x, cote * (TROTTOIR - 0.45), 0)
+				if tirage < 0.4:
+					_objet(e, "banc", x, cote * (TROTTOIR - 0.7), 0)
+				elif tirage < 0.8:
+					_objet(e, "poubelle", x, cote * (TROTTOIR - 0.7), 0)
 			x += 13.0 + rng.randf_range(0.0, 5.0)
 
 
