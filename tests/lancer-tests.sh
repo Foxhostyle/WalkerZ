@@ -59,6 +59,15 @@ arreter_hote() {
 	fi
 }
 
+# Pour un hôte qui joue lui-même un scénario : on attend qu'il ait fini et on compte ses échecs.
+attendre_hote() {
+	wait "$hote_pid"
+	local code=$?
+	montrer "$tmp/hote.log"
+	total=$((total + code))
+	echo "   -> code de sortie de l'hôte $code"
+}
+
 echo "=== 0. Tests unitaires ==="
 timeout 220 "$godot" --headless --path "$proj" --script res://tests/unit.gd >"$tmp/jeu.log" 2>&1
 code=$?
@@ -96,6 +105,25 @@ echo "=== 10. Le remède ==="
 seul remede --sans-habitants
 echo "=== 11. La forêt : cueillette, rivière, vue sous les arbres ==="
 seul foret --sans-habitants
+echo "=== 12. Fouiller les meubles : placard, frigo, épicerie, pillards, bombe ==="
+seul fouille
+echo "=== 13. Hôte relancé : ce qui était rangé l'est resté ==="
+jouer --host --name=Hote --save=user://test_fouille.sav --test=fouille-suite
+echo "=== 14. Hôte + client : fouiller ==="
+demarrer_hote --host --new --name=Hote --save=user://test_mp3.sav
+jouer --join=127.0.0.1 --name=Ami --test=fouille
+arreter_hote
+echo "=== 15. Hôte relancé + même client : les meubles ont gardé leur contenu ==="
+demarrer_hote --host --name=Hote --save=user://test_mp3.sav
+jouer --join=127.0.0.1 --name=Ami --test=fouille-suite
+arreter_hote
+
+echo "=== 16. Blessures et soins : morsure au bras, pansements, attelle, boiterie ==="
+seul blessures --sans-habitants
+echo "=== 17. Hôte blessé + client infirmier : soigner un autre joueur ==="
+demarrer_hote --host --new --name=Hote --save=user://test_mp4.sav --test=blesse --sans-habitants
+jouer --join=127.0.0.1 --name=Ami --test=soigneur --profil=infirmier::aucun
+attendre_hote
 
 rm -f "${XDG_DATA_HOME:-$HOME/.local/share}/godot/app_userdata/Walker Z"/test*.sav
 rm -rf "$tmp"

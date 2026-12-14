@@ -15,6 +15,7 @@ const Clock := preload("res://scripts/sim/clock.gd")
 const Geo := preload("res://scripts/vitrine/geo.gd")
 const Forest := preload("res://scripts/sim/forest.gd")
 const ForestView := preload("res://scripts/forest_view.gd")
+const Windows := preload("res://scripts/sim/windows.gd")
 
 const EMBODY_RANGE := 70.0    # hôte : un personnage prend corps à cette distance d'un joueur
 const DISEMBODY_RANGE := 85.0 # … et le perd au-delà
@@ -22,6 +23,7 @@ const MAX_BODIES := 70
 const LAYER_DECOR := 1
 const LAYER_OBJECTS := 2      # visé par le regard, pas par les pieds
 const LAYER_ANIMALS := 16
+const LAYER_GLASS := 32       # vitres et planches des fenêtres : arrêtent les corps et les coups, pas le regard
 
 var hud: CanvasLayer
 var decor: Node3D             # l'habillage (absent sans écran)
@@ -31,6 +33,7 @@ var _players: Dictionary = {}     # id réseau -> noeud joueur
 var _actors: Dictionary = {}      # id de personnage -> noeud
 var _item_nodes: Dictionary = {}  # id d'objet -> noeud
 var _door_nodes: Dictionary = {}  # id de porte -> {pivot, leaf, shape, planks}
+var _window_nodes: Dictionary = {} # id de fenêtre -> {body, vue (ce qui se voit, fait à la demande), etat}
 var _ruin_nodes: Dictionary = {}
 var _grids: Array = []            # hôte : [{rect, grid}] par zone
 var _sounds: Node
@@ -50,6 +53,7 @@ func _ready() -> void:
 	_build_environment()
 	_build_collisions()
 	_build_doors()
+	_build_windows()
 	if Net.server != null:
 		_build_grids()
 
@@ -65,6 +69,7 @@ func _ready() -> void:
 	Net.actor_event.connect(_on_actor_event)
 	Net.world_event.connect(_on_world_event)
 	Net.door_changed.connect(_refresh_door)
+	Net.window_changed.connect(_refresh_window)
 	Net.ruins_changed.connect(_refresh_ruins)
 	Net.clock_changed.connect(_on_clock)
 	_sync_players()
@@ -87,6 +92,7 @@ func _process(delta: float) -> void:
 		_sync = 0.25
 		_sync_actors()
 		_update_light()
+		_dress_windows()
 
 
 # --- Outils pour la logique de l'hôte ---
@@ -108,9 +114,10 @@ func player_node(id: int) -> Node:
 	return _players.get(id)
 
 
-## Vrai si rien du décor ne se trouve entre les deux points.
-func line_clear(from: Vector3, to: Vector3) -> bool:
-	var query := PhysicsRayQueryParameters3D.create(from, to, LAYER_DECOR)
+## Vrai si rien du décor ne se trouve entre les deux points. Le regard traverse les vitres ;
+## avec "vitres", elles comptent aussi (un coup ne passe pas une fenêtre fermée).
+func line_clear(from: Vector3, to: Vector3, vitres := false) -> bool:
+	var query := PhysicsRayQueryParameters3D.create(from, to, LAYER_DECOR | (LAYER_GLASS if vitres else 0))
 	return get_world_3d().direct_space_state.intersect_ray(query).is_empty()
 
 
@@ -133,13 +140,14 @@ func place_on_ground(feet: Vector3, offset: Vector3, half_height: float) -> Vect
 
 
 ## Trajet au sol entre deux points : par la grille de la zone s'ils sont dans la même,
-## en ligne droite sinon (en rase campagne, rien ne gêne).
-func find_path(from: Vector3, to: Vector3) -> PackedVector3Array:
+## en ligne droite sinon (en rase campagne, rien ne gêne). "par_fenetres" : le trajet peut
+## enjamber une fenêtre ouverte ou brisée (les morts ; les habitants passent par les portes).
+func find_path(from: Vector3, to: Vector3, par_fenetres := false) -> PackedVector3Array:
 	for z: Dictionary in _grids:
 		var rect: Rect2 = z["rect"]
 		if rect.has_point(Vector2(from.x, from.z)):
 			if rect.has_point(Vector2(to.x, to.z)):
-				var path: PackedVector3Array = z["grid"].path(from, to)
+				var path: PackedVector3Array = z["grid"].path(from, to, par_fenetres)
 				if not path.is_empty():
 					return path
 			break
@@ -309,6 +317,13 @@ func _on_world_event(what: String, pos: Vector3, _data: Dictionary) -> void:
 			hud.shake(pos)
 		"tinte":
 			sound("tinte", pos, 4.0)
+		"vitre":
+			sound("vitre", pos, 8.0)
+		"cogne_vitre":
+			sound("vitre_cogne", pos, 4.0)
+		"fouille":
+			# Une porte de placard, un tiroir : ça s'entend dans la pièce.
+			sound("porte", pos, -9.0)
 		"fin":
 			hud.show_ending()
 
@@ -378,12 +393,20 @@ func _build_collisions() -> void:
 	for b: Dictionary in Layout.buildings():
 		var meubles := Layout.furniture(b)
 		var boites := Layout.building_boxes(b)
+		var fenetres := Windows.of_building(int(b["id"]))
 		for i in boites.size() - meubles.size():
-			_box(boites[i][0], boites[i][1])
-		for f: Dictionary in meubles:
+			# Les cinq premiers volumes sont les murs : on les perce là où il y a une fenêtre.
+			if i < 5 and not fenetres.is_empty():
+				for piece: Array in Windows.split_wall(boites[i][0], boites[i][1], fenetres):
+					_box(piece[0], piece[1])
+			else:
+				_box(boites[i][0], boites[i][1])
+		for i in meubles.size():
+			var f: Dictionary = meubles[i]
 			var body := _box(f["size"], f["pos"])
 			body.set_meta("furniture", f["type"])
 			body.set_meta("building", int(b["id"]))
+			body.set_meta("meuble", i)    # son rang : c'est lui qu'on ouvre (Layout.store_key)
 
 
 ## Voitures, poteaux et troncs du lotissement.
@@ -428,6 +451,12 @@ func _build_grids() -> void:
 				solides.append_array(Layout.building_boxes(b))
 		var grid := NavGrid.new()
 		grid.build(rect, solides, portes.filter(func(p: Vector3) -> bool: return rect.has_point(Vector2(p.x, p.z))))
+		# Les fenêtres : des murs pour la grille, sauf celles qu'on peut enjamber.
+		for w: Dictionary in Windows.all():
+			var wp: Vector3 = w["pos"]
+			if rect.has_point(Vector2(wp.x, wp.z)):
+				grid.add_window(int(w["id"]), wp, w["n"])
+				grid.set_window_open(int(w["id"]), Windows.passable(Windows.state(Net.windows, int(w["id"]))))
 		_grids.append({"rect": rect, "grid": grid})
 
 
@@ -504,6 +533,125 @@ func _refresh_door(id: int, silent := false) -> void:
 		planks.add_child(mi)
 
 
+# --- Fenêtres ---
+
+## Chaque fenêtre a un volume qu'on vise (E, F, un coup) et qui arrête ou non les corps et le
+## regard selon son état. Ce qui se voit (vitre, éclats, planches, rideau) n'est fabriqué que
+## pour celles qui ont changé, ou qui sont proches : il y en a près de neuf cents.
+func _build_windows() -> void:
+	for w: Dictionary in Windows.all():
+		var id := int(w["id"])
+		var n: Vector3 = w["n"]
+		var pos: Vector3 = w["pos"]
+		var body := StaticBody3D.new()
+		body.position = Vector3(pos.x, float(w["y0"]) + float(w["h"]) / 2.0, pos.z)
+		body.rotation.y = atan2(n.x, n.z)     # l'axe z du volume pointe vers le dehors
+		body.set_meta("window_id", id)
+		var shape := BoxShape3D.new()
+		shape.size = Vector3(float(w["l"]), float(w["h"]), 0.1)
+		var col := CollisionShape3D.new()
+		col.shape = shape
+		body.add_child(col)
+		add_child(body)
+		_window_nodes[id] = {"body": body, "vue": null}
+		_refresh_window(id, true)
+
+
+func _refresh_window(id: int, silent := false) -> void:
+	if not _window_nodes.has(id):
+		return
+	var node: Dictionary = _window_nodes[id]
+	var s := Windows.state(Net.windows, id)
+	var body: StaticBody3D = node["body"]
+	var couches := LAYER_OBJECTS
+	if not Windows.passable(s):
+		couches |= LAYER_GLASS
+	if Windows.blocks_sight(s):
+		couches |= LAYER_DECOR
+	body.collision_layer = couches
+	# Hôte : la grille de chemins apprend qu'on peut passer, ou qu'on ne peut plus.
+	for z: Dictionary in _grids:
+		if z["grid"].has_window(id):
+			z["grid"].set_window_open(id, Windows.passable(s))
+	if decor == null:
+		return
+	if node["vue"] == null and silent and not Net.windows.has(id) and not _near_player(body.position, 60.0):
+		return    # intacte et loin : sa vitre sera posée quand un joueur approchera (_dress_windows)
+	_window_visual(id, s)
+
+
+## La vitre, les éclats, les planches et le rideau d'une fenêtre, d'après son état.
+func _window_visual(id: int, s: Dictionary) -> void:
+	var node: Dictionary = _window_nodes[id]
+	var w := Windows.get_window(id)
+	var l: float = w["l"]
+	var h: float = w["h"]
+	if node["vue"] != null:
+		(node["vue"] as Node3D).queue_free()
+	var vue := Node3D.new()
+	(node["body"] as Node3D).add_child(vue)
+	node["vue"] = vue
+	match s["etat"]:
+		"intacte":
+			_window_part(vue, Vector3(l - 0.06, h - 0.06, 0.012), Vector3.ZERO, _glass_mat())
+		"ouverte":
+			# Le battant ouvert vers l'intérieur, contre le tableau.
+			_window_part(vue, Vector3(0.012, h - 0.06, l * 0.48), Vector3(-l / 2.0 + 0.03, 0.0, -l * 0.26), _glass_mat())
+			_window_part(vue, Vector3(0.012, h - 0.06, l * 0.48), Vector3(l / 2.0 - 0.03, 0.0, -l * 0.26), _glass_mat())
+		"brisee":
+			if s["eclats"]:
+				# Des dents de verre restées dans le cadre.
+				var rng := RandomNumberGenerator.new()
+				rng.seed = id * 31 + 3
+				for k in 9:
+					var bas := k < 6
+					var x := rng.randf_range(-l / 2.0 + 0.08, l / 2.0 - 0.08)
+					var haut := rng.randf_range(0.08, 0.3)
+					var dent := _window_part(vue, Vector3(rng.randf_range(0.06, 0.16), haut, 0.012), Vector3(x, (-h / 2.0 + haut / 2.0) if bas else (h / 2.0 - haut / 2.0), 0.0), _glass_mat())
+					dent.rotation.z = rng.randf_range(-0.5, 0.5)
+	# Les planches clouées en travers, côté intérieur.
+	for k in int(s["planches"]):
+		var planche := _window_part(vue, Vector3(l + 0.5, 0.17, 0.035), Vector3(0.0, -h / 2.0 + h * (float(k) + 0.5) / 3.0, -0.13 - 0.01 * float(k % 2)), _flat_mat(Color(0.6, 0.47, 0.3), 0.0))
+		planche.rotation.z = [0.07, -0.05, 0.04][k % 3]
+	if s["rideau"]:
+		_window_part(vue, Vector3(l + 0.2, h + 0.2, 0.02), Vector3(0.0, 0.0, -0.17), _flat_mat(Color(0.42, 0.36, 0.3), 0.0))
+
+
+func _window_part(parent: Node3D, size: Vector3, pos: Vector3, mat: Material) -> MeshInstance3D:
+	var box := BoxMesh.new()
+	box.size = size
+	box.material = mat
+	var mi := MeshInstance3D.new()
+	mi.mesh = box
+	mi.position = pos
+	parent.add_child(mi)
+	return mi
+
+
+var _verre: StandardMaterial3D
+
+func _glass_mat() -> StandardMaterial3D:
+	if _verre == null:
+		_verre = StandardMaterial3D.new()
+		_verre.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_verre.albedo_color = Color(0.55, 0.65, 0.7, 0.22)
+		_verre.roughness = 0.08
+		_verre.metallic_specular = 0.9
+		_verre.cull_mode = BaseMaterial3D.CULL_DISABLED
+	return _verre
+
+
+## Pose la vitre des fenêtres dont un joueur s'approche (quatre fois par seconde, peu à la fois).
+func _dress_windows() -> void:
+	if decor == null or not Net.states.has(Net.my_id()):
+		return
+	var ici: Vector3 = Net.states[Net.my_id()]["pos"]
+	for w: Dictionary in Windows.near(ici, 60.0):
+		var node: Dictionary = _window_nodes.get(int(w["id"]), {})
+		if not node.is_empty() and node["vue"] == null:
+			_window_visual(int(w["id"]), Windows.state(Net.windows, int(w["id"])))
+
+
 # --- Ruines ---
 
 ## Un bâtiment touché par une bombe : gravats, murs noircis, plus de toit qui protège.
@@ -565,7 +713,9 @@ func _build_valley() -> void:
 		if id >= 6:
 			var boites := Layout.building_boxes(b)
 			for i in boites.size() - meubles.size():
-				g.boite(boites[i][0], Transform3D(Basis.IDENTITY, boites[i][1]), "crepi", teinte if i < boites.size() - meubles.size() - 1 else Color(0.4, 0.38, 0.36), 0.02)
+				# Les murs sont percés aux fenêtres, comme les volumes qu'on ne traverse pas.
+				for piece: Array in (Windows.split_wall(boites[i][0], boites[i][1], Windows.of_building(id)) if i < 5 else [boites[i]]):
+					g.boite(piece[0], Transform3D(Basis.IDENTITY, piece[1]), "crepi", teinte if i < boites.size() - meubles.size() - 1 else Color(0.4, 0.38, 0.36), 0.02)
 			g.boite(Vector3(float(b["w"]), 0.08, float(b["d"])), Transform3D(Basis.IDENTITY, Vector3(c.x, 0.0, c.z)), "plancher", Color.WHITE, 0.0)
 			_building_dress(g, b, teinte)
 			# Une allée jusqu'à la route.
@@ -594,7 +744,7 @@ func _build_valley() -> void:
 
 
 ## Ce qui donne l'air d'un bâtiment à une boîte : un toit à deux pentes pour les maisons et
-## les magasins, des fenêtres sur les murs. Seulement pour l'œil : on ne passe pas par les vitres.
+## les magasins, l'encadrement des fenêtres (les mêmes que dans sim/windows.gd : on y passe).
 func _building_dress(g: Geo, b: Dictionary, teinte: Color) -> void:
 	var c: Vector3 = b["c"]
 	var w: float = b["w"]
@@ -604,23 +754,14 @@ func _building_dress(g: Geo, b: Dictionary, teinte: Color) -> void:
 	if b["kind"] in ["maison", "magasin"]:
 		var profil := PackedVector2Array([Vector2(-w / 2.0 - 0.5, 0.0), Vector2(w / 2.0 + 0.5, 0.0), Vector2(0.0, 1.7)])
 		g.extrusion(profil, d + 0.8, Transform3D(Basis.IDENTITY, Vector3(c.x, h + 0.2, c.z)), "tuiles", Color(0.55, 0.45, 0.4))
-	var verre := Color(0.16, 0.2, 0.24)
-	var haut := minf(1.6, h - 1.2)
-	# Mur du fond et façade (de part et d'autre de la porte).
-	var n := maxi(1, int(w / 3.5))
-	for i in n:
-		var x := c.x - w / 2.0 + w * (float(i) + 0.5) / float(n)
-		g.boite(Vector3(1.1, 1.1, 0.05), Transform3D(Basis.IDENTITY, Vector3(x, haut, c.z - dir * (d / 2.0 + Layout.WALL / 2.0 + 0.02))), "verre_sale", verre, 0.0)
-		g.boite(Vector3(1.3, 0.08, 0.1), Transform3D(Basis.IDENTITY, Vector3(x, haut - 0.6, c.z - dir * (d / 2.0 + Layout.WALL / 2.0 + 0.03))), "beton", teinte.darkened(0.3), 0.0)
-		if absf(x - c.x) > Layout.DOOR_W / 2.0 + 0.9:
-			g.boite(Vector3(1.1, 1.1, 0.05), Transform3D(Basis.IDENTITY, Vector3(x, haut, c.z + dir * (d / 2.0 + Layout.WALL / 2.0 + 0.02))), "verre_sale", verre, 0.0)
-			g.boite(Vector3(1.3, 0.08, 0.1), Transform3D(Basis.IDENTITY, Vector3(x, haut - 0.6, c.z + dir * (d / 2.0 + Layout.WALL / 2.0 + 0.03))), "beton", teinte.darkened(0.3), 0.0)
-	# Pignons.
-	var m := maxi(1, int(d / 3.5))
-	for i in m:
-		var z := c.z - d / 2.0 + d * (float(i) + 0.5) / float(m)
-		for cote: float in [-1.0, 1.0]:
-			g.boite(Vector3(0.05, 1.1, 1.1), Transform3D(Basis.IDENTITY, Vector3(c.x + cote * (w / 2.0 + Layout.WALL / 2.0 + 0.02), haut, z)), "verre_sale", verre, 0.0)
+	# L'appui et le linteau de chaque fenêtre (la vitre, elle, change d'état : _window_visual).
+	for f: Dictionary in Windows.of_building(int(b["id"])):
+		var p: Vector3 = f["pos"]
+		var n: Vector3 = f["n"]
+		var l: float = f["l"]
+		var long := Vector3(l + 0.2, 0.08, Layout.WALL + 0.12) if f["le_long"] == "x" else Vector3(Layout.WALL + 0.12, 0.08, l + 0.2)
+		g.boite(long, Transform3D(Basis.IDENTITY, Vector3(p.x, float(f["y0"]) - 0.04, p.z) + n * 0.03), "beton", teinte.darkened(0.3), 0.0)
+		g.boite(long, Transform3D(Basis.IDENTITY, Vector3(p.x, float(f["y0"]) + float(f["h"]) + 0.04, p.z) + n * 0.03), "beton", teinte.darkened(0.3), 0.0)
 	# Une enseigne de couleur au-dessus de la porte des lieux qui comptent.
 	if b["kind"] != "maison":
 		var enseigne := Label3D.new()
@@ -656,6 +797,12 @@ func _furniture_visual(g: Geo, f: Dictionary) -> void:
 		"generateur":
 			g.boite(size, xf, "peint", Color(0.8, 0.55, 0.1))
 			g.boite(Vector3(0.3, 0.2, 0.3), Transform3D(Basis.IDENTITY, Vector3(pos.x - 0.2, size.y + 0.1, pos.z)), "fer")
+		"frigo":
+			g.boite(size, xf, "email", Color(0.8, 0.8, 0.78), 0.03)
+			g.boite(Vector3(size.x + 0.01, 0.015, size.z + 0.01), Transform3D(Basis.IDENTITY, Vector3(pos.x, size.y * 0.68, pos.z)), "plastique_noir")
+		"placard":
+			g.boite(Vector3(size.x, size.y - 0.04, size.z), Transform3D(Basis.IDENTITY, Vector3(pos.x, (size.y - 0.04) / 2.0, pos.z)), "peint", Color(0.74, 0.72, 0.66))
+			g.boite(Vector3(size.x + 0.02, 0.04, size.z + 0.02), Transform3D(Basis.IDENTITY, Vector3(pos.x, size.y - 0.02, pos.z)), "beton", Color(0.8, 0.8, 0.8))
 		"etagere":
 			for k in 4:
 				g.boite(Vector3(size.x, 0.04, size.z), Transform3D(Basis.IDENTITY, Vector3(pos.x, 0.05 + (size.y - 0.07) * k / 3.0, pos.z)), "bois_meuble")

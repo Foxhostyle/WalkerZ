@@ -14,7 +14,16 @@ extends Node
 ##   foret        : ramasser du bois et des mûres, manger le mauvais champignon, boire à la rivière,
 ##                  un mort qui voit moins loin sous les arbres
 ##   reseau       : chez un joueur qui a rejoint : porte, robinet, lit, lampe, tout passe par l'hôte
-##   vue-inventaire, vue-rue : pas de vérification, seulement une capture (--screenshot=CHEMIN)
+##   blessures    : un zombie blesse le joueur ; morsure au bras, mots d'état, nettoyer, panser, le
+##                  temps passe, changer le pansement, attelle fabriquée et posée, boiterie, coup affaibli
+##   blesse, soigneur : à deux. L'hôte (blesse) attend, mordu au bras ; celui qui a rejoint
+##                  (soigneur) le nettoie et le panse
+##   vue-sante    : capture du panneau de santé avec plusieurs blessures
+##   vue-livre    : capture du livre de premiers secours ouvert
+##   fouille      : viser un placard, l'ouvrir, attendre de voir, prendre, ranger, s'éloigner, revenir ;
+##                  le frigo, l'épicerie ; chez l'hôte : deux joueurs sur un meuble, le noir, pillards, bombe
+##   fouille-suite: après "fouille" et relance de l'hôte, ce qui était rangé l'est resté
+##   vue-inventaire, vue-rue, vue-fouille : pas de vérification, seulement une capture (--screenshot=CHEMIN)
 ## Les scénarios qui s'appuient sur la logique de l'hôte (tous sauf objets et persistance)
 ## ne se lancent que chez l'hôte.
 
@@ -24,6 +33,8 @@ const Layout := preload("res://scripts/layout.gd")
 const Clock := preload("res://scripts/sim/clock.gd")
 const Forest := preload("res://scripts/sim/forest.gd")
 const Body := preload("res://scripts/sim/body.gd")
+const Wounds := preload("res://scripts/sim/wounds.gd")
+const Containers := preload("res://scripts/sim/containers.gd")
 
 var scenario := ""
 var screenshot := ""
@@ -34,6 +45,8 @@ var _events: Array = []
 var _actor_events: Array = []
 var _crafts: Array = []
 var _death_text := ""
+var _notices: Array = []
+var _attaques := 0
 
 
 func _ready() -> void:
@@ -43,6 +56,10 @@ func _ready() -> void:
 	Net.actor_event.connect(func(id: int, what: String) -> void: _actor_events.append([id, what]))
 	Net.crafted.connect(func(ok: bool, rid: String) -> void: _crafts.append([ok, rid]))
 	Net.died.connect(func(text: String) -> void: _death_text = text)
+	Net.notice.connect(func(text: String) -> void: _notices.append(text))
+	Net.player_event.connect(func(_peer: int, what: String) -> void:
+		if what == "attaque":
+			_attaques += 1)
 	await Net.started
 	await _wait(1.0)
 	print("TEST scenario=%s pseudo=%s joueurs=%d objets=%d personnages=%d" % [scenario, Net.my_name, Net.players.size(), Net.world_items.size(), Net.actors.size()])
@@ -69,12 +86,28 @@ func _ready() -> void:
 			await _foret()
 		"reseau":
 			await _reseau()
+		"blessures":
+			await _blessures()
+		"blesse":
+			await _blesse()
+		"soigneur":
+			await _soigneur()
+		"vue-sante":
+			await _vue_sante()
+		"vue-livre":
+			await _vue_livre()
 		"vue-inventaire":
 			await _vue_inventaire()
 		"vue-rue":
 			await _vue_rue()
 		"vue-habitant":
 			await _vue_habitant()
+		"fouille":
+			await _fouille()
+		"fouille-suite":
+			await _fouille_suite()
+		"vue-fouille":
+			await _vue_fouille()
 		_:
 			_check("scenario connu", false)
 	print("TEST termine : %d echec(s)" % _failed)
@@ -494,7 +527,7 @@ func _corps() -> void:
 		await _wait(0.8)
 	var vu: Dictionary = await _aim(Layout.doorstep(home, 0.0) + Vector3(0.2, 1.1, 0))
 	_check("viser la porte (%s)" % [vu], vu.get("kind", "") == "door" and int(vu.get("id", -1)) == Layout.PLAYER_HOME)
-	var pain := _find("pain")
+	var pain := _find("pomme")    # la pomme, sur la table : le pain est rangé dans le placard
 	if pain >= 0:
 		var ou: Vector3 = Net.world_items[pain]["pos"]
 		_goto(Vector3(ou.x, 0.2, ou.z + 1.0))
@@ -562,7 +595,7 @@ func _corps() -> void:
 			mordu = true
 			break
 	_check("les mots d'etat signalent quelque chose", Net.world.hud._state.text != "" or mordu)
-	_check("le sang coule apres les coups", float(corps["sang"]) > 0.0)
+	_check("le sang coule apres les coups", Body.bleeding(corps) > 0.0)
 	Net.server._give(Net.server.players[Net.my_name], "bandage", {}, 1)
 	Net.server._send_status(1)
 	await _wait(0.2)
@@ -722,6 +755,437 @@ func _reseau() -> void:
 	Net.request("craft", [[eau], "tourner"])
 	await _wait(0.6)
 	_check("un geste sans recette est refuse proprement", _crafts.size() >= 1 and _crafts[-1][0] == false)
+
+
+# --- Blessures et soins ---
+
+## Vrai si l'une des phrases reçues contient ce texte.
+func _noticed(texte: String) -> bool:
+	return _notices.any(func(n: String) -> bool: return n.contains(texte))
+
+
+## Combien d'objets de ce type on a sur soi.
+func _count(type: String) -> int:
+	return Net.inventory.filter(func(it: Dictionary) -> bool: return it["type"] == type).size()
+
+
+## Glisse un objet de l'inventaire sur une partie de la silhouette, comme à la souris.
+func _drop_on_part(ui: Control, type: String, part: String) -> void:
+	var it := _item(type)
+	if it.is_empty():
+		return
+	ui.press_left(ui._item_rect(it).get_center())
+	ui.release_left(ui.sante_part_center(part))
+	await _wait(0.35)
+
+
+## Clic droit sur une partie de la silhouette, puis clic sur la ligne du menu qui commence par "debut".
+func _menu_on_part(ui: Control, part: String, debut: String) -> bool:
+	ui.press_right(ui.sante_part_center(part))
+	for i in ui._menu.size():
+		if str(ui._menu[i]["label"]).begins_with(debut):
+			ui.press_left(ui._menu_pos + Vector2(12.0, (i + 0.5) * ui.MENU_ROW))
+			await _wait(0.35)
+			return true
+	ui._menu = []
+	return false
+
+
+## Avance tout droit dans la rue pendant "secondes" en tenant la touche, et renvoie la distance parcourue.
+func _walk(secondes: float, courir := false) -> float:
+	var me := _me()
+	_goto(Vector3(0, 0.2, 0))
+	me.rotation.y = PI / 2.0
+	await _wait(0.3)
+	var depart := me.global_position
+	Input.action_press("avancer")
+	if courir:
+		Input.action_press("courir")
+	await _wait(secondes)
+	Input.action_release("avancer")
+	Input.action_release("courir")
+	await _wait(0.1)
+	return Vector2(me.global_position.x - depart.x, me.global_position.z - depart.z).length()
+
+
+func _blessures() -> void:
+	if not _host_only():
+		return
+	var srv: Node = Net.server
+	var pop = srv.pop
+	var moi: Dictionary = srv.players[Net.my_name]
+	var corps: Dictionary = moi["corps"]
+	var ui: Control = Net.world.hud.inventory
+	_check("aucune blessure au depart", (corps["plaies"] as Array).is_empty() and float(Net.status["effets"]["boite"]) == 0.0 and float(Net.status["effets"]["coup"]) == 1.0)
+	# La marche et la course d'un corps sain, pour comparer plus tard.
+	var marche := await _walk(1.5)
+	var course := await _walk(1.5, true)
+	_check("sain : on marche (%.1f m) et on court (%.1f m)" % [marche, course], marche > 3.5 and course > marche * 1.4)
+	_attaques = 0
+	Net.request_attack()
+	await _wait(0.6)
+	Net.request_attack()
+	await _wait(0.3)
+	_check("sain : deux coups de poing a 0,6 s d'intervalle partent tous les deux", _attaques == 2)
+
+	# Un vrai mort : bras nus (la veste est posée), on le laisse frapper jusqu'à ce qu'il blesse.
+	Net.request_drop(int(_item("veste")["uid"]))
+	await _wait(0.3)
+	_goto(Vector3(0, 0.2, 0))
+	var z: Dictionary = pop.spawn_zombie(Vector3(5, 0, 0), 0.0)
+	var t := 0.0
+	var premier := -1.0
+	var mordu_au_bras := ""
+	while t < 40.0 and mordu_au_bras == "":
+		await _wait(0.2)
+		t += 0.2
+		moi["hp"] = maxf(float(moi["hp"]), 70.0)     # qu'il ne nous tue pas avant d'avoir mordu
+		if premier < 0.0 and not (corps["plaies"] as Array).is_empty():
+			premier = t
+		for w: Dictionary in corps["plaies"]:
+			if w["genre"] == "morsure" and w["part"] in ["bras_g", "bras_d", "main_g", "main_d"]:
+				mordu_au_bras = w["part"]
+	_check("le zombie blesse le joueur a un endroit precis (au bout de %.0f s)" % premier, premier >= 0.0 and Wounds.PARTIES.has(str(corps["plaies"][0]["part"])))
+	await _wait(0.3)
+	_check("la blessure se lit sur l'ecran de jeu ou dans les messages", _noticed("Il t'a mordu") or _noticed("Il t'a griffé") or Net.world.hud._state.text != "")
+	# On s'en débarrasse.
+	var noeud: Node = Net.world.actor_node(int(z["id"]))
+	for i in 12:
+		if noeud != null and z["mode"] != "dead":
+			noeud.hurt(500.0, _me().global_position, 0.0, 1)
+	await _wait(0.3)
+	_check("le zombie est abattu", z["mode"] == "dead")
+	pop.actors.erase(int(z["id"]))
+	# Il faut une morsure au bras pour la suite. Si le mort n'en a pas donné, l'hôte en donne une
+	# par le même chemin (zombie_hits), en visant le bras gauche.
+	var du_zombie := mordu_au_bras != ""
+	if not du_zombie:
+		for graine in 60:
+			srv.rng.seed = graine
+			srv.zombie_hits(1, 8.0, "bras_g")
+			if (corps["plaies"] as Array).any(func(w: Dictionary) -> bool: return w["genre"] == "morsure" and w["part"] == "bras_g"):
+				mordu_au_bras = "bras_g"
+				break
+	if du_zombie:
+		print("TEST note : morsure au bras donnee par le zombie lui-meme, en %.0f s" % t)
+	else:
+		print("TEST note : en 40 s le zombie n'avait pas mordu un bras ; morsure obtenue par zombie_hits(joueur, degats, \"bras_g\")")
+	_check("mordu au bras (%s)" % mordu_au_bras, mordu_au_bras != "")
+	if mordu_au_bras == "":
+		return
+	await _wait(0.3)
+	_check("l'hote l'annonce avec l'endroit", _noticed("Il t'a mordu %s." % Wounds.NOMS_AU[mordu_au_bras]))
+	# Pour la suite, on ne garde que cette morsure, et on se remet d'aplomb.
+	var bras := mordu_au_bras
+	var morsure: Dictionary = {}
+	for w: Dictionary in corps["plaies"]:
+		if w["genre"] == "morsure" and w["part"] == bras:
+			morsure = w
+	corps["plaies"] = [morsure]
+	corps["expo"] = [{"reste": Body.EXPOSURE_WINDOW, "chance": Body.BITE_CHANCE, "plaie": int(morsure["id"])}]
+	moi["hp"] = 90.0
+	corps["soif"] = 100.0
+	corps["faim"] = 100.0
+	var home := Layout.building(Layout.PLAYER_HOME)
+	var dedans := Layout.standing_spot(home, 0)
+	_goto(Vector3(dedans.x, 0.2, dedans.z))
+	srv._send_status(1)
+	await _wait(0.3)
+
+	# Les mots : sur l'écran de jeu, quelques-uns ; dans le panneau, l'état de la partie.
+	var hud_texte: String = Net.world.hud._state.text
+	_check("l'ecran de jeu dit la morsure et le sang (%s)" % hud_texte.replace("\n", " / "), hud_texte.contains("morsure") and hud_texte.contains("saignes"))
+	var lu: String = Wounds.describe_part(Net.status["corps"], bras)
+	_check("le panneau dit l'etat du bras en mots (%s)" % lu, lu.begins_with("morsure") and lu.contains("saigne") and lu.contains("souillée"))
+	_check("aucun chiffre dans ces mots", RegEx.create_from_string("[0-9%]").search(lu + hud_texte) == null)
+	var effets: Dictionary = Net.status["effets"]
+	_check("le bras blesse gene : coups (%.2f), gestes (%.2f), portage (%.2f)" % [float(effets["coup"]), float(effets["gestes"]), float(effets["portage"])], float(effets["coup"]) < 1.0 and float(effets["gestes"]) > 1.1 and float(effets["portage"]) < 1.0)
+	_check("fabriquer demande plus de gestes (%d au lieu de 8 pour une attelle)" % ui.needed("attelle"), ui.needed("attelle") > 8)
+
+	# Nettoyer puis panser, dans le panneau de santé : en glissant, puis par clic droit.
+	for type: String in ["sac_ecole", "desinfectant", "bandage", "bandage", "antidouleur"]:
+		srv._give(moi, type, {}, 1)
+	srv._send_status(1)
+	await _wait(0.2)
+	ui.open()
+	_check("l'etabli est affiche par defaut", not ui.sante_open())
+	ui.press_left(ui.sante_tab_center())
+	_check("un clic sur SANTE ouvre le panneau de sante", ui.sante_open())
+	_check("la silhouette repond sous le curseur", ui._sante_part_at(ui.sante_part_center(bras)) == bras and ui._sante_part_at(ui.sante_part_center("tete")) == "tete")
+	await _drop_on_part(ui, "bandage", "jambe_d")
+	_check("un bandage glisse sur une jambe saine n'est pas gache", _count("bandage") == 2)
+	await _drop_on_part(ui, "desinfectant", bras)
+	_check("desinfectant glisse sur le bras : une dose de moins", int(_item("desinfectant")["etat"]["q"]) == 3)
+	_check("la plaie est propre", float(morsure["sale"]) < 0.15 and Wounds.describe_part(Net.status["corps"], bras).contains("propre"))
+	_check("desinfectee dans l'heure : le risque de la morsure est divise", corps["expo"][0].get("soignee", false) and float(corps["expo"][0]["chance"]) < Body.BITE_CHANCE * 0.3)
+	_check("le clic droit propose de panser", await _menu_on_part(ui, bras, "Panser"))
+	_check("pansee : un bandage de moins, et ca ne saigne plus guere", morsure["pans"] == "bandage" and _count("bandage") == 1 and float(morsure["sang"]) < 1.0)
+	lu = Wounds.describe_part(Net.status["corps"], bras)
+	_check("le panneau le dit (%s)" % lu, lu.contains("pansement propre"))
+	ui.close()
+
+	# Le temps passe : un peu plus d'un jour. Le pansement se salit, la plaie commence à se fermer.
+	corps["expo"] = []        # le sort de la morsure (maladie des morts) n'est pas l'objet de ce test
+	srv.rng.seed = 11
+	_notices.clear()
+	var heure := Net.time
+	srv.time_factor = 1200.0
+	while Net.time - heure < 26.0 * Clock.HOUR:
+		await _wait(0.1)
+	srv.time_factor = 1.0
+	srv._send_status(1)
+	await _wait(0.3)
+	lu = Wounds.describe_part(Net.status["corps"], bras)
+	_check("vingt-six heures plus tard (%s)" % lu, lu.contains("pansement sale"))
+	_check("l'hote previent que le pansement est sale", _noticed("le pansement est sale"))
+	_check("l'ecran de jeu dit qu'un pansement est a changer", (Net.world.hud._state.text as String).contains("Un pansement est à changer."))
+	_check("la plaie a commence a guerir (%.2f)" % float(morsure["soin"]), float(morsure["soin"]) > 0.15 and float(morsure["soin"]) < 0.6)
+	_check("on est toujours en vie (%d)" % Net.health, Net.health > 50)
+
+	# Changer le pansement : le neuf par-dessus, l'ancien revient en bandes sales.
+	ui.open()
+	ui.show_sante(true)
+	await _drop_on_part(ui, "bandage", bras)
+	_check("pansement change : propre, et le dernier bandage y est passe", float(morsure["pans_sale"]) == 0.0 and _item("bandage").is_empty())
+	_check("l'ancien revient en bandes sales", _count("bandes_sales") == 1)
+	_check("le clic droit propose de le retirer", await _menu_on_part(ui, bras, "Retirer le pansement"))
+	_check("pansement retire : une seconde poignee de bandes sales", morsure["pans"] == "" and _count("bandes_sales") == 2)
+	await _drop_on_part(ui, "bandes_sales", bras)
+	lu = Wounds.describe_part(Net.status["corps"], bras)
+	_check("des bandes sales font un pansement sale (%s)" % lu, lu.contains("pansement sale") and _count("bandes_sales") == 1)
+	ui.close()
+
+	# Une jambe cassée et le bras droit ouvert : on boite, on ne court plus, on frappe mou et lentement.
+	corps["plaies"] = [morsure]
+	Wounds.add(corps, "jambe_d", "fracture", 0.7, moi["profil"])
+	var ouverte: Dictionary = Wounds.add(corps, "bras_d", "laceration", 0.9, moi["profil"])
+	ouverte["sang"] = 0.0
+	corps["soif"] = 100.0
+	corps["faim"] = 100.0
+	corps["fatigue"] = 10.0
+	moi["hp"] = 90.0
+	srv._send_status(1)
+	await _wait(0.3)
+	effets = Net.status["effets"]
+	_check("jambe cassee : on boite (%.2f), la course est impossible" % float(effets["boite"]), float(effets["boite"]) > 0.6 and float(effets["course"]) == 0.0)
+	_check("l'ecran de jeu le dit", (Net.world.hud._state.text as String).contains("Tu peux à peine poser le pied."))
+	var boiteux := await _walk(1.5)
+	var boiteux_course := await _walk(1.5, true)
+	_check("on marche bien moins vite (%.1f m au lieu de %.1f)" % [boiteux, marche], boiteux < marche * 0.75 and boiteux > 0.5)
+	_check("et vouloir courir n'y change rien (%.1f m au lieu de %.1f)" % [boiteux_course, course], boiteux_course < boiteux * 1.15)
+	_check("bras droit ouvert : coups plus faibles (%.2f) et plus lents (%.2f)" % [float(effets["coup"]), float(effets["coup_lent"])], float(effets["coup"]) < 0.8 and float(effets["coup_lent"]) > 1.25)
+	await _wait(1.0)
+	_attaques = 0
+	Net.request_attack()
+	await _wait(0.6)
+	Net.request_attack()
+	await _wait(0.3)
+	_check("le second coup, 0,6 s apres, est refuse par l'hote : le bras n'a pas eu le temps", _attaques == 1)
+	# Le coup lui-même : un mort encaisse moins d'un poing blessé que d'un poing sain.
+	var cible: Dictionary = pop.spawn_zombie(Vector3(-1.3, 0, 0), 0.0)
+	_goto(Vector3(0, 0.2, 0))
+	await _wait(0.6)
+	var zn: Node3D = Net.world.actor_node(int(cible["id"]))
+	var recu_blesse := 0.0
+	var recu_sain := 0.0
+	if zn != null:
+		await _aim(zn.global_position + Vector3(0, 1.2, 0))
+		await _wait(0.5)
+		var pv := float(cible["hp"])
+		srv.attack(1)
+		recu_blesse = pv - float(cible["hp"])
+		var gardees: Array = corps["plaies"]
+		corps["plaies"] = []
+		await _wait(1.3)
+		_goto(Vector3(zn.global_position.x + 1.2, 0.2, zn.global_position.z))
+		await _aim(zn.global_position + Vector3(0, 1.2, 0))
+		pv = float(cible["hp"])
+		srv.attack(1)
+		recu_sain = pv - float(cible["hp"])
+		corps["plaies"] = gardees
+		for i in 12:
+			if cible["mode"] != "dead":
+				zn.hurt(500.0, _me().global_position, 0.0, 1)
+		pop.actors.erase(int(cible["id"]))
+		moi["hp"] = 90.0
+	_check("le meme coup de poing fait moins mal blesse (%.1f) que sain (%.1f)" % [recu_blesse, recu_sain], recu_blesse > 0.0 and recu_blesse < recu_sain * 0.85)
+
+	# L'attelle : deux bâtons et une bande, en tournant ; puis on la pose sur la jambe.
+	corps["plaies"] = (corps["plaies"] as Array).filter(func(w: Dictionary) -> bool: return w["part"] in [bras, "jambe_d", "bras_d"] and w["genre"] in ["morsure", "fracture", "laceration"])
+	corps["expo"] = []
+	_goto(Vector3(dedans.x, 0.2, dedans.z))
+	for type: String in ["baton", "baton", "bandes"]:
+		srv._give(moi, type, {}, 1)
+	srv._send_status(1)
+	await _wait(0.3)
+	var etabli := []
+	for it: Dictionary in Net.inventory:
+		if it["type"] == "baton":
+			etabli.append(int(it["uid"]))
+	_check("un baton dans chaque main, des bandes dans le sac", etabli.size() == 2 and _count("bandes") == 1)
+	Net.request("craft", [etabli, "tourner"])
+	await _wait(0.3)
+	_check("deux batons sans rien pour les lier ne font pas une attelle", _item("attelle").is_empty() and _count("baton") == 2)
+	etabli.append(int(_item("bandes")["uid"]))
+	Net.request("craft", [etabli, "tourner"])
+	await _wait(0.4)
+	_check("attelle fabriquee, batons et bandes y sont passes", _count("attelle") == 1 and _item("baton").is_empty() and _item("bandes").is_empty())
+	ui.open()
+	ui.show_sante(true)
+	await _drop_on_part(ui, "attelle", bras)
+	_check("une attelle ne se pose pas sur un bras mordu", _count("attelle") == 1)
+	var avant_attelle := float(Net.status["effets"]["boite"])
+	var douleur_avant := float(Net.status["effets"]["douleur"])
+	await _drop_on_part(ui, "attelle", "jambe_d")
+	lu = Wounds.describe_part(Net.status["corps"], "jambe_d")
+	_check("attelle posee sur la jambe (%s)" % lu, _item("attelle").is_empty() and lu.contains("attelle posée"))
+	_check("on boite moins (%.2f -> %.2f), sans marcher normalement" % [avant_attelle, float(Net.status["effets"]["boite"])], float(Net.status["effets"]["boite"]) < avant_attelle * 0.75 and float(Net.status["effets"]["boite"]) > 0.3)
+	_check("et ca fait moins mal (%.2f -> %.2f)" % [douleur_avant, float(Net.status["effets"]["douleur"])], float(Net.status["effets"]["douleur"]) < douleur_avant)
+	# Recoudre le bras droit : il faut du fil, et la plaie nue.
+	srv._give(moi, "fil", {}, 1)
+	srv._send_status(1)
+	await _wait(0.2)
+	_check("le clic droit propose de recoudre le bras droit", await _menu_on_part(ui, "bras_d", "Recoudre"))
+	lu = Wounds.describe_part(Net.status["corps"], "bras_d")
+	_check("recousu, un point de fil en moins (%s)" % lu, lu.begins_with("plaie recousue") and int(_item("fil")["etat"]["q"]) == 3)
+	# Les antidouleurs : la douleur s'étouffe, rien ne guérit.
+	douleur_avant = float(Net.status["effets"]["douleur"])
+	var boite_avant := float(Net.status["effets"]["boite"])
+	Net.request_use(int(_item("antidouleur")["uid"]))
+	await _wait(0.3)
+	_check("un antidouleur : la douleur tombe (%.2f -> %.2f), la boiterie reste" % [douleur_avant, float(Net.status["effets"]["douleur"])], float(Net.status["effets"]["douleur"]) < douleur_avant * 0.5 and float(Net.status["effets"]["boite"]) == boite_avant and int(_item("antidouleur")["etat"]["q"]) == 5)
+	ui.close()
+	# La sauvegarde garde les blessures telles quelles.
+	srv.save()
+	var relu: Dictionary = str_to_var(FileAccess.get_file_as_string(srv.save_file))
+	var plaies_relues: Array = relu["players"][Net.my_name]["corps"]["plaies"]
+	_check("la sauvegarde garde les blessures (%d)" % plaies_relues.size(), plaies_relues.size() == (corps["plaies"] as Array).size() and plaies_relues.any(func(w: Dictionary) -> bool: return w["genre"] == "fracture" and w["attelle"] == true))
+
+
+## À deux, côté hôte : mordu au bras gauche, il attend qu'un autre joueur vienne le soigner.
+func _blesse() -> void:
+	if not _host_only():
+		return
+	var srv: Node = Net.server
+	var moi: Dictionary = srv.players[Net.my_name]
+	var corps: Dictionary = moi["corps"]
+	var morsure: Dictionary = Wounds.add(corps, "bras_g", "morsure", 0.7, moi["profil"])
+	srv._send_status(1)
+	var t := 0.0
+	while Net.players.size() < 2 and t < 60.0:
+		await _wait(0.5)
+		t += 0.5
+	_check("un second joueur a rejoint", Net.players.size() == 2)
+	t = 0.0
+	while morsure["pans"] == "" and t < 60.0:
+		await _wait(0.5)
+		t += 0.5
+	await _wait(0.5)
+	_check("l'autre joueur a panse la morsure", morsure["pans"] == "bandage")
+	_check("il l'avait nettoyee d'abord", float(morsure["sale"]) < 0.15)
+	_check("soigne par un autre, infirmier : le pansement tient mieux qu'un pansement fait seul (%.2f)" % float(morsure["pans_tenue"]), float(morsure["pans_tenue"]) > 1.5)
+	_check("l'hote est prevenu qu'on le soigne", _noticed("Ami te soigne."))
+	_check("son propre panneau montre le pansement", Wounds.describe_part(Net.status["corps"], "bras_g").contains("pansement propre"))
+	_check("rien ne lui a ete pris ni donne", _item("bandage").is_empty() and _item("bandes_sales").is_empty())
+	# On laisse à l'autre le temps de finir ses vérifications avant de fermer la partie.
+	t = 0.0
+	while Net.players.size() > 1 and t < 25.0:
+		await _wait(0.5)
+		t += 0.5
+
+
+## À deux, côté de celui qui a rejoint : il va vers l'hôte blessé, voit ses blessures, le nettoie
+## et le panse avec ses propres objets.
+func _soigneur() -> void:
+	_check("on n'est pas l'hote", Net.server == null)
+	_check("la trousse de l'infirmier est dans les poches", not _item("desinfectant").is_empty() and _count("bandage") == 2)
+	_check("soi-meme, on n'a rien", (Net.status["corps"]["plaies"] as Array).is_empty())
+	var hote: Node3D = Net.world.player_node(1)
+	_check("l'hote est la", hote != null)
+	if hote == null:
+		return
+	var ui: Control = Net.world.hud.inventory
+	# De loin : on ne voit pas ses blessures et on ne peut pas le soigner.
+	var pres := hote.global_position
+	_goto(Vector3(pres.x, 0.2, pres.z + 30.0))
+	await _wait(5.0)
+	_check("de loin, on ne voit pas ses blessures", (Net.status.get("proches", {}) as Dictionary).is_empty())
+	Net.request("care", [int(_item("bandage")["uid"]), "bras_g", 1])
+	await _wait(0.6)
+	_check("de loin, le soin est refuse et rien n'est consomme", _noticed("tout près") and _count("bandage") == 2)
+	# Tout près : l'hôte montre ses blessures à celui qui peut le soigner.
+	_goto(Vector3(pres.x + 1.0, 0.2, pres.z))
+	var t := 0.0
+	while not (Net.status.get("proches", {}) as Dictionary).has(1) and t < 12.0:
+		await _wait(0.5)
+		t += 0.5
+	var proches: Dictionary = Net.status.get("proches", {})
+	_check("tout pres, on voit qui l'on peut soigner", proches.has(1) and proches[1]["nom"] == "Hote")
+	if not proches.has(1):
+		return
+	var lu: String = Wounds.describe_part(proches[1]["corps"], "bras_g")
+	_check("on lit sa blessure en mots (%s)" % lu, lu.begins_with("morsure") and lu.contains("souillée"))
+	ui.open()
+	ui.show_sante(true, 1)
+	_check("le panneau de sante montre l'hote", ui._sante_cible() == 1 and ui._sante_gens().size() == 2)
+	await _drop_on_part(ui, "desinfectant", "bras_g")
+	await _wait(0.4)
+	_check("desinfectant glisse sur son bras : une dose de moins chez nous", int(_item("desinfectant")["etat"]["q"]) == 3)
+	_check("le clic droit propose de le panser", await _menu_on_part(ui, "bras_g", "Panser"))
+	await _wait(0.6)
+	_check("un bandage de moins chez nous", _count("bandage") == 1)
+	lu = Wounds.describe_part(Net.status["proches"][1]["corps"], "bras_g")
+	_check("on voit son pansement (%s)" % lu, lu.contains("pansement propre") and not lu.contains("souillée"))
+	_check("notre corps n'a pas change", (Net.status["corps"]["plaies"] as Array).is_empty())
+	_check("le soin est annonce a celui qui soigne", _noticed("La plaie est propre") and _noticed("C'est pansé"))
+	ui.close()
+
+
+## Le panneau de santé avec plusieurs blessures, à tous les stades.
+func _vue_sante() -> void:
+	if Net.server == null:
+		return
+	var srv: Node = Net.server
+	var moi: Dictionary = srv.players[Net.my_name]
+	var corps: Dictionary = moi["corps"]
+	for type: String in ["sac_ecole", "bandage", "bandage", "desinfectant", "fil", "attelle", "antidouleur", "bandes", "eau", "plantain", "gants"]:
+		srv._give(moi, type, {}, 1)
+	var bras: Dictionary = Wounds.add(corps, "bras_g", "morsure", 0.85)
+	Wounds.treat(corps, "bras_g", Wounds.care_of("bandage"))
+	bras["pans_sale"] = 1.2
+	Wounds.add(corps, "jambe_d", "fracture", 0.7)
+	Wounds.treat(corps, "jambe_d", Wounds.care_of("attelle"))
+	Wounds.add(corps, "main_d", "coupure", 0.5)
+	var torse: Dictionary = Wounds.add(corps, "torse", "laceration", 0.8)
+	torse["inf"] = 45.0
+	torse["sang"] = 0.0
+	Wounds.add(corps, "tete", "contusion", 0.7)
+	var pied: Dictionary = Wounds.add(corps, "pied_g", "brulure", 0.4)
+	Wounds.treat(corps, "pied_g", Wounds.care_of("desinfectant"))
+	Wounds.treat(corps, "pied_g", Wounds.care_of("bandes"))
+	pied["soin"] = 0.3
+	moi["hp"] = 62.0
+	srv._send_status(1)
+	await _wait(0.5)
+	var ui: Control = Net.world.hud.inventory
+	ui.open()
+	ui.show_sante(true)
+	# Un bandage tenu au-dessus du bras gauche : la partie visée s'éclaire.
+	ui.press_left(ui._item_rect(_item("bandage")).get_center())
+	ui._mouse = ui.sante_part_center("bras_g") + Vector2(-4.0, 10.0)
+	ui.queue_redraw()
+	await _wait(0.5)
+	await _shot()
+
+
+## Le livre de premiers secours ouvert : le texte doit tenir dans la page.
+func _vue_livre() -> void:
+	var ui: Control = Net.world.hud.inventory
+	ui.open()
+	ui._book = "secours"
+	ui.queue_redraw()
+	await _wait(0.5)
+	await _shot()
 
 
 # --- Captures : rien n'est vérifié, on regarde l'image ---
@@ -1042,8 +1506,26 @@ func _item(type: String) -> Dictionary:
 	return {}
 
 
+## Prend un objet de ce type : celui qui traîne à vue dans le bâtiment où l'on est ; sinon on
+## fouille les meubles du bâtiment ; sinon on va chercher le plus proche, où qu'il soit.
 func _take(type: String) -> bool:
 	var id := _find(type)
+	var ici := Layout.building_at(_me().global_position)
+	if not ici.is_empty() and (id < 0 or not Layout.inside(ici, Net.world_items[id]["pos"])):
+		for i in Layout.furniture(ici).size():
+			var key := Layout.store_key(int(ici["id"]), i)
+			if Layout.store_at(key).is_empty():
+				continue
+			await _open(key)
+			var e := _stored(type)
+			if not e.is_empty():
+				Net.request("store_take", [int(e["uid"]), "auto", 0, 0, false, Grid.PANTALON, 0])
+				await _wait(0.35)
+				Net.world.hud.inventory.close()
+				await _wait(0.15)
+				return not _item(type).is_empty()
+		Net.world.hud.inventory.close()
+		await _wait(0.15)
 	if id < 0:
 		return false
 	var pos: Vector3 = Net.world_items[id]["pos"]
@@ -1103,3 +1585,371 @@ func _check(label: String, ok: bool) -> void:
 func _timeout() -> void:
 	print("TEST delai depasse : ECHEC")
 	get_tree().quit(maxi(_failed, 1) + 100)
+
+# --- Les meubles : fouiller, prendre, ranger ---
+
+## Un endroit où se tenir devant un meuble : contre lui, dans le bâtiment, hors des autres
+## meubles et des cloisons, du côté du milieu de la pièce si possible.
+func _devant(key: int) -> Vector3:
+	var m := Layout.store_at(key)
+	var b: Dictionary = m["b"]
+	var size: Vector3 = m["f"]["size"]
+	var p: Vector3 = m["f"]["pos"]
+	var obstacles := Layout.partitions(b)
+	for g: Dictionary in Layout.furniture(b):
+		obstacles.append([g["size"], g["pos"]])
+	var vers: Vector3 = (b["c"] as Vector3) - p
+	var cotes := [Vector3(1, 0, 0), Vector3(-1, 0, 0), Vector3(0, 0, 1), Vector3(0, 0, -1)]
+	cotes.sort_custom(func(u: Vector3, v: Vector3) -> bool: return u.dot(vers) > v.dot(vers))
+	for d: Vector3 in cotes:
+		var c := p + d * ((size.x if d.x != 0.0 else size.z) / 2.0 + 0.7)
+		var libre := Layout.inside(b, c, -0.45)
+		for o: Array in obstacles:
+			if absf(c.x - (o[1] as Vector3).x) < (o[0] as Vector3).x / 2.0 + 0.25 and absf(c.z - (o[1] as Vector3).z) < (o[0] as Vector3).z / 2.0 + 0.25:
+				libre = false
+		if libre:
+			return Vector3(c.x, 0.2, c.z)
+	return Layout.standing_spot(b, 0) + Vector3(0, 0.2, 0)
+
+
+## Numéro du premier meuble de ce genre dans un bâtiment, ou -1.
+func _meuble(b: Dictionary, genre: String) -> int:
+	var meubles := Layout.furniture(b)
+	for i in meubles.size():
+		if Containers.genre(meubles[i]) == genre:
+			return Layout.store_key(int(b["id"]), i)
+	return -1
+
+
+## Ouvre un meuble comme le ferait un joueur : se placer devant, le demander à l'hôte, attendre
+## d'en avoir tout vu ("tout" à faux : seulement qu'il s'ouvre). Renvoie ce qu'on y voit.
+func _open(key: int, tout := true) -> Array:
+	if Layout.store_at(key).is_empty():
+		return []
+	_goto(_devant(key))
+	await _wait(0.25)
+	Net.request("open_store", [key])
+	var t := 0.0
+	while t < 12.0 and (int(Net.store.get("key", -1)) != key or (tout and Net.store.get("reste", true))):
+		await _wait(0.1)
+		t += 0.1
+	if int(Net.store.get("key", -1)) != key:
+		return []
+	return Net.store.get("items", [])
+
+
+func _stored(type: String) -> Dictionary:
+	for e: Dictionary in Net.store.get("items", []):
+		if e["type"] == type:
+			return e
+	return {}
+
+
+## Attend que l'hôte ait répondu : le meuble ouvert est de nouveau à jour.
+func _settle() -> void:
+	await _wait(0.4)
+
+
+## Fouiller chez soi : viser, ouvrir, attendre, prendre, ranger, s'éloigner, revenir. Puis le
+## frigo, l'épicerie, et chez l'hôte : un second joueur sur le même meuble, les pillards, la bombe.
+func _fouille() -> void:
+	var ui: Control = Net.world.hud.inventory
+	var home := Layout.building(Layout.PLAYER_HOME)
+	var placard := _meuble(home, "placard")
+	var frigo := _meuble(home, "frigo")
+	_check("chez soi : un placard et un frigo", placard >= 0 and frigo >= 0)
+	_check("ce qui est range ne traine pas a vue", _find("conserve") < 0 or Layout.building_at(Net.world_items[_find("conserve")]["pos"]).get("id", -1) != Layout.PLAYER_HOME)
+
+	# Viser le placard : une invite, rien de plus. E l'ouvre.
+	_goto(_devant(placard))
+	await _wait(0.4)
+	var vu: Dictionary = await _aim(Layout.store_at(placard)["f"]["pos"])
+	_check("viser le placard (%s)" % [vu], vu.get("kind", "") == "furniture" and Layout.store_key(int(vu.get("building", -1)), int(vu.get("meuble", -1))) == placard)
+	Net.world.hud.show_target(vu, false)
+	_check("l'invite : « %s »" % Net.world.hud._prompt.text, Net.world.hud._prompt.text == "[E] Fouiller le placard")
+	_check("ferme tant qu'on n'a rien demande", Net.store.is_empty() and not ui.visible)
+	_me()._interact(vu, false)
+	await _wait(0.25)
+	_check("E : le placard s'ouvre a cote de l'inventaire", ui.visible and int(Net.store.get("key", -1)) == placard and Net.store.get("genre", "") == "placard")
+	_check("ca s'entend", _events.has("fouille"))
+	_check("on ne voit rien tout de suite", (Net.store.get("items", [1]) as Array).is_empty() and Net.store.get("reste", false))
+	var tailles := []
+	var t := 0.25
+	while Net.store.get("reste", false) and t < 10.0:
+		await _wait(0.1)
+		t += 0.1
+		var n: int = (Net.store.get("items", []) as Array).size()
+		if tailles.is_empty() or tailles[-1] != n:
+			tailles.append(n)
+	_check("le contenu se decouvre peu a peu (%s)" % [tailles], tailles.size() >= 4 and tailles[-1] == 4)
+	_check("en quelques secondes (%.1f s)" % t, t > 1.5 and t < 6.0)
+	_check("conserve, pain, couteau et casserole", not _stored("conserve").is_empty() and not _stored("pain").is_empty() and not _stored("couteau").is_empty() and not _stored("casserole").is_empty())
+	_check("la colonne du meuble tient dans le panneau", ui._panel_rect().encloses(ui._store_comps()[-1]) and ui._middle_rect().end.x < (ui._store_comps()[0] as Rect2).position.x)
+	_check("l'infobulle dit ce que c'est, sans chiffrer le poids", ui._store_label(_stored("conserve")).contains("Boîte de conserve") and not ui._store_label(_stored("conserve")).contains("kg"))
+
+	# Prendre : à la souris, du placard vers une poche ; puis par le clic droit.
+	var c := _stored("conserve")
+	ui.press_left(ui.store_cell_center(int(c["poche"]), int(c["x"]), int(c["y"])))
+	var libre := 1 if int(_item("telephone").get("poche", 0)) == 0 else 0    # la poche où n'est pas le téléphone
+	ui.release_left(ui.cell_center(Grid.PANTALON, libre, 0, 0))
+	await _settle()
+	_check("souris : conserve glissee du placard a la poche du pantalon", int(_item("conserve").get("dans", -9)) == Grid.PANTALON and int(_item("conserve").get("poche", -1)) == libre and _stored("conserve").is_empty())
+	var k := _stored("couteau")
+	ui.press_right(ui.store_cell_center(int(k["poche"]), int(k["x"]), int(k["y"])))
+	_check("clic droit : « Prendre »", ui._menu.size() == 1 and ui._menu[0]["label"] == "Prendre")
+	ui.press_left(ui._menu_pos + Vector2(10, 10))
+	await _settle()
+	_check("le couteau va dans la main", _item("couteau").get("slot", "") == "main" and _stored("couteau").is_empty())
+
+	# Ranger : glisser depuis une poche vers le meuble, puis déplacer à l'intérieur.
+	var tel := _item("telephone")
+	_check("un telephone en poche au depart", tel.get("slot", "") == "poche")
+	ui.press_left(ui.cell_center(int(tel["dans"]), int(tel["poche"]), int(tel["x"]), int(tel["y"])))
+	ui.release_left(ui.store_cell_center(1, 2, 2))
+	await _settle()
+	var range_ := _stored("telephone")
+	_check("souris : telephone range dans le compartiment de droite, en (2,2)", _item("telephone").is_empty() and int(range_.get("poche", -1)) == 1 and int(range_.get("x", -1)) == 2 and int(range_.get("y", -1)) == 2)
+	ui.press_left(ui.store_cell_center(1, 2, 2))
+	ui.release_left(ui.store_cell_center(1, 0, 0))
+	await _settle()
+	_check("souris : deplace dans le meuble, en (0,0)", int(_stored("telephone").get("x", -1)) == 0 and int(_stored("telephone").get("y", -1)) == 0)
+	var pain := _stored("pain")
+	Net.request("store_move", [int(_stored("telephone")["uid"]), int(pain["poche"]), int(pain["x"]), int(pain["y"]), false])
+	Net.request("store_take", [999999, "auto", 0, 0, false, Grid.PANTALON, 0])
+	Net.request("store_put", [999999, 0, 0, 0, false])
+	Net.request("store_move", [int(pain["uid"]), 7, 0, 0, false])
+	await _settle()
+	_check("chevauchement, objet ou compartiment qui n'existe pas : refuse", int(_stored("telephone").get("poche", -1)) == 1 and int(_stored("pain")["poche"]) == int(pain["poche"]) and (Net.store["items"] as Array).size() == 3)
+	ui.press_right(ui.cell_center(Grid.PANTALON, libre, 0, 0))
+	_check("clic droit sur ce qu'on porte : « Mettre dans le placard »", ui._menu.any(func(e: Dictionary) -> bool: return e["label"] == "Mettre dans le placard"))
+	ui.press_left(Vector2(5, 5))
+
+	# S'éloigner : tout se referme. De loin, on n'ouvre rien.
+	_goto(Layout.doorstep(home, -1.0))
+	await _wait(0.6)
+	_check("on s'eloigne : le placard se referme, et l'inventaire avec", Net.store.is_empty() and not ui.visible)
+	Net.request("open_store", [placard])
+	Net.request("open_store", [-4])
+	Net.request("open_store", [Layout.store_key(Layout.PLAYER_HOME, 0)])
+	await _settle()
+	_check("de loin, ou sur un meuble qui ne s'ouvre pas : rien", Net.store.is_empty())
+
+	# Revenir : tout y est, et ce qu'on a déjà fouillé se voit d'emblée.
+	var revus: Array = await _open(placard, false)
+	_check("revenu : deja fouille, tout se voit d'emblee (%d objets)" % revus.size(), revus.size() == 3)
+	_check("le telephone range est toujours la, a sa place", int(_stored("telephone").get("poche", -1)) == 1 and int(_stored("telephone").get("x", -1)) == 0)
+	Net.request("store_take", [int(_stored("pain")["uid"]), "auto", 0, 0, false, Grid.PANTALON, 0])
+	await _settle()
+	_check("pain pris", not _item("pain").is_empty())
+	ui.close()
+	await _settle()
+	_check("fermer l'inventaire referme le meuble", Net.store.is_empty())
+
+	# Le frigo : la bouteille d'eau y attend ; le pain qu'on y range se garde.
+	var au_frais: Array = await _open(frigo)
+	_check("au frigo : la bouteille d'eau (%d objet)" % au_frais.size(), au_frais.size() == 1 and not _stored("eau").is_empty())
+	Net.world.hud.show_target(await _aim(Layout.store_at(frigo)["f"]["pos"]), false)
+	Net.request("store_put", [int(_item("pain")["uid"]), -1, 0, 0, false])
+	await _settle()
+	_check("pain range au frigo", _item("pain").is_empty() and not _stored("pain").is_empty())
+	var avant := float(_stored("pain")["etat"]["frais"])
+	var t0 := Net.time
+	if Net.server != null:
+		Net.server.time_factor = 40.0
+	await _wait(5.0)
+	if Net.server != null:
+		Net.server.time_factor = 1.0
+	ui.close()
+	await _settle()
+	await _open(frigo)
+	var gagne := float(_stored("pain")["etat"]["frais"]) - avant
+	var passe := Net.time - t0
+	_check("avec du courant, le pain du frigo se garde (%.0f min passees, %.0f min gagnees)" % [passe / 60.0, gagne / 60.0], gagne > passe * 0.5 and gagne < passe + (0.0 if Net.server != null else 60.0))    # chez un client, l'heure arrive par à-coups
+
+	# L'épicerie : ce qui est en rayon se paie tant que la vie est normale.
+	var epicerie := Layout.nearest_building("magasin", Vector3.ZERO)
+	var argent := int(Net.status.get("argent", 0))
+	var achete := false
+	for i in Layout.furniture(epicerie).size():
+		var key := Layout.store_key(int(epicerie["id"]), i)
+		for e: Dictionary in await _open(key):
+			if not achete and e.get("vente", false) and int(Items.TYPES[e["type"]].get("prix", 0)) > 0 and not Items.is_weapon(e["type"]):
+				_check("en rayon : l'infobulle donne le prix", ui._store_label(e).contains("€"))
+				Net.request("store_take", [int(e["uid"]), "auto", 0, 0, false, Grid.PANTALON, 0])
+				await _settle()
+				achete = int(Net.status.get("argent", 0)) == argent - int(Items.TYPES[e["type"]]["prix"])
+		if achete:
+			break
+	_check("a l'epicerie, prendre en rayon coute son prix (%d -> %d)" % [argent, int(Net.status.get("argent", 0))], achete)
+	ui.close()
+	await _settle()
+
+	if Net.server != null:
+		await _fouille_hote(placard, frigo)
+	_goto(Layout.player_spawn(1))
+	await _wait(1.0)
+
+
+## Ce que seul l'hôte peut vérifier : la coupure de courant, deux joueurs sur un meuble, le
+## trait Fouineur, le noir, les pillards, la bombe.
+func _fouille_hote(placard: int, frigo: int) -> void:
+	var server = Net.server
+	var home := Layout.building(Layout.PLAYER_HOME)
+	# Sans courant, porte fermée : le pain du frigo tourne plus vite qu'à l'air.
+	var pain: Dictionary = Containers.find(server.stores[frigo], int(_open_find(server.stores[frigo], "pain")))
+	var avant := float(pain["etat"]["frais"])
+	server.flags["courant"] = false
+	server._keep_cold(3600.0)
+	_check("sans courant, le frigo ferme gate plus vite (%.0f min perdues en une heure)" % ((avant - float(pain["etat"]["frais"])) / 60.0), float(pain["etat"]["frais"]) < avant)
+	server.flags["courant"] = true
+	server._keep_cold(3600.0)
+	_check("le courant revenu, il conserve de nouveau", float(pain["etat"]["frais"]) > avant)
+
+	# Un second joueur sur le même placard : l'hôte arbitre, le premier servi a l'objet.
+	Net.players[2] = {"name": "Bis", "weapon": "", "dead": false}
+	server.player_data("Bis")
+	Net.states[2] = {"pos": _devant(placard), "yaw": 0.0, "pitch": 0.0, "speed": 0.0, "crouch": false}
+	await _open(placard)
+	server.open_store(2, placard)
+	_check("deux joueurs fouillent le meme placard", server._sessions.has(1) and server._sessions.has(2) and int(server._sessions[2]["key"]) == placard)
+	var casserole := int(_stored("casserole")["uid"])
+	server.store_take(2, casserole, "auto", 0, 0, false, Grid.PANTALON, 0)
+	await _settle()
+	_check("l'autre prend la casserole : elle disparait sous mes yeux", _stored("casserole").is_empty() and server.players["Bis"]["items"].any(func(it: Dictionary) -> bool: return int(it["uid"]) == casserole))
+	Net.request("store_take", [casserole, "auto", 0, 0, false, Grid.PANTALON, 0])
+	await _settle()
+	_check("trop tard pour moi : un seul l'a", _item("casserole").is_empty())
+	var veste := {}
+	for it: Dictionary in server.players["Bis"]["items"]:
+		if it["type"] == "veste":
+			veste = it
+	server.store_put(2, int(veste.get("uid", -1)), 0, 0, 0, false)
+	await _settle()
+	_check("ce qu'il range, je le vois aussitot", not _stored("veste").is_empty())
+	Net.states[2]["pos"] = Vector3(0, 0, 0)
+	await _wait(0.3)
+	_check("il s'eloigne : c'est referme pour lui, pas pour moi", not server._sessions.has(2) and server._sessions.has(1))
+	Net.players.erase(2)
+	Net.states.erase(2)
+	Net.world.hud.inventory.close()
+	await _settle()
+
+	# Le noir et l'habitude : une étagère d'un voisin, fouillée de jour puis à tâtons.
+	var voisin := Layout.building(1)
+	var etagere := _meuble(voisin, "etagere")
+	var n: int = (server.stores.get(etagere, []) as Array).size()
+	_check("l'etagere du voisin contient quelque chose (%d)" % n, n >= 2)
+	var t := Time.get_ticks_msec()
+	await _open(etagere)
+	var de_jour := (Time.get_ticks_msec() - t) / 1000.0
+	Net.world.hud.inventory.close()
+	await _settle()
+	server.fouilles.erase(etagere)
+	var heure: float = server.time
+	server.time = Clock.DAY + 2.0 * Clock.HOUR
+	server.flags["courant"] = false
+	t = Time.get_ticks_msec()
+	await _open(etagere)
+	var de_nuit := (Time.get_ticks_msec() - t) / 1000.0
+	Net.world.hud.inventory.close()
+	await _settle()
+	_check("la nuit, sans courant ni lampe, la fouille est plus lente (%.1f s de jour, %.1f s a tatons)" % [de_jour, de_nuit], de_nuit > de_jour * 1.4)
+	server.fouilles.erase(etagere)
+	server.flags["courant"] = true
+	server.time = heure
+	server.players[Net.my_name]["profil"]["traits"] = ["fouineur"]
+	t = Time.get_ticks_msec()
+	await _open(etagere)
+	var fouineur := (Time.get_ticks_msec() - t) / 1000.0
+	server.players[Net.my_name]["profil"]["traits"] = []
+	Net.world.hud.inventory.close()
+	await _settle()
+	_check("le fouineur va plus vite (%.1f s)" % fouineur, fouineur < de_jour - 0.2)
+
+	# Les pillards vident aussi les meubles ; la bombe détruit ce qui était rangé.
+	var total := func(b: Dictionary) -> int:
+		var somme := 0
+		for id in server.items:
+			if Layout.inside(b, server.items[id]["pos"]):
+				somme += 1
+		for key: int in server._store_keys(int(b["id"])):
+			somme += (server.stores[key] as Array).size()
+		return somme
+	var range_total := func(b: Dictionary) -> int:
+		var somme := 0
+		for key: int in server._store_keys(int(b["id"])):
+			somme += (server.stores[key] as Array).size()
+		return somme
+	var cible := Layout.nearest_building("superette", Vector3(520, 0, 0))
+	var a0: int = total.call(cible)
+	var r0: int = range_total.call(cible)
+	for i in 10:
+		server._loot_building(int(cible["id"]))
+	_check("dix pillages a la superette : dix objets de moins (%d -> %d), pris aussi dans les meubles (%d -> %d)" % [a0, total.call(cible), r0, range_total.call(cible)],
+		total.call(cible) == a0 - 10 and range_total.call(cible) < r0)
+	var r1: int = range_total.call(cible)
+	server.strike(cible["c"], int(cible["id"]))
+	await _wait(0.3)
+	_check("une bombe sur la superette : ce qui etait range est en grande partie perdu (%d -> %d)" % [r1, range_total.call(cible)], Net.ruins.has(int(cible["id"])) and range_total.call(cible) < r1 * 0.6)
+	server.save()
+
+
+func _open_find(contenu: Array, type: String) -> int:
+	for e: Dictionary in contenu:
+		if e["type"] == type:
+			return int(e["uid"])
+	return -1
+
+
+## Après "fouille" et relance de l'hôte : ce qu'on a rangé est resté rangé.
+func _fouille_suite() -> void:
+	var home := Layout.building(Layout.PLAYER_HOME)
+	var placard := _meuble(home, "placard")
+	var frigo := _meuble(home, "frigo")
+	_check("conserve toujours en poche, couteau toujours en main", _item("conserve").get("slot", "") == "poche" and _item("couteau").get("slot", "") == "main")
+	var revus: Array = await _open(placard, false)
+	_check("le placard se rouvre d'emblee : il a deja ete fouille (%d objets)" % revus.size(), revus.size() >= 1 and not _stored("telephone").is_empty())
+	_check("le telephone est toujours a sa place", int(_stored("telephone").get("poche", -1)) == 1 and int(_stored("telephone").get("x", -1)) == 0 and int(_stored("telephone").get("y", -1)) == 0)
+	_check("la conserve et le couteau pris n'y sont pas revenus", _stored("conserve").is_empty() and _stored("couteau").is_empty())
+	await _open(frigo)
+	_check("au frigo : l'eau, et le pain qu'on y a range", not _stored("eau").is_empty() and not _stored("pain").is_empty())
+	_check("le pain y est encore bon", not Items.is_spoiled(_stored("pain").get("etat", {}), Net.time))
+	Net.world.hud.inventory.close()
+	await _settle()
+
+
+## Capture : le placard de la maison ouvert à côté de l'inventaire.
+func _vue_fouille() -> void:
+	var home := Layout.building(Layout.PLAYER_HOME)
+	if Net.server != null:
+		var moi: Dictionary = Net.server.players[Net.my_name]
+		for type: String in ["sac_ecole", "bandage", "lampe", "barre", "piles", "briquet", "riz"]:
+			Net.server._give(moi, type, {}, 1)
+		# Un placard un peu garni, pour l'image.
+		var contenu: Array = Net.server.stores[_meuble(home, "placard")]
+		for type: String in ["riz", "soda", "allumettes", "bouteille", "ouvre_boite", "conserve"]:
+			var spot := Containers.find_spot("placard", contenu, type, Grid.AUCUN, 1)
+			if not spot.is_empty():
+				var e := {"uid": Net.server.next_id, "type": type, "etat": Items.new_state(type, Net.server.time)}
+				Net.server.next_id += 1
+				e.merge(spot)
+				contenu.append(e)
+		Net.server._send_status(1)
+	await _wait(1.0)
+	var placard := _meuble(home, "placard")
+	_goto(_devant(placard))
+	await _wait(0.5)
+	var vu: Dictionary = await _aim(Layout.store_at(placard)["f"]["pos"])
+	_me()._interact(vu, false)
+	var t := 0.0
+	while t < 60.0 and (Net.store.is_empty() or Net.store.get("reste", true)):
+		await _wait(0.2)
+		t += 0.2
+	var ui: Control = Net.world.hud.inventory
+	Net.request("store_take", [int(_stored("couteau").get("uid", -1)), "main", 0, 0, false, Grid.PANTALON, 0])
+	await _wait(0.5)
+	if not _stored("pain").is_empty():
+		ui._mouse = ui._store_item_rect(_stored("pain")).get_center()
+	ui.queue_redraw()
+	await _wait(0.5)
+	await _shot()

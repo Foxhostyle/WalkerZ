@@ -6,8 +6,13 @@ extends RefCounted
 const CELL := 0.4
 const RADIUS := 0.3   # demi-largeur d'un personnage
 
+const WINDOW_COST := 5.0   # enjamber une fenêtre coûte : à trajet égal, on prend la porte
+
 var rect := Rect2()
 var grid := AStarGrid2D.new()
+
+var _windows: Dictionary = {}   # id de fenêtre -> cases du mur qu'elle traverse
+var _open: Dictionary = {}      # id -> vrai : brisée ou ouverte, sans planche
 
 
 ## "solids" : [taille, centre] ; "doors" : positions au sol des portes, toujours franchissables.
@@ -44,6 +49,43 @@ func build(zone_rect: Rect2, solids: Array, doors: Array) -> void:
 				grid.set_point_solid(c, false)
 
 
+## Déclare une fenêtre (après build) : "pos" au sol dans l'axe du mur, "n" vers le dehors.
+## Elle reste un mur tant qu'on ne dit pas qu'elle est franchissable (set_window_open).
+func add_window(id: int, pos: Vector3, n: Vector3) -> void:
+	var cells: Array[Vector2i] = []
+	# Par demi-cases : un mur posé juste sur une limite de case en ferait sauter une.
+	for k in range(-5, 6):
+		var c := _cell(pos + n * (float(k) * CELL * 0.5))
+		if grid.is_in_boundsv(c) and grid.is_point_solid(c) and not cells.has(c):
+			cells.append(c)
+			grid.set_point_weight_scale(c, WINDOW_COST)
+	_windows[id] = cells
+
+
+## Une fenêtre devient franchissable (brisée ou ouverte, sans planche), ou cesse de l'être.
+func set_window_open(id: int, open: bool) -> void:
+	if not _windows.has(id):
+		return
+	if open:
+		_open[id] = true
+	else:
+		_open.erase(id)
+
+
+func window_open(id: int) -> bool:
+	return _open.has(id)
+
+
+func has_window(id: int) -> bool:
+	return _windows.has(id)
+
+
+func _carve_windows(on: bool) -> void:
+	for id in _open:
+		for c: Vector2i in _windows[id]:
+			grid.set_point_solid(c, not on)
+
+
 func contains(pos: Vector3) -> bool:
 	return rect.has_point(Vector2(pos.x, pos.z))
 
@@ -78,8 +120,18 @@ func nearest_free(pos: Vector3) -> Vector3:
 
 
 ## Trajet de "from" à "to" : points de passage au sol, sans le point de départ.
-## Vide si aucun chemin n'existe.
-func path(from: Vector3, to: Vector3) -> PackedVector3Array:
+## Vide si aucun chemin n'existe. "par_fenetres" : le trajet peut enjamber les fenêtres
+## franchissables (les morts le font ; les habitants passent par les portes).
+func path(from: Vector3, to: Vector3, par_fenetres := false) -> PackedVector3Array:
+	if not par_fenetres or _open.is_empty():
+		return _path(from, to)
+	_carve_windows(true)
+	var out := _path(from, to)
+	_carve_windows(false)
+	return out
+
+
+func _path(from: Vector3, to: Vector3) -> PackedVector3Array:
 	var a := _cell(nearest_free(from))
 	var b := _cell(nearest_free(to))
 	var out := PackedVector3Array()

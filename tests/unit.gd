@@ -9,6 +9,7 @@ const Clock := preload("res://scripts/sim/clock.gd")
 const Timeline := preload("res://scripts/sim/timeline.gd")
 const Traits := preload("res://scripts/traits.gd")
 const Body := preload("res://scripts/sim/body.gd")
+const Wounds := preload("res://scripts/sim/wounds.gd")
 const Gestes := preload("res://scripts/gestes.gd")
 const Recipes := preload("res://scripts/recipes.gd")
 const Items := preload("res://scripts/items.gd")
@@ -18,6 +19,9 @@ const Towns := preload("res://scripts/towns.gd")
 const NavGrid := preload("res://scripts/sim/navgrid.gd")
 const Population := preload("res://scripts/sim/population.gd")
 const Forest := preload("res://scripts/sim/forest.gd")
+const Containers := preload("res://scripts/sim/containers.gd")
+const Horde := preload("res://scripts/sim/horde.gd")
+const Windows := preload("res://scripts/sim/windows.gd")
 
 var _failed := 0
 var _checks := 0
@@ -30,11 +34,15 @@ func _initialize() -> void:
 	var tests := [
 		"test_clock", "test_timeline", "test_traits",
 		"test_body_needs", "test_body_cold", "test_body_infection", "test_body_words",
+		"test_wounds_kinds", "test_wounds_healing", "test_wounds_dressing", "test_wounds_infection", "test_wounds_bite",
+		"test_wounds_fracture", "test_wounds_clothes", "test_wounds_effects", "test_wounds_care", "test_wounds_words",
 		"test_gestes", "test_items", "test_grid_pockets", "test_grid_bags", "test_grid_weight", "test_grid_migration", "test_recipes_data", "test_recipes_find", "test_recipes_books",
 		"test_layout_buildings", "test_layout_zones", "test_layout_doors_furniture", "test_layout_spawns", "test_layout_loot", "test_layout_towns",
+		"test_containers_grids", "test_containers_loot", "test_containers_search", "test_containers_cold",
 		"test_navgrid", "test_navgrid_world",
 		"test_population_start", "test_population_epidemic", "test_population_cure", "test_population_fight",
 		"test_population_flee", "test_population_arrivals", "test_population_pets",
+		"test_horde_varietes", "test_horde_coups", "test_horde_donnees", "test_windows_places", "test_windows_etats", "test_windows_chemins",
 		"test_forest_terrain", "test_forest_trees", "test_forest_gather", "test_forest_sight", "test_forest_steer",
 	]
 	for extra: String in _extra_tests():
@@ -444,7 +452,7 @@ func test_gestes() -> bool:
 
 func test_items() -> bool:
 	var usages := ["coupe", "frappe", "scie", "feu", "lie", "ouvre", "savoir", "centrifuge"]
-	var soins := ["bandage", "desinfectant", "antibio", "thermometre"]
+	var soins := ["bandage", "desinfectant", "antibio", "thermometre", "suture", "attelle", "antidouleur"]
 	ok(Items.TYPES.size() > 50, "le catalogue est là")
 	for type: String in Items.TYPES:
 		var info: Dictionary = Items.TYPES[type]
@@ -737,6 +745,9 @@ func test_recipes_books() -> bool:
 		"collecteur": ["scout", ["bâche", "seau", "corde", "tournant"]],
 		"barricade": ["bricolage", ["porte fermée", "planche", "trois clous", "marteau", "frappe"]],
 		"alarme": ["bricolage", ["deux boîtes", "corde", "enroulant"]],
+		"attelle": ["os", ["attelle", "deux bâtons", "bande de tissu", "en tournant"]],
+		"attelle_lien": ["os", ["corde", "ruban adhésif"]],
+		"bouillir_bandes": ["secours", ["bandes sales", "bouillir", "casserole d'eau", "feu", "tournant"]],
 		"remede": ["aubrac", ["sang", "réactif", "centrifugeuse", "notes", "courant", "remuant"]],
 	}
 	# Celles qu'aucun livre n'explique aujourd'hui (à découvrir en essayant).
@@ -1071,7 +1082,8 @@ func test_layout_loot() -> bool:
 
 	var remede := {"echantillon": "hopital", "reactif": "usine", "notes": "universite", "centrifugeuse": "caserne"}
 	for graine in 12:
-		var objets := Layout.initial_items(graine)
+		var butin := Layout.initial_loot(graine)
+		var objets: Array = butin["vue"]
 		ok(objets.size() > 150, "graine %d : du butin partout (%d objets)" % [graine, objets.size()])
 		var compte := {}
 		var endroits := {}
@@ -1109,6 +1121,13 @@ func test_layout_loot() -> bool:
 			if o.has("livre"):
 				ok(type == "livre" and Recipes.LIVRES.has(o["livre"]), "graine %d : un livre désigné existe" % graine)
 		ok(pourri == 0, "graine %d : chaque objet existe, est dans un bâtiment, bien posé, seul à sa place (%d défauts)" % [graine, pourri])
+		# Le reste du butin est rangé dans les meubles (voir test_containers_loot).
+		for key: int in butin["meubles"]:
+			for e: Dictionary in butin["meubles"][key]:
+				compte[e["type"]] = int(compte.get(e["type"], 0)) + 1
+				par_batiment[key / 100] = int(par_batiment.get(key / 100, 0)) + 1
+				if key / 100 == Layout.PLAYER_HOME:
+					chez_soi.append(e["type"])
 		for type: String in remede:
 			ok(compte.get(type, 0) == 1, "graine %d : un seul « %s » au monde (%d)" % [graine, type, compte.get(type, 0)])
 		ok(compte.get("remede", 0) == 0, "graine %d : le remède ne se trouve pas, il se fabrique" % graine)
@@ -1134,8 +1153,12 @@ func test_layout_loot() -> bool:
 	# Sur beaucoup de mondes, le butin tiré suit les tables : tout ce qui est prévu sort un jour.
 	var sortis := {}
 	for graine in 40:
-		for o: Dictionary in Layout.initial_items(graine):
+		var butin := Layout.initial_loot(graine)
+		for o: Dictionary in butin["vue"]:
 			sortis[o["type"]] = true
+		for key: int in butin["meubles"]:
+			for e: Dictionary in butin["meubles"][key]:
+				sortis[e["type"]] = true
 	for kind: String in Layout.BUTIN:
 		for e: Array in Layout.BUTIN[kind]:
 			ok(sortis.has(e[0]), "« %s » finit par sortir dans un monde ou un autre" % e[0])
@@ -1681,7 +1704,7 @@ func test_population_epidemic() -> bool:
 	ok(pop.of_kind("zombie").size() >= contamines.size(), "au moins autant de zombies que de contaminés du matin (%d pour %d)" % [pop.of_kind("zombie").size(), contamines.size()])
 	ok(_count_events(jour + soir, "meurt") >= releves.size(), "on meurt avant de se relever")
 	for a: Dictionary in pop.of_kind("zombie"):
-		ok(float(a["hp"]) == Population.ZOMBIE_HP and a.has("age") and a.has("rapide") and a.has("nom"), "un relevé garde son nom et gagne la vie d'un zombie")
+		ok(float(a["hp"]) == float(a["hp_max"]) and float(a["hp_max"]) >= 50.0 and a.has("genre") and a.has("age") and a.has("rapide") and a.has("nom"), "un relevé garde son nom et gagne la solidité d'un zombie, selon sa carrure")
 		ok(float(a["age"]) <= annonce + 3.0 * Clock.HOUR - Clock.START, "son âge compte depuis qu'il s'est relevé")
 
 	# La panique : les fuyards quittent la vallée, les autres se terrent ou pillent.
@@ -1765,11 +1788,12 @@ func test_population_fight() -> bool:
 	ok(ordre == ["malade", "meurt", "releve"], "puis malade, mort, relevé, dans cet ordre (%s)" % str(ordre))
 	ok(a["kind"] == "zombie" and pop.alive_count("zombie") == 1 and pop.alive_count("civil") == 0, "c'est un zombie maintenant")
 	pop.hurt_civil(id, 50.0)
-	ok(float(a["hp"]) == Population.ZOMBIE_HP, "hurt_civil ne touche pas un zombie")
+	ok(float(a["hp"]) == float(a["hp_max"]), "hurt_civil ne touche pas un zombie")
 
-	# Un zombie encaisse cent points, meurt, puis disparaît au bout de deux jours.
-	ok(not pop.hurt_zombie(id, 60.0) and pop.is_alive(id), "soixante points : encore debout")
-	ok(pop.hurt_zombie(id, 60.0) and not pop.is_alive(id), "cent vingt : abattu")
+	# Un zombie encaisse ce que sa carrure permet, meurt, puis disparaît au bout de deux jours.
+	var carrure := float(a["hp_max"])
+	ok(not pop.hurt_zombie(id, carrure * 0.6) and pop.is_alive(id), "six dixièmes de sa vie : encore debout")
+	ok(pop.hurt_zombie(id, carrure * 0.6) and not pop.is_alive(id), "le double : abattu")
 	ok(not pop.hurt_zombie(id, 60.0), "on ne tue pas deux fois")
 	ok(not pop.hurt_zombie(999, 60.0) and not pop.hurt_corpse(999, 60.0), "numéro inconnu : rien")
 	pop.hurt_civil(999, 60.0)
@@ -2727,4 +2751,1561 @@ func test_forest_steer() -> bool:
 		ok(res[0], "de %s à %s : arrivé" % [tr[0], tr[1]])
 		ok(float(res[1]) < droit * 1.35 + 3.0, "de %s à %s : sans grand détour (%.0f m pour %.0f m)" % [tr[0], tr[1], float(res[1]), droit])
 		ok(not res[2], "de %s à %s : sans traverser un tronc" % [tr[0], tr[1]])
+	return true
+
+# --- Les meubles qui s'ouvrent (sim/containers.gd) ---
+
+func _entry(uid: int, type: String, poche: int, x: int, y: int, rot := false, etat := {}) -> Dictionary:
+	return {"uid": uid, "type": type, "poche": poche, "x": x, "y": y, "rot": rot, "etat": etat}
+
+
+## Vrai si chaque objet d'un meuble tient à sa place sans chevaucher les autres.
+func _store_sound(genre: String, contenu: Array) -> bool:
+	var pose := []
+	for i in contenu.size():
+		var e: Dictionary = contenu[i]
+		if not Containers.can_place(genre, pose, e["type"], int(e["poche"]), int(e["x"]), int(e["y"]), bool(e["rot"])):
+			return false
+		var copie := e.duplicate()
+		copie["uid"] = i
+		pose.append(copie)
+	return true
+
+
+func test_containers_grids() -> bool:
+	# Chaque genre de meuble : un nom, une invite, des compartiments qui tiennent à l'écran.
+	for genre: String in Containers.MEUBLES:
+		var info: Dictionary = Containers.MEUBLES[genre]
+		ok(str(info["nom"]) != "" and Containers.prompt(genre).begins_with("[E] Fouiller "), "%s : un nom et une invite" % genre)
+		ok(float(info["bruit"]) >= 2.0 and float(info["bruit"]) <= 6.0, "%s : s'ouvre avec un petit bruit" % genre)
+		ok(int(info["objets"][0]) <= int(info["objets"][1]) and int(info["objets"][1]) <= 6, "%s : quelques objets au départ" % genre)
+		var poches := Containers.pockets(genre)
+		ok(not poches.is_empty() and poches.size() <= 3, "%s : un à trois compartiments" % genre)
+		var lignes := 0
+		for comp: Dictionary in poches:
+			var cases: Vector2i = comp["cases"]
+			ok(str(comp["nom"]) != "" and cases.x >= 1 and cases.x <= 6 and cases.y >= 1, "%s : compartiment « %s » de six cases de large au plus" % [genre, comp["nom"]])
+			lignes += cases.y
+		ok(lignes <= 10, "%s : tient en hauteur dans le panneau (%d rangées)" % [genre, lignes])
+		ok(Containers.capacity(genre) >= 3 and Containers.capacity(genre) <= 40, "%s : de 3 à 40 cases (%d)" % [genre, Containers.capacity(genre)])
+		for type: String in info.get("garde", []) + info.get("sauf", []):
+			ok(Items.TYPES.has(type), "%s : objet connu (« %s »)" % [genre, type])
+		for e: Array in info.get("defaut", []):
+			ok(Items.TYPES.has(e[0]) and int(e[1]) > 0, "%s : table par défaut valable (« %s »)" % [genre, e[0]])
+			ok(not Containers.find_spot(genre, [], e[0]).is_empty(), "%s : « %s » y tient" % [genre, e[0]])
+		ok(not info.has("garde") or info.has("defaut"), "%s : un meuble difficile a sa propre table de butin" % genre)
+	ok(Containers.capacity("placard") == 18 and Containers.capacity("armoire") == 24 and Containers.capacity("rayon") == 36 and Containers.capacity("chevet") == 4, "capacités : placard 18, armoire 24, rayonnage 36, chevet 4")
+	ok(Containers.is_cold("frigo") and not Containers.is_cold("placard") and not Containers.is_cold("armoire"), "seul le frigo garde au froid")
+	ok(Containers.pockets("inconnu").is_empty() and Containers.prompt("lit") == "", "un genre inconnu n'a ni compartiment ni invite")
+
+	# Tous les meubles du plan : ils s'ouvrent, ou ce sont ceux où il n'y a rien à ranger.
+	var fermes := ["table", "lit", "lit2", "lit_hopital", "evier", "canape", "machine", "cuve", "generateur"]
+	for nom: String in Towns.MEUBLES:
+		ok(Containers.MEUBLES.has(nom) != fermes.has(nom), "meuble « %s » : il s'ouvre, ou il est de ceux qui ne s'ouvrent pas" % nom)
+	var vus := {}
+	for b: Dictionary in Layout.buildings():
+		var meubles := Layout.furniture(b)
+		ok(meubles.size() < 100, "%s : moins de cent meubles (le numéro d'un meuble en dépend)" % _name_of(b))
+		for i in meubles.size():
+			var genre := Containers.genre(meubles[i])
+			var key := Layout.store_key(int(b["id"]), i)
+			var m := Layout.store_at(key)
+			ok((genre == "") == m.is_empty(), "%s : meuble n° %d retrouvé par son numéro" % [_name_of(b), i])
+			if not m.is_empty():
+				ok(int(m["b"]["id"]) == int(b["id"]) and m["f"] == meubles[i] and m["genre"] == genre, "%s : c'est bien lui" % _name_of(b))
+				vus[genre] = true
+		if Layout.is_home(b):
+			var genres := meubles.map(func(f: Dictionary) -> String: return Containers.genre(f))
+			ok(genres.has("placard") and (genres.has("frigo") or b["kind"] == "immeuble"), "%s : une maison a un placard et un frigo, un immeuble des placards" % _name_of(b))
+	ok(vus.size() == Containers.MEUBLES.size(), "chaque genre de meuble existe quelque part dans la vallée (%d sur %d)" % [vus.size(), Containers.MEUBLES.size()])
+	ok(Layout.store_at(-1).is_empty() and Layout.store_at(99999999).is_empty() and Layout.store_at(Layout.store_key(Layout.PLAYER_HOME, 99)).is_empty(), "un numéro qui ne désigne rien ne désigne rien")
+
+	# Ranger : les bords, le chevauchement, la rotation, les objets longs.
+	ok(Containers.can_place("placard", [], "conserve", 0, 0, 0, false), "une conserve dans un placard vide")
+	ok(Containers.can_place("placard", [], "conserve", 1, 2, 2, false), "dans le coin du second compartiment")
+	ok(not Containers.can_place("placard", [], "conserve", 0, 3, 0, false) and not Containers.can_place("placard", [], "conserve", 0, 0, 3, false), "pas hors de la grille")
+	ok(not Containers.can_place("placard", [], "conserve", 2, 0, 0, false) and not Containers.can_place("placard", [], "conserve", -1, 0, 0, false), "pas dans un compartiment qui n'existe pas")
+	ok(not Containers.can_place("placard", [], "conserve", 0, -1, 0, false), "pas de case négative")
+	ok(not Containers.can_place("placard", [], "inconnu", 0, 0, 0, false) and not Containers.can_place("placard", [], "feu", 0, 0, 0, false), "ni objet inconnu, ni feu")
+	var contenu := [_entry(1, "casserole", 0, 0, 0)]
+	ok(not Containers.can_place("placard", contenu, "conserve", 0, 1, 1, false), "pas sur un objet déjà rangé")
+	ok(Containers.can_place("placard", contenu, "conserve", 0, 2, 0, false) and Containers.can_place("placard", contenu, "conserve", 1, 0, 0, false), "à côté, ou dans l'autre compartiment")
+	ok(Containers.can_place("placard", contenu, "casserole", 0, 1, 1, false, 1), "un objet qu'on déplace ne se gêne pas lui-même")
+	ok(not Containers.can_place("chevet", [], "eau", 0, 0, 1, false) and Containers.can_place("chevet", [], "eau", 0, 1, 0, false), "une bouteille debout dans un tiroir de deux cases de haut")
+	ok(not Containers.can_place("bureau", [], "eau", 0, 0, 0, false) and Containers.can_place("bureau", [], "eau", 0, 0, 0, true), "couchée dans un tiroir plat")
+	ok(not Containers.can_place("placard", [], "batte", 0, 0, 0, true) and Containers.find_spot("placard", [], "batte").is_empty(), "une batte ne rentre pas dans un placard de cuisine")
+	ok(not Containers.find_spot("armoire", [], "batte").is_empty() and int(Containers.find_spot("armoire", [], "batte")["poche"]) == 0, "elle tient dans la penderie")
+	ok(not Containers.find_spot("etagere", [], "planche").is_empty() and not Containers.find_spot("caisse", [], "planche").is_empty(), "une planche se couche sur une étagère ou dans une caisse")
+	ok(Containers.find_spot("frigo", [], "planche").is_empty() and Containers.find_spot("chevet", [], "casserole") == {"poche": 0, "x": 0, "y": 0, "rot": false}, "pas de planche au frigo ; une casserole remplit un tiroir de chevet")
+	ok(Containers.find_spot("placard", contenu, "conserve") == {"poche": 0, "x": 2, "y": 0, "rot": false}, "première place libre : à côté de la casserole")
+	ok(Containers.find_spot("placard", contenu, "conserve", Grid.AUCUN, 1) == {"poche": 1, "x": 0, "y": 0, "rot": false}, "ou d'abord dans le compartiment visé")
+	var plein := []
+	for i in 4:
+		plein.append(_entry(10 + i, "conserve", 0, i % 2, i / 2))
+	ok(Containers.find_spot("chevet", plein, "conserve").is_empty(), "un tiroir plein est plein")
+	ok(Containers.find(plein, 12)["x"] == 0 and Containers.find(plein, 99).is_empty(), "retrouver un objet par son numéro")
+	var rang := Containers.pack_types("frigo", ["eau", "viande", "eau", "planche", "pomme"])
+	ok(rang.size() == 4 and _store_sound("frigo", rang) and not rang[0].has("uid"), "ranger une liste : ce qui tient est rangé sans chevauchement, la planche reste dehors")
+
+	# À portée de main.
+	var f := {"size": Vector3(1.8, 0.9, 0.6), "pos": Vector3(10.0, 0.45, 5.0)}
+	near(Containers.distance(f, Vector3(10.0, 0.0, 5.0)), 0.0, 0.001, "sur le meuble : distance nulle")
+	near(Containers.distance(f, Vector3(10.0, 0.0, 6.3)), 1.0, 0.001, "à un mètre de sa façade")
+	near(Containers.distance(f, Vector3(12.9, 0.0, 5.0)), 2.0, 0.001, "à deux mètres de son bout")
+	near(Containers.distance(f, Vector3(13.9, 0.0, 9.3)), 5.0, 0.001, "en diagonale depuis son coin")
+	ok(Containers.PORTEE < Containers.PORTEE_MAX and Containers.PORTEE <= 3.0, "on ouvre de près, ça se referme un peu plus loin")
+	return true
+
+
+func test_containers_loot() -> bool:
+	var a := Layout.initial_loot(12)
+	ok(str(a) == str(Layout.initial_loot(12)), "même graine : le même butin, à vue et dans les meubles, à la case près")
+	ok(str(a["meubles"]) != str(Layout.initial_loot(13)["meubles"]), "autre graine : autre rangement")
+	ok(a["vue"] == Layout.initial_items(12), "ce qui est à vue est le butin posé d'avant")
+	var sortis := {}
+	for graine in 12:
+		var butin := Layout.initial_loot(graine)
+		var meubles: Dictionary = butin["meubles"]
+		var ranges := 0
+		var manger_cuisine := 0
+		var manger := 0
+		var defauts := 0
+		for key: int in meubles:
+			var m := Layout.store_at(key)
+			if m.is_empty():
+				defauts += 1
+				continue
+			var genre: String = m["genre"]
+			var info: Dictionary = Containers.MEUBLES[genre]
+			var contenu: Array = meubles[key]
+			var chez_soi := key / 100 == Layout.PLAYER_HOME
+			ranges += contenu.size()
+			if contenu.is_empty() or (contenu.size() > int(info["objets"][1]) and not chez_soi) or not _store_sound(genre, contenu):
+				defauts += 1
+			for e: Dictionary in contenu:
+				var type: String = e["type"]
+				sortis[genre + ":" + type] = true
+				if not Items.TYPES.has(type) or Items.TYPES[type].has("fixe") or Items.TYPES[type].has("remede") or e.has("uid"):
+					defauts += 1
+				if info.has("garde") and not (info["garde"] as Array).has(type) and not chez_soi:
+					defauts += 1
+				if (info.get("sauf", []) as Array).has(type):
+					defauts += 1
+				if e.has("vente") != Layout.is_shop(m["b"]):
+					defauts += 1
+				if Items.TYPES[type].has("mange") or type in ["conserve", "riz"]:
+					manger += 1
+					# Les maisons du lotissement n'ont qu'une pièce : l'étagère y sert aussi de garde-manger.
+					if genre in ["placard", "frigo"] or m["f"].get("butin", "") == "cuisine" or not Layout.is_home(m["b"]) or not m["b"].has("plan"):
+						manger_cuisine += 1
+		ok(defauts == 0, "graine %d : chaque meuble rempli existe, n'est pas trop plein, et ne contient que ce qui lui va (%d défauts)" % [graine, defauts])
+		var a_vue: int = (butin["vue"] as Array).size()
+		ok(ranges > a_vue * 2, "graine %d : la plus grande partie du butin est rangée (%d dans les meubles, %d à vue)" % [graine, ranges, a_vue])
+		ok(a_vue > 150, "graine %d : un peu reste à vue (%d)" % [graine, a_vue])
+		ok(manger_cuisine == manger, "graine %d : dans un logement, la nourriture est à la cuisine (%d sur %d)" % [graine, manger_cuisine, manger])
+		# Les commerces montrent toujours un peu de marchandise.
+		var en_rayon := {}
+		for o: Dictionary in butin["vue"]:
+			if o.has("vente"):
+				var b := Layout.building_at(o["pos"])
+				en_rayon[int(b["id"])] = int(en_rayon.get(int(b["id"]), 0)) + 1
+		for b: Dictionary in Layout.buildings():
+			if Layout.is_shop(b):
+				ok(int(en_rayon.get(int(b["id"]), 0)) >= 2, "graine %d : %s a de la marchandise en vue" % [graine, _name_of(b)])
+		# Chez les joueurs : le placard et le frigo, toujours les mêmes.
+		var chez_eux := Layout.building(Layout.PLAYER_HOME)
+		var trouve := {}
+		for i in Layout.furniture(chez_eux).size():
+			var key := Layout.store_key(Layout.PLAYER_HOME, i)
+			if meubles.has(key):
+				var types: Array = (meubles[key] as Array).map(func(e: Dictionary) -> String: return e["type"])
+				types.sort()
+				trouve[Layout.store_at(key)["genre"]] = types
+		ok(trouve == {"placard": ["casserole", "conserve", "couteau", "pain"], "frigo": ["eau"]}, "graine %d : chez soi, le placard et le frigo (%s)" % [graine, trouve])
+	# Le rangement a du sens : viande au frigo, linge dans l'armoire, outils à l'établi.
+	ok(sortis.has("frigo:viande") and sortis.has("frigo:eau") and sortis.has("frigo:pomme"), "au frigo : viande, eau, pommes")
+	ok(not sortis.has("placard:viande") and sortis.has("placard:conserve") and sortis.has("placard:riz"), "au placard : conserves et riz, pas de viande")
+	ok(sortis.has("armoire:pull") and sortis.has("armoire:tissu") and not sortis.has("armoire:conserve"), "dans l'armoire : du linge, pas de conserves")
+	ok(sortis.has("etabli:marteau") or sortis.has("etabli:clous") or sortis.has("etabli:scie"), "à l'établi : des outils")
+	ok(sortis.has("chevet:livre") and not sortis.has("chevet:casserole"), "dans la table de chevet : un livre, pas une casserole")
+	var soins := false
+	for cle: String in sortis:
+		if cle.begins_with("etagere:") and cle.get_slice(":", 1) in ["bandage", "desinfectant", "antibiotiques"]:
+			soins = true
+	ok(soins, "sur les étagères de la pharmacie ou de l'hôpital : de quoi soigner")
+
+	# Tirer le contenu d'un meuble : selon sa table, jamais plus que prévu, toujours bien rangé.
+	var r := _rng(5)
+	for genre: String in Containers.MEUBLES:
+		var info: Dictionary = Containers.MEUBLES[genre]
+		for i in 30:
+			var contenu := Containers.fill(genre, Layout.BUTIN["maison"], r, i % 2 == 0)
+			ok(contenu.size() <= int(info["objets"][1]) and _store_sound(genre, contenu), "%s : contenu tiré bien rangé" % genre)
+			for e: Dictionary in contenu:
+				ok(e.has("vente") == (i % 2 == 0), "%s : à vendre seulement dans un commerce" % genre)
+	ok(Containers.table_for("frigo", Layout.BUTIN["usine"]) == Containers.MEUBLES["frigo"]["defaut"], "le frigo de l'usine : rien de frais dans la table du lieu, donc celle du frigo")
+	ok(Containers.table_for("etagere", Layout.BUTIN["usine"]) == Layout.BUTIN["usine"], "une étagère prend tout ce que le lieu propose")
+	ok(Containers.table_for("armoire", Layout.BUTIN_PIECES["chambre"]).size() >= 4, "l'armoire d'une chambre : le linge de la chambre")
+	ok(Containers.fill("placard", Layout.BUTIN["maison"], _rng(3)) == Containers.fill("placard", Layout.BUTIN["maison"], _rng(3)), "même tirage, même contenu")
+	return true
+
+
+func test_containers_search() -> bool:
+	# Fouiller prend quelques secondes ; à tâtons c'est plus long, avec l'habitude plus court.
+	near(Containers.search_delay(false), Containers.PAR_OBJET, 0.001, "un objet de plus toutes les demi-secondes")
+	ok(Containers.search_delay(true) > Containers.search_delay(false) * 1.8, "dans le noir, près de deux fois plus lent")
+	var fouineur := Traits.factor({"traits": ["fouineur"], "metier": "employe"}, "fouille")
+	ok(fouineur < 0.8 and Traits.factor(Traits.default_profile(), "fouille") == 1.0, "le trait Fouineur va plus vite, les autres non")
+	ok(Containers.search_delay(false, fouineur) < Containers.search_delay(false), "le fouineur découvre plus vite")
+	ok(Traits.TRAITS["fouineur"]["cout"] > 0 and Traits.sanitize({"traits": ["fouineur", "fumeur"], "metier": "employe"})["traits"].has("fouineur"), "c'est une qualité qui se paie")
+	for n in range(1, 7):
+		var t := Containers.search_time(n, false)
+		ok(t >= 1.0 and t <= 5.0, "%d objets : quelques secondes (%.1f s)" % [n, t])
+		ok(Containers.search_time(n, true) > t and Containers.search_time(n, false, fouineur) < t, "%d objets : plus long dans le noir, plus court pour le fouineur" % n)
+	near(Containers.search_time(0, false), Containers.OUVERTURE, 0.001, "un meuble vide : le temps de l'ouvrir")
+	# Le noir : la nuit, sans courant, sans lampe ni feu.
+	ok(Containers.is_dark(0.0, false, false, false), "nuit, pas de courant, pas de lampe : à tâtons")
+	ok(not Containers.is_dark(1.0, false, false, false), "en plein jour on y voit")
+	ok(not Containers.is_dark(0.0, true, false, false), "la nuit avec du courant : la lumière est allumée")
+	ok(not Containers.is_dark(0.0, false, true, false) and not Containers.is_dark(0.0, false, false, true), "une lampe ou un feu suffit")
+	ok(Containers.is_dark(Clock.daylight(2.0 * Clock.HOUR), false, false, false) and not Containers.is_dark(Clock.daylight(13.0 * Clock.HOUR), false, false, false), "à 2 h il fait noir, à 13 h non")
+	# Le bruit : ouvrir s'entend moins qu'une porte qu'on claque ou qu'un coup.
+	for genre: String in Containers.MEUBLES:
+		ok(float(Containers.MEUBLES[genre]["bruit"]) < 10.0, "%s : moins bruyant qu'un coup" % genre)
+	ok(Containers.BRUIT_GESTE > 0.0 and Containers.BRUIT_GESTE <= 3.0, "prendre ou ranger fait un tout petit bruit")
+	return true
+
+
+func test_containers_cold() -> bool:
+	# De la viande (trente heures à l'air), rangée à minuit dans différents meubles.
+	var heure := Clock.HOUR
+	var air := float(Items.new_state("viande", 0.0)["frais"])
+	near(air, 30.0 * heure, 1.0, "la viande tient trente heures à l'air")
+	var gatee := func(genre: String, poche: int, courant: bool, heures: float) -> bool:
+		var contenu := [_entry(1, "viande", poche, 0, 0, false, Items.new_state("viande", 0.0))]
+		var t := 0.0
+		while t < heures * heure:
+			Containers.preserve(genre, contenu, 60.0, courant)
+			t += 60.0
+		return Items.is_spoiled(contenu[0]["etat"], t)
+	ok(not gatee.call("placard", 0, true, 29.0) and gatee.call("placard", 0, true, 31.0), "au placard : comme à l'air, trente heures")
+	ok(not gatee.call("frigo", 0, true, 31.0) and not gatee.call("frigo", 0, true, 170.0), "au frigo avec du courant : encore bonne au bout d'une semaine")
+	ok(gatee.call("frigo", 0, true, 190.0), "au frigo : six fois plus longtemps, pas davantage (gâtée après 190 h)")
+	ok(not gatee.call("frigo", 1, true, 170.0), "dans la porte du frigo aussi")
+	ok(not gatee.call("frigo", 2, true, 1000.0) and gatee.call("frigo", 2, true, 1300.0), "au congélateur : quarante fois plus longtemps (plus d'un mois)")
+	ok(not gatee.call("frigo", 0, false, 23.0) and gatee.call("frigo", 0, false, 25.0), "sans courant, porte fermée : plus vite qu'à l'air (vingt-quatre heures)")
+	ok(gatee.call("frigo", 2, false, 25.0), "le congélateur sans courant ne vaut pas mieux")
+	# Le courant coupé en route : ce qui a été gagné reste gagné, puis ça tourne.
+	var contenu := [_entry(1, "viande", 0, 0, 0, false, Items.new_state("viande", 0.0))]
+	var t := 0.0
+	while t < 29.0 * heure:
+		Containers.preserve("frigo", contenu, 60.0, true)
+		t += 60.0
+	ok(not Items.is_spoiled(contenu[0]["etat"], t), "29 h de frigo : fraîche")
+	var reste := float(contenu[0]["etat"]["frais"]) - t
+	near(reste, (30.0 - 29.0 / 6.0) * heure, 120.0, "elle n'a vieilli que de cinq heures")
+	while t < (29.0 + 21.0) * heure:
+		Containers.preserve("frigo", contenu, 60.0, false)
+		t += 60.0
+	ok(Items.is_spoiled(contenu[0]["etat"], t), "puis le courant saute : gâtée vingt et une heures plus tard")
+	# Ce qui ne se gâte pas ne change pas ; un état sans fraîcheur non plus.
+	var boite := [_entry(1, "conserve", 0, 0, 0, false, {}), _entry(2, "eau", 0, 1, 0, false, Items.new_state("eau", 0.0)), {"uid": 3, "type": "pomme", "poche": 9, "x": 0, "y": 0, "rot": false, "etat": {"frais": 5.0}}]
+	var avant := str(boite)
+	Containers.preserve("frigo", boite, 3600.0, true)
+	ok(str(boite) == avant, "une conserve, de l'eau, ou un objet mal rangé : le froid n'y change rien")
+	# La bombe : la plus grande partie de ce qui est rangé est perdue.
+	var r := _rng(4)
+	var garde := 0
+	for i in 400:
+		garde += Containers.wreck([_entry(1, "conserve", 0, 0, 0), _entry(2, "eau", 0, 1, 0), _entry(3, "pain", 0, 0, 2)], r).size()
+	near(float(garde) / 1200.0, 1.0 - Containers.DETRUIT, 0.05, "sous les bombes, il reste trois objets sur dix")
+	ok(Containers.wreck([], r).is_empty(), "un meuble vide reste vide")
+	return true
+
+
+# --- Blessures et soins (sim/wounds.gd) ---
+
+## Fait vivre les blessures seules pendant "heures" heures, par pas d'une minute.
+func _heal(body: Dictionary, heures: float, ctx: Dictionary = {}) -> Array:
+	var events: Array = []
+	for i in int(heures * 60.0):
+		events.append_array(Wounds.update(body, 60.0, ctx)["events"])
+	return events
+
+
+func test_wounds_kinds() -> bool:
+	ok(Wounds.PARTIES.size() == 11 and Wounds.PARTIES.has("tete") and Wounds.PARTIES.has("main_g") and Wounds.PARTIES.has("pied_d"), "onze parties du corps")
+	for part: String in Wounds.PARTIES:
+		ok(Wounds.NOMS.has(part) and Wounds.NOMS_AU.has(part) and Wounds.CIBLES.has(part), "%s : nommée, et un mort peut l'atteindre" % part)
+	for genre: String in ["egratignure", "griffure", "coupure", "laceration", "morsure", "verre", "brulure", "contusion", "entorse", "fracture"]:
+		ok(Wounds.GENRES.has(genre), "le genre « %s » existe" % genre)
+		var body := Body.new_body()
+		var w: Dictionary = Wounds.add(body, "bras_g", genre, 0.6)
+		ok(body["plaies"].size() == 1 and w["part"] == "bras_g" and w["genre"] == genre, "%s : la blessure est au bras gauche" % genre)
+		var g: Dictionary = Wounds.GENRES[genre]
+		ok((float(w["sang"]) > 0.0) == (float(g["sang"]) > 0.0), "%s : saigne ou non, selon son genre" % genre)
+		ok(Wounds.pain(body) > 0.0, "%s : fait mal" % genre)
+		ok(Wounds.describe_part(body, "bras_g") != "" and Wounds.describe_part(body, "bras_d") == "", "%s : se lit sur le bras gauche, pas sur le droit" % genre)
+		ok(Wounds.is_open(w) == (float(g["sale"]) > 0.0), "%s : seule une plaie ouverte peut s'infecter" % genre)
+	# Chaque genre a son saignement, sa douleur, son risque et sa durée.
+	var G: Dictionary = Wounds.GENRES
+	ok(float(G["laceration"]["sang"]) > float(G["morsure"]["sang"]) and float(G["morsure"]["sang"]) > float(G["coupure"]["sang"]) and float(G["coupure"]["sang"]) > float(G["egratignure"]["sang"]), "du plus au moins sanglant : lacération, morsure, coupure, égratignure")
+	ok(float(G["fracture"]["douleur"]) > float(G["brulure"]["douleur"]) and float(G["brulure"]["douleur"]) > float(G["contusion"]["douleur"]) and float(G["contusion"]["douleur"]) > float(G["egratignure"]["douleur"]), "du plus au moins douloureux : fracture, brûlure, bleu, égratignure")
+	ok(float(G["morsure"]["sale"]) > float(G["laceration"]["sale"]) and float(G["laceration"]["sale"]) > float(G["egratignure"]["sale"]), "une morsure est la plaie la plus sale")
+	ok(float(G["fracture"]["heures"]) > float(G["morsure"]["heures"]) and float(G["morsure"]["heures"]) > float(G["coupure"]["heures"]) and float(G["coupure"]["heures"]) > float(G["egratignure"]["heures"]), "une fracture est la plus longue à guérir")
+	# Au cou, ça saigne davantage ; un robuste saigne moins.
+	var cou: Dictionary = Wounds.add(Body.new_body(), "cou", "laceration", 0.6)
+	var bras: Dictionary = Wounds.add(Body.new_body(), "bras_d", "laceration", 0.6)
+	var dur: Dictionary = Wounds.add(Body.new_body(), "bras_d", "laceration", 0.6, {"traits": ["robuste"]})
+	ok(float(cou["sang"]) > float(bras["sang"]) and float(dur["sang"]) < float(bras["sang"]), "le cou saigne plus, un robuste moins")
+	# Deux fois au même endroit : la blessure s'aggrave, la liste ne s'allonge pas.
+	var body2 := Body.new_body()
+	var premier: Dictionary = Wounds.add(body2, "jambe_d", "morsure", 0.5)
+	var avant := float(premier["sang"])
+	Wounds.add(body2, "jambe_d", "morsure", 0.5)
+	ok(body2["plaies"].size() == 1 and float(premier["grav"]) > 0.5 and float(premier["sang"]) > avant, "mordu deux fois au même endroit : une seule morsure, plus grave")
+	Wounds.add(body2, "jambe_d", "contusion", 0.5)
+	Wounds.add(body2, "jambe_g", "morsure", 0.5)
+	ok(body2["plaies"].size() == 3, "un autre genre ou un autre endroit : une autre blessure")
+	ok(Wounds.add(body2, "aile", "inconnu", 0.5)["part"] == "torse", "une partie inconnue retombe sur le torse")
+	# La coupure en bricolant : à la main gauche, trois points de vie, et ça saigne.
+	var c := Body.new_body()
+	near(Body.cut(c, 100.0, {}), 97.0, 0.001, "une coupure coûte trois points de vie")
+	ok(Wounds.on(c, "main_g").size() == 1 and Wounds.on(c, "main_g")[0]["genre"] == "coupure" and Body.bleeding(c) > 0.0, "la coupure est à la main gauche et saigne")
+	# L'éclat de verre : une entaille, et une fois sur deux l'éclat reste.
+	var restes := 0
+	for graine in 200:
+		var v := Body.new_body()
+		var e: Dictionary = Wounds.glass(v, "main_d", {}, _rng(graine))
+		ok(e["genre"] == "verre" and float(e["sang"]) > 0.0, "le verre entaille et fait saigner")
+		if e["eclat"]:
+			restes += 1
+	ok(restes > 70 and restes < 130, "l'éclat reste dedans une fois sur deux (%d/200)" % restes)
+	# Une bombe laisse des traces à qui survit.
+	var souffle := Body.new_body()
+	var recues: Array = Wounds.blast(souffle, 1.0, {}, _rng(4))
+	ok(recues.size() == 4 and not souffle["plaies"].is_empty(), "le souffle d'une bombe blesse en plusieurs endroits")
+	ok(Wounds.blast(Body.new_body(), 0.1, {}, _rng(4)).size() == 1, "de loin, une seule blessure")
+	# Où mord un mort : surtout les bras et le torse.
+	var compte := {}
+	var r := _rng(9)
+	for i in 2000:
+		var part := Wounds.random_part(r)
+		ok(Wounds.PARTIES.has(part), "une partie tirée au hasard existe")
+		compte[part] = int(compte.get(part, 0)) + 1
+	ok(compte.size() == 11, "toutes les parties peuvent être touchées")
+	ok(int(compte["bras_g"]) + int(compte["bras_d"]) + int(compte["main_g"]) + int(compte["main_d"]) > 900, "les bras et les mains prennent la moitié des coups")
+	ok(int(compte["cou"]) < 150, "le cou, rarement (%d/2000)" % int(compte["cou"]))
+	return true
+
+
+func test_wounds_healing() -> bool:
+	# Sans soin : une égratignure se ferme en un jour, une coupure en deux, une morsure en cinq.
+	for cas: Array in [["egratignure", 22.0, 26.0], ["coupure", 44.0, 52.0], ["morsure", 115.0, 125.0]]:
+		var body := Body.new_body()
+		Wounds.add(body, "bras_g", cas[0], 0.5)
+		_heal(body, cas[1])
+		ok(body["plaies"].size() == 1, "%s : pas encore guérie après %d h" % [cas[0], int(cas[1])])
+		var ev := _heal(body, float(cas[2]) - float(cas[1]))
+		ok(body["plaies"].is_empty() and ev.has("plaie_guerie:bras_g"), "%s : guérie après %d h, et c'est annoncé" % [cas[0], int(cas[2])])
+	# Avec soin : propre, pansée, en dormant, ça va plus vite.
+	var nue := Body.new_body()
+	Wounds.add(nue, "bras_g", "morsure", 0.5)
+	var soignee := Body.new_body()
+	Wounds.add(soignee, "bras_g", "morsure", 0.5)
+	ok(Wounds.treat(soignee, "bras_g", Wounds.care_of("desinfectant"))["ok"], "la morsure se nettoie")
+	ok(Wounds.treat(soignee, "bras_g", Wounds.care_of("bandage"))["ok"], "puis se panse")
+	_heal(nue, 20.0)
+	_heal(soignee, 20.0)
+	ok(float(soignee["plaies"][0]["soin"]) > float(nue["plaies"][0]["soin"]) * 1.2, "pansée, elle guérit plus vite")
+	var dormeur := Body.new_body()
+	Wounds.add(dormeur, "bras_g", "morsure", 0.5)
+	_heal(dormeur, 20.0, {"dort": true})
+	ok(float(dormeur["plaies"][0]["soin"]) > float(nue["plaies"][0]["soin"]) * 1.4, "le sommeil referme les plaies")
+	var affame := Body.new_body()
+	Wounds.add(affame, "bras_g", "morsure", 0.5)
+	_heal(affame, 20.0, {"affaibli": true})
+	ok(float(affame["plaies"][0]["soin"]) < float(nue["plaies"][0]["soin"]) * 0.6, "affamé ou assoiffé, on guérit mal")
+	# Le sang : une petite plaie s'arrête seule ; une grosse non, et on en meurt.
+	var petit := Body.new_body()
+	Wounds.add(petit, "main_g", "coupure", 0.5)
+	var r := _live(petit, 100.0, 6.0, {"air": 19.0, "abri": true, "profile": {}})
+	ok(Body.bleeding(petit) == 0.0 and float(r["hp"]) > 90.0, "une coupure cesse de saigner seule (%.0f)" % float(r["hp"]))
+	var gros := Body.new_body()
+	Wounds.add(gros, "jambe_g", "laceration", 0.9)
+	ok(Body.bleeding(gros) > Wounds.SEUIL_CAILLOT, "une plaie profonde saigne fort")
+	r = _live(gros, 100.0, 14.0, {"air": 19.0, "abri": true, "profile": {}})
+	ok(float(r["hp"]) <= 0.0 and gros["cause"] == "hemorragie", "plaie profonde jamais pansée : on se vide de son sang")
+	# Pansée, elle suinte encore tant qu'elle n'est pas recousue ; recousue, c'est fini.
+	var pansee := Body.new_body()
+	var w: Dictionary = Wounds.add(pansee, "jambe_g", "laceration", 0.9)
+	ok(Wounds.is_deep(w), "gravité 0,9 : une plaie profonde")
+	Wounds.treat(pansee, "jambe_g", Wounds.care_of("bandage"))
+	_heal(pansee, 6.0)
+	near(float(w["sang"]), Wounds.SUINTE, 0.001, "sous le pansement, la plaie profonde suinte")
+	ok(not Wounds.treat(pansee, "jambe_g", Wounds.care_of("fil"))["ok"], "on ne recoud pas à travers un pansement")
+	ok(Wounds.undress(pansee, "jambe_g")["ok"], "on l'ôte")
+	ok(Wounds.treat(pansee, "jambe_g", Wounds.care_of("fil"), {"rng": _rng()})["ok"] and w["recousu"] and float(w["sang"]) == 0.0, "recousue : elle ne saigne plus")
+	ok(not Wounds.is_deep(w) and not Wounds.treat(pansee, "jambe_g", Wounds.care_of("fil"))["ok"], "on ne recoud pas deux fois")
+	# Recousue, elle guérit en quatre jours ; sinon, il en faut dix.
+	var beante := Body.new_body()
+	var wb: Dictionary = Wounds.add(beante, "jambe_g", "laceration", 0.9)
+	Wounds.treat(beante, "jambe_g", Wounds.care_of("desinfectant"))
+	wb["sang"] = 0.0
+	w["sale"] = 0.0
+	wb["sale"] = 0.0
+	_heal(pansee, 48.0)
+	_heal(beante, 48.0)
+	ok(float(w["soin"]) > float(wb["soin"]) * 2.0, "recousue, elle se referme plus de deux fois plus vite")
+	# Une petite plaie ne se recoud pas ; une morsure non plus.
+	var leger := Body.new_body()
+	Wounds.add(leger, "bras_d", "laceration", 0.3)
+	Wounds.add(leger, "bras_g", "morsure", 0.9)
+	ok(not Wounds.options(leger, "bras_d")["recoudre"] and not Wounds.options(leger, "bras_g")["recoudre"], "ni une petite plaie ni une morsure ne se recousent")
+	# L'éclat de verre : tant qu'il y est, rien ne guérit ni ne se panse.
+	var verre := Body.new_body()
+	var wv: Dictionary = Wounds.add(verre, "main_d", "verre", 0.5)
+	wv["eclat"] = true
+	_heal(verre, 30.0)
+	ok(float(wv["soin"]) == 0.0 and float(wv["sang"]) > 0.0, "avec l'éclat dedans, la plaie ne guérit pas et saigne toujours")
+	ok(not Wounds.treat(verre, "main_d", Wounds.care_of("bandage"))["ok"], "et ne se panse pas")
+	ok(Wounds.options(verre, "main_d")["retirer_eclat"] and Wounds.extract(verre, "main_d")["ok"] and not wv["eclat"], "on ôte l'éclat")
+	ok(not Wounds.extract(verre, "main_d")["ok"], "il n'y en a plus")
+	ok(Wounds.treat(verre, "main_d", Wounds.care_of("bandage"))["ok"], "ensuite, ça se panse")
+	return true
+
+
+func test_wounds_dressing() -> bool:
+	var body := Body.new_body()
+	var w: Dictionary = Wounds.add(body, "bras_g", "morsure", 0.8)
+	var sang := float(w["sang"])
+	ok(not Wounds.options(body, "bras_d")["panser"] and not Wounds.treat(body, "bras_d", Wounds.care_of("bandage"))["ok"], "rien à panser sur un bras sain")
+	var r: Dictionary = Wounds.treat(body, "bras_g", Wounds.care_of("bandage"))
+	ok(r["ok"] and w["pans"] == "bandage" and float(w["sang"]) < sang and (r["rend"] as Array).is_empty(), "un bandage arrête le sang")
+	ok(Wounds.words(w).contains("pansement propre"), "un pansement neuf est propre")
+	ok(Wounds.look(body, "bras_g") == "pansement", "et il se voit sur la silhouette")
+	# Il se salit en une journée.
+	_heal(body, 12.5)
+	ok(Wounds.words(w).contains("pansement taché"), "à mi-chemin, il est taché")
+	var ev := _heal(body, 13.0)
+	ok(float(w["pans_sale"]) >= 1.0 and ev.has("pansement_sale:bras_g"), "au bout d'un jour il est sale, et c'est annoncé une fois")
+	ok(Wounds.words(w).contains("pansement sale") and Wounds.look(body, "bras_g") == "pansement_sale", "« pansement sale »")
+	ok(Wounds.summary(body).has("Un pansement est à changer."), "l'écran de jeu le dit en une phrase")
+	ok(not _heal(body, 3.0).has("pansement_sale:bras_g"), "pas annoncé deux fois")
+	# On le change : l'ancien revient en bandes sales.
+	ok(not Wounds.treat(body, "bras_g", Wounds.care_of("desinfectant"))["ok"], "on ne nettoie pas à travers un pansement")
+	r = Wounds.treat(body, "bras_g", Wounds.care_of("bandes"))
+	ok(r["ok"] and r["rend"] == ["bandes_sales"] and w["pans"] == "bandes" and float(w["pans_sale"]) == 0.0, "changer le pansement rend l'ancien, sale")
+	# Des bandes de tissu tiennent moins longtemps qu'un bandage, des feuilles moins encore.
+	_heal(body, 17.0)
+	ok(float(w["pans_sale"]) >= 1.0, "des bandes de tissu sont sales en seize heures")
+	r = Wounds.undress(body, "bras_g")
+	ok(r["ok"] and r["rend"] == ["bandes_sales"] and w["pans"] == "" and not Wounds.undress(body, "bras_g")["ok"], "on retire le pansement, une seule fois")
+	Wounds.treat(body, "bras_g", Wounds.care_of("plantain"))
+	ok(w["pans"] == "plantain" and Wounds.words(w).contains("feuilles de plantain"), "des feuilles de plantain")
+	_heal(body, 9.0)
+	ok(float(w["pans_sale"]) >= 1.0 and (Wounds.undress(body, "bras_g")["rend"] as Array).is_empty(), "elles flétrissent en huit heures, et on les jette")
+	# Les feuilles ne tiennent pas une plaie qui saigne fort.
+	var gros := Body.new_body()
+	Wounds.add(gros, "jambe_d", "laceration", 0.9)
+	ok(not Wounds.treat(gros, "jambe_d", Wounds.care_of("plantain"))["ok"], "des feuilles sur une hémorragie : non")
+	# Des bandes sales : elles pansent, mais elles sont sales d'entrée.
+	var sale := Body.new_body()
+	var ws: Dictionary = Wounds.add(sale, "main_g", "coupure", 0.5)
+	r = Wounds.treat(sale, "main_g", Wounds.care_of("bandes_sales"))
+	ok(r["ok"] and float(ws["pans_sale"]) >= 1.0 and Wounds.words(ws).contains("pansement sale"), "des bandes sales font un pansement sale")
+	ok(Wounds.dirt(ws) > float(ws["sale"]) * 1.5, "qui salit la plaie au lieu de la protéger")
+	# Un pansement sur une plaie qui saigne, ou sous la pluie, se salit plus vite ; bien posé, moins vite.
+	var sec := Body.new_body()
+	var a: Dictionary = Wounds.add(sec, "bras_g", "egratignure", 0.3)
+	a["sang"] = 0.0
+	Wounds.treat(sec, "bras_g", Wounds.care_of("bandage"))
+	var pluie := Body.new_body()
+	var b: Dictionary = Wounds.add(pluie, "bras_g", "egratignure", 0.3)
+	b["sang"] = 0.0
+	Wounds.treat(pluie, "bras_g", Wounds.care_of("bandage"))
+	var expert := Body.new_body()
+	var c: Dictionary = Wounds.add(expert, "bras_g", "egratignure", 0.3)
+	c["sang"] = 0.0
+	Wounds.treat(expert, "bras_g", Wounds.care_of("bandage"), {"soigneur": {"metier": "infirmier"}, "autre": true})
+	_heal(sec, 6.0)
+	_heal(pluie, 6.0, {"mouille": 0.9})
+	_heal(expert, 6.0)
+	ok(float(b["pans_sale"]) > float(a["pans_sale"]) * 1.4, "trempé, le pansement se salit plus vite")
+	ok(float(c["pans_sale"]) < float(a["pans_sale"]) * 0.8, "posé par un infirmier, il tient mieux")
+	# Un seul pansement couvre toutes les plaies d'une même partie.
+	var deux := Body.new_body()
+	Wounds.add(deux, "torse", "griffure", 0.5)
+	Wounds.add(deux, "torse", "coupure", 0.5)
+	Wounds.treat(deux, "torse", Wounds.care_of("bandage"))
+	ok(deux["plaies"][0]["pans"] == "bandage" and deux["plaies"][1]["pans"] == "bandage", "un pansement couvre les deux plaies du torse")
+	var nouvelle: Dictionary = Wounds.add(deux, "torse", "morsure", 0.5)
+	ok(nouvelle["pans"] == "bandage" and float(nouvelle["pans_sale"]) >= 0.6, "mordu à travers le pansement : il est à changer bientôt")
+	# Une entorse se tient avec un bandage serré ; un bleu ne se panse pas.
+	var foulure := Body.new_body()
+	Wounds.add(foulure, "pied_g", "entorse", 0.6)
+	Wounds.add(foulure, "bras_g", "contusion", 0.6)
+	ok(Wounds.options(foulure, "pied_g")["panser"] and not Wounds.options(foulure, "bras_g")["panser"], "une cheville se bande, un bleu non")
+	return true
+
+
+func test_wounds_infection() -> bool:
+	# Une plaie sale laissée à l'air s'infecte souvent ; nettoyée et pansée, presque jamais.
+	var sans := 0
+	var eau := 0
+	var avec := 0
+	var crade := 0
+	var egratignures := 0
+	for graine in 300:
+		var a := Body.new_body()
+		Wounds.add(a, "bras_g", "morsure", 0.6)
+		_heal(a, 72.0, {"rng": _rng(graine)})
+		if float(a["plaies"][0]["inf"]) >= 0.0:
+			sans += 1
+		var e := Body.new_body()
+		Wounds.add(e, "bras_g", "morsure", 0.6)
+		Wounds.treat(e, "bras_g", Wounds.care_of("eau", {"eau": "sure"}))
+		_heal(e, 72.0, {"rng": _rng(graine)})
+		if float(e["plaies"][0]["inf"]) >= 0.0:
+			eau += 1
+		var b := Body.new_body()
+		Wounds.add(b, "bras_g", "morsure", 0.6)
+		Wounds.treat(b, "bras_g", Wounds.care_of("desinfectant"))
+		Wounds.treat(b, "bras_g", Wounds.care_of("bandage"))
+		for jour in 3:
+			_heal(b, 24.0, {"rng": _rng(graine * 7 + jour)})
+			Wounds.treat(b, "bras_g", Wounds.care_of("bandage"))
+		if float(b["plaies"][0]["inf"]) >= 0.0:
+			avec += 1
+		var c := Body.new_body()
+		Wounds.add(c, "bras_g", "morsure", 0.6)
+		Wounds.treat(c, "bras_g", Wounds.care_of("desinfectant"))
+		Wounds.treat(c, "bras_g", Wounds.care_of("bandes_sales"))
+		_heal(c, 72.0, {"rng": _rng(graine)})
+		if float(c["plaies"][0]["inf"]) >= 0.0:
+			crade += 1
+		var d := Body.new_body()
+		Wounds.add(d, "bras_g", "egratignure", 0.4)
+		_heal(d, 30.0, {"rng": _rng(graine)})
+		if not d["plaies"].is_empty():
+			egratignures += 1
+	ok(sans > 120 and sans < 185, "morsure jamais nettoyée : infectée une fois sur deux (%d/300)" % sans)
+	ok(eau > 55 and eau < 115 and eau < sans, "rincée à l'eau propre : moins souvent (%d/300)" % eau)
+	ok(avec < 20, "désinfectée, pansée, pansement changé chaque jour : presque jamais (%d/300)" % avec)
+	ok(crade > 50 and crade > avec * 3, "désinfectée puis pansée avec des bandes sales : le soin est gâché (%d/300)" % crade)
+	ok(egratignures < 30, "une égratignure s'infecte rarement (%d/300)" % egratignures)
+
+	# L'infection ordinaire : rougeur, pus et fièvre, puis le sang s'empoisonne et on en meurt.
+	var body := Body.new_body()
+	var w: Dictionary = Wounds.add(body, "jambe_d", "laceration", 0.5)
+	w["sang"] = 0.0
+	w["inf"] = 0.0
+	var ctx := {"air": 19.0, "abri": true, "profile": {}}
+	var r := _live(body, 100.0, 10.0, ctx)
+	ok(float(w["inf"]) > 10.0 and float(w["inf"]) < 30.0 and Wounds.words(w).contains("rouge et chaude"), "dix heures : la plaie est rouge et chaude")
+	ok(not Wounds.fever(body) and float(r["hp"]) > 99.0, "pas encore de fièvre, pas de vie perdue")
+	Body.drink(body, 100.0, "sure", 0.0, {}, _rng())
+	Body.eat(body, 100.0, 0.0, false, {}, _rng())
+	r = _live(body, r["hp"], 14.0, ctx)
+	ok(Wounds.fever(body) and float(body["temp"]) > 38.0 and Wounds.words(w).contains("suppure"), "un jour : elle suppure, la fièvre monte (%.1f)" % float(body["temp"]))
+	ok(Body.describe(body, r["hp"], false).has("Une plaie suppure."), "l'écran de jeu le dit")
+	ok(float(w["soin"]) == 0.0, "infectée, la plaie ne guérit pas")
+	ok(float(body["infection"]) < 0.0 and Body.stage(body) == -1, "ce n'est pas la maladie des morts")
+	Body.drink(body, 100.0, "sure", 0.0, {}, _rng())
+	r = _live(body, r["hp"], 22.0, ctx)
+	ok(float(w["inf"]) >= 70.0 and float(r["hp"]) < 95.0 and Wounds.words(w).contains("traînées rouges"), "deux jours : le sang s'empoisonne, la vie baisse")
+	for jour in 3:
+		Body.drink(body, 100.0, "sure", 0.0, {}, _rng())
+		Body.eat(body, 100.0, 0.0, false, {}, _rng())
+		r = _live(body, r["hp"], 12.0, ctx)
+	ok(float(r["hp"]) <= 0.0 and body["cause"] == "septicemie", "sans soin, on en meurt en trois ou quatre jours")
+	ok(Body.death_text("septicemie") != Body.death_text("infection") and Body.death_text("septicemie") != Body.death_text("zombie"), "et la mort le dit")
+
+	# Les antibiotiques en viennent à bout en un jour.
+	body = Body.new_body()
+	w = Wounds.add(body, "jambe_d", "laceration", 0.5)
+	w["inf"] = 50.0
+	Body.antibiotics(body)
+	_live(body, 100.0, 11.0, ctx)
+	ok(float(w["inf"]) > 0.0 and float(w["inf"]) < 10.0, "une prise : l'infection recule beaucoup (%.0f)" % float(w["inf"]))
+	Body.antibiotics(body)
+	_live(body, 100.0, 4.0, ctx)
+	ok(float(w["inf"]) < 0.0 and float(w["sale"]) <= 0.1, "deux prises : la plaie est saine")
+	# Prise à temps, nettoyée et pansée proprement, une rougeur passe seule.
+	body = Body.new_body()
+	w = Wounds.add(body, "jambe_d", "coupure", 0.5)
+	w["inf"] = 25.0
+	ok(Wounds.treat(body, "jambe_d", Wounds.care_of("alcool"))["ok"] and float(w["inf"]) < 10.0, "l'alcool fait reculer une infection qui commence")
+	Wounds.treat(body, "jambe_d", Wounds.care_of("bandage"))
+	_heal(body, 10.0)
+	ok(float(w["inf"]) < 0.0, "propre et couverte, la rougeur disparaît")
+	# Trop tard pour le seul désinfectant.
+	body = Body.new_body()
+	w = Wounds.add(body, "jambe_d", "coupure", 0.5)
+	w["inf"] = 55.0
+	Wounds.treat(body, "jambe_d", Wounds.care_of("desinfectant"))
+	near(float(w["inf"]), 55.0, 0.001, "une plaie qui suppure ne se rattrape pas au désinfectant")
+	# De bonnes défenses : moins d'infections.
+	var solides := 0
+	for graine in 300:
+		var a := Body.new_body()
+		Wounds.add(a, "bras_g", "morsure", 0.6)
+		_heal(a, 72.0, {"rng": _rng(graine), "profile": {"traits": ["bonne_immunite"]}})
+		if float(a["plaies"][0]["inf"]) >= 0.0:
+			solides += 1
+	ok(solides < sans - 25, "avec de bonnes défenses, moins souvent (%d contre %d)" % [solides, sans])
+	return true
+
+
+func test_wounds_bite() -> bool:
+	# Un coup de zombie : une morsure (risque fort), une griffure (risque faible) ou un bleu.
+	var genres := {}
+	var infectes := {"morsure": 0, "griffure": 0}
+	var vus := {"morsure": 0, "griffure": 0}
+	for graine in 600:
+		var c := Body.new_body()
+		var hit: Dictionary = Body.zombie_hit(c, 100.0, 20.0, {}, _rng(graine))
+		genres[hit["genre"]] = int(genres.get(hit["genre"], 0)) + 1
+		ok(Wounds.PARTIES.has(hit["part"]) and Wounds.on(c, hit["part"]).size() == 1, "le coup laisse une blessure là où il a porté")
+		ok(c["plaies"][0]["genre"] == hit["genre"] and hit["mordu"] == (hit["genre"] == "morsure"), "le genre annoncé est le bon")
+		if hit["genre"] == "contusion":
+			ok(c["expo"].is_empty() and Body.bleeding(c) == 0.0, "un bleu ne saigne pas et n'expose à rien")
+			continue
+		ok(c["expo"].size() == 1 and int(c["expo"][0]["plaie"]) == int(c["plaies"][0]["id"]) and Body.bleeding(c) > 0.0, "morsure ou griffure : du sang, et un risque attaché à la plaie")
+		vus[hit["genre"]] += 1
+		_live(c, 100.0, 1.1, {"air": 19.0, "rng": _rng(graine + 1000), "profile": {}})
+		if float(c["infection"]) >= 0.0:
+			infectes[hit["genre"]] += 1
+	ok(int(genres["morsure"]) > 170 and int(genres["morsure"]) < 250, "une morsure un coup sur trois (%d/600)" % int(genres["morsure"]))
+	ok(int(genres["griffure"]) > 120 and int(genres["griffure"]) < 195, "une griffure un coup sur quatre (%d/600)" % int(genres["griffure"]))
+	ok(int(genres["contusion"]) > 190, "le reste : des bleus (%d/600)" % int(genres["contusion"]))
+	var pm := float(infectes["morsure"]) / float(vus["morsure"])
+	var pg := float(infectes["griffure"]) / float(vus["griffure"])
+	ok(pm > 0.5 and pm < 0.7, "une morsure non soignée : la maladie des morts six fois sur dix (%.2f)" % pm)
+	ok(pg > 0.02 and pg < 0.13, "une griffure : rarement (%.2f)" % pg)
+	# Désinfecter la plaie dans l'heure divise le risque ; l'eau ne suffit pas ; trop tard ne sert à rien.
+	var tot := 0
+	var rince := 0
+	var tard := 0
+	for graine in 300:
+		var a := Body.new_body()
+		var w: Dictionary = Wounds.add(a, "bras_d", "morsure", 0.6)
+		a["expo"].append({"reste": Body.EXPOSURE_WINDOW, "chance": Body.BITE_CHANCE, "plaie": int(w["id"])})
+		_live(a, 100.0, 0.5, {"air": 19.0, "rng": _rng(graine), "profile": {}})
+		ok(Wounds.treat(a, "bras_d", Wounds.care_of("desinfectant"))["ok"] and a["expo"][0].get("soignee", false), "désinfectée dans l'heure")
+		_live(a, 100.0, 0.7, {"air": 19.0, "rng": _rng(graine), "profile": {}})
+		if float(a["infection"]) >= 0.0:
+			tot += 1
+		var b := Body.new_body()
+		w = Wounds.add(b, "bras_d", "morsure", 0.6)
+		b["expo"].append({"reste": Body.EXPOSURE_WINDOW, "chance": Body.BITE_CHANCE, "plaie": int(w["id"])})
+		Wounds.treat(b, "bras_d", Wounds.care_of("eau", {"eau": "sure"}))
+		_live(b, 100.0, 1.2, {"air": 19.0, "rng": _rng(graine), "profile": {}})
+		if float(b["infection"]) >= 0.0:
+			rince += 1
+		var c := Body.new_body()
+		w = Wounds.add(c, "bras_d", "morsure", 0.6)
+		c["expo"].append({"reste": Body.EXPOSURE_WINDOW, "chance": Body.BITE_CHANCE, "plaie": int(w["id"])})
+		_live(c, 100.0, 1.1, {"air": 19.0, "rng": _rng(graine), "profile": {}})
+		ok(c["expo"].is_empty(), "passé une heure, le sort est jeté")
+		Wounds.treat(c, "bras_d", Wounds.care_of("desinfectant"))
+		if float(c["infection"]) >= 0.0:
+			tard += 1
+	ok(tot > 20 and tot < 75, "désinfectée à temps : environ 15 %% (%d/300)" % tot)
+	ok(rince > 150 and rince < 210, "rincée à l'eau seulement : toujours 60 %% (%d/300)" % rince)
+	ok(tard > 150 and tard < 210, "désinfectée trop tard : toujours 60 %% (%d/300)" % tard)
+	# Désinfecter un bras ne soigne pas la morsure de la jambe.
+	var deux := Body.new_body()
+	var bras: Dictionary = Wounds.add(deux, "bras_g", "morsure", 0.6)
+	var jambe: Dictionary = Wounds.add(deux, "jambe_g", "morsure", 0.6)
+	deux["expo"].append({"reste": Body.EXPOSURE_WINDOW, "chance": Body.BITE_CHANCE, "plaie": int(bras["id"])})
+	deux["expo"].append({"reste": Body.EXPOSURE_WINDOW, "chance": Body.BITE_CHANCE, "plaie": int(jambe["id"])})
+	Wounds.treat(deux, "bras_g", Wounds.care_of("desinfectant"))
+	near(float(deux["expo"][0]["chance"]), Body.BITE_CHANCE * Body.DISINFECT_FACTOR, 0.001, "le bras est désinfecté")
+	near(float(deux["expo"][1]["chance"]), Body.BITE_CHANCE, 0.001, "la jambe ne l'est pas")
+	ok(Body.DISINFECT_FACTOR == Wounds.DISINFECT_FACTOR, "la même règle des deux côtés")
+	# Les mots : seule une vraie morsure « lance ».
+	var griffe := Body.new_body()
+	griffe["expo"].append({"reste": 100.0, "chance": Body.SCRATCH_CHANCE, "genre": "griffure"})
+	ok(not Body.describe(griffe, 100.0, false).has("La morsure te lance."), "une griffure ne se dit pas morsure")
+	# Le remède ne referme pas les plaies, les antibiotiques ne guérissent pas la maladie des morts.
+	var malade := Body.new_body()
+	Wounds.add(malade, "bras_g", "morsure", 0.6)
+	malade["infection"] = 20.0
+	Body.cure(malade)
+	ok(Body.stage(malade) == -1 and malade["plaies"].size() == 1, "le remède guérit la maladie, pas la plaie")
+	return true
+
+
+func test_wounds_fracture() -> bool:
+	# Sans attelle : un mois. Avec : dix jours.
+	var sans := Body.new_body()
+	var a: Dictionary = Wounds.add(sans, "jambe_g", "fracture", 0.7)
+	var avec := Body.new_body()
+	var b: Dictionary = Wounds.add(avec, "jambe_g", "fracture", 0.7)
+	ok(Wounds.options(avec, "jambe_g")["attelle"] and not Wounds.options(avec, "jambe_d")["attelle"], "une attelle se pose sur le membre cassé")
+	ok(not Wounds.treat(avec, "jambe_d", Wounds.care_of("attelle"))["ok"], "pas sur l'autre")
+	ok(not Wounds.options(avec, "jambe_g")["panser"] and not Wounds.treat(avec, "jambe_g", Wounds.care_of("bandage"))["ok"], "un os cassé ne se panse pas")
+	ok(Wounds.words(a).contains("os cassé") and Wounds.words(a).contains("ballotte"), "« os cassé, le membre ballotte »")
+	var douleur_nue := Wounds.pain(avec)
+	var gene_nue: float = Wounds.handicap(avec)["jambes"]
+	ok(Wounds.treat(avec, "jambe_g", Wounds.care_of("attelle"))["ok"] and b["attelle"], "l'attelle est posée")
+	ok(Wounds.words(b).contains("attelle posée") and Wounds.look(avec, "jambe_g") == "attelle", "elle se lit et se voit")
+	ok(not Wounds.options(avec, "jambe_g")["attelle"] and Wounds.options(avec, "jambe_g")["retirer_attelle"], "une seule attelle, qu'on peut défaire")
+	ok(Wounds.pain(avec) < douleur_nue * 0.7, "avec l'attelle, ça fait moins mal")
+	ok(float(Wounds.handicap(avec)["jambes"]) < gene_nue * 0.7 and float(Wounds.handicap(avec)["jambes"]) > 0.3, "et on boite moins, sans marcher normalement")
+	_heal(sans, 240.0)
+	_heal(avec, 239.0)
+	ok(avec["plaies"].size() == 1 and float(a["soin"]) < 0.4, "au bout de dix jours : presque remise avec l'attelle, loin du compte sans")
+	_heal(avec, 2.0)
+	ok(avec["plaies"].is_empty(), "dix jours avec l'attelle : guérie")
+	_heal(sans, 430.0)
+	ok(sans["plaies"].size() == 1, "sans attelle, pas encore guérie après vingt-huit jours")
+	_heal(sans, 20.0)
+	ok(sans["plaies"].is_empty(), "il faut un mois")
+	# Le handicap est long : au bout de trois jours, on boite toujours beaucoup.
+	var trois := Body.new_body()
+	Wounds.add(trois, "jambe_g", "fracture", 0.7)
+	Wounds.treat(trois, "jambe_g", Wounds.care_of("attelle"))
+	_heal(trois, 72.0)
+	ok(float(Body.effects(trois, 100.0, {})["boite"]) > 0.3, "trois jours après, attelle posée, on boite encore beaucoup")
+	# Une côte cassée ne s'attelle pas.
+	var cote := Body.new_body()
+	var c: Dictionary = Wounds.add(cote, "torse", "fracture", 0.6)
+	ok(not Wounds.options(cote, "torse")["attelle"] and Wounds.words(c).contains("côte cassée"), "une côte cassée ne s'attelle pas")
+	ok(float(Body.effects(cote, 100.0, {})["endurance"]) < 0.8, "et coupe le souffle")
+	# L'attelle défaite se récupère.
+	var d := Body.new_body()
+	Wounds.add(d, "bras_d", "fracture", 0.6)
+	Wounds.treat(d, "bras_d", Wounds.care_of("attelle"))
+	ok(Wounds.unsplint(d, "bras_d")["rend"] == ["attelle"] and not d["plaies"][0]["attelle"], "défaite, l'attelle resservira")
+	# Une entorse : trois jours, moins avec un bandage serré ou une attelle.
+	var foulure := Body.new_body()
+	Wounds.add(foulure, "pied_d", "entorse", 0.6)
+	var tenue := Body.new_body()
+	Wounds.add(tenue, "pied_d", "entorse", 0.6)
+	Wounds.treat(tenue, "pied_d", Wounds.care_of("bandage"))
+	ok(float(Wounds.handicap(tenue)["jambes"]) < float(Wounds.handicap(foulure)["jambes"]), "bandée serré, la cheville porte mieux")
+	_heal(foulure, 55.0)
+	_heal(tenue, 55.0)
+	ok(foulure["plaies"].size() == 1 and tenue["plaies"].is_empty(), "et guérit plus vite")
+	# L'attelle se fabrique : deux bâtons et une bande, ou de quoi lier, en tournant.
+	ok(Recipes.find(["baton", "baton", "bandes"], "tourner", Items) == "attelle", "deux bâtons et des bandes, en tournant : une attelle")
+	ok(Recipes.find(["baton", "baton", "corde"], "tourner", Items) == "attelle_lien" and Recipes.find(["baton", "ruban", "baton"], "tourner", Items) == "attelle_lien", "ou avec de la corde, du ruban")
+	ok(Recipes.find(["baton", "bandes"], "tourner", Items) == "" and Recipes.find(["baton", "baton", "bandes"], "frapper", Items) == "", "un seul bâton, ou le mauvais geste : rien")
+	ok(Recipes.RECIPES["attelle"]["donne"] == ["attelle"] and Wounds.care_of("attelle")["action"] == "attelle", "ce qu'on fabrique est bien ce qui se pose")
+	ok(Recipes.find(["bandes_sales", "casserole_eau"], "tourner", Items) == "bouillir_bandes" and Recipes.RECIPES["bouillir_bandes"]["donne"] == ["bandes"] and Recipes.RECIPES["bouillir_bandes"]["pres"] == "feu", "les bandes sales se font bouillir près d'un feu")
+	ok(Recipes.find(["casserole_eau"], "tourner", Items) == "bouillir", "et l'eau seule bout toujours comme avant")
+	return true
+
+
+func _worn(uid: int, type: String, usure := 0.0) -> Dictionary:
+	return {"uid": uid, "type": type, "slot": "porte", "x": 0, "y": 0, "rot": false, "etat": {"usure": usure} if usure > 0.0 else {}}
+
+
+func test_wounds_clothes() -> bool:
+	# Chaque vêtement protecteur dit ce qu'il couvre.
+	for type: String in Items.TYPES:
+		var info: Dictionary = Items.TYPES[type]
+		if not info.has("vetement") or not info["vetement"].has("couvre"):
+			continue
+		var v: Dictionary = info["vetement"]
+		for part: String in v["couvre"]:
+			ok(Wounds.PARTIES.has(part), "%s : couvre une partie du corps qui existe (« %s »)" % [type, part])
+		ok(float(v.get("protege", -1.0)) > 0.0 and float(v["protege"]) < 1.0 and int(v.get("tenue", 0)) > 0, "%s : protection plausible, et il s'use" % type)
+	for type: String in ["gants", "blouson_cuir", "bottes", "jean_epais", "casque"]:
+		ok(Items.is_clothing(type) and Items.TYPES[type]["vetement"].has("couvre"), "%s : un vêtement qui protège" % type)
+	var inv := [_worn(1, "veste"), _worn(2, "gants"), {"uid": 3, "type": "blouson_cuir", "slot": "poche", "dans": -1, "poche": 0, "x": 0, "y": 0, "rot": false, "etat": {}}]
+	near(float(Wounds.cover(inv, "torse")["protege"]), 0.35, 0.001, "la veste couvre le torse")
+	near(float(Wounds.cover(inv, "bras_g")["protege"]), 0.35, 0.001, "et les bras")
+	near(float(Wounds.cover(inv, "main_d")["protege"]), 0.6, 0.001, "les gants, les mains")
+	ok(float(Wounds.cover(inv, "jambe_g")["protege"]) == 0.0 and float(Wounds.cover(inv, "tete")["protege"]) == 0.0, "rien sur les jambes ni la tête")
+	ok(Wounds.cover(inv, "torse")["uids"] == [1], "un blouson rangé dans une poche ne protège de rien")
+	inv[2]["slot"] = "porte"
+	near(float(Wounds.cover(inv, "torse")["protege"]), 1.0 - 0.65 * 0.3, 0.001, "veste et blouson : deux épaisseurs valent mieux qu'une")
+	ok(float(Wounds.cover([_worn(1, "bottes")], "pied_g")["protege"]) > float(Wounds.cover([_worn(1, "jean_epais")], "jambe_g")["protege"]), "des bottes arrêtent plus qu'un jean")
+	# Mordu au bras : nu, en veste, en blouson de cuir.
+	var plaies := {"nu": 0, "veste": 0, "blouson": 0}
+	var pv := {"nu": 0.0, "blouson": 0.0}
+	for graine in 600:
+		for cas: Array in [["nu", 0.0], ["veste", 0.35], ["blouson", 0.7]]:
+			var c := Body.new_body()
+			var hit: Dictionary = Body.zombie_hit(c, 100.0, 20.0, {}, _rng(graine), "bras_g", cas[1])
+			ok(hit["part"] == "bras_g", "le coup porte là où on le dit")
+			if hit["genre"] != "contusion":
+				plaies[cas[0]] += 1
+			else:
+				ok(c["expo"].is_empty(), "ce que le vêtement arrête n'expose à rien")
+			if pv.has(cas[0]):
+				pv[cas[0]] += 100.0 - float(hit["hp"])
+	ok(int(plaies["nu"]) > 330 and int(plaies["nu"]) < 400, "nu : la peau est entamée six fois sur dix (%d/600)" % int(plaies["nu"]))
+	ok(int(plaies["veste"]) < int(plaies["nu"]) * 0.78 and int(plaies["veste"]) > int(plaies["nu"]) * 0.5, "en veste : un tiers de moins (%d)" % int(plaies["veste"]))
+	ok(int(plaies["blouson"]) < int(plaies["nu"]) * 0.42, "en blouson de cuir : bien moins (%d)" % int(plaies["blouson"]))
+	ok(float(pv["blouson"]) < float(pv["nu"]) * 0.9, "et les coups font moins mal")
+	# Sous les coups, le vêtement s'abîme et protège de moins en moins.
+	var porte := [_worn(1, "veste")]
+	ok(Wounds.scuff(porte, "jambe_g").is_empty() and not porte[0]["etat"].has("usure"), "un coup à la jambe n'abîme pas la veste")
+	Wounds.scuff(porte, "bras_d")
+	near(float(porte[0]["etat"]["usure"]), 0.1, 0.001, "une griffure au bras : la veste est éraflée")
+	ok(float(Wounds.cover(porte, "bras_d")["protege"]) < 0.35, "elle protège un peu moins")
+	ok(Items.label("veste", porte[0]["etat"]) == "Veste chaude", "une éraflure ne se remarque pas encore")
+	Wounds.scuff(porte, "bras_d", 2.0)
+	ok(Items.label("veste", porte[0]["etat"]).ends_with(", éraflé"), "puis elle se voit")
+	for i in 2:
+		Wounds.scuff(porte, "torse", 2.0)
+	ok(Items.label("veste", porte[0]["etat"]).ends_with(", déchiré"), "puis elle est déchirée")
+	var finis: Array = []
+	for i in 3:
+		finis.append_array(Wounds.scuff(porte, "torse", 2.0))
+	ok(finis == ["Veste chaude"] and Items.label("veste", porte[0]["etat"]).ends_with(", en lambeaux"), "enfin en lambeaux, annoncé une seule fois")
+	ok(float(Wounds.cover(porte, "torse")["protege"]) == 0.0, "en lambeaux, elle n'arrête plus rien")
+	ok(Wounds.scuff(porte, "torse", 2.0).is_empty() and float(porte[0]["etat"]["usure"]) == 1.0, "et ne peut pas s'abîmer davantage")
+	ok(Items.label("batte", {"usure": 0.6}).ends_with(", abîmé"), "l'usure d'une arme se dit toujours comme avant")
+	return true
+
+
+func test_wounds_effects() -> bool:
+	var sain: Dictionary = Body.effects(Body.new_body(), 100.0, {})
+	ok(float(sain["vitesse"]) == 1.0 and float(sain["boite"]) == 0.0 and float(sain["course"]) == 1.0 and float(sain["coup"]) == 1.0, "sain : ni boiterie ni bras faible")
+	ok(float(sain["coup_lent"]) == 1.0 and float(sain["gestes"]) == 1.0 and float(sain["portage"]) == 1.0 and float(sain["douleur"]) == 0.0, "ni lenteur, ni douleur")
+	# La jambe et le pied : on boite, on court mal.
+	var jambe := Body.new_body()
+	Wounds.add(jambe, "jambe_d", "morsure", 0.7)
+	var e: Dictionary = Body.effects(jambe, 100.0, {})
+	ok(float(e["boite"]) > 0.3 and float(e["vitesse"]) < 0.85 and float(e["course"]) < 0.5, "mordu à la jambe : on boite (%.2f) et on court mal (%.2f)" % [float(e["boite"]), float(e["course"])])
+	ok(float(e["coup"]) == 1.0 and float(e["gestes"]) == 1.0, "mais les bras vont bien")
+	ok(Body.describe(jambe, 100.0, false).has("Tu boites."), "« Tu boites. »")
+	var casse := Body.new_body()
+	Wounds.add(casse, "jambe_g", "fracture", 0.8)
+	e = Body.effects(casse, 100.0, {})
+	ok(float(e["course"]) == 0.0 and float(e["vitesse"]) < 0.6 and float(e["vitesse"]) > 0.4, "jambe cassée : plus de course, la moitié de la vitesse (%.2f)" % float(e["vitesse"]))
+	ok(Body.describe(casse, 100.0, false).has("Tu peux à peine poser le pied."), "« Tu peux à peine poser le pied. »")
+	var pied := Body.new_body()
+	Wounds.add(pied, "pied_g", "morsure", 0.7)
+	ok(float(Body.effects(pied, 100.0, {})["boite"]) > 0.2 and float(Body.effects(pied, 100.0, {})["boite"]) < float(Body.effects(jambe, 100.0, {})["boite"]), "au pied aussi, un peu moins")
+	# Le bras et la main : coups plus faibles et plus lents, gestes plus nombreux, portage réduit.
+	var droit := Body.new_body()
+	Wounds.add(droit, "bras_d", "morsure", 0.7)
+	var gauche := Body.new_body()
+	Wounds.add(gauche, "bras_g", "morsure", 0.7)
+	var ed: Dictionary = Body.effects(droit, 100.0, {})
+	var eg: Dictionary = Body.effects(gauche, 100.0, {})
+	ok(float(ed["coup"]) < 0.85 and float(ed["coup_lent"]) > 1.15, "mordu au bras droit : coups plus faibles (%.2f) et plus lents (%.2f)" % [float(ed["coup"]), float(ed["coup_lent"])])
+	ok(float(eg["coup"]) > float(ed["coup"]) and float(eg["coup"]) < 1.0, "au bras gauche, la gêne est moindre : on frappe de la droite")
+	ok(float(ed["gestes"]) > 1.2 and float(eg["gestes"]) > 1.2, "d'un bras comme de l'autre, fabriquer demande plus de gestes")
+	ok(float(ed["portage"]) < 0.92 and float(ed["boite"]) == 0.0 and float(ed["vitesse"]) == 1.0, "on porte moins, mais on marche bien")
+	ok(Body.describe(droit, 100.0, false).has("Ton bras droit te gêne."), "« Ton bras droit te gêne. »")
+	ok(Body.burden(20.0, {}, float(ed["portage"])) > Body.burden(20.0, {}), "le même sac pèse plus avec un bras blessé")
+	near(Body.burden(20.0, {}, 1.0), Body.burden(20.0, {}), 0.0001, "et autant qu'avant quand tout va bien")
+	var main := Body.new_body()
+	Wounds.add(main, "main_d", "coupure", 0.5)
+	ok(float(Body.effects(main, 100.0, {})["gestes"]) > 1.05, "une coupure à la main gêne un peu pour fabriquer")
+	var cassee := Body.new_body()
+	Wounds.add(cassee, "bras_d", "fracture", 0.8)
+	var ec: Dictionary = Body.effects(cassee, 100.0, {})
+	ok(float(ec["coup"]) < 0.6 and float(ec["coup_lent"]) > 1.5 and float(ec["gestes"]) > 1.6, "bras droit cassé : on frappe mou (%.2f), lentement (%.2f), et tout est long (%.2f)" % [float(ec["coup"]), float(ec["coup_lent"]), float(ec["gestes"])])
+	ok(Body.describe(cassee, 100.0, false).has("Ton bras droit ne t'obéit plus guère."), "« Ton bras droit ne t'obéit plus guère. »")
+	# La tête : la vue se trouble.
+	var tete := Body.new_body()
+	Wounds.add(tete, "tete", "contusion", 0.9)
+	ok(float(Body.effects(tete, 100.0, {})["flou"]) > 0.1 and float(sain["flou"]) == 0.0, "un coup à la tête trouble la vue")
+	# La douleur : elle fatigue et gâche le sommeil ; les antidouleurs l'étouffent sans guérir.
+	ok(Wounds.pain(cassee) > 0.6 and Body.describe(cassee, 100.0, false).has("La douleur te coupe le souffle."), "un os cassé fait très mal")
+	ok(float(ec["tremble"]) > 0.25 and float(ec["endurance"]) < 0.85, "la douleur fait trembler et coupe le souffle")
+	var ctx := {"air": 19.0, "abri": true, "profile": {}}
+	var a := Body.new_body()
+	var b := Body.new_body()
+	Wounds.add(b, "bras_d", "fracture", 0.8)
+	_live(a, 100.0, 6.0, ctx)
+	_live(b, 100.0, 6.0, ctx)
+	ok(float(b["fatigue"]) > float(a["fatigue"]) + 8.0, "la douleur fatigue (%.0f contre %.0f)" % [float(b["fatigue"]), float(a["fatigue"])])
+	a["fatigue"] = 90.0
+	b["fatigue"] = 90.0
+	var nuit := {"air": 19.0, "abri": true, "dort": true, "lit": true, "profile": {}}
+	_live(a, 100.0, 6.0, nuit)
+	_live(b, 100.0, 6.0, nuit)
+	ok(float(b["fatigue"]) > float(a["fatigue"]) + 15.0, "et empêche de bien dormir (%.0f contre %.0f)" % [float(b["fatigue"]), float(a["fatigue"])])
+	var calme := Body.new_body()
+	Wounds.add(calme, "bras_d", "fracture", 0.8)
+	var avant := Wounds.pain(calme)
+	ok(Wounds.care_of("antidouleur")["action"] == "avaler" and Wounds.treat(calme, "", Wounds.care_of("antidouleur"))["ok"], "un antidouleur s'avale")
+	ok(Wounds.pain(calme) < avant * 0.4 and float(Body.effects(calme, 100.0, {})["coup"]) == float(ec["coup"]), "la douleur s'étouffe, le bras reste cassé")
+	_live(calme, 100.0, 7.0, ctx)
+	ok(float(calme["antidouleur"]) == 0.0 and Wounds.pain(calme) > avant * 0.8, "six heures plus tard, elle revient")
+	# En guérissant, la gêne s'efface.
+	var mieux := Body.new_body()
+	Wounds.add(mieux, "jambe_d", "morsure", 0.7)
+	_heal(mieux, 90.0)
+	ok(float(Body.effects(mieux, 100.0, {})["boite"]) < float(Body.effects(jambe, 100.0, {})["boite"]) * 0.5, "aux trois quarts guérie, la jambe porte bien mieux")
+	return true
+
+
+func test_wounds_care() -> bool:
+	# Ce que chaque objet sait faire.
+	ok(Wounds.care_of("bandage") == {"action": "panser", "pans": "bandage", "force": 6.0, "sale": false}, "un bandage panse")
+	ok(Wounds.care_of("bandes")["pans"] == "bandes" and Wounds.care_of("plantain")["pans"] == "plantain" and Wounds.care_of("bandes_sales")["sale"] == true, "bandes, feuilles, bandes sales")
+	ok(Wounds.care_of("desinfectant")["produit"] == "desinfectant" and Wounds.care_of("alcool")["produit"] == "desinfectant", "le désinfectant et l'alcool nettoient")
+	ok(Wounds.care_of("eau", {"eau": "sure"})["produit"] == "eau" and Wounds.care_of("eau", {"eau": "riviere"})["produit"] == "eau_douteuse" and Wounds.care_of("casserole_eau", {"eau": "sure"})["action"] == "nettoyer", "l'eau rince, propre ou non")
+	ok(Wounds.care_of("fil")["action"] == "recoudre" and Wounds.care_of("attelle")["action"] == "attelle" and Wounds.care_of("antibiotiques")["quoi"] == "antibio", "fil, attelle, antibiotiques")
+	ok(Wounds.care_of("soda").is_empty() and Wounds.care_of("batte").is_empty() and Wounds.care_of("thermometre").is_empty() and Wounds.care_of("inconnu").is_empty(), "le reste ne soigne rien")
+	# Nettoyer : l'eau propre fait la moitié du travail, le désinfectant presque tout, l'eau sale presque rien.
+	var restes := {}
+	for produit: Array in [["eau", {"eau": "sure"}], ["eau", {"eau": "riviere"}], ["desinfectant", {}]]:
+		var body := Body.new_body()
+		var w: Dictionary = Wounds.add(body, "torse", "morsure", 0.5)
+		var soin: Dictionary = Wounds.care_of(produit[0], produit[1])
+		ok(Wounds.treat(body, "torse", soin)["ok"], "nettoyer avec : %s" % soin["produit"])
+		restes[soin["produit"]] = float(w["sale"])
+	ok(restes["desinfectant"] < 0.1 and restes["eau"] < 0.45 and restes["eau"] > 0.3 and restes["eau_douteuse"] > 0.6, "désinfectant, eau propre, eau douteuse : du plus au moins net")
+	ok(not Wounds.treat(Body.new_body(), "torse", Wounds.care_of("desinfectant"))["ok"], "rien à nettoyer sur une peau saine")
+	var bleu := Body.new_body()
+	Wounds.add(bleu, "torse", "contusion", 0.5)
+	ok(not Wounds.treat(bleu, "torse", Wounds.care_of("desinfectant"))["ok"] and not Wounds.treat(bleu, "torse", Wounds.care_of("fil"))["ok"], "un bleu ne se nettoie ni ne se recoud")
+	ok(not Wounds.treat(bleu, "nulle_part", Wounds.care_of("bandage"))["ok"] and not Wounds.treat(bleu, "torse", {})["ok"], "partie ou soin inconnu : refusé")
+	# Soigner un autre vaut mieux que se soigner soi-même ; un secouriste, un infirmier font mieux encore.
+	var tenues := {}
+	var sang := {}
+	for cas: Array in [["seul", {}, false], ["autre", {}, true], ["secouriste", {"traits": ["secouriste"]}, false], ["infirmier_autre", {"metier": "infirmier"}, true]]:
+		var body := Body.new_body()
+		var w: Dictionary = Wounds.add(body, "bras_g", "laceration", 1.0)
+		Wounds.treat(body, "bras_g", Wounds.care_of("bandes"), {"soigneur": cas[1], "autre": cas[2]})
+		tenues[cas[0]] = float(w["pans_tenue"])
+		sang[cas[0]] = float(w["sang"])
+	ok(tenues["autre"] > tenues["seul"] * 1.4 and sang["autre"] < sang["seul"], "pansé par un autre : ça tient mieux et ça saigne moins que seul, d'une main")
+	ok(tenues["secouriste"] > tenues["seul"] * 1.4 and tenues["infirmier_autre"] > tenues["autre"] * 1.2, "le secouriste et l'infirmier font mieux")
+	var jambe_seul := Body.new_body()
+	Wounds.treat(jambe_seul, "jambe_g", Wounds.care_of("bandage"))
+	var j: Dictionary = Wounds.add(jambe_seul, "jambe_g", "coupure", 0.5)
+	Wounds.treat(jambe_seul, "jambe_g", Wounds.care_of("bandage"))
+	near(float(j["pans_tenue"]), 1.0, 0.001, "se panser la jambe : on a ses deux mains")
+	near(tenues["seul"], Wounds.SEUL_BRAS, 0.001, "se panser le bras : une seule")
+	# Désinfecter : un secouriste réduit davantage le risque de la morsure.
+	var a := Body.new_body()
+	var wa: Dictionary = Wounds.add(a, "torse", "morsure", 0.5)
+	a["expo"].append({"reste": 3600.0, "chance": 0.6, "plaie": int(wa["id"])})
+	Wounds.treat(a, "torse", Wounds.care_of("desinfectant"), {"soigneur": {"traits": ["secouriste"]}})
+	ok(float(a["expo"][0]["chance"]) < 0.6 * 0.25 - 0.02, "un secouriste désinfecte mieux")
+	# Recoudre sans le coup de main salit parfois la plaie ; un infirmier, presque jamais.
+	var rates := {"profane": 0, "infirmier": 0}
+	for graine in 300:
+		for cas: Array in [["profane", {}], ["infirmier", {"metier": "infirmier", "traits": ["secouriste"]}]]:
+			var body := Body.new_body()
+			var w: Dictionary = Wounds.add(body, "torse", "laceration", 0.9)
+			var avant := float(w["sale"])
+			Wounds.treat(body, "torse", Wounds.care_of("fil"), {"soigneur": cas[1], "rng": _rng(graine)})
+			ok(w["recousu"], "recousu")
+			if float(w["sale"]) > avant:
+				rates[cas[0]] += 1
+	ok(int(rates["profane"]) > 70 and int(rates["profane"]) < 140 and int(rates["infirmier"]) < int(rates["profane"]) * 0.7, "points mal faits : un profane une fois sur trois (%d), un infirmier bien moins (%d)" % [int(rates["profane"]), int(rates["infirmier"])])
+	# « Utiliser » sans dire où : le soin va à ce qui presse le plus.
+	var body := Body.new_body()
+	ok(Wounds.best_part(body, Wounds.care_of("bandage")) == "" and not Body.bandage(body, {}), "rien à soigner : nulle part")
+	Wounds.add(body, "main_g", "egratignure", 0.3)
+	Wounds.add(body, "jambe_d", "laceration", 0.9)
+	Wounds.add(body, "bras_d", "fracture", 0.7)
+	Wounds.add(body, "pied_g", "entorse", 0.4)
+	ok(Wounds.best_part(body, Wounds.care_of("bandage")) == "jambe_d", "le bandage va à la plaie qui saigne le plus")
+	ok(Wounds.best_part(body, Wounds.care_of("fil")) == "jambe_d", "le fil, à la plaie profonde")
+	ok(Wounds.best_part(body, Wounds.care_of("attelle")) == "bras_d", "l'attelle, à l'os cassé plutôt qu'à l'entorse")
+	ok(Wounds.best_part(body, Wounds.care_of("desinfectant")) == "jambe_d", "le désinfectant, à la plaie la plus sale")
+	ok(Body.bandage(body, {}) and body["plaies"][1]["pans"] == "bandage", "Body.bandage, sans dire où, panse la jambe")
+	ok(Wounds.best_part(body, Wounds.care_of("bandage")) == "main_g", "le bandage suivant va à l'égratignure")
+	ok(Wounds.best_part(body, Wounds.care_of("desinfectant")) == "main_g", "on ne désinfecte pas à travers le pansement de la jambe")
+	body["plaies"][1]["pans_sale"] = 1.2
+	Wounds.treat(body, "main_g", Wounds.care_of("bandage"))
+	ok(Wounds.best_part(body, Wounds.care_of("bandage")) == "jambe_d", "puis au pansement sale, à changer")
+	# Les anciens corps : un saignement sans blessure se panse toujours, une vieille sauvegarde se complète.
+	var vieux := {"faim": 50.0, "soif": 50.0, "fatigue": 10.0, "temp": 37.0, "mouille": 0.0, "sang": 5.0, "infection": -1.0, "expo": [{"reste": 100.0, "chance": 0.6}], "antibio": 0.0, "intox": 0.0, "rhume": 0.0, "toux": 100.0, "cause": ""}
+	Body.repair(vieux)
+	ok(vieux["plaies"] == [] and float(vieux["antidouleur"]) == 0.0 and int(vieux["plaie_id"]) == 0, "un corps d'avant les blessures est complété")
+	ok(Body.bleeding(vieux) == 5.0 and Body.describe(vieux, 100.0, false).has("Tu saignes.") and Body.describe(vieux, 100.0, false).has("La morsure te lance."), "il saigne et sa morsure le lance comme avant")
+	ok(Body.disinfect(vieux, {}) and Body.bandage(vieux, {}) and float(vieux["sang"]) == 0.0, "et se soigne comme avant")
+	var r := _live(vieux, 100.0, 2.0, {"air": 19.0, "abri": true, "rng": _rng(), "profile": {}})
+	ok(float(r["hp"]) > 0.0 and vieux["expo"].is_empty(), "il vit sans erreur")
+	var abime := Body.new_body()
+	abime["plaies"] = [{"part": "bras_g", "genre": "morsure"}, {"part": "aile", "genre": "morsure"}, "n'importe quoi", {"part": "torse", "genre": "sortilege"}]
+	Body.repair(abime)
+	ok(abime["plaies"].size() == 1 and abime["plaies"][0].has("pans_sale") and float(abime["plaies"][0]["inf"]) == -1.0, "une blessure incomplète est complétée, ce qui n'en est pas une est écarté")
+	ok(Wounds.describe_part(abime, "bras_g") != "" and _heal(abime, 1.0).is_empty(), "et elle vit sans erreur")
+	# Le corps se copie tel quel (réseau, sauvegarde).
+	var copie: Dictionary = str_to_var(var_to_str(body))
+	ok(Wounds.describe_part(copie, "jambe_d") == Wounds.describe_part(body, "jambe_d") and absf(Wounds.pain(copie) - Wounds.pain(body)) < 0.0001, "une blessure sauvegardée puis relue est la même")
+	return true
+
+
+func test_wounds_words() -> bool:
+	var body := Body.new_body()
+	for part: String in Wounds.PARTIES:
+		ok(Wounds.describe_part(body, part) == "" and Wounds.look(body, part) == "", "%s : rien à dire d'une partie saine" % part)
+	ok(Wounds.summary(body).is_empty() and Body.describe(body, 100.0, false) == ["Tu te sens bien."], "tout va bien")
+	var w: Dictionary = Wounds.add(body, "bras_g", "laceration", 0.9)
+	ok(Wounds.describe_part(body, "bras_g") == "plaie profonde, saigne beaucoup, souillée", "« plaie profonde, saigne beaucoup, souillée »")
+	ok(Wounds.look(body, "bras_g") == "sang", "elle se voit rouge sur la silhouette")
+	Wounds.treat(body, "bras_g", Wounds.care_of("desinfectant"))
+	ok(Wounds.describe_part(body, "bras_g") == "plaie profonde, saigne beaucoup, propre", "nettoyée : « propre »")
+	Wounds.treat(body, "bras_g", Wounds.care_of("bandage"), {"autre": true})
+	w["pans_sale"] = 1.1
+	w["sang"] = 0.5
+	ok(Wounds.describe_part(body, "bras_g") == "plaie profonde, pansement sale", "« plaie profonde, pansement sale »")
+	w["sang"] = 2.0
+	ok(Wounds.describe_part(body, "bras_g").contains("le sang traverse"), "le sang traverse un pansement débordé")
+	Wounds.add(body, "bras_g", "contusion", 0.7)
+	ok(Wounds.describe_part(body, "bras_g").contains(" ; gros hématome"), "deux blessures au même endroit se lisent l'une après l'autre")
+	w["inf"] = 40.0
+	ok(Wounds.look(body, "bras_g") == "infecte" and Wounds.words(w).contains("suppure") and not Wounds.words(w).contains("infectée"), "sans savoir médical, on décrit ce qu'on voit")
+	ok(Wounds.words(w, true).contains("infectée"), "un secouriste nomme l'infection")
+	# Les noms selon le genre, la gravité et l'endroit.
+	var noms := {}
+	for cas: Array in [["egratignure", 0.3, "bras_d", "égratignure"], ["griffure", 0.4, "bras_d", "griffure"], ["griffure", 0.8, "bras_d", "griffure profonde"],
+			["coupure", 0.4, "main_g", "coupure"], ["laceration", 0.4, "torse", "plaie ouverte"], ["morsure", 0.5, "cou", "morsure"], ["morsure", 0.9, "cou", "morsure profonde"],
+			["brulure", 0.2, "main_d", "brûlure légère"], ["brulure", 0.5, "main_d", "brûlure"], ["brulure", 0.9, "main_d", "brûlure grave"],
+			["contusion", 0.3, "tete", "bleu"], ["entorse", 0.5, "pied_g", "cheville foulée"], ["entorse", 0.5, "main_d", "poignet foulé"],
+			["fracture", 0.7, "bras_g", "os cassé"], ["verre", 0.4, "main_d", "entaille"]]:
+		var c := Body.new_body()
+		var texte := Wounds.words(Wounds.add(c, cas[2], cas[0], cas[1]))
+		ok(texte.begins_with(cas[3]), "%s (%.1f, %s) : « %s » (lu : %s)" % [cas[0], float(cas[1]), cas[2], cas[3], texte])
+		noms[texte] = true
+	# Aucun chiffre, nulle part.
+	var tout := Body.new_body()
+	var i := 0
+	for genre: String in Wounds.GENRES:
+		var x: Dictionary = Wounds.add(tout, Wounds.PARTIES[i % Wounds.PARTIES.size()], genre, 0.3 + 0.07 * i)
+		if i % 3 == 0 and Wounds.is_open(x):
+			x["inf"] = 20.0 + 25.0 * (i % 4)
+		i += 1
+	Wounds.treat(tout, "tete", Wounds.care_of("bandage"))
+	var phrases: Array = Body.describe(tout, 60.0, false)
+	for part: String in Wounds.PARTIES:
+		phrases.append(Wounds.describe_part(tout, part))
+		phrases.append(Wounds.describe_part(tout, part, true))
+	var regex := RegEx.create_from_string("[0-9%]")
+	for p: String in phrases:
+		ok(regex.search(p) == null, "aucun chiffre dans « %s »" % p)
+	ok(Body.describe(tout, 60.0, false).size() >= 4, "blessé de partout, l'écran de jeu en dit quelques phrases")
+	ok(Body.describe(tout, 60.0, false).size() <= 12, "sans noyer le joueur (%d phrases)" % Body.describe(tout, 60.0, false).size())
+	# Le livre de secours et celui des os disent les règles avec les mêmes nombres.
+	var secours: String = (Recipes.LIVRES["secours"]["texte"] as String).to_lower()
+	var os: String = (Recipes.LIVRES["os"]["texte"] as String).to_lower()
+	for mot: String in ["nettoyer", "eau propre", "désinfectant", "alcool", "plantain", "pansement sale", "dans l'heure", "antibiotiques", "fil et aiguille", "suppure", "fièvre"]:
+		ok(secours.contains(mot), "le livre de secours parle de « %s »" % mot)
+	for mot: String in ["attelle", "dix jours", "un mois", "côte", "cheville", "trois jours", "brûlure", "éclat de verre", "antidouleurs", "sommeil", "soigner un autre", "boite"]:
+		ok(os.contains(mot), "le livre des os parle de « %s »" % mot)
+	near(float(Wounds.GENRES["fracture"]["heures"]), 240.0, 0.01, "dix jours avec une attelle")
+	near(float(Wounds.GENRES["entorse"]["heures"]), 72.0, 0.01, "trois jours pour une cheville")
+	near(float(Wounds.PANS_HEURES["bandage"]), 24.0, 0.01, "un pansement tient une journée")
+	near(Wounds.ANTIBIO_HEURES, 24.0, 0.01, "les antibiotiques : un jour")
+	ok(Recipes.LIVRES_COURANTS.has("os") and Recipes.LIVRES_COURANTS.has("secours"), "les deux livres se trouvent dans les maisons")
+	return true
+
+
+# --- Les morts : variétés, coups, groupes ---
+
+func test_horde_varietes() -> bool:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7
+	# Qui il devient dépend de la façon dont la personne est morte.
+	var parts := {}
+	for cause: String in ["maladie", "devore", "route"]:
+		var n := {"traine": 0, "vif": 0, "rampant": 0}
+		var bornes := true
+		for i in 3000:
+			var f := Horde.profile(rng, cause)
+			n[f["genre"]] += 1
+			if float(f["hp_max"]) < 50.0 or float(f["hp_max"]) > 150.0 or float(f["hp"]) != float(f["hp_max"]):
+				bornes = false
+			if float(f["vue"]) < 0.7 or float(f["vue"]) > 1.3 or float(f["ouie"]) < 0.7 or float(f["ouie"]) > 1.3:
+				bornes = false
+			if (f["genre"] == "rampant") != (float(f["jambes"]) > 0.0):
+				bornes = false
+		parts[cause] = n
+		ok(bornes, "%s : solidité entre 50 et 150, sens entre 0,7 et 1,3, seuls les rampants ont les jambes brisées" % cause)
+		ok(n["traine"] > 1900, "%s : la plupart traînent (%s)" % [cause, str(n)])
+	ok(parts["maladie"]["vif"] > 400 and parts["maladie"]["vif"] < 700, "morts de la fièvre : près d'un sur cinq est vif")
+	ok(parts["devore"]["rampant"] > 600 and parts["devore"]["rampant"] > parts["maladie"]["rampant"] * 3, "dévorés : bien plus de rampants")
+	ok(parts["route"]["vif"] == 0, "venus de loin : plus aucun vif")
+
+	# L'allure : le vif court les premières heures, le rampant se traîne, tous s'abîment.
+	var h := Clock.HOUR
+	near(Horde.speed({"genre": "vif", "age": 0.0}), Horde.RUN_SPEED, 0.001, "un vif tout juste relevé court")
+	near(Horde.speed({"genre": "vif", "age": Horde.FRESH_HOURS * h}), Horde.RUN_SPEED, 0.001, "dix heures après : encore")
+	near(Horde.speed({"genre": "vif", "age": Horde.SETTLE_HOURS * h}), Horde.speed({"genre": "traine", "age": Horde.SETTLE_HOURS * h}), 0.001, "un jour après : il traîne comme les autres")
+	near(Horde.speed({"genre": "traine", "age": 0.0}), Horde.SHAMBLE_SPEED, 0.001, "un traînant marche")
+	near(Horde.speed({"genre": "traine", "age": 200.0 * h}), Horde.SHAMBLE_SPEED * Horde.ROT_SPEED, 0.001, "au bout de quatre jours : au plus bas")
+	ok(Horde.speed({"genre": "rampant", "age": 0.0}) < 1.0, "un rampant est très lent")
+	ok(Horde.speed({"genre": "traine", "age": 0.0, "jambes": 40.0, "hp_max": 100.0}) < Horde.SHAMBLE_SPEED * 0.8, "des jambes abîmées font boiter")
+	ok(Horde.speed({"genre": "traine", "age": 0.0, "rapide": 1.15}) > Horde.speed({"genre": "traine", "age": 0.0, "rapide": 0.85}), "d'un mort à l'autre, l'allure change un peu")
+	var avant := INF
+	var decroit := true
+	for heures in range(0, 130, 6):
+		var v := Horde.speed({"genre": "vif", "age": float(heures) * h})
+		if v > avant + 0.0001:
+			decroit = false
+		avant = v
+	ok(decroit, "l'allure ne remonte jamais avec le temps")
+	near(Horde.rot({"age": 5.0 * h}), 0.0, 0.001, "frais : pas dégradé")
+	near(Horde.rot({"age": 100.0 * h}), 1.0, 0.001, "quatre jours : dégradé")
+	ok(Horde.sight_factor({"vue": 1.0, "age": 100.0 * h}) < Horde.sight_factor({"vue": 1.0, "age": 0.0}), "la vue baisse")
+	ok(Horde.hearing_factor({"ouie": 1.0, "age": 100.0 * h}) < Horde.hearing_factor({"ouie": 1.0, "age": 0.0}), "l'ouïe baisse")
+	ok(Horde.sight_factor({"vue": 1.0, "genre": "rampant"}) < Horde.sight_factor({"vue": 1.0}), "au ras du sol, on voit moins loin")
+	near(Population.zombie_speed({"genre": "vif", "age": 0.0}), Horde.RUN_SPEED, 0.001, "la population suit ces règles")
+
+	# Dans la population : relevés et arrivants portent ces traits.
+	var pop := _empty_pop(4)
+	var genres := {}
+	for i in 200:
+		var z: Dictionary = pop.spawn_zombie(Vector3(float(i), 0, 0))
+		genres[z["genre"]] = true
+		if i == 0:
+			ok(z.has("hp_max") and z.has("vue") and z.has("ouie") and float(z["hp"]) == float(z["hp_max"]), "un zombie apparu a sa fiche complète")
+	ok(genres.has("traine") and genres.has("rampant") and not genres.has("vif"), "les arrivants : traînants et rampants")
+	var r: Dictionary = pop.spawn_zombie(Vector3.ZERO, 0.0, "rampant")
+	ok(Horde.crawls(r) and float(r["jambes"]) > 0.0, "on peut demander un rampant")
+	return true
+
+
+func test_horde_coups() -> bool:
+	# Où porte le coup.
+	ok(Horde.hit_zone(1.7, 0.0, false) == "tete", "viser haut, en plein milieu : la tête")
+	ok(Horde.hit_zone(1.7, 0.35, false) == "torse", "haut mais de côté : l'épaule")
+	ok(Horde.hit_zone(1.2, 0.0, false) == "torse", "à mi-hauteur : le corps")
+	ok(Horde.hit_zone(0.4, 0.0, false) == "jambes", "bas : les jambes")
+	ok(Horde.hit_zone(2.6, 0.0, false) == "rate", "trop haut : au-dessus de lui")
+	ok(Horde.hit_zone(0.3, 0.0, true) == "sol" and Horde.hit_zone(1.5, 0.0, true) == "rate", "à terre : il faut frapper vers le bas")
+
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 3
+	var z := {"hp": 100.0, "hp_max": 100.0, "age": 0.0, "genre": "traine"}
+	var r := Horde.hit(z, "tete", 30.0, rng)
+	near(float(r["degats"]), 30.0 * Horde.HEAD, 0.001, "la tête : presque le double")
+	near(float(z["hp"]), 100.0 - 30.0 * Horde.HEAD, 0.001, "… retiré de sa vie")
+	r = Horde.hit(z, "tete", 30.0, rng)
+	ok(r["mort"] and float(z["hp"]) <= 0.0, "deux coups de batte à la tête : mort pour de bon")
+	z = {"hp": 100.0, "hp_max": 100.0, "age": 0.0, "genre": "traine"}
+	r = Horde.hit(z, "rate", 30.0, rng)
+	ok(float(z["hp"]) == 100.0 and not r["mort"], "un coup manqué ne fait rien")
+	r = Horde.hit(z, "torse", 30.0, rng)
+	near(float(r["degats"]), 30.0, 0.001, "le corps : le coup tel quel")
+	var vieux := {"hp": 100.0, "hp_max": 100.0, "age": 200.0 * Clock.HOUR, "genre": "traine"}
+	near(float(Horde.hit(vieux, "torse", 30.0, rng)["degats"]), 30.0 * Horde.ROT_DAMAGE, 0.001, "un corps pourri encaisse moins bien")
+
+	# Les jambes : peu de dégâts, mais il finit par ramper.
+	z = {"hp": 200.0, "hp_max": 100.0, "age": 0.0, "genre": "traine"}
+	r = Horde.hit(z, "jambes", 30.0, rng)
+	near(float(r["degats"]), 30.0 * Horde.LEGS, 0.001, "les jambes : moitié moins")
+	ok(not r["rampant"] and z["genre"] == "traine", "un coup aux jambes : encore debout")
+	r = Horde.hit(z, "jambes", 30.0, rng)
+	ok(r["rampant"] and z["genre"] == "rampant" and float(r["tombe"]) > 0.0, "deux : il tombe et ne se relèvera plus, il rampe")
+	r = Horde.hit(z, "jambes", 30.0, rng)
+	ok(not r["rampant"], "on ne devient rampant qu'une fois")
+
+	# Abattu d'un coup au corps, il peut n'être que sonné : une fois, pas deux.
+	var sonnes := 0
+	var deux_fois := 0
+	for i in 2000:
+		var c := {"hp": 20.0, "hp_max": 100.0, "age": 0.0, "genre": "traine"}
+		var k := Horde.hit(c, "torse", 40.0, rng)
+		if k["mort"]:
+			continue
+		sonnes += 1
+		if float(k["tombe"]) < 15.0 or float(c["hp"]) <= 0.0 or not c.get("sonne", false):
+			deux_fois += 1000
+		if not Horde.hit(c, "torse", 40.0, rng)["mort"]:
+			deux_fois += 1
+	ok(sonnes > 480 and sonnes < 720, "près d'un sur trois n'est que sonné (%d sur 2000)" % sonnes)
+	ok(deux_fois == 0, "sonné, il reste à terre un bon moment, et le coup suivant l'achève")
+	var tete := 0
+	for i in 500:
+		var c := {"hp": 20.0, "hp_max": 100.0, "age": 0.0, "genre": "traine"}
+		if Horde.hit(c, "tete", 40.0, rng)["mort"]:
+			tete += 1
+		c = {"hp": 20.0, "hp_max": 100.0, "age": 0.0, "genre": "traine"}
+		if Horde.hit(c, "sol", 40.0, rng)["mort"]:
+			tete += 1
+	ok(tete == 1000, "à la tête ou à terre, il ne se relève jamais")
+
+	# Dans la population : le coup localisé couche, tue, et le mort se relève.
+	var pop := _empty_pop(5)
+	var a: Dictionary = pop.spawn_zombie(Vector3.ZERO)
+	a["hp"] = 100.0
+	a["hp_max"] = 100.0
+	a["genre"] = "traine"
+	a["jambes"] = 0.0
+	pop.hit_zombie(int(a["id"]), "jambes", 30.0)
+	var k2: Dictionary = pop.hit_zombie(int(a["id"]), "jambes", 30.0)
+	ok(k2["rampant"] and a["mode"] == "down" and pop.is_alive(int(a["id"])), "population : jambes fauchées, il est à terre, pas mort")
+	pop.events.clear()
+	var suite := _run_pop(pop, 0.0, 4.0 * Clock.SCALE, 0.5, {}, "survie")
+	ok(_count_events(suite, "debout") == 1 and a["mode"] != "down", "quelques secondes plus tard il repart (en rampant)")
+	ok(pop.hit_zombie(int(a["id"]), "tete", 200.0)["mort"] and not pop.is_alive(int(a["id"])), "population : un grand coup à la tête le tue")
+	ok(not pop.hit_zombie(int(a["id"]), "tete", 200.0)["mort"] and not pop.hit_zombie(999, "tete", 1.0)["mort"], "ni deux fois, ni un inconnu")
+
+	# Un groupe contre une porte.
+	near(Horde.door_damage(10.0, 1), 10.0, 0.001, "seul : son coup")
+	near(Horde.door_damage(10.0, 3), 17.0, 0.001, "à trois : bien plus")
+	ok(Horde.door_damage(10.0, 6) > Horde.door_damage(10.0, 3) and Horde.door_damage(10.0, 40) == Horde.door_damage(10.0, 6), "au-delà de six, il n'y a plus de place contre la porte")
+	return true
+
+
+func _centre(fiches: Array) -> Vector3:
+	var c := Vector3.ZERO
+	for a: Dictionary in fiches:
+		c += a["pos"]
+	return c / float(maxi(1, fiches.size()))
+
+
+func test_horde_donnees() -> bool:
+	# Un grand bruit fait venir de loin ceux qui n'ont pas de corps ; chacun a son oreille.
+	var pop := _empty_pop(11)
+	var bruit := Vector3(520.0, 0.0, 0.0)
+	var groupe := []
+	for i in 10:
+		var z: Dictionary = pop.spawn_zombie(Vector3(580.0 + float(i % 5) * 2.0, 0.0, -4.0 + float(i / 5) * 3.0), 30.0 * Clock.HOUR, "traine")
+		z["ouie"] = 1.0
+		groupe.append(z)
+	var loin: Dictionary = pop.spawn_zombie(Vector3(760.0, 0.0, 0.0), 30.0 * Clock.HOUR, "traine")
+	loin["ouie"] = 1.0
+	var sourd: Dictionary = pop.spawn_zombie(Vector3(590.0, 0.0, 12.0), 0.0, "traine")
+	sourd["ouie"] = 0.7
+	sourd["pense"] = 1.0e9   # qu'il ne suive pas les autres : on mesure son oreille seule
+	var fin: Dictionary = pop.spawn_zombie(Vector3(630.0, 0.0, 0.0), 0.0, "traine")
+	fin["ouie"] = 1.3
+	fin["pense"] = 1.0e9
+	var d0 := _flat_distance(_centre(groupe), bruit)
+	pop.hear(bruit, 90.0)
+	var appeles := 0
+	for z: Dictionary in groupe:
+		if z["mode"] == "chase" and z.get("appel", false) and (z["but"] as Vector3).distance_to(bruit) < 0.1:
+			appeles += 1
+	ok(appeles == 10, "une explosion à soixante-dix mètres : tout le groupe se met en route (%d sur 10)" % appeles)
+	ok(loin["mode"] != "chase", "à deux cent quarante mètres, on n'entend rien")
+	ok(sourd["mode"] != "chase" and fin["mode"] == "chase", "le sourd ne bouge pas à 70 m, l'oreille fine vient de 110 m")
+	pop.actors.erase(int(fin["id"]))   # figé dans sa course, il rappellerait les autres sans fin
+	# Une seconde réelle vaut Clock.SCALE secondes de jeu : ils marchent à leur allure réelle.
+	_run_pop(pop, 0.0, 25.0 * Clock.SCALE, 1.0, {}, "survie")
+	var d1 := _flat_distance(_centre(groupe), bruit)
+	ok(d1 < d0 - 25.0 and d1 > 5.0, "vingt-cinq secondes plus tard, ils ont fait une bonne part du chemin (%.0f m -> %.0f m)" % [d0, d1])
+	_run_pop(pop, 25.0 * Clock.SCALE, 65.0 * Clock.SCALE, 1.0, {}, "survie")
+	ok(_flat_distance(_centre(groupe), bruit) < 25.0, "… et une minute après le bruit ils y sont, ensemble (%.0f m)" % _flat_distance(_centre(groupe), bruit))
+	_run_pop(pop, 65.0 * Clock.SCALE, 100.0 * Clock.SCALE, 1.0, {}, "survie")
+	var encore := 0
+	for z: Dictionary in groupe:
+		if z.get("appel", false):
+			encore += 1
+	ok(encore == 0, "arrivés, plus rien ne les appelle : ils traînent là")
+	var mort: Dictionary = groupe[0]
+	pop.hurt_zombie(int(mort["id"]), 999.0)
+	var ou: Vector3 = mort["pos"]
+	pop.hear(ou + Vector3(5, 0, 0), 50.0)
+	ok(mort["mode"] == "dead" and (mort["pos"] as Vector3) == ou, "un mort pour de bon n'entend plus rien")
+
+	# La contagion : l'un s'excite, ses voisins suivent, de proche en proche mais pas sans fin.
+	var chaine := _empty_pop(12)
+	var maillons := []
+	for i in 6:
+		var z: Dictionary = chaine.spawn_zombie(Vector3(-300.0 + float(i) * 11.0, 0.0, 0.0), 0.0, "traine")
+		z["vue"] = 1.0
+		z["ouie"] = 1.0
+		z["but"] = z["pos"]
+		z["pense"] = 1.0 + float(i) * 2.0
+		maillons.append(z)
+	var premier: Dictionary = maillons[0]
+	premier["mode"] = "chase"
+	premier["appel"] = true
+	premier["meute"] = 0
+	premier["but"] = Vector3(-300.0, 0.0, 28.0)
+	_run_pop(chaine, 0.0, 14.0, 0.5, {}, "survie")
+	ok(maillons[1]["mode"] == "chase" and int(maillons[1].get("meute", 0)) == 1 and (maillons[1]["but"] as Vector3) == premier["but"], "le voisin d'un mort qui s'excite le suit, vers le même endroit")
+	ok(maillons[2]["mode"] == "chase" and int(maillons[2].get("meute", 0)) == 2, "… et le voisin du voisin")
+	ok(maillons[3]["mode"] != "chase" and maillons[5]["mode"] != "chase", "au troisième relais, plus personne ne suit")
+
+	# Laissés à eux-mêmes, ils font groupe et le groupe dérive, jour après jour.
+	var errance := _empty_pop(13)
+	var bande := []
+	for i in 9:
+		var z: Dictionary = errance.spawn_zombie(Vector3(float(i % 3) * 12.0, 0.0, -12.0 + float(i / 3) * 12.0), 40.0 * Clock.HOUR, "traine")
+		bande.append(z)
+	var depart := _centre(bande)
+	_run_pop(errance, 0.0, Clock.DAY, 15.0, {}, "survie")
+	var jour1 := _centre(bande)
+	var ecart := 0.0
+	for z: Dictionary in bande:
+		ecart = maxf(ecart, _flat_distance(z["pos"], jour1))
+	ok(errance.alive_count("zombie") == 9, "ils sont tous là")
+	ok(ecart < 45.0, "au bout d'un jour ils sont restés ensemble (le plus écarté à %.0f m du centre)" % ecart)
+	ok(_flat_distance(depart, jour1) > 60.0, "… et le groupe a changé d'endroit (%.0f m)" % _flat_distance(depart, jour1))
+	ok(_flat_distance(depart, jour1) < 1400.0, "… sans traverser toute la vallée dans la journée")
+	var seul := _empty_pop(14)
+	var ermite: Dictionary = seul.spawn_zombie(Vector3(0, 0, 0), 40.0 * Clock.HOUR, "traine")
+	var maxi_seul := 0.0
+	for pas in 96:
+		_run_pop(seul, float(pas) * 900.0, float(pas + 1) * 900.0, 15.0, {}, "survie")
+		maxi_seul = maxf(maxi_seul, _flat_distance(ermite["pos"], Vector3.ZERO))
+	ok(maxi_seul > 5.0, "un mort seul erre aussi (jusqu'à %.0f m)" % maxi_seul)
+	ok(Horde.drift_dir(3, 1) == Horde.drift_dir(3, 1) and absf(Horde.drift_dir(3, 1).x) == 1.0, "la dérive d'un groupe est la même pour tous ses membres, le long de la route")
+
+	# La grille : les voisins, sans comparer tout le monde à tout le monde.
+	var grille := Horde.build_grid(errance.actors)
+	var pres := Horde.grid_near(grille, "zombie", jour1, 60.0)
+	ok(pres.size() == 9 and Horde.grid_near(grille, "zombie", jour1 + Vector3(0, 0, 5000), 60.0).is_empty() and Horde.grid_near(grille, "civil", jour1, 60.0).is_empty(), "la grille rend les voisins, et eux seuls")
+
+	# Un vivant enfermé : les morts vont à sa porte et l'assiègent tant que rien n'est ouvert.
+	var maison := Layout.building(4)
+	var huis := _empty_pop(15)
+	var habitant := _add_civil(huis, Layout.standing_spot(maison, 0))
+	var rodeur: Dictionary = huis.spawn_zombie(Layout.doorstep(maison, 3.0), 0.0, "traine")
+	rodeur["vue"] = 1.3
+	var ferme := func(_id: int) -> bool: return false
+	var ouverte := func(_id: int) -> bool: return true
+	huis.step(0.5, 10.0, "survie", {"ouvert": ferme})   # range tout le monde dans la grille
+	var chez_lui := Layout.standing_spot(maison, 0)
+	var assauts := 0
+	for i in 6:
+		habitant["pos"] = chez_lui
+		habitant["mode"] = "hide"
+		rodeur["pos"] = Layout.doorstep(maison, 2.5)
+		huis.events.clear()
+		huis._think_zombie(rodeur, {"ouvert": ferme})
+		if huis.events.has({"type": "assiege", "id": rodeur["id"], "building": 4}) and _flat_distance(rodeur["but"], Layout.doorstep(maison, 0.6)) < 0.01:
+			assauts += 1
+	ok(assauts == 6, "maison fermée : il va à la porte et cogne, chaque fois qu'il y pense (%d sur 6)" % assauts)
+	ok(float(habitant["hp"]) == Population.CIVIL_HP, "… et l'habitant est indemne")
+	rodeur["pos"] = Layout.doorstep(maison, 20.0)
+	huis.events.clear()
+	huis._think_zombie(rodeur, {"ouvert": ferme})
+	ok(huis.events.is_empty(), "de loin, il ne cogne pas encore")
+	for i in 30:
+		habitant["pos"] = chez_lui
+		rodeur["pos"] = chez_lui + Vector3(1.0, 0.0, 0.0)
+		if habitant["mode"] != "dead" and habitant["kind"] == "civil":
+			huis._think_zombie(rodeur, {"ouvert": ouverte})
+	ok(float(habitant["hp"]) < Population.CIVIL_HP or habitant["mode"] == "dead" or habitant["kind"] == "zombie", "porte ouverte ou fenêtre brisée : entré, il mord")
+	return true
+
+
+# --- Les fenêtres ---
+
+func test_windows_places() -> bool:
+	var toutes: Array = Windows.all()
+	ok(toutes.size() > 300, "il y a des fenêtres (%d)" % toutes.size())
+	var vues := {}
+	var hors_mur := 0
+	var dans_porte := 0
+	var dans_meuble := 0
+	var dehors_bouche := 0
+	var chevauche := 0
+	var mauvais_id := 0
+	for w: Dictionary in toutes:
+		var id := int(w["id"])
+		var b := Layout.building(int(w["building"]))
+		if vues.has(id) or id / Windows.PAR_BATIMENT != int(b["id"]) or Windows.get_window(id) != w:
+			mauvais_id += 1
+		vues[id] = true
+		var p: Vector3 = w["pos"]
+		var n: Vector3 = w["n"]
+		var c: Vector3 = b["c"]
+		var demi := float(w["l"]) / 2.0
+		# Dans l'axe d'un mur extérieur, entre ses deux coins, la normale vers le dehors.
+		var sur_mur := false
+		if w["le_long"] == "x":
+			sur_mur = absf(absf(p.z - c.z) - float(b["d"]) / 2.0) < 0.011 and absf(p.x - c.x) + demi <= float(b["w"]) / 2.0 - 0.3 and signf(p.z - c.z) == n.z and n.x == 0.0
+		else:
+			sur_mur = absf(absf(p.x - c.x) - float(b["w"]) / 2.0) < 0.011 and absf(p.z - c.z) + demi <= float(b["d"]) / 2.0 - 0.3 and signf(p.x - c.x) == n.x and n.z == 0.0
+		if not sur_mur or float(w["y0"]) < 0.5 or float(w["y0"]) + float(w["h"]) > Layout.HOUSE_H - 0.1:
+			hors_mur += 1
+		var porte: Vector3 = Layout.doors()[int(b["id"])]["pos"]
+		if _flat_distance(porte, p) < demi + Layout.DOOR_W / 2.0 + 0.2:
+			dans_porte += 1
+		# Un pas dedans : dans le bâtiment, sans meuble ni cloison sous les pieds.
+		var dedans := Windows.landing(w, -1.0)
+		if not Layout.inside(b, dedans, 0.2) or Windows.side(w, dedans) != -1.0:
+			dans_meuble += 1
+		var genes := []
+		for f: Dictionary in Layout.furniture(b):
+			genes.append([f["size"], f["pos"]])
+		genes.append_array(Layout.partitions(b))
+		for g: Array in genes:
+			var taille: Vector3 = g[0]
+			var centre: Vector3 = g[1]
+			if absf(dedans.x - centre.x) < taille.x / 2.0 and absf(dedans.z - centre.z) < taille.z / 2.0:
+				dans_meuble += 1
+		# Un pas dehors : hors de tout bâtiment.
+		var dehors := Windows.landing(w, 1.0)
+		if not Layout.building_at(dehors).is_empty() or Windows.side(w, dehors) != 1.0:
+			dehors_bouche += 1
+		for autre: Dictionary in Windows.of_building(int(b["id"])):
+			if int(autre["id"]) != id and autre["le_long"] == w["le_long"] and (autre["n"] as Vector3) == n:
+				var q: Vector3 = autre["pos"]
+				if _flat_distance(p, q) < demi + float(autre["l"]) / 2.0 + 0.3:
+					chevauche += 1
+	ok(mauvais_id == 0, "chaque fenêtre a son numéro, rangé sous son bâtiment (%d fautes)" % mauvais_id)
+	ok(hors_mur == 0, "toutes dans un mur extérieur, entre ses coins, à hauteur d'appui (%d fautes)" % hors_mur)
+	ok(dans_porte == 0, "aucune dans une porte (%d)" % dans_porte)
+	ok(dans_meuble == 0, "aucune derrière un meuble ou une cloison : on peut poser le pied dedans (%d)" % dans_meuble)
+	ok(dehors_bouche == 0, "aucune ne donne dans le bâtiment voisin (%d)" % dehors_bouche)
+	ok(chevauche == 0, "aucune n'en chevauche une autre (%d)" % chevauche)
+
+	# La maison des joueurs et les genres de bâtiments.
+	ok(Windows.of_building(4).size() >= 3, "la maison des joueurs a ses fenêtres (%d)" % Windows.of_building(4).size())
+	var sans := 0
+	var maisons := 0
+	for b: Dictionary in Layout.buildings():
+		var k: int = Windows.of_building(int(b["id"])).size()
+		if b["kind"] in ["entrepot", "usine"]:
+			ok(k == 0, "%s : pas de fenêtre où passer" % _name_of(b))
+		elif b["kind"] == "maison":
+			maisons += 1
+			if k == 0:
+				sans += 1
+		else:
+			ok(k >= 1, "%s : au moins une fenêtre" % _name_of(b))
+	ok(sans * 20 <= maisons, "presque toutes les maisons en ont (%d sans, sur %d)" % [sans, maisons])
+
+	# Les mêmes chez tout le monde : refaire la liste donne la même, au centimètre.
+	var photo := []
+	for w: Dictionary in toutes:
+		photo.append([w["id"], w["pos"], w["l"]])
+	Windows._build()
+	var pareil := Windows.all().size() == photo.size()
+	if pareil:
+		for i in photo.size():
+			var w: Dictionary = Windows.all()[i]
+			if int(w["id"]) != int(photo[i][0]) or (w["pos"] as Vector3) != photo[i][1] or float(w["l"]) != float(photo[i][2]):
+				pareil = false
+	ok(pareil, "refaire la liste donne exactement la même")
+
+	# Les retrouver : par l'endroit, par un trajet, par le regard.
+	var w0: Dictionary = Windows.of_building(4)[0]
+	var p0: Vector3 = w0["pos"]
+	ok(Windows.nearest(p0 + Vector3(0.3, 0, 0.3), 2.0) == w0 and Windows.nearest(p0 + Vector3(0, 0, 4000), 5.0).is_empty(), "la plus proche d'un point")
+	ok(Windows.near(p0, 30.0).size() >= Windows.of_building(4).size(), "celles d'alentour")
+	ok(Windows.between(Windows.landing(w0, 1.0), Windows.landing(w0, -1.0)) == w0, "celle qu'un trajet traverse")
+	var a_cote := (Vector3(1, 0, 0) if w0["le_long"] == "x" else Vector3(0, 0, 1)) * (float(w0["l"]) / 2.0 + 0.4)
+	ok(Windows.between(Windows.landing(w0, 1.0) + a_cote, Windows.landing(w0, -1.0) + a_cote).is_empty(), "à côté, c'est le mur")
+	var oeil := Windows.landing(w0, 1.0) + Vector3(0, 1.6, 0)
+	var n0: Vector3 = w0["n"]
+	var cap := atan2(n0.x, n0.z)   # regarder vers -n : devant = (-sin, 0, -cos)
+	ok(Windows.aimed_height(w0, oeil, cap, 0.0, 2.5) > 0.0, "regard droit depuis dehors : dans la vitre")
+	ok(Windows.aimed_height(w0, oeil, cap + PI, 0.0, 2.5) < 0.0, "dos tourné : non")
+	ok(Windows.aimed_height(w0, oeil, cap, -1.2, 2.5) < 0.0, "regard aux pieds : c'est l'allège")
+	ok(Windows.aimed_height(w0, oeil, cap, 0.0, 0.3) < 0.0, "trop loin : hors de portée")
+	return true
+
+
+func test_windows_etats() -> bool:
+	var etats := {}
+	var s: Dictionary = Windows.state(etats, 5)
+	ok(s == Windows.default_state() and etats.is_empty(), "une fenêtre dont on n'a rien retenu est intacte, et on ne retient rien pour autant")
+	ok(not Windows.passable(s) and not Windows.blocks_sight(s) and Windows.has_glass(s), "intacte : on voit au travers, on ne passe pas, la vitre arrête les coups")
+	s["etat"] = "ouverte"
+	ok(Windows.passable(s) and not Windows.has_glass(s) and not s["eclats"], "ouverte : on passe, sans verre")
+	s = Windows.default_state()
+	ok(Windows.smash(s) and s["etat"] == "brisee" and s["eclats"], "brisée : du verre reste dans le cadre")
+	ok(not Windows.smash(s), "on ne brise pas deux fois")
+	ok(Windows.passable(s) and not Windows.blocks_sight(s), "brisée : on passe, on voit")
+	s["planches"] = 1
+	ok(not Windows.passable(s) and not Windows.blocks_sight(s), "une planche : on ne passe plus, on voit encore")
+	s["planches"] = Windows.PLANCHES_MAX
+	ok(not Windows.passable(s) and Windows.blocks_sight(s), "barricadée : ni l'un ni l'autre")
+	s = Windows.default_state()
+	s["rideau"] = true
+	ok(Windows.blocks_sight(s) and not Windows.passable(s), "rideau tiré : on ne voit plus")
+	etats[7] = s
+	ok(Windows.state(etats, 7) == s, "l'état retenu est rendu")
+
+	# Les mots : aucun chiffre, et tous différents.
+	var chiffres := RegEx.new()
+	chiffres.compile("[0-9]")
+	var mots := {}
+	for etat: String in ["intacte", "ouverte", "brisee"]:
+		for planches in Windows.PLANCHES_MAX + 1:
+			for rideau: bool in [false, true]:
+				var e := {"etat": etat, "planches": planches, "eclats": etat == "brisee", "rideau": rideau}
+				var m: String = Windows.describe(e)
+				ok(m != "" and chiffres.search(m) == null, "« %s » : des mots, pas de chiffre" % m)
+				mots[m] = true
+	ok(mots.size() == 3 * (Windows.PLANCHES_MAX + 1) * 2, "chaque état se dit autrement (%d façons)" % mots.size())
+	ok(Windows.describe({"etat": "brisee", "planches": 0, "eclats": false, "rideau": false}) != Windows.describe({"etat": "brisee", "planches": 0, "eclats": true, "rideau": false}), "on lit s'il reste du verre")
+
+	# Un mur percé : ce qu'il en reste.
+	var mur := [Vector3(8.0, 3.0, 0.2), Vector3(10.0, 1.5, -6.0)]
+	var f := {"pos": Vector3(9.0, 0.0, -6.0), "n": Vector3(0, 0, -1), "le_long": "x", "l": 1.0, "y0": 1.0, "h": 1.2}
+	var morceaux: Array = Windows.split_wall(mur[0], mur[1], [f])
+	var volume := 0.0
+	var dans_trou := 0
+	for m: Array in morceaux:
+		var t: Vector3 = m[0]
+		var c: Vector3 = m[1]
+		volume += t.x * t.y * t.z
+		if absf(9.0 - c.x) < t.x / 2.0 and absf(1.6 - c.y) < t.y / 2.0:
+			dans_trou += 1
+	ok(morceaux.size() == 4, "un mur, une fenêtre : deux pleins, une allège, un linteau (%d morceaux)" % morceaux.size())
+	near(volume, 8.0 * 3.0 * 0.2 - 1.0 * 1.2 * 0.2, 0.0001, "le mur moins l'ouverture")
+	ok(dans_trou == 0, "rien dans l'ouverture")
+	ok(Windows.split_wall(mur[0], mur[1], []).size() == 1, "sans fenêtre : le mur entier")
+	var ailleurs := f.duplicate()
+	ailleurs["pos"] = Vector3(9.0, 0.0, 3.0)
+	ok(Windows.split_wall(mur[0], mur[1], [ailleurs]).size() == 1, "la fenêtre d'un autre mur ne le perce pas")
+	var deux := f.duplicate()
+	deux["pos"] = Vector3(12.0, 0.0, -6.0)
+	ok(Windows.split_wall(mur[0], mur[1], [deux, f]).size() == 7, "deux fenêtres : trois pleins, deux allèges, deux linteaux")
+	var long_z := Windows.split_wall(Vector3(0.2, 3.0, 8.0), Vector3(4.0, 1.5, 0.0), [{"pos": Vector3(4.0, 0, 1.0), "n": Vector3(1, 0, 0), "le_long": "z", "l": 1.0, "y0": 1.0, "h": 1.2}])
+	ok(long_z.size() == 4, "un mur dans l'autre sens se perce pareil")
+	return true
+
+
+func test_windows_chemins() -> bool:
+	# Un enclos fermé : on n'y entre que par la fenêtre, quand elle est franchissable.
+	var rect := Rect2(-10.0, -10.0, 20.0, 20.0)
+	var murs := [
+		[Vector3(6.0, 3.0, 0.2), Vector3(0.0, 1.5, -3.0)], [Vector3(6.0, 3.0, 0.2), Vector3(0.0, 1.5, 3.0)],
+		[Vector3(0.2, 3.0, 6.0), Vector3(-3.0, 1.5, 0.0)], [Vector3(0.2, 3.0, 6.0), Vector3(3.0, 1.5, 0.0)]]
+	var nav := NavGrid.new()
+	nav.build(rect, murs, [])
+	var dehors := Vector3(0.0, 0.0, -6.0)
+	var dedans := Vector3(0.0, 0.0, 0.0)
+	ok(nav.path(dehors, dedans).is_empty() and nav.path(dehors, dedans, true).is_empty(), "sans fenêtre : on n'entre pas")
+	nav.add_window(9, Vector3(0.0, 0.0, -3.0), Vector3(0, 0, -1))
+	ok(nav.has_window(9) and not nav.has_window(8) and not nav.window_open(9), "la fenêtre est connue, fermée")
+	ok(nav.path(dehors, dedans, true).is_empty(), "fenêtre intacte : toujours pas")
+	nav.set_window_open(9, true)
+	ok(nav.window_open(9), "brisée : franchissable")
+	var par: PackedVector3Array = nav.path(dehors, dedans, true)
+	ok(not par.is_empty() and par[par.size() - 1] == dedans, "un mort entre par la fenêtre brisée")
+	near(_path_length(dehors, par), 6.0, 1.0, "… tout droit")
+	ok(nav.path(dehors, dedans).is_empty(), "un vivant ne s'y voit pas proposer ce chemin (il enjambe de lui-même)")
+	ok(not nav.is_free(Vector3(0.0, 0.0, -3.0)), "entre deux recherches, le mur reste un mur")
+	nav.set_window_open(9, false)
+	ok(nav.path(dehors, dedans, true).is_empty() and not nav.window_open(9), "barricadée : plus personne ne passe")
+	nav.set_window_open(77, true)
+	ok(not nav.window_open(77), "ouvrir une fenêtre inconnue ne fait rien")
+
+	# Dans le vrai monde : la maison des joueurs, porte comprise. Par la fenêtre, c'est plus court.
+	var maison := Layout.building(4)
+	var zone := {}
+	for z: Dictionary in Layout.zones():
+		if z["id"] == maison["zone"]:
+			zone = z
+	var monde := _zone_grid(zone)
+	var cible := {}
+	var gain := 0.0
+	for w: Dictionary in Windows.of_building(4):
+		monde.add_window(int(w["id"]), w["pos"], w["n"])
+		var a := Windows.landing(w, 1.0)
+		var b := Windows.landing(w, -1.0)
+		var tour := _path_length(a, monde.path(a, b))
+		if tour > gain:
+			gain = tour
+			cible = w
+	ok(not cible.is_empty() and gain > 6.0, "par la porte, il faut faire le tour (%.1f m)" % gain)
+	var a2 := Windows.landing(cible, 1.0)
+	var b2 := Windows.landing(cible, -1.0)
+	ok(monde.is_free(a2) or _flat_distance(monde.nearest_free(a2), a2) <= NavGrid.CELL + 0.05, "dehors, sous la fenêtre, la place est libre")
+	ok(monde.is_free(b2) or _flat_distance(monde.nearest_free(b2), b2) <= NavGrid.CELL + 0.05, "dedans aussi")
+	near(_path_length(a2, monde.path(a2, b2, true)), gain, 0.01, "fenêtre fermée : le même tour, même pour un mort")
+	monde.set_window_open(int(cible["id"]), true)
+	var court := _path_length(a2, monde.path(a2, b2, true))
+	ok(court > 0.0 and court < 3.5, "fenêtre brisée : un mort passe tout droit (%.1f m)" % court)
+	near(_path_length(a2, monde.path(a2, b2)), gain, 0.01, "le chemin des vivants ne change pas")
+	var rue := Vector3(float(zone["cx"]), 0.0, 0.0)
+	ok(not monde.path(rue, Layout.standing_spot(maison, 0), true).is_empty(), "depuis la rue, un mort trouve toujours un chemin")
 	return true

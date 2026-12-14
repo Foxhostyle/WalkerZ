@@ -17,6 +17,8 @@ const Gestes := preload("res://scripts/gestes.gd")
 const Body := preload("res://scripts/sim/body.gd")
 const Traits := preload("res://scripts/traits.gd")
 const Clock := preload("res://scripts/sim/clock.gd")
+const Wounds := preload("res://scripts/sim/wounds.gd")
+const Containers := preload("res://scripts/sim/containers.gd")
 
 const PAD := 20.0
 const TITLE_H := 30.0
@@ -25,6 +27,7 @@ const HAND_H := 50.0
 const BENCH_CELL := 48.0
 const BENCH_MAX := 5
 const BENCH_W := BENCH_CELL * BENCH_MAX
+const STORE_W := 6.0 * 44.0 + 8.0   # colonne du meuble qu'on fouille : six cases de large
 const PANEL_MAX := Vector2(1240.0, 690.0)
 const CELLS := [44.0, 40.0, 36.0, 32.0, 28.0, 24.0, 20.0]   # taille d'une case : la plus grande qui tient
 const HEAD_H := 20.0             # titre d'un contenant
@@ -42,6 +45,7 @@ const C_TEXT := Color(0.88, 0.88, 0.82)
 const C_DIM := Color(0.55, 0.56, 0.55)
 const C_OK := Color(0.2, 0.7, 0.3, 0.3)
 const C_BAD := Color(0.8, 0.2, 0.2, 0.3)
+const C_COLD := Color(0.1, 0.125, 0.15)
 
 var bench: Array = []            # uid des objets posés sur l'établi
 
@@ -64,6 +68,7 @@ var _sent := false
 var _blocks: Array = []          # contenants dessinés : [{uid, type, titre, rect, comps: [Rect2]}]
 var _cell := 40.0                # taille d'une case, choisie pour que tout tienne
 var _stale := true               # la disposition est à recalculer
+var _by_store := false           # l'inventaire s'est ouvert tout seul, en ouvrant un meuble
 
 
 func _ready() -> void:
@@ -75,6 +80,7 @@ func _ready() -> void:
 	Net.health_changed.connect(_on_health_changed)
 	Net.players_changed.connect(_on_players_changed)
 	Net.crafted.connect(_on_crafted)
+	Net.store_changed.connect(_on_store_changed)
 	resized.connect(func() -> void: _stale = true)
 
 
@@ -97,7 +103,11 @@ func close() -> void:
 	_book = ""
 	_working = false
 	visible = false
+	_by_store = false
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	# Refermer l'inventaire referme le meuble qu'on fouillait.
+	if _fouille():
+		Net.request("close_store")
 
 
 func _is_dead() -> bool:
@@ -109,9 +119,24 @@ func _on_inventory_changed() -> void:
 	_stale = true
 	# L'objet qu'on déplaçait a pu disparaître entre-temps, comme ceux de l'établi.
 	if not _drag.is_empty():
-		_drag = _by_uid(int(_drag["uid"]))
+		_drag = _store_item(int(_drag["uid"])) if _drag["slot"] == "meuble" else _by_uid(int(_drag["uid"]))
 	bench = bench.filter(func(uid: int) -> bool: return not _by_uid(uid).is_empty())
 	_menu = []
+	queue_redraw()
+
+
+## L'hôte dit ce qu'on voit du meuble ouvert, ou qu'il s'est refermé (on s'est éloigné).
+func _on_store_changed() -> void:
+	_stale = true
+	_menu = []
+	if not _drag.is_empty() and _drag["slot"] == "meuble":
+		_drag = _store_item(int(_drag["uid"]))
+	if not _fouille():
+		if visible and _by_store:
+			close()
+	elif not visible:
+		open()
+		_by_store = visible
 	queue_redraw()
 
 
@@ -187,6 +212,8 @@ func press_left(pos: Vector2, now := 0.0) -> void:
 			_run(entries[index]["action"], _menu_item)
 		queue_redraw()
 		return
+	if _sante_press(pos):
+		return
 	if pad_rect().has_point(pos):
 		_working = true
 		_trail = PackedVector2Array([pos])
@@ -196,6 +223,13 @@ func press_left(pos: Vector2, now := 0.0) -> void:
 	if slot >= 0 and slot < bench.size():
 		bench.remove_at(slot)   # un clic retire l'objet de l'établi
 		_reset_work()
+		queue_redraw()
+		return
+	var range_ := _store_item_at(pos)
+	if not range_.is_empty():
+		_drag = range_
+		_drag_rot = bool(range_.get("rot", false))
+		_grab = pos - _store_item_rect(range_).position
 		queue_redraw()
 		return
 	var it := _item_at(pos)
@@ -222,9 +256,17 @@ func release_left(pos: Vector2, now := 0.0) -> void:
 	var it := _drag
 	var uid := int(it["uid"])
 	_drag = {}
+	if _sante_drop(it, pos):
+		queue_redraw()
+		return
 	var main := _hand_at(pos)
 	var cible := _target(pos)
-	if main != "":
+	var meuble := _store_target(pos)
+	if it["slot"] == "meuble":
+		_release_from_store(it, pos)
+	elif not meuble.is_empty():
+		Net.request("store_put", [uid, meuble["poche"], meuble["x"], meuble["y"], _drag_rot])
+	elif main != "":
 		if it["slot"] != main:
 			Net.request_move(uid, main, 0, 0, false)
 	elif bench_rect().has_point(pos) or pad_rect().has_point(pos):
@@ -242,10 +284,39 @@ func release_left(pos: Vector2, now := 0.0) -> void:
 	queue_redraw()
 
 
+## Lâcher un objet qu'on tenait du meuble : ailleurs dans le meuble, dans une main, dans une
+## poche, ou sur soi pour l'enfiler. C'est l'hôte qui dit si on l'a eu.
+func _release_from_store(it: Dictionary, pos: Vector2) -> void:
+	var uid := int(it["uid"])
+	var main := _hand_at(pos)
+	var cible := _target(pos)
+	var meuble := _store_target(pos)
+	if not meuble.is_empty():
+		Net.request("store_move", [uid, meuble["poche"], meuble["x"], meuble["y"], _drag_rot])
+	elif main != "":
+		Net.request("store_take", [uid, main, 0, 0, false, Grid.PANTALON, 0])
+	elif not cible.is_empty():
+		if Grid.can_place(Net.inventory, it["type"], cible["dans"], cible["poche"], cible["x"], cible["y"], _drag_rot):
+			Net.request("store_take", [uid, "poche", cible["x"], cible["y"], _drag_rot, cible["dans"], cible["poche"]])
+	elif _worn_zone().has_point(pos) and Items.is_wearable(it["type"]):
+		Net.request("store_take", [uid, "porte", 0, 0, false, Grid.PANTALON, 0])
+	if Net.world != null:
+		Net.world.sound("ramasse")
+
+
 func press_right(pos: Vector2) -> void:
 	_mouse = pos
 	_drag = {}
 	_menu = []
+	if _sante_menu(pos):
+		return
+	var range_ := _store_item_at(pos)
+	if not range_.is_empty():
+		_menu_item = range_
+		_menu = [{"label": "Prendre", "action": "take"}]
+		_menu_pos = Vector2(minf(pos.x, size.x - MENU_W - 4.0), minf(pos.y, size.y - MENU_ROW - 4.0))
+		queue_redraw()
+		return
 	var it := _item_at(pos)
 	if not it.is_empty():
 		_menu_item = it
@@ -268,7 +339,9 @@ func press_right(pos: Vector2) -> void:
 			_menu.append({"label": "Ranger", "action": "stow"})
 		else:
 			_menu.append({"label": "Prendre en main", "action": "equip"})
-		if not bench.has(int(it["uid"])):
+		if _fouille():
+			_menu.append({"label": "Mettre dans %s" % Containers.MEUBLES[Net.store["genre"]]["invite"], "action": "store"})
+		elif not bench.has(int(it["uid"])):
 			_menu.append({"label": "Poser sur l'établi", "action": "bench"})
 		_menu.append({"label": "Jeter", "action": "drop"})
 		_menu_pos = Vector2(minf(pos.x, size.x - MENU_W - 4.0), minf(pos.y, size.y - _menu.size() * MENU_ROW - 4.0))
@@ -285,6 +358,9 @@ func rotate_drag() -> void:
 
 
 func _run(action: String, it: Dictionary) -> void:
+	if action.begins_with("soin|"):
+		_sante_run(action)
+		return
 	var uid := int(it["uid"])
 	match action:
 		"use":
@@ -315,6 +391,12 @@ func _run(action: String, it: Dictionary) -> void:
 			put_on_bench(uid)
 		"drop":
 			Net.request_drop(uid)
+		"take":
+			Net.request("store_take", [uid, "auto", 0, 0, false, Grid.PANTALON, 0])
+			if Net.world != null:
+				Net.world.sound("ramasse")
+		"store":
+			Net.request("store_put", [uid, -1, 0, 0, false])
 
 
 # --- Établi ---
@@ -375,7 +457,9 @@ func _gesture_done(geste: String) -> void:
 func needed(rid: String) -> int:
 	var profil: Dictionary = Net.status.get("profil", {})
 	var tremble := float((Net.status.get("effets", {}) as Dictionary).get("tremble", 0.0))
-	return maxi(1, int(ceil(float(Recipes.RECIPES[rid]["effort"]) * Traits.factor(profil, "gestes") * (1.0 + 0.4 * tremble))))
+	# Une main ou un bras blessé : il faut s'y reprendre.
+	var blesse := float((Net.status.get("effets", {}) as Dictionary).get("gestes", 1.0))
+	return maxi(1, int(ceil(float(Recipes.RECIPES[rid]["effort"]) * Traits.factor(profil, "gestes") * (1.0 + 0.4 * tremble) * blesse)))
 
 
 # --- Géométrie ---
@@ -419,16 +503,25 @@ func _worn_zone() -> Rect2:
 func _middle_rect() -> Rect2:
 	var p := _panel_rect()
 	var o := _origin() + Vector2(LEFT_W + PAD, 0.0)
-	return Rect2(o, Vector2(p.end.x - PAD - BENCH_W - PAD - o.x, p.end.y - PAD - o.y))
+	return Rect2(o, Vector2(p.end.x - PAD - _right_w() - PAD - o.x, p.end.y - PAD - o.y))
+
+
+## Largeur de la colonne de droite : l'établi, ou le meuble qu'on fouille.
+func _right_w() -> float:
+	return STORE_W if _fouille() else BENCH_W
 
 
 func bench_rect() -> Rect2:
+	if _fouille():
+		return Rect2()    # un meuble ouvert prend la place de l'établi
 	var p := _panel_rect()
 	return Rect2(Vector2(p.end.x - PAD - BENCH_W, _origin().y), Vector2(BENCH_W, BENCH_CELL))
 
 
 ## Le cadre où l'on fait les gestes.
 func pad_rect() -> Rect2:
+	if _fouille():
+		return Rect2()
 	var b := bench_rect()
 	var top := b.end.y + 30.0
 	return Rect2(Vector2(b.position.x, top), Vector2(BENCH_W, minf(330.0, _panel_rect().end.y - PAD - 30.0 - top)))
@@ -439,6 +532,116 @@ func _bench_index(pos: Vector2) -> int:
 	if not b.has_point(pos):
 		return -1
 	return int((pos.x - b.position.x) / BENCH_CELL)
+
+
+# --- Le meuble qu'on fouille ---
+
+func _fouille() -> bool:
+	return not Net.store.is_empty()
+
+
+## Un objet du meuble ouvert, tel qu'on le déplace : comme un objet de l'inventaire, slot "meuble".
+func _store_item(uid: int) -> Dictionary:
+	var e := Containers.find(Net.store.get("items", []), uid)
+	if e.is_empty():
+		return {}
+	var it := e.duplicate()
+	it["slot"] = "meuble"
+	return it
+
+
+## Cadres des compartiments du meuble ouvert, dans la colonne de droite.
+func _store_comps() -> Array:
+	if not _fouille():
+		return []
+	_layout()
+	var p := _panel_rect()
+	var o := Vector2(p.end.x - PAD - STORE_W, _origin().y)
+	var out := []
+	var x := 0.0
+	var y := 0.0
+	var row_h := 0.0
+	for comp: Dictionary in Containers.pockets(Net.store["genre"]):
+		var cases: Vector2i = comp["cases"]
+		var w := cases.x * _cell
+		if x > 0.0 and x + w > STORE_W:
+			x = 0.0
+			y += row_h + GAP
+			row_h = 0.0
+		out.append(Rect2(o + Vector2(x, y + LABEL_H), Vector2(w, cases.y * _cell)))
+		x += w + GAP
+		row_h = maxf(row_h, cases.y * _cell + LABEL_H)
+	return out
+
+
+func _store_item_rect(e: Dictionary) -> Rect2:
+	var comps := _store_comps()
+	var poche := int(e.get("poche", 0))
+	if poche < 0 or poche >= comps.size():
+		return Rect2()
+	var cells := Grid.footprint(e["type"], bool(e.get("rot", false)))
+	return Rect2((comps[poche] as Rect2).position + Vector2(int(e["x"]), int(e["y"])) * _cell, Vector2(cells) * _cell)
+
+
+func _store_item_at(pos: Vector2) -> Dictionary:
+	for e: Dictionary in Net.store.get("items", []):
+		if _store_item_rect(e).has_point(pos):
+			return _store_item(int(e["uid"]))
+	return {}
+
+
+## Compartiment et case du meuble où tomberait l'objet déplacé : {poche, x, y, rect}, ou {}.
+func _store_target(pos: Vector2) -> Dictionary:
+	var comps := _store_comps()
+	for i in comps.size():
+		var r: Rect2 = comps[i]
+		if r.has_point(pos):
+			var top_left := pos - _grab - r.position
+			var cases: Vector2i = Containers.pockets(Net.store["genre"])[i]["cases"]
+			return {"poche": i, "rect": r, "x": clampi(roundi(top_left.x / _cell), 0, cases.x - 1), "y": clampi(roundi(top_left.y / _cell), 0, cases.y - 1)}
+	return {}
+
+
+## Centre d'une case du meuble ouvert (utile aux tests).
+func store_cell_center(poche: int, x: int, y: int) -> Vector2:
+	return (_store_comps()[poche] as Rect2).position + (Vector2(x, y) + Vector2(0.5, 0.5)) * _cell
+
+
+## Ce qu'on voit d'un objet du meuble en le survolant ; son prix s'il est en rayon.
+func _store_label(e: Dictionary) -> String:
+	if e.is_empty():
+		return ""
+	var etat: Dictionary = e.get("etat", {})
+	var titre := Recipes.book_title(str(etat.get("livre", ""))) if e["type"] == "livre" else ""
+	var texte := "%s — %s" % [Items.label(e["type"], etat, Net.time, titre), Items.weight_word(Grid.weight_packed(e["type"], etat))]
+	if e.get("vente", false) and Net.phase == "normal":
+		texte += "  —  %d €" % int(Items.TYPES[e["type"]].get("prix", 0))
+	return texte
+
+
+## Le meuble ouvert : son nom, ses compartiments. Ce qu'on n'a pas encore découvert ne se voit pas.
+func _draw_store(titre_y: float) -> void:
+	var genre: String = Net.store["genre"]
+	var comps := _store_comps()
+	var poches := Containers.pockets(genre)
+	var gauche := _panel_rect().end.x - PAD - STORE_W
+	_text(str(Containers.MEUBLES[genre]["nom"]).to_upper(), Vector2(gauche, titre_y), 15, C_TEXT)
+	var bas := _origin().y
+	for i in comps.size():
+		var r: Rect2 = comps[i]
+		var cases: Vector2i = poches[i]["cases"]
+		draw_string(_font, r.position + Vector2(0.0, -3.0), poches[i]["nom"], HORIZONTAL_ALIGNMENT_LEFT, maxf(r.size.x + GAP - 2.0, 30.0), 10, C_DIM)
+		draw_rect(r, C_COLD if poches[i].has("froid") else C_CELL)
+		for gx in range(1, cases.x):
+			draw_line(r.position + Vector2(gx * _cell, 0.0), r.position + Vector2(gx * _cell, r.size.y), C_LINE)
+		for gy in range(1, cases.y):
+			draw_line(r.position + Vector2(0.0, gy * _cell), r.position + Vector2(r.size.x, gy * _cell), C_LINE)
+		draw_rect(r, C_LINE, false, 1.0)
+		bas = maxf(bas, r.end.y)
+	if Net.store.get("reste", false):
+		_text("Tu fouilles…", Vector2(gauche, bas + 24.0), 13, C_TEXT)
+	elif (Net.store.get("items", []) as Array).is_empty():
+		_text("Il n'y a rien.", Vector2(gauche, bas + 24.0), 13, C_DIM)
 
 
 ## Place les compartiments d'un contenant les uns à côté des autres, à la ligne quand la
@@ -602,7 +805,10 @@ func _draw() -> void:
 	var titre_y := panel.position.y + PAD + 14.0
 	_text("SUR TOI", Vector2(origin.x, titre_y), 15, C_TEXT)
 	_text("POCHES ET SACS", Vector2(milieu.position.x, titre_y), 15, C_TEXT)
-	_text("ÉTABLI", Vector2(etabli.position.x, titre_y), 15, C_TEXT)
+	if _fouille():
+		_draw_store(titre_y)
+	else:
+		_text("ÉTABLI", Vector2(etabli.position.x, titre_y), 15, C_TEXT)
 	var dragging := not _drag.is_empty()
 
 	# Les deux mains.
@@ -668,35 +874,48 @@ func _draw() -> void:
 		_text("Sans sac, tu n'as que tes poches et tes mains.", vide + Vector2(0.0, 20.0), 12, C_DIM)
 
 	# Établi : ce qui est posé, puis le cadre où l'on travaille.
-	draw_rect(etabli, C_CELL)
-	for x in BENCH_MAX + 1:
-		draw_line(etabli.position + Vector2(x * BENCH_CELL, 0.0), etabli.position + Vector2(x * BENCH_CELL, BENCH_CELL), C_LINE)
-	draw_rect(etabli, C_LINE, false, 1.0)
-	for i in bench.size():
-		var bit := _by_uid(int(bench[i]))
-		if not bit.is_empty():
-			_draw_item(Rect2(etabli.position + Vector2(i * BENCH_CELL, 0.0), Vector2(BENCH_CELL, BENCH_CELL)), bit["type"], 1.0)
-	_text("Travaille ici, bouton enfoncé", cadre.position + Vector2(0.0, -8.0), 12, C_DIM)
-	draw_rect(cadre, Color(0.13, 0.12, 0.11))
-	draw_rect(cadre, C_LINE, false, 1.0)
-	if _trail.size() >= 2 and _working:
-		draw_polyline(_trail, Color(0.85, 0.8, 0.6, 0.7), 2.0)
-	# On ne montre l'avancement que si le geste mène quelque part.
-	if _gesture != "" and _units > 0:
-		var rid := Recipes.find(_bench_types(), _gesture, Items)
-		if rid != "":
-			var part := clampf(float(_units) / float(needed(rid)), 0.0, 1.0)
-			draw_rect(Rect2(cadre.position + Vector2(0.0, cadre.size.y - 6.0), Vector2(cadre.size.x * part, 6.0)), Color(0.8, 0.7, 0.35))
-	if _craft_msg != "":
-		_text(_craft_msg, cadre.position + Vector2(10.0, 22.0), 14, C_TEXT)
+	if not _fouille():
+		draw_rect(etabli, C_CELL)
+		for x in BENCH_MAX + 1:
+			draw_line(etabli.position + Vector2(x * BENCH_CELL, 0.0), etabli.position + Vector2(x * BENCH_CELL, BENCH_CELL), C_LINE)
+		draw_rect(etabli, C_LINE, false, 1.0)
+		for i in bench.size():
+			var bit := _by_uid(int(bench[i]))
+			if not bit.is_empty():
+				_draw_item(Rect2(etabli.position + Vector2(i * BENCH_CELL, 0.0), Vector2(BENCH_CELL, BENCH_CELL)), bit["type"], 1.0)
+		_text("Travaille ici, bouton enfoncé", cadre.position + Vector2(0.0, -8.0), 12, C_DIM)
+		draw_rect(cadre, Color(0.13, 0.12, 0.11))
+		draw_rect(cadre, C_LINE, false, 1.0)
+		if _trail.size() >= 2 and _working:
+			draw_polyline(_trail, Color(0.85, 0.8, 0.6, 0.7), 2.0)
+		# On ne montre l'avancement que si le geste mène quelque part.
+		if _gesture != "" and _units > 0:
+			var rid := Recipes.find(_bench_types(), _gesture, Items)
+			if rid != "":
+				var part := clampf(float(_units) / float(needed(rid)), 0.0, 1.0)
+				draw_rect(Rect2(cadre.position + Vector2(0.0, cadre.size.y - 6.0), Vector2(cadre.size.x * part, 6.0)), Color(0.8, 0.7, 0.35))
+		if _craft_msg != "":
+			_text(_craft_msg, cadre.position + Vector2(10.0, 22.0), 14, C_TEXT)
+
+	# Le panneau de santé, à la place de l'établi quand on l'a choisi.
+	_sante_draw(titre_y)
 
 	# Surbrillance de l'endroit visé : vert si l'objet y tient, rouge sinon.
 	if dragging:
 		var main := _hand_at(_mouse)
 		var cible := _target(_mouse)
-		if main != "":
+		var meuble := _store_target(_mouse)
+		if not meuble.is_empty():
+			var mr: Rect2 = meuble["rect"]
+			var mcells := Grid.footprint(_drag["type"], _drag_rot)
+			var tient := Containers.can_place(Net.store["genre"], Net.store.get("items", []), _drag["type"], meuble["poche"], meuble["x"], meuble["y"], _drag_rot, int(_drag["uid"]))
+			var mvise := Rect2(mr.position + Vector2(int(meuble["x"]), int(meuble["y"])) * _cell, Vector2(mcells) * _cell).intersection(mr)
+			draw_rect(mvise if mvise.size.x > 0.0 and mvise.size.y > 0.0 else mr, C_OK if tient else C_BAD)
+		elif main != "":
 			var tenu := Grid.held(Net.inventory, main)
 			draw_rect(_hand_rect(main), C_OK if tenu.is_empty() or int(tenu["uid"]) == int(_drag["uid"]) else C_BAD)
+		elif sante_open() and _sante_col().has_point(_mouse):
+			pass    # la silhouette montre elle-même où va le soin
 		elif etabli.has_point(_mouse) or cadre.has_point(_mouse):
 			draw_rect(etabli, C_OK if bench.size() < BENCH_MAX else C_BAD)
 		elif not cible.is_empty():
@@ -722,14 +941,18 @@ func _draw() -> void:
 			_draw_held(r, it, alpha)
 		else:
 			_draw_item(r, it["type"], alpha)
+	for e: Dictionary in Net.store.get("items", []):
+		var er := _store_item_rect(e)
+		if er.size != Vector2.ZERO:
+			_draw_item(er, e["type"], 0.25 if dragging and int(e["uid"]) == int(_drag["uid"]) else 1.0)
 	if dragging:
 		var drag_size := Vector2(Grid.footprint(_drag["type"], _drag_rot)) * _cell
 		_draw_item(Rect2(_mouse - _grab, drag_size), _drag["type"], 0.85)
 	elif _menu.is_empty() and _book == "":
 		# Ce qu'on voit de l'objet survolé : quantité, fraîcheur, titre, poids en un mot.
 		var vise := _item_at(_mouse)
-		if not vise.is_empty():
-			var texte := _label_of(vise)
+		var texte := _label_of(vise) if not vise.is_empty() else _store_label(_store_item_at(_mouse))
+		if texte != "":
 			var w := _font.get_string_size(texte, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x + 16.0
 			var coin := _mouse + Vector2(14.0, 14.0)
 			coin.x = minf(coin.x, size.x - w - 4.0)
@@ -752,13 +975,20 @@ func _draw() -> void:
 
 	# Livre ouvert
 	if _book != "" and Recipes.LIVRES.has(_book):
-		var page := Rect2((size - Vector2(620.0, 560.0)) / 2.0, Vector2(620.0, 560.0))
+		# La page s'allonge pour un texte long ; s'il ne tient toujours pas, il est écrit plus petit.
+		var livre: Dictionary = Recipes.LIVRES[_book]
+		var corps_livre := 15
+		var haut := _font.get_multiline_string_size(livre["texte"], HORIZONTAL_ALIGNMENT_LEFT, 560.0, corps_livre).y
+		if haut + 110.0 > size.y - 24.0:
+			corps_livre = 14
+			haut = _font.get_multiline_string_size(livre["texte"], HORIZONTAL_ALIGNMENT_LEFT, 560.0, corps_livre).y
+		var page_h := clampf(haut + 110.0, 560.0, maxf(560.0, size.y - 24.0))
+		var page := Rect2((size - Vector2(620.0, page_h)) / 2.0, Vector2(620.0, page_h))
 		draw_rect(page, Color(0.87, 0.83, 0.72))
 		draw_rect(page, Color(0.3, 0.25, 0.2), false, 2.0)
-		var livre: Dictionary = Recipes.LIVRES[_book]
 		draw_string(_font, page.position + Vector2(30.0, 46.0), livre["titre"], HORIZONTAL_ALIGNMENT_LEFT, 560.0, 22, Color(0.15, 0.1, 0.08))
-		draw_multiline_string(_font, page.position + Vector2(30.0, 84.0), livre["texte"], HORIZONTAL_ALIGNMENT_LEFT, 560.0, 15, -1, Color(0.18, 0.14, 0.1))
-		draw_string(_font, page.position + Vector2(30.0, 540.0), "Clic ou Échap : refermer", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.4, 0.35, 0.3))
+		draw_multiline_string(_font, page.position + Vector2(30.0, 84.0), livre["texte"], HORIZONTAL_ALIGNMENT_LEFT, 560.0, corps_livre, -1, Color(0.18, 0.14, 0.1))
+		draw_string(_font, page.position + Vector2(30.0, page_h - 20.0), "Clic ou Échap : refermer", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.4, 0.35, 0.3))
 
 
 ## L'état du corps et de la charge, en mots.
@@ -896,3 +1126,313 @@ func _part(r: Rect2, horizontal: bool, u0: float, v0: float, u1: float, v1: floa
 	var a := _pt(r, horizontal, u0, v0)
 	var b := _pt(r, horizontal, u1, v1)
 	return Rect2(a, b - a).abs()
+
+
+# --- Le panneau de santé ---
+# Une silhouette, à la place de l'établi quand on clique sur « SANTÉ ». Chaque partie du corps
+# dit son état en mots ; on soigne en y glissant un objet de soin, ou par clic droit.
+# Les règles sont dans sim/wounds.gd ; ici on ne fait que montrer et demander à l'hôte.
+
+const C_SANTE := {
+	"": Color(0.27, 0.28, 0.28), "bleu": Color(0.36, 0.34, 0.52), "plaie": Color(0.62, 0.33, 0.27),
+	"sang": Color(0.78, 0.13, 0.1), "pansement": Color(0.86, 0.85, 0.77), "pansement_sale": Color(0.56, 0.45, 0.28),
+	"infecte": Color(0.62, 0.64, 0.2), "os": Color(0.56, 0.32, 0.62), "attelle": Color(0.66, 0.54, 0.36),
+}
+
+var _sante := false              # le panneau de santé est affiché à la place de l'établi
+var _sante_qui := 0              # qui l'on regarde : 0 = soi, sinon l'id réseau d'un joueur tout près
+
+
+## Vrai si le panneau de santé est à l'écran (un meuble ouvert prend toute la colonne).
+func sante_open() -> bool:
+	return _sante and not _fouille()
+
+
+## Affiche ou cache le panneau de santé (aussi appelé par les tests).
+func show_sante(on: bool, qui := 0) -> void:
+	_sante = on
+	_sante_qui = qui
+	_working = false
+	queue_redraw()
+
+
+## La colonne de droite, là où est l'établi.
+func _sante_col() -> Rect2:
+	var p := _panel_rect()
+	return Rect2(Vector2(p.end.x - PAD - BENCH_W, _origin().y), Vector2(BENCH_W, p.end.y - PAD - _origin().y))
+
+
+## Les deux titres de la colonne, qui servent d'onglets : [établi, santé].
+func _sante_tabs() -> Array:
+	var col := _sante_col()
+	var y := _panel_rect().position.y + PAD - 4.0
+	return [Rect2(col.position.x - 4.0, y, 86.0, 26.0), Rect2(col.end.x - 76.0, y, 80.0, 26.0)]
+
+
+func sante_tab_center() -> Vector2:
+	return (_sante_tabs()[1] as Rect2).get_center()
+
+
+## Les joueurs qu'on peut soigner : soi d'abord, puis ceux qui sont à portée de main.
+func _sante_gens() -> Array:
+	var out := [{"id": 0, "nom": "Toi"}]
+	var proches: Dictionary = Net.status.get("proches", {})
+	for id: int in proches:
+		out.append({"id": id, "nom": str(proches[id].get("nom", "?"))})
+	return out
+
+
+func _sante_gens_rect(index: int) -> Rect2:
+	var col := _sante_col()
+	return Rect2(col.position + Vector2(index * 80.0, 0.0), Vector2(76.0, 22.0))
+
+
+## Le corps qu'on regarde : le sien, ou celui d'un joueur tout près (ce que l'hôte en montre).
+func _sante_body() -> Dictionary:
+	var proches: Dictionary = Net.status.get("proches", {})
+	if _sante_qui != 0 and proches.has(_sante_qui):
+		return proches[_sante_qui].get("corps", {})
+	_sante_qui = 0
+	return Net.status.get("corps", {})
+
+
+## À qui va le soin : l'id réseau de celui qu'on regarde.
+func _sante_cible() -> int:
+	return _sante_qui if _sante_qui != 0 else Net.my_id()
+
+
+## Les formes de la silhouette, vue comme dans un miroir : le bras gauche est à gauche.
+func _sante_shapes() -> Dictionary:
+	var col := _sante_col()
+	var c := Vector2(col.get_center().x, col.position.y + (34.0 if _sante_gens().size() > 1 else 10.0))
+	var formes := {}
+	formes["tete"] = _sante_rond(c + Vector2(0.0, 26.0), 21.0, 24.0)
+	formes["cou"] = PackedVector2Array([c + Vector2(-9.0, 49.0), c + Vector2(9.0, 49.0), c + Vector2(10.0, 62.0), c + Vector2(-10.0, 62.0)])
+	formes["torse"] = PackedVector2Array([c + Vector2(-36.0, 64.0), c + Vector2(36.0, 64.0), c + Vector2(40.0, 76.0), c + Vector2(30.0, 152.0), c + Vector2(-30.0, 152.0), c + Vector2(-40.0, 76.0)])
+	for cote: Array in [["_g", -1.0], ["_d", 1.0]]:
+		var s: float = cote[1]
+		formes["bras" + cote[0]] = PackedVector2Array([c + Vector2(s * 41.0, 66.0), c + Vector2(s * 56.0, 70.0), c + Vector2(s * 70.0, 146.0), c + Vector2(s * 54.0, 150.0), c + Vector2(s * 43.0, 96.0)])
+		formes["main" + cote[0]] = _sante_rond(c + Vector2(s * 65.0, 163.0), 11.0, 12.0)
+		formes["jambe" + cote[0]] = PackedVector2Array([c + Vector2(s * 2.0, 156.0), c + Vector2(s * 30.0, 156.0), c + Vector2(s * 27.0, 268.0), c + Vector2(s * 9.0, 268.0)])
+		formes["pied" + cote[0]] = PackedVector2Array([c + Vector2(s * 8.0, 272.0), c + Vector2(s * 28.0, 272.0), c + Vector2(s * 38.0, 288.0), c + Vector2(s * 8.0, 288.0)])
+	return formes
+
+
+func _sante_rond(centre: Vector2, rx: float, ry: float) -> PackedVector2Array:
+	var pts := PackedVector2Array()
+	for i in 16:
+		var a := TAU * float(i) / 16.0
+		pts.append(centre + Vector2(cos(a) * rx, sin(a) * ry))
+	return pts
+
+
+## La partie du corps sous le curseur ("" si aucune). On vise large : la main est petite.
+func _sante_part_at(pos: Vector2) -> String:
+	if not sante_open():
+		return ""
+	var formes := _sante_shapes()
+	for part: String in formes:
+		if Geometry2D.is_point_in_polygon(pos, formes[part]):
+			return part
+	var best := ""
+	var dmin := 14.0
+	for part: String in formes:
+		var pts: PackedVector2Array = formes[part]
+		for i in pts.size():
+			var d := Geometry2D.get_closest_point_to_segment(pos, pts[i], pts[(i + 1) % pts.size()]).distance_to(pos)
+			if d < dmin:
+				dmin = d
+				best = part
+	return best
+
+
+## Centre d'une partie de la silhouette à l'écran (utile aux tests).
+func sante_part_center(part: String) -> Vector2:
+	var pts: PackedVector2Array = _sante_shapes()[part]
+	var somme := Vector2.ZERO
+	for p: Vector2 in pts:
+		somme += p
+	return somme / float(pts.size())
+
+
+## Clic gauche : changer d'onglet, choisir qui l'on regarde. Renvoie vrai si le clic est pris.
+func _sante_press(pos: Vector2) -> bool:
+	if _fouille():
+		return false
+	var onglets := _sante_tabs()
+	if (onglets[1] as Rect2).has_point(pos) or (onglets[0] as Rect2).has_point(pos):
+		show_sante((onglets[1] as Rect2).has_point(pos), _sante_qui)
+		return true
+	if not _sante:
+		return false
+	var gens := _sante_gens()
+	if gens.size() > 1:
+		for i in gens.size():
+			if _sante_gens_rect(i).has_point(pos):
+				_sante_qui = int(gens[i]["id"])
+				queue_redraw()
+				return true
+	# Le reste de la colonne ne fait rien au clic gauche : l'établi est caché dessous.
+	return _sante_col().has_point(pos)
+
+
+## On lâche un objet sur la silhouette : s'il soigne, on demande à l'hôte. Renvoie vrai si
+## l'objet a été lâché dans la colonne de santé (soigné ou non, il ne va pas ailleurs).
+func _sante_drop(it: Dictionary, pos: Vector2) -> bool:
+	if not sante_open() or not _sante_col().has_point(pos) or it.get("slot", "") == "meuble":
+		return false
+	var soin: Dictionary = Wounds.care_of(it["type"], it.get("etat", {}))
+	var part := _sante_part_at(pos)
+	if soin.is_empty():
+		Net.notice.emit("Ça ne soigne rien.")
+	elif soin["action"] == "avaler" or part != "":
+		Net.request("care", [int(it["uid"]), part, _sante_cible()])
+		if Net.world != null:
+			Net.world.sound("tissu")
+	return true
+
+
+## Clic droit sur une partie du corps : ce qu'on peut lui faire avec ce qu'on a sur soi.
+func _sante_menu(pos: Vector2) -> bool:
+	if not sante_open() or not _sante_col().has_point(pos):
+		return false
+	var part := _sante_part_at(pos)
+	var corps := _sante_body()
+	if part == "" or Wounds.on(corps, part).is_empty():
+		queue_redraw()
+		return true
+	var o: Dictionary = Wounds.options(corps, part)
+	var vus := {}
+	for it: Dictionary in Net.inventory:
+		var soin: Dictionary = Wounds.care_of(it["type"], it.get("etat", {}))
+		var action: String = soin.get("action", "")
+		if action == "" or action == "avaler" or vus.has(it["type"]):
+			continue
+		var verbe := ""
+		match action:
+			"panser":
+				if o["changer"]:
+					verbe = "Changer le pansement"
+				elif o["panser"]:
+					verbe = "Panser"
+			"nettoyer":
+				verbe = "Nettoyer" if o["nettoyer"] else ""
+			"recoudre":
+				verbe = "Recoudre" if o["recoudre"] else ""
+			"attelle":
+				verbe = "Poser l'attelle" if o["attelle"] else ""
+		if verbe == "":
+			continue
+		vus[it["type"]] = true
+		var avec := str(Items.TYPES[it["type"]]["court"]).to_lower()
+		_menu.append({"label": verbe if action in ["recoudre", "attelle"] else "%s : %s" % [verbe, avec], "action": "soin|care|%d|%s" % [int(it["uid"]), part]})
+	if o["retirer_pansement"]:
+		_menu.append({"label": "Retirer le pansement", "action": "soin|uncare|pansement|" + part})
+	if o["retirer_eclat"]:
+		_menu.append({"label": "Ôter l'éclat de verre", "action": "soin|uncare|eclat|" + part})
+	if o["retirer_attelle"]:
+		_menu.append({"label": "Défaire l'attelle", "action": "soin|uncare|attelle|" + part})
+	if _menu.is_empty():
+		_menu.append({"label": "Rien sur toi pour soigner ça", "action": "soin|rien"})
+	_menu_item = {}
+	_menu_pos = Vector2(minf(pos.x, size.x - MENU_W - 4.0), minf(pos.y, size.y - _menu.size() * MENU_ROW - 4.0))
+	queue_redraw()
+	return true
+
+
+## Une ligne du menu de santé a été choisie.
+func _sante_run(action: String) -> void:
+	var m := action.split("|")
+	if m.size() != 4:
+		return
+	if m[1] == "care":
+		Net.request("care", [int(m[2]), m[3], _sante_cible()])
+	elif m[1] == "uncare":
+		Net.request("uncare", [m[2], m[3], _sante_cible()])
+	if Net.world != null:
+		Net.world.sound("tissu")
+
+
+func _sante_draw(titre_y: float) -> void:
+	if _fouille():
+		return
+	var col := _sante_col()
+	var onglets := _sante_tabs()
+	var corps_moi: Dictionary = Net.status.get("corps", {})
+	if not _sante:
+		# L'établi est là : on ajoute seulement le second onglet, marqué de rouge s'il y a à soigner.
+		_text("SANTÉ", Vector2(col.end.x - 58.0, titre_y), 15, C_DIM)
+		if not (corps_moi.get("plaies", []) as Array).is_empty():
+			draw_circle(Vector2(col.end.x - 68.0, titre_y - 5.0), 3.5, C_SANTE["sang"])
+		return
+	# On recouvre l'établi, titres compris.
+	var fond := Rect2(Vector2(col.position.x - 8.0, _panel_rect().position.y + 4.0), Vector2(col.size.x + 16.0, _panel_rect().size.y - 8.0))
+	draw_rect(fond, Color(C_PANEL, 1.0))
+	_text("ÉTABLI", Vector2(col.position.x, titre_y), 15, C_DIM)
+	_text("SANTÉ", Vector2(col.end.x - 58.0, titre_y), 15, C_TEXT)
+	draw_line(Vector2(col.end.x - 58.0, titre_y + 5.0), Vector2(col.end.x, titre_y + 5.0), C_TEXT, 1.0)
+	var corps := _sante_body()
+	var precis: bool = Net.status.get("precis", false)
+
+	# Qui l'on regarde, s'il y a quelqu'un à portée de main.
+	var gens := _sante_gens()
+	if gens.size() > 1:
+		for i in gens.size():
+			var r := _sante_gens_rect(i)
+			var choisi: bool = int(gens[i]["id"]) == _sante_qui
+			draw_rect(r, C_CELL)
+			draw_rect(r, C_TEXT if choisi else C_LINE, false, 1.0)
+			draw_string(_font, r.position + Vector2(6.0, 16.0), gens[i]["nom"], HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 10.0, 12, C_TEXT if choisi else C_DIM)
+
+	# La silhouette : chaque partie prend la couleur de ce qu'on y voit.
+	var formes := _sante_shapes()
+	var vise := _sante_part_at(_mouse)
+	var soin_tenu: Dictionary = Wounds.care_of(_drag["type"], _drag.get("etat", {})) if not _drag.is_empty() else {}
+	for part: String in Wounds.PARTIES:
+		var pts: PackedVector2Array = formes[part]
+		var vu: String = Wounds.look(corps, part)
+		draw_colored_polygon(pts, C_SANTE[vu])
+		if vu == "attelle" or (vu != "" and Wounds.on(corps, part).any(func(w: Dictionary) -> bool: return w["attelle"])):
+			# L'attelle : deux baguettes le long du membre.
+			var haut := (pts[0] + pts[1]) / 2.0
+			var bas := (pts[2] + pts[3]) / 2.0
+			for dx: float in [-5.0, 5.0]:
+				draw_line(haut + Vector2(dx, 4.0), bas + Vector2(dx, -4.0), Color(0.3, 0.22, 0.12), 2.5)
+		var contour := pts.duplicate()
+		contour.append(pts[0])
+		var actif := part == vise
+		draw_polyline(contour, C_TEXT if actif else Color(0.42, 0.43, 0.43), 2.0 if actif else 1.0, true)
+		if actif and not soin_tenu.is_empty() and soin_tenu["action"] != "avaler":
+			# On tient un soin au-dessus : vert s'il sert à quelque chose ici.
+			var o: Dictionary = Wounds.options(corps, part)
+			var sert: bool = (soin_tenu["action"] == "panser" and (o["panser"] or o["changer"])) or (soin_tenu["action"] != "panser" and o.get(soin_tenu["action"], false))
+			draw_colored_polygon(pts, C_OK if sert else C_BAD)
+	var pieds_y: float = (formes["pied_g"] as PackedVector2Array)[2].y + 16.0
+	_text("gauche", Vector2(col.get_center().x - 70.0, pieds_y), 10, C_DIM)
+	_text("droite", Vector2(col.get_center().x + 40.0, pieds_y), 10, C_DIM)
+
+	# L'état de chaque partie blessée, en mots.
+	var y := pieds_y + 24.0
+	var bas_max := col.end.y - 36.0
+	var rien := true
+	for part: String in Wounds.PARTIES:
+		var texte: String = Wounds.describe_part(corps, part, precis)
+		if texte == "":
+			continue
+		rien = false
+		if y > bas_max:
+			_text("…", Vector2(col.position.x, y), 13, C_DIM)
+			break
+		var actif := part == vise
+		_text(Wounds.NOMS[part], Vector2(col.position.x, y), 13, C_TEXT)
+		draw_rect(Rect2(col.position.x - 7.0, y - 9.0, 3.0, 9.0), C_SANTE[Wounds.look(corps, part)])
+		y += 15.0
+		var h := _font.get_multiline_string_size(texte, HORIZONTAL_ALIGNMENT_LEFT, col.size.x, 12).y
+		draw_multiline_string(_font, Vector2(col.position.x, y), texte, HORIZONTAL_ALIGNMENT_LEFT, col.size.x, 12, -1, C_TEXT if actif else C_DIM)
+		y += h + 5.0
+	if rien:
+		_text("Aucune blessure." if _sante_qui == 0 else "Rien à soigner.", Vector2(col.position.x, y), 13, C_DIM)
+	if float(corps.get("antidouleur", 0.0)) > 0.0:
+		_text("Les comprimés endorment la douleur.", Vector2(col.position.x, col.end.y - 24.0), 11, C_DIM)
+	_text("Glisser un soin sur la partie · clic droit", Vector2(col.position.x, col.end.y - 6.0), 11, C_DIM)
+

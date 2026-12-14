@@ -45,6 +45,16 @@ function Stop-TestHost {
     if ($bad) { "   journal de l'hote :"; $bad | Select-Object -First 30; $script:total += 1 } else { "   journal de l'hote : aucune erreur" }
 }
 
+# Pour un hote qui joue lui-meme un scenario : on attend qu'il ait fini et on compte ses echecs.
+function Wait-TestHost {
+    param($Process)
+    if (-not $Process.WaitForExit(120000)) { Stop-Process -Id $Process.Id -Force; "   l'hote n'a pas fini a temps"; $script:total += 1; return }
+    $log = @(Get-Content "$tmp\host.log" -ErrorAction SilentlyContinue) + @(Get-Content "$tmp\host.err" -ErrorAction SilentlyContinue)
+    Show-Lines $log
+    $script:total += $Process.ExitCode
+    "   -> code de sortie de l'hote $($Process.ExitCode)"
+}
+
 function Invoke-Solo {
     param([string]$Scenario, [string[]]$More = @())
     Invoke-Game (@('--host', '--new', '--name=Hote', "--save=user://test_$Scenario.sav", "--test=$Scenario") + $More)
@@ -90,6 +100,25 @@ Invoke-Solo 'epidemie' @('--heure=17.6')
 Invoke-Solo 'remede' @('--sans-habitants')
 "=== 11. La foret : cueillette, riviere, vue sous les arbres ==="
 Invoke-Solo 'foret' @('--sans-habitants')
+"=== 12. Fouiller les meubles : placard, frigo, epicerie, pillards, bombe ==="
+Invoke-Solo 'fouille'
+"=== 13. Hote relance : ce qui etait range l'est reste ==="
+Invoke-Game @('--host', '--name=Hote', '--save=user://test_fouille.sav', '--test=fouille-suite')
+"=== 14. Hote + client : fouiller ==="
+$h = Start-TestHost @('--host', '--new', '--name=Hote', '--save=user://test_mp3.sav')
+Invoke-Game @('--join=127.0.0.1', '--name=Ami', '--test=fouille')
+Stop-TestHost $h
+"=== 15. Hote relance + meme client : les meubles ont garde leur contenu ==="
+$h = Start-TestHost @('--host', '--name=Hote', '--save=user://test_mp3.sav')
+Invoke-Game @('--join=127.0.0.1', '--name=Ami', '--test=fouille-suite')
+Stop-TestHost $h
+
+"=== 16. Blessures et soins : morsure au bras, pansements, attelle, boiterie ==="
+Invoke-Solo 'blessures' @('--sans-habitants')
+"=== 17. Hote blesse + client infirmier : soigner un autre joueur ==="
+$h = Start-TestHost @('--host', '--new', '--name=Hote', '--save=user://test_mp4.sav', '--test=blesse', '--sans-habitants')
+Invoke-Game @('--join=127.0.0.1', '--name=Ami', '--test=soigneur', '--profil=infirmier::aucun')
+Wait-TestHost $h
 
 Remove-Item "$env:APPDATA\Godot\app_userdata\Walker Z\test*.sav" -ErrorAction SilentlyContinue
 "=== Total des echecs : $total ==="

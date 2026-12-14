@@ -6,6 +6,7 @@ extends RefCounted
 
 const Items := preload("res://scripts/items.gd")
 const Towns := preload("res://scripts/towns.gd")
+const Containers := preload("res://scripts/sim/containers.gd")
 
 const HOUSE_W := 8.0
 const HOUSE_D := 8.0
@@ -254,6 +255,7 @@ static func residents(b: Dictionary) -> Array:
 ## Meubles d'un bâtiment : [{type, size, pos}] (pos = centre du volume).
 ## Types qui servent au jeu : table, etagere, lit, evier, comptoir, cuve, generateur ; les villes
 ## en ajoutent (frigo, placard, armoire, canape, bureau, rayon, etabli…), avec "var" pour le dessin.
+## La plupart s'ouvrent et se fouillent : sim/containers.gd dit lesquels, et leurs compartiments.
 static func furniture(b: Dictionary) -> Array:
 	var id := int(b["id"])
 	if _furniture.has(id):
@@ -273,6 +275,9 @@ static func furniture(b: Dictionary) -> Array:
 			out.append({"type": "etagere", "size": Vector3(2.0, 1.8, 0.4), "pos": shelf_pos(c)})
 			out.append({"type": "lit", "size": Vector3(0.9, 0.5, 2.0), "pos": Vector3(c.x + 3.3, 0.25, c.z - dir * 1.0)})
 			out.append({"type": "evier", "size": Vector3(1.0, 0.9, 0.6), "pos": Vector3(c.x - 3.0, 0.45, c.z - dir * 3.5)})
+			# Le coin cuisine, contre le mur du fond : un placard bas et un frigo.
+			out.append({"type": "placard", "size": Vector3(1.8, 0.9, 0.6), "pos": Vector3(c.x - 0.9, 0.45, c.z - dir * 3.6)})
+			out.append({"type": "frigo", "size": Vector3(0.7, 1.8, 0.7), "pos": Vector3(c.x + 3.55, 0.9, c.z - dir * 3.55)})
 		"magasin":
 			out.append({"type": "comptoir", "size": Vector3(2.4, 1.0, 0.7), "pos": Vector3(c.x - 2.5, 0.5, c.z + dir * 1.5)})
 			for k in 3:
@@ -461,45 +466,103 @@ static func loot_tables(b: Dictionary) -> Array:
 	return out
 
 
-## Butin présent à la création du monde : [{type, pos}] (+ "vente" dans une épicerie, "livre").
-## La maison des joueurs contient de quoi tenir une journée, pas plus.
-static func initial_items(graine := 0) -> Array:
+## Numéro d'un meuble dans le monde : celui du bâtiment et son rang dans Layout.furniture.
+static func store_key(building_id: int, index: int) -> int:
+	return building_id * 100 + index
+
+
+## Le meuble qui porte ce numéro, s'il s'ouvre : {b, f, genre}, ou {}.
+static func store_at(key: int) -> Dictionary:
+	var b := building(key / 100)
+	if b.is_empty() or key < 0:
+		return {}
+	var meubles := furniture(b)
+	var i := key % 100
+	if i >= meubles.size():
+		return {}
+	var genre := Containers.genre(meubles[i])
+	if genre == "":
+		return {}
+	return {"b": b, "f": meubles[i], "genre": genre}
+
+
+## Butin présent à la création du monde, tiré une fois par l'hôte :
+##   vue     : ce qui traîne à vue, sur les meubles et au sol : [{type, pos}] (+ "vente" dans un
+##             commerce, "livre")
+##   meubles : ce qui est rangé dans les meubles : numéro du meuble (store_key) ->
+##             [{type, poche, x, y, rot}] (+ "vente") ; voir sim/containers.gd
+## La plus grande partie est rangée : la nourriture au placard et au frigo, le linge dans
+## l'armoire, les outils à l'établi. La maison des joueurs contient de quoi tenir une journée, pas plus.
+static func initial_loot(graine := 0) -> Dictionary:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = graine * 31 + 7
-	var out := []
+	var vue := []
+	var rangement := {}
 	for b: Dictionary in buildings():
 		var kind: String = b["kind"]
+		var id := int(b["id"])
 		var spots := loot_spots(b)
+		var meubles := furniture(b)
+		var boutique := is_shop(b)
 		var types: Array = []
-		if int(b["id"]) == PLAYER_HOME:
-			types = ["conserve", "eau", "pain", "couteau", "casserole", "allumettes", "livre", "pomme"]
-			# Huit objets pour sept endroits : sans cela la pomme n'était jamais posée.
-			# Elle va au milieu de la table.
+		if id == PLAYER_HOME:
+			# Chez soi : un livre, une pomme et des allumettes sur la table ; le reste est rangé.
 			var table := table_pos(b["c"])
-			spots.append(Vector3(table.x, table.y * 2.0, table.z))
+			types = ["livre", "allumettes"]
+			vue.append({"type": "pomme", "pos": _resting("pomme", Vector3(table.x, table.y * 2.0, table.z))})
+			for i in meubles.size():
+				var chez_soi: Array = {"placard": ["conserve", "pain", "couteau", "casserole"], "frigo": ["eau"]}.get(Containers.genre(meubles[i]), [])
+				if not chez_soi.is_empty():
+					rangement[store_key(id, i)] = Containers.pack_types(Containers.genre(meubles[i]), chez_soi)
 		else:
+			# Ce qu'on vient chercher est posé en évidence ; ailleurs, un endroit sur cinq
+			# porte quelque chose (un sur trois dans un commerce).
 			types = (BUTIN_SUR.get(kind, []) as Array).duplicate()
-			# Un logement n'est jamais plein ; un commerce ou un grand bâtiment l'est.
 			var tables := loot_tables(b)
-			var combien := spots.size() if not is_home(b) else rng.randi_range(4, maxi(4, spots.size() - 2))
-			while types.size() < combien:
-				types.append(_pick(tables[types.size()], rng))
+			var total := types.size()
+			while types.size() < spots.size():
+				var pose := rng.randf() < (0.34 if boutique else 0.2)
+				types.append(_pick(tables[types.size()], rng) if pose else "")
+				total += 1 if pose else 0
+			for i in meubles.size():
+				var genre := Containers.genre(meubles[i])
+				if genre == "":
+					continue
+				var base: Array = BUTIN_PIECES[meubles[i]["butin"]] if meubles[i].has("butin") else BUTIN[kind]
+				var contenu := Containers.fill(genre, base, rng, boutique)
+				total += contenu.size()
+				if not contenu.is_empty():
+					rangement[store_key(id, i)] = contenu
+			# Aucun bâtiment n'est vide, et un commerce montre toujours un peu de marchandise.
+			var a_vue := types.size() - types.count("")
+			for i in types.size():
+				if types[i] == "" and (total < 4 or (boutique and a_vue < 2)):
+					types[i] = _pick(tables[i], rng)
+					total += 1
+					a_vue += 1
 		for i in mini(types.size(), spots.size()):
+			if types[i] == "":
+				continue
 			var def := {"type": types[i], "pos": _resting(types[i], spots[i])}
-			if is_shop(b):
+			if boutique:
 				def["vente"] = true
-			out.append(def)
+			vue.append(def)
 	# La batte : par terre, juste à droite en entrant dans la maison en face de celle des joueurs.
-	out.append({"type": "batte", "pos": _resting("batte", Vector3(1.3, 0.0, 6.7))})
+	vue.append({"type": "batte", "pos": _resting("batte", Vector3(1.3, 0.0, 6.7))})
 	# Le carnet du Dr Aubrac : une photocopie traîne chez un voisin, une autre à l'hôpital.
-	out.append({"type": "livre", "livre": "aubrac", "pos": _resting("livre", Vector3(-12.0, 0.0, 8.0))})
+	vue.append({"type": "livre", "livre": "aubrac", "pos": _resting("livre", Vector3(-12.0, 0.0, 8.0))})
 	# Une carte routière chez les joueurs, comme dans toutes les maisons.
-	var chez_soi := building(PLAYER_HOME)
-	out.append({"type": "livre", "livre": "carte", "pos": _resting("livre", standing_spot(chez_soi, 5) + Vector3(1.6, 0.0, 0.0))})
+	var chez_eux := building(PLAYER_HOME)
+	vue.append({"type": "livre", "livre": "carte", "pos": _resting("livre", standing_spot(chez_eux, 5) + Vector3(1.6, 0.0, 0.0))})
 	var hopital := nearest_building("hopital", Vector3(-1040, 0, 0))
 	if not hopital.is_empty():
-		out.append({"type": "livre", "livre": "aubrac", "pos": _resting("livre", standing_spot(hopital, 1))})
-	return out
+		vue.append({"type": "livre", "livre": "aubrac", "pos": _resting("livre", standing_spot(hopital, 1))})
+	return {"vue": vue, "meubles": rangement}
+
+
+## Ce qui traîne à vue à la création du monde : [{type, pos}] (voir initial_loot).
+static func initial_items(graine := 0) -> Array:
+	return initial_loot(graine)["vue"]
 
 
 static func _pick(table: Array, rng: RandomNumberGenerator) -> String:

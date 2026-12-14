@@ -9,6 +9,8 @@ const Clock := preload("res://scripts/sim/clock.gd")
 const Layout := preload("res://scripts/layout.gd")
 const Forest := preload("res://scripts/sim/forest.gd")
 const Personnage := preload("res://scripts/vitrine/personnage.gd")
+const Horde := preload("res://scripts/sim/horde.gd")
+const Windows := preload("res://scripts/sim/windows.gd")
 
 const WANDER_SPEED := 0.9
 const SIGHT_DAY := 22.0
@@ -16,6 +18,10 @@ const SIGHT_NIGHT := 9.0
 const SIGHT_DOT := 0.26       # champ de vision d'environ 150 degrés
 const CLOSE_RANGE := 2.5      # à cette distance, il vous remarque même de dos
 const MEMORY := 7.0           # secondes pendant lesquelles il continue de chercher
+const PERSIST := 25.0         # … et pendant lesquelles il marche encore vers le dernier endroit connu
+const PACK_RANGE := 16.0      # distance à laquelle il remarque un autre mort qui s'excite
+const CLIMB_SECONDS := 2.5    # le temps d'enjamber une fenêtre
+const MASK := 1 | 32          # bloqué par le décor et par les vitres
 const ATTACK_START := 1.5     # distance à laquelle il lance son coup
 const ATTACK_REACH := 2.0     # distance à laquelle le coup touche encore
 const ATTACK_WINDUP := 0.45   # temps d'armement : c'est le moment de reculer
@@ -53,11 +59,25 @@ var _wait := 2.0
 var _walk_time := 0.0
 var _bash := 0.0
 var _groan := 0.0
+var _persist := 0.0          # temps qu'il lui reste pour atteindre le dernier endroit connu
+var _alert := 0.0            # 1 : il a perçu lui-même ; moins : il suit un autre mort
+var _pack := 0
+var _search := 0.0           # temps qu'il passe encore à chercher sur place
+var _search_goal := Vector3.ZERO
+var _window := -1            # fenêtre fermée derrière laquelle il a vu sa proie
+var _climb := 0.0            # il enjambe une fenêtre
+var _climb_time := 1.0
+var _climb_from := Vector3.ZERO
+var _climb_to := Vector3.ZERO
 
 var _perso: Node3D           # corps animé (zombie, habitant)
 var _animal: Node3D          # corps simple (chien, chat)
 var _lying := false
 var _door_check := 0.0
+var _shape: CapsuleShape3D
+var _col: CollisionShape3D
+var _lie_pos := Vector3.ZERO  # où et dans quel sens il est tombé (pour traîner un rampant)
+var _lie_yaw := 0.0
 
 
 func _ready() -> void:
@@ -67,7 +87,7 @@ func _ready() -> void:
 	mode = _data["mode"]
 	_build_body()
 	collision_layer = 8 if kind in ["zombie", "civil"] else 0   # bloque les joueurs
-	collision_mask = 1                                           # bloqué par le décor uniquement
+	collision_mask = MASK                                        # bloqué par le décor et les vitres
 	if mode == "dead":
 		collision_layer = 0
 		_lie(true)
@@ -83,6 +103,11 @@ func _ready() -> void:
 func _exit_tree() -> void:
 	if _host and _data.has("corps"):
 		_data["corps"] = false
+		# Il perd son corps en pleine poursuite : sa fiche continue vers le dernier endroit connu.
+		if kind == "zombie" and _data.get("kind", "") == "zombie" and _data["mode"] != "dead" and (_memory > 0.0 or _persist > 0.0):
+			_data["but"] = Vector3(_goal.x, 0.0, _goal.z)
+			_data["mode"] = "chase"
+			_data["appel"] = true
 
 
 func is_dead() -> bool:
@@ -96,6 +121,16 @@ func _physics_process(delta: float) -> void:
 		return   # il vient de changer de nature : le monde va refaire ce corps
 	mode = _data["mode"]
 	if mode == "dead":
+		return
+	if mode == "down":
+		# À terre : la population compte le temps qu'il y reste (sim/population.gd).
+		_windup = 0.0
+		_stagger = 0.0
+		return
+	if _climb > 0.0:
+		_climbing(delta)
+		_data["pos"] = Vector3(global_position.x, 0.0, global_position.z)
+		_data["mode"] = mode
 		return
 	var move := Vector3.ZERO
 	match kind:
@@ -144,10 +179,21 @@ func _zombie(delta: float) -> Vector3:
 		_think = 0.2
 		_perceive()
 	_memory = maxf(0.0, _memory - delta)
-	return _chase(delta) if _memory > 0.0 else _wander(delta)
+	if _memory <= 0.0 and _persist > 0.0:
+		_persist -= delta    # il ne perçoit plus rien, mais va jusqu'au dernier endroit connu
+	if _memory > 0.0 or _persist > 0.0:
+		return _chase(delta)
+	_alert = 0.0
+	_window = -1
+	return _search_around(delta) if _search > 0.0 else _wander(delta)
 
 
-## Cherche la proie la plus proche qu'il voit ou entend : un joueur, ou un habitant.
+func _eye() -> Vector3:
+	return Vector3(0, 0.45, 0) if Horde.crawls(_data) else EYE
+
+
+## Cherche la proie la plus proche qu'il voit ou entend : un joueur, ou un habitant. À défaut,
+## il suit un autre mort qui s'excite près de lui.
 func _perceive() -> void:
 	if _target != 0 and not _target_alive():
 		_target = 0
@@ -155,7 +201,9 @@ func _perceive() -> void:
 	var best := 0
 	var best_dist := INF
 	var forward := -global_transform.basis.z
-	var sight := SIGHT_NIGHT if Clock.is_night(Net.server.time) else SIGHT_DAY
+	var oeil := global_position + _eye()
+	var ouie := Horde.hearing_factor(_data)
+	var sight := (SIGHT_NIGHT if Clock.is_night(Net.server.time) else SIGHT_DAY) * Horde.sight_factor(_data)
 	if Net.meteo == "brouillard":
 		sight *= 0.6
 	for id in Net.players:
@@ -165,14 +213,14 @@ func _perceive() -> void:
 		var ppos: Vector3 = state["pos"]
 		var to := _flat(ppos - global_position)
 		var dist := to.length()
-		var heard: bool = dist <= Net.server.move_noise(id)
+		var heard: bool = dist <= Net.server.move_noise(id) * ouie
 		var seen := false
 		var portee := sight * (0.6 if state.get("crouch", false) else 1.0)
 		portee *= Forest.sight_factor(global_position, ppos, state.get("crouch", false))   # le sous-bois cache
 		if Net.server.light_on(id) and Clock.is_night(Net.server.time):
-			portee = SIGHT_DAY * 1.3    # une lumière dans le noir se voit de très loin
+			portee = SIGHT_DAY * 1.3 * Horde.sight_factor(_data)    # une lumière dans le noir se voit de très loin
 		if dist <= portee and (dist <= CLOSE_RANGE or forward.dot(to / maxf(dist, 0.01)) >= SIGHT_DOT):
-			seen = Net.world.line_clear(global_position + EYE, ppos + EYE)
+			seen = Net.world.line_clear(oeil, ppos + EYE)
 		if (seen or heard) and dist < best_dist:
 			best = id
 			best_dist = dist
@@ -186,27 +234,58 @@ func _perceive() -> void:
 		if dist >= best_dist or dist > sight * Forest.sight_factor(global_position, apos):
 			continue
 		if dist <= CLOSE_RANGE or forward.dot(to / maxf(dist, 0.01)) >= SIGHT_DOT:
-			if Net.world.line_clear(global_position + EYE, apos + EYE):
+			if Net.world.line_clear(oeil, apos + EYE):
 				best = -(int(id) + 1)
 				best_dist = dist
 	if best != 0:
 		_target = best
 		_goal = _target_pos()
 		_memory = MEMORY
+		_persist = PERSIST
+		_alert = 1.0
+		_search = 0.0
+		# Vu à travers une fenêtre qu'on ne peut pas enjamber : c'est sur elle qu'il s'acharnera.
+		var w := Windows.between(global_position, _goal)
+		_window = int(w["id"]) if not w.is_empty() and not Windows.passable(Windows.state(Net.windows, int(w["id"]))) else -1
+		return
+	# Personne en vue. Un autre mort s'excite tout près : il le suit. Celui qui suit entraîne
+	# encore les siens, mais ceux-là n'entraînent plus personne.
+	_pack -= 1
+	if _pack > 0 or _alert >= 1.0:
+		return
+	_pack = 3
+	var portee_meute := PACK_RANGE * maxf(Horde.sight_factor(_data), ouie)
+	for other in Net.world.actor_nodes("zombie"):
+		if other == self or other.mode == "dead" or other._alert < 0.5 or other._alert * 0.6 <= _alert:
+			continue
+		var d := _flat(other.global_position - global_position).length()
+		if d > portee_meute or (d > 6.0 and not Net.world.line_clear(oeil, other.global_position + EYE)):
+			continue
+		_goal = other._goal
+		_window = other._window
+		_memory = maxf(_memory, MEMORY)
+		_persist = PERSIST
+		_alert = other._alert * 0.6
+		_search = 0.0
+		return
 
 
-## Un bruit l'attire même s'il ne voit personne.
+## Un bruit l'attire même s'il ne voit personne. Chacun a son oreille.
 func hear(pos: Vector3, radius: float) -> void:
-	if kind != "zombie" or mode == "dead" or _flat(pos - global_position).length() > radius:
+	if kind != "zombie" or mode in ["dead", "down"] or _flat(pos - global_position).length() > radius * Horde.hearing_factor(_data):
 		return
 	if _memory <= 0.0 or not _target_alive():
 		_goal = Vector3(pos.x, 0.0, pos.z)
+		_window = -1
 	_memory = maxf(_memory, MEMORY + radius * 0.3)
+	_persist = PERSIST
+	_alert = 1.0
+	_search = 0.0
 
 
 func _chase(delta: float) -> Vector3:
 	mode = "chase"
-	if _target_alive():
+	if _target_alive() and _memory > 0.0:
 		var tpos := _target_pos()
 		var to := _flat(tpos - global_position)
 		if to.length() <= ATTACK_START and _can_hit(tpos):
@@ -216,13 +295,31 @@ func _chase(delta: float) -> Vector3:
 				mode = "attack"
 				Net.broadcast_actor_event(actor_id, "attaque")
 			return Vector3.ZERO
-	var dir := _steer(_goal, delta)
+	# La fenêtre derrière laquelle il a vu quelqu'un : il y va tout droit, et cogne.
+	var but := _goal
+	if _window >= 0:
+		var w := Windows.get_window(_window)
+		if w.is_empty() or Windows.passable(Windows.state(Net.windows, _window)):
+			_window = -1    # elle a cédé : le chemin passe désormais par elle
+		else:
+			but = Windows.landing(w, Windows.side(w, global_position))
+			if _flat(but - global_position).length() < 0.7:
+				return _bash_window(_window, delta)
+	var dir := _steer(but, delta, true)
 	if dir == Vector3.ZERO:
-		# Arrivé là où il a vu ou entendu quelque chose : il abandonne vite s'il n'y a plus rien.
-		_memory = minf(_memory, 1.5)
+		if _window >= 0:
+			return Vector3.ZERO
+		# Arrivé là où il a vu ou entendu quelque chose : s'il n'y a plus rien, il cherche sur place.
+		if _flat(but - global_position).length() < 0.9 and _memory <= MEMORY - 1.0:
+			_memory = 0.0
+			_persist = 0.0
+			_search = randf_range(8.0, 18.0)
+			_wait = 0.0
 		return Vector3.ZERO
-	# Une porte fermée sur son chemin : il cogne dessus jusqu'à ce qu'elle cède.
-	var door: int = Net.server.door_between(global_position, global_position + dir * 1.2)
+	# Une porte fermée sur son chemin : il cogne dessus jusqu'à ce qu'elle cède. À plusieurs,
+	# ils poussent ensemble et elle cède bien plus vite.
+	var devant := global_position + dir * 1.2
+	var door: int = Net.server.door_between(global_position, devant)
 	if door >= 0:
 		_face(dir, delta)
 		_bash -= delta
@@ -230,10 +327,89 @@ func _chase(delta: float) -> Vector3:
 			_bash = 1.3
 			mode = "attack"
 			Net.broadcast_actor_event(actor_id, "attaque")
-			Net.server.bash_door(door, DOOR_DAMAGE)
+			Net.server.bash_door(door, Horde.door_damage(DOOR_DAMAGE, _pressing()))
+		return Vector3.ZERO
+	# Une fenêtre sur son chemin : ouverte ou brisée, il l'enjambe ; sinon il cogne.
+	var fenetre: int = Net.server.window_between(global_position, global_position + dir * 0.9)
+	if fenetre >= 0:
+		var w := Windows.get_window(fenetre)
+		if Windows.passable(Windows.state(Net.windows, fenetre)):
+			_start_climb(w)
+			return Vector3.ZERO
+		_window = fenetre
 		return Vector3.ZERO
 	_face(dir, delta)
 	return dir * Population.zombie_speed(_data)
+
+
+## Il cogne contre une fenêtre fermée ou barricadée, face à elle.
+func _bash_window(id: int, delta: float) -> Vector3:
+	var w := Windows.get_window(id)
+	_face(-(w["n"] as Vector3) * Windows.side(w, global_position), delta)
+	_bash -= delta
+	if _bash <= 0.0:
+		_bash = 1.3
+		mode = "attack"
+		Net.broadcast_actor_event(actor_id, "attaque")
+		if Net.server.bash_window(id, Horde.door_damage(DOOR_DAMAGE, _pressing())):
+			_window = -1
+			_path_goal = Vector3.INF
+	return Vector3.ZERO
+
+
+## Combien de morts se pressent ici avec lui (lui compris).
+func _pressing() -> int:
+	var n := 0
+	for other in Net.world.actor_nodes("zombie"):
+		if other.mode in ["chase", "attack"] and _flat(other.global_position - global_position).length() < 2.6:
+			n += 1
+	return maxi(1, n)
+
+
+## Il enjambe une fenêtre : lentement, sans rien pouvoir faire d'autre.
+func _start_climb(w: Dictionary) -> void:
+	_climb_time = CLIMB_SECONDS * (1.6 if Horde.crawls(_data) else 1.0)
+	_climb = _climb_time
+	_climb_from = global_position
+	_climb_to = Windows.landing(w, -Windows.side(w, global_position))
+	_climb_to.y = global_position.y
+	collision_mask = 0
+	mode = "climb"
+
+
+func _climbing(delta: float) -> void:
+	_climb -= delta
+	var k := clampf(1.0 - _climb / _climb_time, 0.0, 1.0)
+	var p := _climb_from.lerp(_climb_to, smoothstep(0.0, 1.0, k))
+	p.y = _climb_from.y + sin(k * PI) * 0.75
+	global_position = p
+	velocity = Vector3.ZERO
+	mode = "climb"
+	if _climb <= 0.0:
+		collision_mask = MASK
+		mode = "chase"
+		_path_goal = Vector3.INF
+		_stuck = 0.0
+
+
+## Arrivé au dernier endroit connu, il ne repart pas tout de suite : il tourne sur place, fait
+## quelques pas, écoute. C'est là qu'il vaut mieux ne pas faire de bruit.
+func _search_around(delta: float) -> Vector3:
+	_search -= delta
+	_target = 0
+	_wait -= delta
+	if _wait <= 0.0:
+		_wait = randf_range(1.5, 3.5)
+		var angle := randf() * TAU
+		_search_goal = _goal + Vector3(cos(angle), 0, sin(angle)) * randf_range(0.8, 3.0)
+	var dir := _steer(_search_goal, delta)
+	if dir == Vector3.ZERO or Net.server.door_between(global_position, global_position + dir * 1.2) >= 0:
+		mode = "idle"
+		rotation.y += delta * 0.9
+		return Vector3.ZERO
+	mode = "walk"
+	_face(dir, delta)
+	return dir * minf(WANDER_SPEED, Population.zombie_speed(_data))
 
 
 func _wander(delta: float) -> Vector3:
@@ -243,13 +419,17 @@ func _wander(delta: float) -> Vector3:
 		var dir := _steer(_goal, delta)
 		if dir != Vector3.ZERO and _walk_time < 15.0 and Net.server.door_between(global_position, global_position + dir * 1.2) < 0:
 			_face(dir, delta)
-			return dir * WANDER_SPEED
+			return dir * minf(WANDER_SPEED, Population.zombie_speed(_data))
 		_wait = randf_range(3.0, 9.0)
 	mode = "idle"
 	_wait -= delta
 	if _wait <= 0.0:
-		var angle := randf() * TAU
-		_goal = Population._clamp_zone(global_position + Vector3(cos(angle), 0, sin(angle)) * randf_range(3.0, 9.0))
+		# Il traîne vers les siens, et le groupe dérive lentement (sim/horde.gd).
+		var pop: RefCounted = Net.server.pop
+		var voisins: Array = Horde.grid_near(pop._grille, "zombie", global_position, Horde.COHESION)
+		var but: Vector3 = Horde.wander_goal(_data, voisins, int(Net.server.time / Clock.DAY), Net.server.rng)
+		var pas := _flat(but - global_position).limit_length(9.0)
+		_goal = Population._clamp_zone(global_position + pas)
 		_walk_time = 0.0
 		mode = "walk"
 	return Vector3.ZERO
@@ -263,17 +443,20 @@ func _strike() -> void:
 		return
 	var tpos := _target_pos()
 	if _flat(tpos - global_position).length() <= ATTACK_REACH and _can_hit(tpos):
-		Net.server.zombie_hits(_target, ATTACK_DAMAGE)
+		Net.server.zombie_hits(_target, ATTACK_DAMAGE * (0.6 if Horde.crawls(_data) else 1.0))
 
 
-## Il reçoit un coup (appelé par l'hôte).
-func hurt(damage: float, from: Vector3, stagger: float, by_peer: int) -> void:
+## Il reçoit un coup (appelé par l'hôte). "zone" : là où le coup porte (sim/horde.gd).
+func hurt(damage: float, from: Vector3, stagger: float, by_peer: int, zone := "torse") -> void:
 	if kind != "zombie" or mode == "dead":
 		return
 	_target = by_peer
 	_goal = from
 	_memory = MEMORY
-	if Net.server.pop.hurt_zombie(actor_id, damage):
+	_persist = PERSIST
+	_alert = 1.0
+	var r: Dictionary = Net.server.pop.hit_zombie(actor_id, zone, damage)
+	if r["mort"]:
 		mode = "dead"
 		collision_layer = 0
 		_data["pos"] = Vector3(global_position.x, 0.0, global_position.z)
@@ -281,11 +464,22 @@ func hurt(damage: float, from: Vector3, stagger: float, by_peer: int) -> void:
 		Net.server.zombie_killed(by_peer)
 		return
 	Net.broadcast_actor_event(actor_id, "touche")
+	if float(r["tombe"]) > 0.0:
+		# Jeté à terre : il se relèvera (ou rampera, si ses jambes ne le portent plus).
+		_windup = 0.0
+		_stagger = 0.0
+		mode = "down"
+		return
 	if stagger > 0.0:
-		_stagger = stagger
+		_stagger = stagger * (1.5 if zone == "tete" else 1.0)
 		_windup = 0.0
 		mode = "stagger"
 		_knock = _flat(global_position - from).normalized() * 2.0
+
+
+## Vrai s'il est à terre : sonné, ou rampant. Un coup ne l'atteint que porté vers le bas.
+func is_lying() -> bool:
+	return mode == "down" or Horde.crawls(_data)
 
 
 func _target_alive() -> bool:
@@ -303,8 +497,9 @@ func _target_pos() -> Vector3:
 	return Net.actors[-_target - 1]["pos"]
 
 
+## Vrai si son coup peut atteindre la cible : rien entre eux, pas même une vitre entière.
 func _can_hit(target_pos: Vector3) -> bool:
-	return absf(target_pos.y - global_position.y) < 2.0 and Net.world.line_clear(global_position + EYE, target_pos + CHEST)
+	return absf(target_pos.y - global_position.y) < 2.0 and Net.world.line_clear(global_position + _eye(), target_pos + CHEST, true)
 
 
 # --- Habitant ---
@@ -355,12 +550,12 @@ func _pet(delta: float) -> Vector3:
 # --- Déplacement ---
 
 ## Direction à suivre pour rejoindre un point en contournant les murs, ou zéro s'il est arrivé.
-func _steer(goal: Vector3, delta: float) -> Vector3:
+func _steer(goal: Vector3, delta: float, par_fenetres := false) -> Vector3:
 	_repath -= delta
 	if _path_goal == Vector3.INF or (_repath <= 0.0 and (_flat(goal - _path_goal).length() > 0.4 or _path.is_empty())):
 		if _flat(goal - global_position).length() < 0.35:
 			return Vector3.ZERO
-		_path = Net.world.find_path(global_position, goal)
+		_path = Net.world.find_path(global_position, goal, par_fenetres)
 		_path_index = 0
 		_path_goal = goal
 		_repath = 0.35
@@ -408,6 +603,8 @@ func _process(delta: float) -> void:
 		rotation.y = lerp_angle(rotation.y, _data["yaw"], minf(1.0, 12.0 * delta))
 	if kind == "civil":
 		_lie(mode == "dead" or mode == "sleep")
+	elif kind == "zombie" and _perso != null:
+		_posture()
 	if _perso != null:
 		_perso.suivre(global_position, rotation.y)
 	elif _animal != null:
@@ -449,6 +646,36 @@ func play_event(what: String) -> void:
 			Net.world.sound("miaule" if kind == "chat" else "couine", global_position)
 
 
+## Un mort à terre se voit : sonné, il gît ; rampant, il se traîne à plat ventre, la tête en avant.
+func _posture() -> void:
+	var rampe: bool = Horde.crawls(_data) if _host else bool(_data.get("rampe", false))
+	if mode != "dead":
+		var a_terre := mode == "down" or rampe
+		if a_terre != _lying:
+			_lying = a_terre
+			_low(a_terre)
+			if a_terre:
+				_lie_pos = global_position
+				_lie_yaw = rotation.y
+				_perso.direction_coup = Vector3.ZERO
+				_perso.jouer("chute")
+			else:
+				_perso.relever(global_position, rotation.y)
+	if _lying and rampe and mode != "dead" and mode != "down":
+		# Le corps tombé à la renverse est retourné et traîné là où va le mort.
+		var bascule := Transform3D(Basis(Vector3.RIGHT, PI), Vector3(0.0, 0.24, 0.9))
+		var roulis := Basis(Vector3.FORWARD, sin(Time.get_ticks_msec() / 260.0 + float(actor_id)) * 0.1 * clampf(get_real_velocity().length() * 3.0, 0.0, 1.0))
+		_perso.trainer(Transform3D(Basis(Vector3.UP, rotation.y) * roulis, global_position) * bascule * Transform3D(Basis(Vector3.UP, _lie_yaw), _lie_pos).affine_inverse())
+
+
+## À terre, il n'arrête plus personne à hauteur d'homme.
+func _low(bas: bool) -> void:
+	if _shape == null:
+		return
+	_shape.height = 0.7 if bas else 1.75
+	_col.position.y = 0.35 if bas else 0.875
+
+
 func _lie(couche: bool) -> void:
 	if _perso == null or couche == _lying:
 		return
@@ -472,6 +699,8 @@ func _build_body() -> void:
 		col.position.y = 0.875
 	col.shape = shape
 	add_child(col)
+	_shape = shape
+	_col = col
 	if kind in ["chien", "chat"]:
 		_build_pet()
 		return

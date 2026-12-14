@@ -6,6 +6,7 @@ const Items := preload("res://scripts/items.gd")
 const Traits := preload("res://scripts/traits.gd")
 const Layout := preload("res://scripts/layout.gd")
 const Forest := preload("res://scripts/sim/forest.gd")
+const Windows := preload("res://scripts/sim/windows.gd")
 
 const WALK_SPEED := 3.5
 const SPRINT_SPEED := 6.0
@@ -43,6 +44,7 @@ var _winded := false          # à bout de souffle : il faut récupérer avant d
 var _next_attack := 0.0
 var _swing: Tween
 var _stride := 0.0
+var _limp := 0.0              # phase du pas, quand on boite
 var _shake := 0.0
 var _gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity")
 
@@ -64,13 +66,14 @@ func _ready() -> void:
 	if is_local:
 		add_to_group("local_player")
 		collision_layer = 4     # couche "joueurs"
-		collision_mask = 1 | 8  # bloqué par le décor, les zombies et les habitants
+		collision_mask = 1 | 8 | 32  # bloqué par le décor, les zombies, les habitants et les vitres
 		_camera = Camera3D.new()
 		_camera.far = 1200.0
 		_head.add_child(_camera)
 		_camera.make_current()
 		_camera.add_child(_hand)
 		Net.respawned.connect(_on_respawned)
+		Net.climbed.connect(_on_climbed)
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	else:
 		# Les marionnettes ne bloquent ni les joueurs ni le regard.
@@ -221,7 +224,9 @@ func _try_attack() -> void:
 	var weapon: Dictionary = Items.arme(_weapon)
 	# Frapper essouffle, d'autant plus que l'arme est lourde ; à bout de souffle, les coups sont lents.
 	var profil: Dictionary = Net.status.get("profil", {})
-	_next_attack = now + float(weapon["delai"]) * (1.6 if _winded else 1.0)
+	# Un bras blessé arme lentement (l'hôte applique la même règle).
+	var lent := float((Net.status.get("effets", {}) as Dictionary).get("coup_lent", 1.0))
+	_next_attack = now + float(weapon["delai"]) * (1.6 if _winded else 1.0) * lent
 	stamina = maxf(0.0, stamina - (3.0 + 8.0 * float(weapon["delai"])) * Traits.factor(profil, "combat"))
 	if stamina <= 0.0:
 		_winded = true
@@ -231,6 +236,9 @@ func _try_attack() -> void:
 
 
 func _physics_process(delta: float) -> void:
+	if _climb > 0.0:
+		_climbing(delta)
+		return
 	if not is_on_floor():
 		velocity.y -= _gravity * delta
 	var effets: Dictionary = Net.status.get("effets", {})
@@ -249,8 +257,9 @@ func _physics_process(delta: float) -> void:
 		_crouch = Input.is_action_pressed("accroupi")
 		if _crouch:
 			speed = CROUCH_SPEED
-		elif Input.is_action_pressed("courir") and not _winded and dir != Vector3.ZERO:
-			speed = SPRINT_SPEED
+		elif Input.is_action_pressed("courir") and not _winded and dir != Vector3.ZERO and float(effets.get("course", 1.0)) > 0.05:
+			# Une jambe blessée ne court plus qu'à moitié, ou plus du tout.
+			speed = lerpf(WALK_SPEED, SPRINT_SPEED, float(effets.get("course", 1.0)))
 			sprinting = true
 	else:
 		_crouch = false
@@ -335,6 +344,14 @@ func _view(delta: float, effets: Dictionary, flat_speed: float) -> void:
 	_shake = maxf(0.0, _shake - delta * 1.5)
 	_camera.h_offset = randf_range(-1.0, 1.0) * tremble
 	_camera.v_offset = randf_range(-1.0, 1.0) * tremble
+	# La boiterie : à chaque pas sur la jambe blessée, la vue plonge et penche.
+	var boite := float(effets.get("boite", 0.0))
+	var appui := 0.0
+	if boite > 0.02 and is_on_floor() and flat_speed > 0.3:
+		_limp += flat_speed * delta * 2.2
+		appui = pow(maxf(0.0, sin(_limp)), 2.0) * boite
+	_camera.v_offset -= appui * 0.09
+	_camera.rotation.z = lerpf(_camera.rotation.z, -appui * 0.07, minf(1.0, 12.0 * delta))
 	if is_on_floor() and flat_speed > 0.5:
 		_stride += flat_speed * delta
 		if _stride > (2.2 if flat_speed > 4.5 else 1.5):
@@ -357,6 +374,32 @@ func _on_respawned(pos: Vector3) -> void:
 	stamina = 100.0
 
 
+## L'hôte nous fait enjamber une fenêtre : on passe lentement, sans pouvoir rien faire d'autre.
+var _climb := 0.0
+var _climb_time := 1.0
+var _climb_from := Vector3.ZERO
+var _climb_to := Vector3.ZERO
+
+func _on_climbed(to: Vector3, seconds: float) -> void:
+	_climb_time = maxf(0.1, seconds)
+	_climb = _climb_time
+	_climb_from = global_position
+	_climb_to = Vector3(to.x, global_position.y, to.z)
+	velocity = Vector3.ZERO
+
+
+func _climbing(delta: float) -> void:
+	_climb -= delta
+	var k := clampf(1.0 - _climb / _climb_time, 0.0, 1.0)
+	var p := _climb_from.lerp(_climb_to, smoothstep(0.0, 1.0, k))
+	p.y = _climb_from.y + sin(k * PI) * 0.55
+	global_position = p
+	_head.position.y = lerpf(_head.position.y, CROUCH_EYE, minf(1.0, 8.0 * delta))   # on passe courbé
+	Net.send_state(global_position, rotation.y, _head.rotation.x, 0.6, true)
+	if hud != null:
+		hud.show_target({}, false)
+
+
 ## Ce que le joueur regarde et peut toucher : {kind, …} ou {}.
 ##   item (id)  ·  door (id)  ·  furniture (type, building)  ·  actor (id)
 func _looked() -> Dictionary:
@@ -372,8 +415,11 @@ func _looked() -> Dictionary:
 		return {"kind": "item", "id": int(collider.get_meta("item_id"))}
 	if collider.has_meta("door_id"):
 		return {"kind": "door", "id": int(collider.get_meta("door_id"))}
+	if collider.has_meta("window_id"):
+		return {"kind": "window", "id": int(collider.get_meta("window_id"))}
 	if collider.has_meta("furniture"):
-		return {"kind": "furniture", "type": str(collider.get_meta("furniture")), "building": int(collider.get_meta("building"))}
+		return {"kind": "furniture", "type": str(collider.get_meta("furniture")), "building": int(collider.get_meta("building")),
+			"meuble": int(collider.get_meta("meuble", -1))}
 	if collider.get("actor_id") != null:
 		return {"kind": "actor", "id": int(collider.get("actor_id"))}
 	return {}
@@ -394,6 +440,15 @@ func _interact(target: Dictionary, second: bool) -> void:
 		"door":
 			if not second:
 				Net.request("toggle_door", [target["id"]])
+		"window":
+			# E : ouvrir, fermer, dégager le verre. F : l'enjamber si on peut, sinon le rideau.
+			var fen: Dictionary = Windows.state(Net.windows, int(target["id"]))
+			if not second:
+				Net.request("toggle_window", [target["id"], "ouvrir"])
+			elif Windows.passable(fen):
+				Net.request("climb_window", [target["id"]])
+			else:
+				Net.request("toggle_window", [target["id"], "rideau"])
 		"furniture":
 			match target["type"]:
 				"lit":
@@ -415,6 +470,11 @@ func _interact(target: Dictionary, second: bool) -> void:
 				"cuve", "generateur":
 					if not second:
 						Net.request("use_furniture", [target["type"]])
+				_:
+					# Un meuble qui s'ouvre : l'hôte dit ce qu'on y découvre, peu à peu.
+					var cle := Layout.store_key(int(target["building"]), int(target.get("meuble", -1)))
+					if not second and not Layout.store_at(cle).is_empty():
+						Net.request("open_store", [cle])
 		"actor":
 			if second:
 				Net.request("pet_stay")

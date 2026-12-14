@@ -314,6 +314,7 @@ func relever(ou: Vector3, cap_impose: float) -> void:
 	_chute = false
 	_action = ""
 	_fini_emis = false
+	_sq.transform = Transform3D.IDENTITY
 	_mou[0] = type == "zombie"
 	_mou[1] = false
 	_main_pret = false
@@ -323,6 +324,13 @@ func relever(ou: Vector3, cap_impose: float) -> void:
 	_suivi_cap = cap_impose
 	_y_pilote = ou.y
 	placer(ou, cap_impose)
+
+
+## Traîne un corps tombé sans le relever (un mort qui rampe) : "m" est le déplacement, dans le
+## monde, à appliquer au corps tel qu'il est tombé.
+func trainer(m: Transform3D) -> void:
+	var ici := Transform3D(Basis(Vector3.UP, _cap), _pos)
+	_sq.transform = ici.affine_inverse() * m * ici
 
 
 func position_sol() -> Vector3:

@@ -6,6 +6,7 @@ extends RefCounted
 
 const Layout := preload("res://scripts/layout.gd")
 const Towns := preload("res://scripts/towns.gd")
+const Windows := preload("res://scripts/sim/windows.gd")
 const Geo := preload("res://scripts/vitrine/geo.gd")
 const Vegetation := preload("res://scripts/vitrine/vegetation.gd")
 
@@ -113,6 +114,32 @@ func _bb(g: Geo, b: Dictionary, u: float, v: float, y: float, su: float, sy: flo
 	g.boite(Vector3(su, sy, sv), Transform3D(Basis.IDENTITY, Towns.monde(b, u, v, y + sy / 2.0)), mat, teinte, chanfrein)
 
 
+## Comme _bb, pour un pan de mur ou d'enduit : percé là où il y a une fenêtre (sim/windows.gd).
+func _bbp(g: Geo, b: Dictionary, u: float, v: float, y: float, su: float, sy: float, sv: float, mat: String, teinte: Color, fenetres: Array) -> void:
+	for piece: Array in Windows.split_wall(Vector3(su, sy, sv), Towns.monde(b, u, v, y + sy / 2.0), fenetres, 0.2):
+		g.boite(piece[0], Transform3D(Basis.IDENTITY, piece[1]), mat, teinte, 0.0)
+
+
+## L'encadrement d'une vraie fenêtre : appui, linteau, montants. La vitre, elle, change d'état
+## (intacte, ouverte, brisée, barricadée) : c'est le monde qui la pose (world.gd).
+func _cadre(g: Geo, f: Dictionary, teinte: Color) -> void:
+	var p: Vector3 = f["pos"]
+	var n: Vector3 = f["n"]
+	var l: float = f["l"]
+	var h: float = f["h"]
+	var y0: float = f["y0"]
+	var en_x: bool = f["le_long"] == "x"
+	var axe := Vector3(1, 0, 0) if en_x else Vector3(0, 0, 1)
+	var cadre := BLANC if l < 1.5 else teinte.darkened(0.5)
+	var e := Layout.WALL
+	var boite := func(long: float, haut: float, epais: float, centre: Vector3, mat: String, couleur: Color) -> void:
+		g.boite(Vector3(long, haut, epais) if en_x else Vector3(epais, haut, long), Transform3D(Basis.IDENTITY, centre), mat, couleur, 0.005)
+	boite.call(l + 0.2, 0.07, e + 0.16, Vector3(p.x, y0 - 0.035, p.z) + n * 0.04, "beton", Color(0.95, 0.95, 0.95))
+	boite.call(l + 0.14, 0.07, e + 0.06, Vector3(p.x, y0 + h + 0.035, p.z), "peint", cadre)
+	for cote: float in [-1.0, 1.0]:
+		boite.call(0.07, h, e + 0.06, Vector3(p.x, y0 + h / 2.0, p.z) + axe * (cote * (l / 2.0 + 0.035)), "peint", cadre)
+
+
 func _batiment(g: Geo, b: Dictionary) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = int(b["id"]) * 97 + 13
@@ -127,8 +154,12 @@ func _batiment(g: Geo, b: Dictionary) -> void:
 	var boites := Layout.building_boxes(b)
 	var cloisons := Layout.partitions(b).size()
 	# Murs, cloisons, plafond, sol.
+	var fenetres := Windows.of_building(int(b["id"]))
 	for i in 6:
-		g.boite(boites[i][0], Transform3D(Basis.IDENTITY, boites[i][1]), "mur_ville", teinte, 0.02)
+		for piece: Array in (Windows.split_wall(boites[i][0], boites[i][1], fenetres) if i < 5 else [boites[i]]):
+			g.boite(piece[0], Transform3D(Basis.IDENTITY, piece[1]), "mur_ville", teinte, 0.02)
+	for f: Dictionary in fenetres:
+		_cadre(g, f, teinte)
 	for i in range(6, 6 + cloisons):
 		g.boite(boites[i][0], Transform3D(Basis.IDENTITY, boites[i][1]), "platre_ville", platre, 0.01)
 	_bb(g, b, w / 2.0, d / 2.0, H, w - 0.1, 0.12, d - 0.1, "platre_ville", Color(0.66, 0.65, 0.62), 0.0)
@@ -139,13 +170,13 @@ func _batiment(g: Geo, b: Dictionary) -> void:
 		_bb(g, b, w / 2.0, d / 2.0, -0.06, w - 0.2, 0.08, d - 0.2, "sol_ville", sol, 0.0)
 	# L'intérieur des murs : un enduit clair, la porte laissée libre.
 	var porte: float = plan["porte"]
-	_bb(g, b, w / 2.0, d - 0.11, 0.0, w - 0.2, H, 0.02, "platre_ville", platre, 0.0)
-	_bb(g, b, 0.11, d / 2.0, 0.0, 0.02, H, d - 0.2, "platre_ville", platre, 0.0)
-	_bb(g, b, w - 0.11, d / 2.0, 0.0, 0.02, H, d - 0.2, "platre_ville", platre, 0.0)
+	_bbp(g, b, w / 2.0, d - 0.11, 0.0, w - 0.2, H, 0.02, "platre_ville", platre, fenetres)
+	_bbp(g, b, 0.11, d / 2.0, 0.0, 0.02, H, d - 0.2, "platre_ville", platre, fenetres)
+	_bbp(g, b, w - 0.11, d / 2.0, 0.0, 0.02, H, d - 0.2, "platre_ville", platre, fenetres)
 	var g0 := porte - 0.6 - 0.1
 	var g1 := w - 0.1 - (porte + 0.6)
-	_bb(g, b, 0.1 + g0 / 2.0, 0.11, 0.0, g0, H, 0.02, "platre_ville", platre, 0.0)
-	_bb(g, b, w - 0.1 - g1 / 2.0, 0.11, 0.0, g1, H, 0.02, "platre_ville", platre, 0.0)
+	_bbp(g, b, 0.1 + g0 / 2.0, 0.11, 0.0, g0, H, 0.02, "platre_ville", platre, fenetres)
+	_bbp(g, b, w - 0.1 - g1 / 2.0, 0.11, 0.0, g1, H, 0.02, "platre_ville", platre, fenetres)
 	_bb(g, b, porte, 0.11, Layout.DOOR_H, 1.2, H - Layout.DOOR_H, 0.02, "platre_ville", platre, 0.0)
 	# L'encadrement de la porte et son seuil.
 	var cadre := teinte.darkened(0.45)
@@ -215,42 +246,18 @@ func _fenetre(g: Geo, b: Dictionary, u: float, v: float, y: float, l: float, h: 
 	_bb(g, b, ui, vi, y - 0.06, (su + 0.12) if sur_facade else 0.1, 0.06, 0.1 if sur_facade else (sv + 0.12), "peint", BLANC, 0.0)
 
 
-func _fenetres(g: Geo, b: Dictionary, plan: Dictionary, teinte: Color, rng: RandomNumberGenerator) -> void:
+## Les fenêtres du rez-de-chaussée sont de vraies fenêtres (voir _cadre, et sim/windows.gd). Il
+## ne reste ici que les impostes des entrepôts et de l'usine, trop hautes pour qu'on y passe.
+func _fenetres(g: Geo, b: Dictionary, _plan: Dictionary, teinte: Color, _rng: RandomNumberGenerator) -> void:
 	var w: float = b["w"]
 	var d: float = b["d"]
-	var porte: float = plan["porte"]
-	var genre: String = b["kind"]
-	var vitrine: bool = genre in ["magasin", "superette", "pharmacie", "quincaillerie", "bar", "garage"]
-	var aveugle: bool = genre in ["entrepot", "usine"]
-	# Façade : des vitrines pour un commerce, des fenêtres sinon.
-	var n := maxi(1, int(w / (3.6 if vitrine else 3.0)))
-	for i in n:
-		var u := w * (float(i) + 0.5) / float(n)
-		if absf(u - porte) < (2.0 if vitrine else 1.5):
-			continue
-		if vitrine:
-			_fenetre(g, b, u, -0.1, 0.6, 2.2, 1.5, true, teinte, true, true)
-		elif not aveugle:
-			_fenetre(g, b, u, -0.1, 1.0, 1.0, 1.2, true, teinte)
-	if aveugle:
-		# Des impostes hautes tout le long.
-		var k := int(w / 4.0)
-		for i in k:
-			var u := w * (float(i) + 0.5) / float(k)
-			_fenetre(g, b, u, -0.1, 2.2, 1.8, 0.5, true, teinte, true, true)
-			_fenetre(g, b, u, d + 0.1, 2.2, 1.8, 0.5, true, teinte, true, true)
+	if not (b["kind"] in ["entrepot", "usine"]):
 		return
-	# Le fond et les côtés.
-	n = maxi(1, int(w / 3.4))
-	for i in n:
-		if vitrine and rng.randf() < 0.5:
-			continue
-		_fenetre(g, b, w * (float(i) + 0.5) / float(n), d + 0.1, 1.0, 1.0, 1.2, true, teinte)
-	var m := maxi(1, int(d / 4.0))
-	for i in m:
-		var v := d * (float(i) + 0.5) / float(m)
-		_fenetre(g, b, -0.1, v, 1.0, 1.0, 1.2, false, teinte)
-		_fenetre(g, b, w + 0.1, v, 1.0, 1.0, 1.2, false, teinte)
+	var k := int(w / 4.0)
+	for i in k:
+		var u := w * (float(i) + 0.5) / float(k)
+		_fenetre(g, b, u, -0.1, 2.2, 1.8, 0.5, true, teinte, true, true)
+		_fenetre(g, b, u, d + 0.1, 2.2, 1.8, 0.5, true, teinte, true, true)
 
 
 func _toit(g: Geo, b: Dictionary, plan: Dictionary, y: float, teinte: Color, rng: RandomNumberGenerator) -> void:

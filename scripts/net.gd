@@ -18,16 +18,19 @@ signal player_event(peer: int, kind: String)
 signal actor_event(actor_id: int, kind: String)
 signal world_event(kind: String, pos: Vector3, data: Dictionary)
 signal door_changed(door_id: int)
+signal window_changed(window_id: int)
+signal climbed(to: Vector3, seconds: float)
 signal ruins_changed
 signal clock_changed
 signal died(text: String)
 signal respawned(pos: Vector3)
 signal crafted(ok: bool, recipe: String)
+signal store_changed
 
 const MAX_CLIENTS := 5  # 6 joueurs avec l'hôte
 const ACTOR_RANGE := 110.0   # un joueur ne reçoit que les personnages proches de lui
 const KINDS := ["zombie", "civil", "chien", "chat"]
-const MODES := ["idle", "walk", "chase", "attack", "stagger", "dead", "flee", "hide", "sleep", "sick", "sit", "follow"]
+const MODES := ["idle", "walk", "chase", "attack", "stagger", "dead", "flee", "hide", "sleep", "sick", "sit", "follow", "down", "climb"]
 
 var port := 24565
 var my_name := "Survivant"
@@ -38,11 +41,13 @@ var options: Dictionary = {}      # options de lancement (voir main.gd)
 var players: Dictionary = {}      # id réseau -> {name, weapon, dead}
 var world_items: Dictionary = {}  # id d'objet -> {type, pos, etat} : objets posés dans le monde
 var inventory: Array = []         # mes objets : {uid, type, slot, dans, poche, x, y, rot, etat} (voir grid.gd)
+var store: Dictionary = {}        # le meuble que je fouille : {key, genre, items, reste}, {} si aucun (voir sim/containers.gd)
 var health := 100
 var status: Dictionary = {}       # ma fiche : corps, argent, profil, effets… (voir server._send_status)
 var states: Dictionary = {}       # id réseau -> {pos, yaw, pitch, speed, crouch}
 var actors: Dictionary = {}       # id -> {kind, pos, yaw, mode} : habitants, zombies, animaux
 var doors: Dictionary = {}        # id de porte -> {open, hp, planches}
+var windows: Dictionary = {}      # id de fenêtre -> {etat, planches, eclats, rideau} ; seulement celles qui ont changé (sim/windows.gd)
 var ruins: Dictionary = {}        # id de bâtiment -> vrai s'il est détruit
 var time := 0.0                   # heure du jeu, en secondes depuis le jour 1 à minuit
 var time_rate := 30.0             # secondes de jeu par seconde réelle
@@ -97,6 +102,7 @@ func host(new_world := false) -> String:
 	world_items = server.items
 	actors = server.pop.actors
 	doors = server.doors
+	windows = server.windows
 	ruins = server.ruins
 	flags = server.flags
 	time = server.time
@@ -128,11 +134,13 @@ func leave() -> void:
 	players = {}
 	world_items = {}
 	inventory = []
+	store = {}
 	health = 100
 	status = {}
 	states = {}
 	actors = {}
 	doors = {}
+	windows = {}
 	ruins = {}
 
 
@@ -146,7 +154,8 @@ func send_state(pos: Vector3, yaw: float, pitch: float, speed: float, crouch := 
 ## Envoie une demande à l'hôte : "methode" est une fonction de server.gd, appelée avec l'id du
 ## joueur puis "args". Seules les demandes de la liste REQUESTS sont acceptées.
 const REQUESTS := ["pickup", "move_item", "use_item", "drop_item", "attack", "respawn", "sleep", "tap",
-	"toggle_door", "craft", "use_placed", "use_furniture", "talk", "pet_stay", "light"]
+	"toggle_door", "craft", "use_placed", "use_furniture", "talk", "pet_stay", "light", "care", "uncare", "toggle_window", "climb_window",
+	"open_store", "close_store", "store_take", "store_put", "store_move"]
 
 ## Rang d'un joueur parmi ceux qui sont là (0 pour le premier) : sert à ne pas faire
 ## apparaître deux joueurs au même endroit, les numéros du réseau étant tirés au hasard.
@@ -219,6 +228,15 @@ func broadcast_door(door_id: int, d: Dictionary) -> void:
 	_door.rpc(door_id, d)
 
 
+func broadcast_window(window_id: int, w: Dictionary) -> void:
+	_window.rpc(window_id, w)
+
+
+## Dit à un joueur d'enjamber une fenêtre : il passe lentement de l'autre côté.
+func send_climb(peer: int, to: Vector3, seconds: float) -> void:
+	_to_peer(peer, "_climb", [to, seconds])
+
+
 func broadcast_ruins(all: Dictionary) -> void:
 	_ruins.rpc(all)
 
@@ -245,7 +263,8 @@ func broadcast_actors(all: Dictionary) -> void:
 				continue
 			ids.append(id)
 			kinds.append(KINDS.find(a["kind"]))
-			modes.append(maxi(0, MODES.find(a["mode"])))
+			# Le bit de poids fort dit qu'il rampe : cela se voit, chez tous les joueurs.
+			modes.append(maxi(0, MODES.find(a["mode"])) | (128 if a.get("genre", "") == "rampant" else 0))
 			pos.append(p)
 			yaws.append(a["yaw"])
 		_actors.rpc_id(peer, ids, kinds, modes, pos, yaws)
@@ -269,6 +288,11 @@ func send_respawn(peer: int, pos: Vector3) -> void:
 
 func send_craft(peer: int, ok: bool, recipe: String) -> void:
 	_to_peer(peer, "_crafted", [ok, recipe])
+
+
+## Ce qu'un joueur voit du meuble qu'il fouille ({} : il est refermé).
+func send_store(peer: int, data: Dictionary) -> void:
+	_to_peer(peer, "_store", [data])
 
 
 func notify(peer: int, text: String) -> void:
@@ -347,16 +371,17 @@ func _register(pname: String, profil: Dictionary) -> void:
 		pname += "'"
 	var pdata := _add_player(id, pname, profil)
 	var depart: Variant = pdata.get("pos")
-	_welcome.rpc_id(id, players, world_items, doors, ruins, depart if depart != null else Vector3.INF)
+	_welcome.rpc_id(id, players, world_items, doors, windows, ruins, depart if depart != null else Vector3.INF)
 	_clock.rpc_id(id, server.time, server.phase, server.meteo, time_rate, flags)
 	broadcast_players()
 
 
 @rpc("authority", "call_remote", "reliable")
-func _welcome(all_players: Dictionary, items: Dictionary, all_doors: Dictionary, all_ruins: Dictionary, depart: Vector3) -> void:
+func _welcome(all_players: Dictionary, items: Dictionary, all_doors: Dictionary, all_windows: Dictionary, all_ruins: Dictionary, depart: Vector3) -> void:
 	players = all_players
 	world_items = items
 	doors = all_doors
+	windows = all_windows
 	ruins = all_ruins
 	actors = {}
 	my_name = players[my_id()]["name"]
@@ -440,15 +465,16 @@ func _actors(ids: PackedInt32Array, kinds: PackedByteArray, modes: PackedByteArr
 		var id := ids[i]
 		vus[id] = true
 		var kind: String = KINDS[kinds[i]]
-		var mode: String = MODES[modes[i]]
+		var mode: String = MODES[modes[i] & 127]
 		if actors.has(id):
 			var a: Dictionary = actors[id]
 			a["kind"] = kind
 			a["pos"] = pos[i]
 			a["yaw"] = yaws[i]
 			a["mode"] = mode
+			a["rampe"] = modes[i] >= 128
 		else:
-			actors[id] = {"id": id, "kind": kind, "pos": pos[i], "yaw": yaws[i], "mode": mode}
+			actors[id] = {"id": id, "kind": kind, "pos": pos[i], "yaw": yaws[i], "mode": mode, "rampe": modes[i] >= 128}
 	for id in actors.keys():
 		if not vus.has(id):
 			actors.erase(id)
@@ -469,6 +495,18 @@ func _door(door_id: int, d: Dictionary) -> void:
 	if server == null:
 		doors[door_id] = d
 	door_changed.emit(door_id)
+
+
+@rpc("authority", "call_local", "reliable")
+func _window(window_id: int, w: Dictionary) -> void:
+	if server == null:
+		windows[window_id] = w
+	window_changed.emit(window_id)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _climb(to: Vector3, seconds: float) -> void:
+	climbed.emit(to, seconds)
 
 
 @rpc("authority", "call_local", "reliable")
@@ -502,3 +540,9 @@ func _respawn(pos: Vector3) -> void:
 @rpc("authority", "call_remote", "reliable")
 func _crafted(ok: bool, recipe: String) -> void:
 	crafted.emit(ok, recipe)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _store(data: Dictionary) -> void:
+	store = data
+	store_changed.emit()

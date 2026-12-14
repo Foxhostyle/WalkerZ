@@ -25,7 +25,7 @@ const NAMES: Array[String] = [
 	"pas", "pas_herbe", "pas_feuilles", "pas_eau", "riviere", "frappe_air", "coup", "chute",
 	"rale", "grogne_zombie", "cri", "toux", "vomit",
 	"aboie", "grogne_chien", "couine", "miaule",
-	"porte", "porte_cogne", "porte_casse",
+	"porte", "porte_cogne", "porte_casse", "vitre", "vitre_cogne",
 	"explosion", "avion", "sirene", "radio", "tinte",
 	"mange", "boit", "robinet", "ramasse", "tissu",
 	"craft_frotte", "craft_frappe", "craft_tourne", "craft_taille", "craft_ok",
@@ -569,6 +569,19 @@ func _build(sound: String) -> PackedFloat32Array:
 			_rough(rattle, 25.0, 1.0)
 			_decay(rattle, 0.02, 0.7)
 			_mix(b, rattle, 0.35, 0.08)
+			return b
+		"vitre":
+			# Une vitre qui vole en éclats : un claquement sec, puis la pluie de verre.
+			var b := _silence(1.0)
+			_mix(b, _click(0.09, 2200.0, 9000.0, 1.0), 1.0)
+			_mix(b, _thump(0.12, 240.0, 120.0), 0.5)
+			for i in 18:
+				var eclat := _click(_rng.randf_range(0.01, 0.04), 3000.0, 11000.0)
+				_mix(b, eclat, _rng.randf_range(0.2, 0.7), _rng.randf_range(0.03, 0.85))
+			return b
+		"vitre_cogne":
+			var b := _thump(0.25, 190.0, 95.0, 1.2)
+			_mix(b, _click(0.05, 1500.0, 5000.0), 0.35)
 			return b
 		"explosion":
 			var b := _noise(3.5, 0.0, 130.0)

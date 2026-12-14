@@ -14,15 +14,19 @@ extends RefCounted
 ##   inf       : secondes avant le stade suivant ; leve : secondes avant de se relever
 ##   etat      : ce qu'il fait ("maison", "dehors", "retour", "dort", "cache", "part", "pille")
 ## Zombie :
-##   age       : secondes depuis qu'il s'est relevé (il ralentit en vieillissant)
+##   age       : secondes depuis qu'il s'est relevé (il se dégrade en vieillissant)
+##   genre, hp_max, vue, ouie, jambes, rapide : ce qui le distingue des autres (sim/horde.gd)
+##   terre     : secondes (réelles) qu'il passe encore à terre avant de se relever
+##   appel     : vrai tant qu'il va vers un bruit ou suit un autre mort ; meute : de qui il le tient
 
 const Layout := preload("res://scripts/layout.gd")
 const Towns := preload("res://scripts/towns.gd")
 const Clock := preload("res://scripts/sim/clock.gd")
 const Forest := preload("res://scripts/sim/forest.gd")
+const Horde := preload("res://scripts/sim/horde.gd")
 
 const KINDS := ["zombie", "civil", "chien", "chat"]
-const MODES := ["idle", "walk", "chase", "attack", "stagger", "dead", "flee", "hide", "sleep", "sick", "sit", "follow"]
+const MODES := ["idle", "walk", "chase", "attack", "stagger", "dead", "flee", "hide", "sleep", "sick", "sit", "follow", "down", "climb"]
 
 const ZOMBIE_HP := 100.0
 const CIVIL_HP := 60.0
@@ -37,6 +41,10 @@ const SLOW_SPEED := 1.7
 const INITIAL_SICK := 0.2      # part des habitants déjà contaminés par l'eau au début
 const CITY_SICK := 0.4         # dans les villes
 const CORPSE_DAYS := 2.0       # un zombie abattu finit par disparaître
+const GRID_EVERY := 7.5        # la grille des voisins est refaite tous les quarts de seconde réels
+const PREY_RANGE := 10.0       # loin des joueurs, un mort remarque un vivant à cette distance
+const PACK_RANGE := 16.0       # … et un autre mort qui s'excite
+const WANDER_SPEED := 0.9
 
 const PET_HUNGER := 3.6        # points de faim par heure : un repas matin et soir (45 points chacun)
 const PET_LEAVES := 18.0       # heures le ventre vide avant qu'il s'en aille
@@ -54,6 +62,8 @@ var _t := 0.0
 var _phase := "normal"
 var _arrival := 0.0
 var _players: Array = []      # positions des joueurs vivants
+var _grille: Dictionary = {}  # qui est où, par cases (sim/horde.gd) : évite de comparer tout le monde à tout le monde
+var _grille_t := -INF
 
 
 # --- Création ---
@@ -110,14 +120,20 @@ func _new_actor(kind: String, pos: Vector3) -> Dictionary:
 			"etat": "maison", "attente": 0.0, "fuite": 0.0, "toux": rng.randf_range(600.0, 2400.0), "cri": 0.0})
 	elif kind == "zombie":
 		a.merge({"age": 0.0, "rapide": rng.randf_range(0.85, 1.15)})
+		a.merge(Horde.profile(rng, "route"), true)
 	actors[next_id] = a
 	next_id += 1
 	return a
 
 
-func spawn_zombie(pos: Vector3, age := 0.0) -> Dictionary:
+## Un mort de plus. "genre" : "traine", "vif" ou "rampant" pour l'imposer ; sinon tiré au sort
+## (jamais « vif » : ceux-là sont des habitants qu'on a vus mourir).
+func spawn_zombie(pos: Vector3, age := 0.0, genre := "") -> Dictionary:
 	var a := _new_actor("zombie", pos)
 	a["age"] = age
+	if genre != "":
+		a["genre"] = genre
+		a["jambes"] = float(a["hp_max"]) * Horde.LEGS_LIMIT if genre == "rampant" else 0.0
 	events.append({"type": "apparait", "id": a["id"]})
 	return a
 
@@ -151,8 +167,12 @@ func is_alive(id: int) -> bool:
 	return actors.has(id) and actors[id]["mode"] != "dead"
 
 
-## Vitesse de poursuite d'un zombie : il court quand il vient de se relever, puis ralentit.
+## Vitesse de poursuite d'un zombie. La plupart traînent, quelques-uns courent les premières
+## heures, certains rampent ; tous ralentissent avec les jours (sim/horde.gd). Une fiche sans
+## "genre" (ancienne sauvegarde) garde l'ancienne règle : il court frais, puis ralentit.
 static func zombie_speed(a: Dictionary) -> float:
+	if a.has("genre"):
+		return Horde.speed(a)
 	var heures := float(a.get("age", 0.0)) / Clock.HOUR
 	var k := clampf((heures - FRESH_HOURS) / (OLD_HOURS - FRESH_HOURS), 0.0, 1.0)
 	return lerpf(FAST_SPEED, SLOW_SPEED, k) * float(a.get("rapide", 1.0))
@@ -183,6 +203,9 @@ func step(dt: float, t: float, phase: String, ctx: Dictionary) -> void:
 	_t = t
 	_phase = phase
 	_players = ctx.get("players", [])
+	if absf(t - _grille_t) >= GRID_EVERY:
+		_grille_t = t
+		_grille = Horde.build_grid(actors)
 	for id in actors.keys():
 		var a: Dictionary = actors[id]
 		match a["kind"]:
@@ -429,7 +452,7 @@ func _stroll_point(a: Dictionary) -> Vector3:
 
 ## Le zombie debout le plus proche que ce civil peut voir, ou {}.
 func _threat(a: Dictionary, ctx: Dictionary) -> Dictionary:
-	var z := nearest("zombie", a["pos"], SIGHT)
+	var z := _near_fast("zombie", a["pos"], SIGHT)
 	if z.is_empty():
 		return {}
 	var voit: Callable = ctx.get("line_clear", Callable())
@@ -450,6 +473,7 @@ func hurt_civil(id: int, damage: float) -> void:
 	a["hp"] = float(a["hp"]) - damage
 	events.append({"type": "blesse", "id": id})
 	if float(a["hp"]) <= 0.0:
+		a["cause_mort"] = "devore"
 		_die(a, rng.randf_range(900.0, 3000.0))
 	elif a["sante"] == "sain":
 		# Mordu mais vivant : il se relèvera plus tard, souvent caché chez lui.
@@ -462,6 +486,8 @@ func _die(a: Dictionary, leve_dans: float) -> void:
 	a["mode"] = "dead"
 	a["sante"] = "mort"
 	a["leve"] = leve_dans
+	if not a.has("cause_mort"):
+		a["cause_mort"] = "maladie"
 	a["corps_hp"] = 40.0
 	a["but"] = a["pos"]
 	events.append({"type": "meurt", "id": a["id"]})
@@ -474,9 +500,10 @@ func _rise(a: Dictionary) -> void:
 		return
 	a["kind"] = "zombie"
 	a["mode"] = "idle"
-	a["hp"] = ZOMBIE_HP
 	a["age"] = 0.0
-	a["rapide"] = rng.randf_range(0.85, 1.15)
+	# Ce qu'il devient dépend de la façon dont il est mort : la fièvre laisse un corps entier,
+	# les morts laissent un corps abîmé, qui rampe souvent.
+	a.merge(Horde.profile(rng, a.get("cause_mort", "maladie")), true)
 	a["but"] = a["pos"]
 	a["pense"] = 0.0
 	events.append({"type": "releve", "id": a["id"]})
@@ -484,7 +511,7 @@ func _rise(a: Dictionary) -> void:
 
 # --- Zombies ---
 
-func _step_zombie(a: Dictionary, dt: float, _ctx: Dictionary) -> void:
+func _step_zombie(a: Dictionary, dt: float, ctx: Dictionary) -> void:
 	if a["mode"] == "dead":
 		a["pourrit"] = float(a.get("pourrit", CORPSE_DAYS * Clock.DAY)) - dt
 		if float(a["pourrit"]) <= 0.0:
@@ -492,35 +519,100 @@ func _step_zombie(a: Dictionary, dt: float, _ctx: Dictionary) -> void:
 			actors.erase(a["id"])
 		return
 	a["age"] = float(a["age"]) + dt
+	# À terre (sonné, jambes fauchées) : il se relève au bout d'un moment, avec ou sans corps.
+	if float(a.get("terre", 0.0)) > 0.0:
+		a["terre"] = float(a["terre"]) - dt / Clock.SCALE
+		if float(a["terre"]) > 0.0:
+			a["mode"] = "down"
+			return
+		a["mode"] = "idle"
+		events.append({"type": "debout", "id": a["id"]})
 	if a["corps"]:
 		return   # son corps dans le monde décide de tout
-	# Loin des joueurs : il erre, et mord ce qui passe à sa portée.
+	# Loin des joueurs : il erre avec les siens, suit ceux qui s'excitent, mord ce qui passe.
 	a["pense"] = float(a["pense"]) - dt
 	if float(a["pense"]) <= 0.0:
 		a["pense"] = 60.0
-		var proie := nearest("civil", a["pos"], 10.0)
-		if not proie.is_empty() and not proie["corps"]:
-			a["but"] = proie["pos"]
-			a["mode"] = "chase"
-			var ppos: Vector3 = proie["pos"]
-			if ppos.distance_to(a["pos"]) < 2.5 and rng.randf() < 0.5:
-				hurt_civil(int(proie["id"]), 30.0)
-		elif _arrived(a["pos"], a["but"]):
-			a["mode"] = "walk"
-			var p: Vector3 = a["pos"]
-			a["but"] = _clamp_zone(p + Vector3(rng.randf_range(-12.0, 12.0), 0.0, rng.randf_range(-12.0, 12.0)))
-	_move_abstract(a, dt, zombie_speed(a) if a["mode"] == "chase" else 0.9)
+		_think_zombie(a, ctx)
+	_move_abstract(a, dt, zombie_speed(a) if a["mode"] == "chase" else minf(WANDER_SPEED, zombie_speed(a)))
+
+
+func _think_zombie(a: Dictionary, ctx: Dictionary) -> void:
+	var pos: Vector3 = a["pos"]
+	var proie := _near_fast("civil", pos, PREY_RANGE * Horde.sight_factor(a))
+	if not proie.is_empty() and not proie["corps"]:
+		var ppos: Vector3 = proie["pos"]
+		a["but"] = ppos
+		a["mode"] = "chase"
+		a["appel"] = false
+		a["meute"] = 0
+		# Un vivant enfermé : tant que rien n'est ouvert ou brisé, il faut d'abord enfoncer.
+		var ouvert: Callable = ctx.get("ouvert", Callable())
+		if ouvert.is_valid():
+			var abri := Layout.building_at(ppos)
+			if not abri.is_empty() and not Layout.inside(abri, pos) and not ouvert.call(int(abri["id"])):
+				a["but"] = Layout.doorstep(abri, 0.6)
+				if pos.distance_to(a["but"]) < 3.0:
+					events.append({"type": "assiege", "id": a["id"], "building": int(abri["id"])})
+				return
+		if ppos.distance_to(pos) < 2.5 and rng.randf() < 0.5:
+			hurt_civil(int(proie["id"]), 30.0)
+		return
+	var voisins := Horde.grid_near(_grille, "zombie", pos, Horde.COHESION)
+	if a.get("appel", false):
+		# Il va vers un bruit, ou suit un autre : arrivé, il traîne là un moment.
+		if not _arrived(pos, a["but"]):
+			return
+		a["appel"] = false
+		a["meute"] = 0
+	else:
+		# Un autre mort s'excite à portée de vue ou d'oreille : il le suit. De proche en proche,
+		# mais pas sans fin : au troisième relais, plus personne ne suit.
+		var portee := PACK_RANGE * maxf(Horde.sight_factor(a), Horde.hearing_factor(a))
+		for v: Dictionary in voisins:
+			if v["mode"] != "chase" or int(v["id"]) == int(a["id"]) or int(v.get("meute", 0)) >= 2:
+				continue
+			var vp: Vector3 = v["pos"]
+			if Vector2(vp.x - pos.x, vp.z - pos.z).length() <= portee:
+				a["but"] = v["but"]
+				a["mode"] = "chase"
+				a["appel"] = true
+				a["meute"] = int(v.get("meute", 0)) + 1
+				return
+	if a["mode"] == "chase" and not _arrived(pos, a["but"]):
+		return
+	if _arrived(pos, a["but"]) or a["mode"] != "walk":
+		a["mode"] = "walk"
+		a["but"] = _clamp_zone(Horde.wander_goal(a, voisins, int(_t / Clock.DAY), rng))
+
+
+## Le personnage debout de ce genre le plus proche, par la grille (pendant un pas de simulation).
+func _near_fast(kind: String, pos: Vector3, rayon: float) -> Dictionary:
+	var best := {}
+	var dmin := rayon * rayon
+	for a: Dictionary in Horde.grid_near(_grille, kind, pos, rayon):
+		if a["mode"] == "dead" or a["kind"] != kind:
+			continue
+		var p: Vector3 = a["pos"]
+		var d := Vector2(p.x - pos.x, p.z - pos.z).length_squared()
+		if d < dmin:
+			dmin = d
+			best = a
+	return best
 
 
 ## Un bruit attire les zombies sans corps (ceux qui en ont un l'entendent par eux-mêmes).
+## Chacun a son oreille : certains l'entendent d'un peu plus loin, d'autres pas du tout.
 func hear(pos: Vector3, rayon: float) -> void:
 	for a: Dictionary in of_kind("zombie"):
-		if a["mode"] == "dead" or a["corps"]:
+		if a["mode"] in ["dead", "down"] or a["corps"]:
 			continue
 		var p: Vector3 = a["pos"]
-		if p.distance_to(pos) <= rayon:
+		if p.distance_to(pos) <= rayon * Horde.hearing_factor(a):
 			a["but"] = Vector3(pos.x, 0.0, pos.z)
 			a["mode"] = "chase"
+			a["appel"] = true
+			a["meute"] = 0
 
 
 ## Un zombie reçoit un coup. Renvoie vrai s'il en meurt.
@@ -534,8 +626,26 @@ func hurt_zombie(id: int, damage: float) -> bool:
 	if float(a["hp"]) > 0.0:
 		return false
 	a["mode"] = "dead"
+	a["terre"] = 0.0
 	a["pourrit"] = CORPSE_DAYS * Clock.DAY
 	return true
+
+
+## Un zombie reçoit un coup porté à un endroit précis ("tete", "torse", "jambes", "sol").
+## Renvoie ce que Horde.hit en dit : {degats, mort, tombe, rampant}.
+func hit_zombie(id: int, zone: String, damage: float) -> Dictionary:
+	if not actors.has(id) or actors[id]["mode"] == "dead":
+		return {"degats": 0.0, "mort": false, "tombe": 0.0, "rampant": false}
+	var a: Dictionary = actors[id]
+	var r: Dictionary = Horde.hit(a, zone, damage, rng)
+	if r["mort"]:
+		a["mode"] = "dead"
+		a["terre"] = 0.0
+		a["pourrit"] = CORPSE_DAYS * Clock.DAY
+	elif float(r["tombe"]) > 0.0:
+		a["terre"] = maxf(float(a.get("terre", 0.0)), float(r["tombe"]))
+		a["mode"] = "down"
+	return r
 
 
 ## Frapper un mort avant qu'il ne se relève : il ne se relèvera pas.
@@ -697,7 +807,7 @@ func _arrivals(dt: float) -> void:
 # --- Outils ---
 
 func _move_abstract(a: Dictionary, dt: float, speed: float) -> void:
-	if a["mode"] in ["idle", "sleep", "hide", "sick", "sit", "dead", "attack", "stagger"]:
+	if a["mode"] in ["idle", "sleep", "hide", "sick", "sit", "dead", "attack", "stagger", "down", "climb"]:
 		return
 	var pos: Vector3 = a["pos"]
 	var but: Vector3 = a["but"]

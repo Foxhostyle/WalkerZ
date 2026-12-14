@@ -6,6 +6,7 @@ extends RefCounted
 
 const Geo := preload("res://scripts/vitrine/geo.gd")
 const Layout := preload("res://scripts/layout.gd")
+const Windows := preload("res://scripts/sim/windows.gd")
 
 const L := Layout.HOUSE_W
 const P := Layout.HOUSE_D
@@ -21,6 +22,7 @@ var _o := Transform3D.IDENTITY
 var _rng := RandomNumberGenerator.new()
 var _crepi := Color.WHITE
 var _volets := Color.WHITE
+var _fenetres: Array = []      # les vraies fenêtres de cette maison (sim/windows.gd)
 
 
 func construire(g: Geo, centre: Vector3, graine: int) -> void:
@@ -34,7 +36,8 @@ func construire(g: Geo, centre: Vector3, graine: int) -> void:
 	_volets = teintes[graine % teintes.size()]
 	var table := _o.affine_inverse() * Layout.table_pos(centre)
 	var etagere := _o.affine_inverse() * Layout.shelf_pos(centre)
-	_murs(etagere.x)
+	_fenetres = Windows.of_building(int(Layout.building_at(centre).get("id", -1)))
+	_murs()
 	_toit()
 	_cheminee(-signf(etagere.x) * 2.3)
 	_gouttiere(graine % 3 == 1)
@@ -54,22 +57,40 @@ func _box(taille: Vector3, pos: Vector3, mat: String, teinte := Color.WHITE, rot
 
 # --- Murs ---
 
-func _murs(x_etagere: float) -> void:
+## Les ouvertures sont celles du jeu (sim/windows.gd) : on y passe, on les brise, on les cloue.
+func _murs() -> void:
 	var lf := L + E
 	var ls := P - E
 	var porte := {"u0": lf / 2.0 - Layout.DOOR_W / 2.0, "u1": lf / 2.0 + Layout.DOOR_W / 2.0, "v0": 0.0, "v1": Layout.DOOR_H, "type": "porte"}
 	var facade := _o * Transform3D(Basis.IDENTITY, Vector3(-lf / 2.0, 0, P / 2.0))
-	_mur(facade, lf, [_baie(1.25, 1.1), porte, _baie(lf - 2.35, 1.1)])
-	# La fenêtre du fond évite l'étagère.
+	_mur(facade, lf, _baies(Vector3(0, 0, 1), lf / 2.0, 1.0, 0.0, [porte]))
 	var arriere := _o * Transform3D(Basis(Vector3.UP, PI), Vector3(lf / 2.0, 0, -P / 2.0))
-	var u_fond := lf / 2.0 + signf(x_etagere) * 2.1 - 0.5
-	_mur(arriere, lf, [_baie(u_fond, 1.0)])
+	_mur(arriere, lf, _baies(Vector3(0, 0, -1), lf / 2.0, -1.0, 0.0, []))
 	var est := _o * Transform3D(Basis(Vector3.UP, PI / 2.0), Vector3(L / 2.0, 0, ls / 2.0))
-	_mur(est, ls, [_baie(ls / 2.0 - 0.5 + _rng.randf_range(-1.0, 1.0), 1.0)])
+	_mur(est, ls, _baies(Vector3(1, 0, 0), ls / 2.0, 0.0, -1.0, []))
 	var ouest := _o * Transform3D(Basis(Vector3.UP, -PI / 2.0), Vector3(-L / 2.0, 0, -ls / 2.0))
-	_mur(ouest, ls, [_baie(ls / 2.0 - 0.5 + _rng.randf_range(-1.0, 1.0), 1.0)])
+	_mur(ouest, ls, _baies(Vector3(-1, 0, 0), ls / 2.0, 0.0, 1.0, []))
 	_pignon(1.0)
 	_pignon(-1.0)
+
+
+## Les ouvertures d'un mur, de gauche à droite : ses fenêtres (celles dont la normale, dans le
+## repère de la maison, est "normale") et ce qu'on lui ajoute (la porte). L'abscisse le long du
+## mur vaut milieu + kx * x + kz * z, x et z étant pris dans le repère de la maison.
+func _baies(normale: Vector3, milieu: float, kx: float, kz: float, autres: Array) -> Array:
+	var out := autres.duplicate()
+	var inv := _o.affine_inverse()
+	for f: Dictionary in _fenetres:
+		if (inv.basis * (f["n"] as Vector3)).distance_to(normale) > 0.1:
+			continue
+		var p: Vector3 = inv * (f["pos"] as Vector3)
+		var u := milieu + kx * p.x + kz * p.z
+		var o := _baie(u - float(f["l"]) / 2.0, float(f["l"]))
+		o["v0"] = float(f["y0"])
+		o["v1"] = float(f["y0"]) + float(f["h"])
+		out.append(o)
+	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a["u0"] < b["u0"])
+	return out
 
 
 ## Une fenêtre tirée au sort : volets ouverts, volet qui pend, ou planches clouées.
@@ -77,7 +98,7 @@ func _baie(u0: float, largeur: float) -> Dictionary:
 	var o := {"u0": u0, "u1": u0 + largeur, "v0": 0.95, "v1": 2.15, "type": "fenetre", "volets": [0.0, 0.0], "planches": false}
 	var tirage := _rng.randf()
 	if tirage < 0.35:
-		o["planches"] = true
+		pass    # autrefois des planches peintes : clouer une fenêtre est maintenant un geste du jeu
 	elif tirage < 0.6:
 		o["volets"] = [1.0, 1.0]
 	elif tirage < 0.85:
@@ -131,9 +152,7 @@ func _fenetre(w: Transform3D, o: Dictionary) -> void:
 	for side: float in [-1.0, 1.0]:
 		_g.boite(Vector3(0.055, haut, 0.06), w * Transform3D(Basis.IDENTITY, Vector3(cu + side * (larg / 2.0 - 0.027), cv, zf)), "peint", blanc, 0.006)
 		_g.boite(Vector3(larg, 0.055, 0.06), w * Transform3D(Basis.IDENTITY, Vector3(cu, cv + side * (haut / 2.0 - 0.027), zf)), "peint", blanc, 0.006)
-	_g.boite(Vector3(0.05, haut - 0.1, 0.05), w * Transform3D(Basis.IDENTITY, Vector3(cu, cv, zf)), "peint", blanc, 0.006)
-	_g.boite(Vector3(larg - 0.1, 0.03, 0.035), w * Transform3D(Basis.IDENTITY, Vector3(cu, cv + haut * 0.17, zf)), "peint", blanc, 0.004)
-	_g.boite(Vector3(larg - 0.1, haut - 0.1, 0.006), w * Transform3D(Basis.IDENTITY, Vector3(cu, cv, zf)), "verre", Color.WHITE, 0.0)
+	# Ni croisillon ni vitre ici : la vitre change d'état, c'est le monde qui la pose (world.gd).
 	if o["planches"]:
 		# Fenêtre condamnée : des planches clouées de travers par-dessus.
 		var n := 3 + _rng.randi() % 2

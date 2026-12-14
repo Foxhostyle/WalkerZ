@@ -4,8 +4,11 @@ extends RefCounted
 ##   arme      : dégâts, portée (m), délai entre deux coups (s), recul infligé au zombie (s)
 ##   mange     : {faim, eau} rendus par portion ; "cru" : rend malade si on le mange tel quel
 ##   boit      : soif rendue par gorgée
-##   soin      : "bandage", "desinfectant", "antibio", "thermometre"
-##   vetement  : {isolation (°C), pluie (part de pluie arrêtée)} ; se porte
+##   soin      : "bandage" (panse ; "force" : ce qu'il arrête de sang), "desinfectant", "antibio",
+##               "thermometre", "suture" (recoud), "attelle", "antidouleur" ; voir sim/wounds.gd
+##   vetement  : {isolation (°C), pluie (part de pluie arrêtée)} ; se porte. Pour ceux qui
+##               protègent des dents et des griffes : couvre (parties du corps), protege (part
+##               des coups arrêtés, de 0 à 1), tenue (nombre de coups avant d'être en lambeaux)
 ##   outil     : ce qu'il sait faire, pour la fabrication ("coupe", "frappe", "scie", "feu", "lie", "ouvre")
 ##   q         : quantité de départ (gorgées, doses, allumettes, clous…) ; l'objet disparaît ou se vide à 0
 ##   vide      : ce que devient l'objet une fois vidé
@@ -73,6 +76,12 @@ const TYPES := {
 		"taille": Vector3(0.1, 0.14, 0.1), "cases": Vector2i(1, 1), "soin": "antibio", "q": 3, "vide": ""},
 	"thermometre": {"nom": "Thermomètre", "court": "Thermo.", "couleur": Color(0.9, 0.9, 0.95),
 		"taille": Vector3(0.14, 0.02, 0.03), "cases": Vector2i(1, 1), "soin": "thermometre", "prix": 9},
+	"bandes_sales": {"nom": "Bandes sales", "court": "Bandes s.", "couleur": Color(0.5, 0.4, 0.32),
+		"taille": Vector3(0.16, 0.06, 0.16), "cases": Vector2i(1, 1), "soin": "bandage", "force": 3.5},
+	"antidouleur": {"nom": "Antidouleurs", "court": "Antidoul.", "couleur": Color(0.95, 0.85, 0.4),
+		"taille": Vector3(0.1, 0.05, 0.06), "cases": Vector2i(1, 1), "soin": "antidouleur", "q": 6, "vide": "", "prix": 5},
+	"attelle": {"nom": "Attelle", "court": "Attelle", "couleur": Color(0.55, 0.42, 0.26),
+		"taille": Vector3(0.1, 0.06, 0.5), "cases": Vector2i(1, 2), "soin": "attelle"},
 	# --- Outils et matériaux ---
 	"couteau": {"nom": "Couteau de cuisine", "court": "Couteau", "couleur": Color(0.8, 0.8, 0.85),
 		"taille": Vector3(0.04, 0.03, 0.32), "cases": Vector2i(1, 2), "allonge": true, "outil": ["coupe"], "prix": 12,
@@ -123,7 +132,7 @@ const TYPES := {
 	"seau": {"nom": "Seau", "court": "Seau", "couleur": Color(0.3, 0.45, 0.3),
 		"taille": Vector3(0.26, 0.26, 0.26), "cases": Vector2i(2, 2), "contenant": 8, "prix": 6},
 	"fil": {"nom": "Fil et aiguille", "court": "Fil", "couleur": Color(0.9, 0.9, 0.95),
-		"taille": Vector3(0.06, 0.03, 0.06), "cases": Vector2i(1, 1), "soin": "bandage", "force": 12.0, "q": 4, "vide": "", "prix": 3},
+		"taille": Vector3(0.06, 0.03, 0.06), "cases": Vector2i(1, 1), "soin": "suture", "q": 4, "vide": "", "prix": 3},
 	"essence": {"nom": "Bidon d'essence", "court": "Essence", "couleur": Color(0.75, 0.15, 0.1),
 		"taille": Vector3(0.2, 0.3, 0.12), "cases": Vector2i(2, 2), "q": 2, "vide": ""},
 	"alarme": {"nom": "Alarme de fortune", "court": "Alarme", "couleur": Color(0.6, 0.6, 0.62),
@@ -151,15 +160,26 @@ const TYPES := {
 		"coups": 25, "arme": {"degats": 12, "portee": 1.8, "delai": 0.7, "recul": 0.3}},
 	# --- Vêtements ---
 	"veste": {"nom": "Veste chaude", "court": "Veste", "couleur": Color(0.25, 0.3, 0.2),
-		"taille": Vector3(0.35, 0.1, 0.3), "cases": Vector2i(2, 2), "vetement": {"isolation": 7.0, "pluie": 0.3}, "prix": 40},
+		"taille": Vector3(0.35, 0.1, 0.3), "cases": Vector2i(2, 2), "vetement": {"isolation": 7.0, "pluie": 0.3, "couvre": ["torse", "bras_g", "bras_d"], "protege": 0.35, "tenue": 10}, "prix": 40},
 	"pull": {"nom": "Pull", "court": "Pull", "couleur": Color(0.5, 0.2, 0.2),
-		"taille": Vector3(0.3, 0.08, 0.25), "cases": Vector2i(2, 2), "vetement": {"isolation": 4.0, "pluie": 0.0}, "prix": 20},
+		"taille": Vector3(0.3, 0.08, 0.25), "cases": Vector2i(2, 2), "vetement": {"isolation": 4.0, "pluie": 0.0, "couvre": ["torse", "bras_g", "bras_d"], "protege": 0.12, "tenue": 5}, "prix": 20},
 	"bonnet": {"nom": "Bonnet", "court": "Bonnet", "couleur": Color(0.2, 0.2, 0.35),
-		"taille": Vector3(0.16, 0.08, 0.16), "cases": Vector2i(1, 1), "vetement": {"isolation": 2.0, "pluie": 0.0}, "prix": 8},
+		"taille": Vector3(0.16, 0.08, 0.16), "cases": Vector2i(1, 1), "vetement": {"isolation": 2.0, "pluie": 0.0, "couvre": ["tete"], "protege": 0.1, "tenue": 4}, "prix": 8},
 	"impermeable": {"nom": "Imperméable", "court": "Imper.", "couleur": Color(0.75, 0.7, 0.1),
 		"taille": Vector3(0.3, 0.06, 0.25), "cases": Vector2i(2, 2), "vetement": {"isolation": 2.0, "pluie": 0.9}, "prix": 25},
 	"lunettes": {"nom": "Lunettes", "court": "Lunettes", "couleur": Color(0.15, 0.15, 0.15),
 		"taille": Vector3(0.14, 0.04, 0.05), "cases": Vector2i(1, 1), "vetement": {"isolation": 0.0, "pluie": 0.0}},
+	# Ce qui arrête des dents : du cuir, de la toile épaisse. Rien n'arrête tout, et tout s'use.
+	"blouson_cuir": {"nom": "Blouson de cuir", "court": "Blouson", "couleur": Color(0.16, 0.11, 0.08),
+		"taille": Vector3(0.35, 0.1, 0.3), "cases": Vector2i(2, 2), "vetement": {"isolation": 5.0, "pluie": 0.4, "couvre": ["torse", "bras_g", "bras_d"], "protege": 0.7, "tenue": 24}, "prix": 120},
+	"gants": {"nom": "Gants de travail", "court": "Gants", "couleur": Color(0.62, 0.5, 0.28),
+		"taille": Vector3(0.2, 0.05, 0.12), "cases": Vector2i(1, 1), "vetement": {"isolation": 1.0, "pluie": 0.0, "couvre": ["main_g", "main_d"], "protege": 0.6, "tenue": 14}, "prix": 9},
+	"jean_epais": {"nom": "Jean épais", "court": "Jean", "couleur": Color(0.16, 0.22, 0.38),
+		"taille": Vector3(0.3, 0.08, 0.25), "cases": Vector2i(2, 2), "vetement": {"isolation": 2.0, "pluie": 0.0, "couvre": ["jambe_g", "jambe_d"], "protege": 0.45, "tenue": 14}, "prix": 35},
+	"bottes": {"nom": "Bottes de cuir", "court": "Bottes", "couleur": Color(0.22, 0.14, 0.09),
+		"taille": Vector3(0.3, 0.3, 0.14), "cases": Vector2i(2, 2), "vetement": {"isolation": 1.5, "pluie": 0.0, "couvre": ["pied_g", "pied_d"], "protege": 0.85, "tenue": 30}, "prix": 60},
+	"casque": {"nom": "Casque de moto", "court": "Casque", "couleur": Color(0.7, 0.12, 0.1),
+		"taille": Vector3(0.26, 0.26, 0.3), "cases": Vector2i(2, 2), "vetement": {"isolation": 2.0, "pluie": 0.0, "couvre": ["tete"], "protege": 0.9, "tenue": 40}, "prix": 90},
 	# --- Sacs : se portent sur le dos ou à la taille ; leurs compartiments sont dans CONTENANTS ---
 	"banane": {"nom": "Sacoche banane", "court": "Banane", "couleur": Color(0.55, 0.15, 0.2),
 		"taille": Vector3(0.3, 0.12, 0.1), "cases": Vector2i(2, 1), "prix": 12},
@@ -201,6 +221,8 @@ const CONTENANTS := {
 		{"nom": "Intér.", "cases": Vector2i(1, 1)}]},
 	"impermeable": {"nom": "Imperméable", "place": "", "confort": 1.0, "poches": [
 		{"nom": "Ventrale", "cases": Vector2i(2, 1)}]},
+	"blouson_cuir": {"nom": "Blouson", "place": "", "confort": 1.0, "poches": [
+		{"nom": "Gauche", "cases": Vector2i(1, 2)}, {"nom": "Droite", "cases": Vector2i(1, 2)}]},
 	"banane": {"nom": "Banane", "place": "taille", "confort": 1.0, "poches": [
 		{"nom": "Poche", "cases": Vector2i(3, 2)}, {"nom": "Devant", "cases": Vector2i(2, 1)}]},
 	"sac_ecole": {"nom": "Sac d'écolier", "place": "dos", "confort": 1.0, "poches": [
@@ -233,6 +255,8 @@ const POIDS := {
 	"seau": 0.6, "fil": 0.02, "essence": 4.5, "alarme": 0.4,
 	"batte": 0.9, "batte_cloutee": 1.0, "lance": 0.6, "lance_couteau": 0.8, "torche": 0.7,
 	"veste": 1.2, "pull": 0.5, "bonnet": 0.08, "impermeable": 0.4, "lunettes": 0.03,
+	"blouson_cuir": 1.8, "gants": 0.2, "jean_epais": 0.8, "bottes": 1.4, "casque": 1.3,
+	"bandes_sales": 0.06, "antidouleur": 0.03, "attelle": 0.5,
 	"banane": 0.2, "sac_ecole": 0.6, "sac_sport": 0.8, "sac_rando": 1.8, "sac_militaire": 2.4,
 	"baies": 0.15, "cepe": 0.1, "amanite": 0.08, "noisettes": 0.12, "chataignes": 0.3, "chataignes_grillees": 0.25, "plantain": 0.03,
 	"livre": 0.4, "echantillon": 0.3, "reactif": 0.8, "notes": 0.3, "centrifugeuse": 6.0, "remede": 0.3,
@@ -329,7 +353,15 @@ static func label(type: String, etat: Dictionary, t := 0.0, titre := "") -> Stri
 	if etat.has("contenu") and not (etat["contenu"] as Array).is_empty():
 		texte += ", il y a des choses dedans"
 	var usure := float(etat.get("usure", 0.0))
-	if usure > 0.85:
+	if info.has("vetement"):
+		# Un vêtement qui a pris des coups : il protège de moins en moins.
+		if usure >= 1.0:
+			texte += ", en lambeaux"
+		elif usure > 0.5:
+			texte += ", déchiré"
+		elif usure > 0.15:
+			texte += ", éraflé"
+	elif usure > 0.85:
 		texte += ", près de casser"
 	elif usure > 0.5:
 		texte += ", abîmé"

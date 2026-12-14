@@ -9,12 +9,16 @@ const Layout := preload("res://scripts/layout.gd")
 const Clock := preload("res://scripts/sim/clock.gd")
 const Timeline := preload("res://scripts/sim/timeline.gd")
 const Body := preload("res://scripts/sim/body.gd")
+const Wounds := preload("res://scripts/sim/wounds.gd")
 const Traits := preload("res://scripts/traits.gd")
 const Population := preload("res://scripts/sim/population.gd")
 const Recipes := preload("res://scripts/recipes.gd")
 const Forest := preload("res://scripts/sim/forest.gd")
+const Windows := preload("res://scripts/sim/windows.gd")
+const Horde := preload("res://scripts/sim/horde.gd")
+const Containers := preload("res://scripts/sim/containers.gd")
 
-const SAVE_VERSION := 4
+const SAVE_VERSION := 5
 const PICKUP_RANGE := 4.0
 const USE_RANGE := 2.6           # distance pour se servir d'un meuble (lit, évier) ou d'une porte
 const MAX_HP := 100
@@ -22,16 +26,21 @@ const AUTOSAVE_SECONDS := 10.0
 const ATTACK_NOISE := 10.0       # distance à laquelle un coup s'entend
 const BODY_STEP := 60.0          # le corps avance par minutes de jeu
 const DOOR_HP := 60.0
+const CLIMB_SECONDS := 2.2       # le temps d'enjamber une fenêtre
+const SIEGE_DAMAGE := 18.0       # ce qu'un mort sans corps enfonce à chacun de ses assauts
 const TAP_RISK := {"normal": 0.04, "annonce": 0.2, "bombardement": 0.2, "survie": 0.2, "remede": 0.0}
 const METEOS := ["clair", "couvert", "couvert", "pluie", "brouillard"]
 
 var save_file := "user://monde.sav"
 var next_id := 0
 var items: Dictionary = {}     # id d'objet -> {type, pos, etat} : objets posés dans le monde
+var stores: Dictionary = {}    # numéro de meuble (Layout.store_key) -> ce qu'il contient (voir sim/containers.gd)
+var fouilles: Dictionary = {}  # numéro de meuble -> vrai une fois fouillé de fond en comble
 var players: Dictionary = {}   # pseudo -> fiche (voir player_data)
 var pop := Population.new()
 var foret := Forest.new()      # la cueillette : ce qui a été pris, ce qui repousse
 var doors: Dictionary = {}     # id de porte -> {open, hp, planches}
+var windows: Dictionary = {}   # id de fenêtre -> {etat, planches, eclats, rideau} : seulement celles qui ont changé
 var ruins: Dictionary = {}     # id de bâtiment -> vrai s'il a été touché par une bombe
 var time := Clock.START
 var phase := "normal"
@@ -79,6 +88,7 @@ func _process(delta: float) -> void:
 		_body_acc -= BODY_STEP
 		_update_bodies(BODY_STEP)
 		_update_placed(BODY_STEP)
+		_keep_cold(BODY_STEP)
 
 	var vivants := []
 	var maitres := {}
@@ -90,13 +100,14 @@ func _process(delta: float) -> void:
 			var pd := _data_of(peer)
 			if not pd.is_empty():
 				calme[Net.players[peer]["name"]] = Traits.factor(pd["profil"], "peur_animal")
-	pop.step(dt, time, phase, {"line_clear": _line_clear if Net.world != null else Callable(), "players": vivants, "owners": maitres, "calme": calme})
+	pop.step(dt, time, phase, {"line_clear": _line_clear if Net.world != null else Callable(), "players": vivants, "owners": maitres, "calme": calme, "ouvert": _building_open})
 	_slow += delta
 	if _slow >= 0.5:
 		_slow = 0.0
 		_alarms()
 		_forage(vivants)
 	_drain_events()
+	_search_stores(delta)
 	if phase == "bombardement":
 		_bombing(dt)
 
@@ -124,21 +135,27 @@ func new_world() -> void:
 	rng.seed = graine
 	next_id = 0
 	items = {}
+	stores = {}
+	fouilles = {}
+	_sessions = {}
 	players = {}
 	doors = {}
+	windows = {}
 	ruins = {}
 	flags = {"eau": true, "courant": true}
 	meteo = "couvert"
 	phase = "normal"
 	normal_hours = float(Net.options.get("vie-normale", Timeline.NORMAL_HOURS))
 	time = Clock.START
-	for def: Dictionary in Layout.initial_items(graine):
+	var butin := Layout.initial_loot(graine)
+	for def: Dictionary in butin["vue"]:
 		def["etat"] = Items.new_state(def["type"], time)
 		if def["type"] == "livre":
 			def["etat"]["livre"] = def.get("livre", Recipes.random_book(rng))
 			def.erase("livre")
 		items[next_id] = def
 		next_id += 1
+	_fill_stores(butin["meubles"])
 	for d: Dictionary in Layout.doors():
 		doors[int(d["id"])] = {"open": int(d["building"]) == Layout.PLAYER_HOME, "hp": DOOR_HP, "planches": 0}
 	foret = Forest.new(time)
@@ -166,6 +183,8 @@ func load_world() -> bool:
 	var data: Variant = str_to_var(FileAccess.get_file_as_string(save_file))
 	if typeof(data) == TYPE_DICTIONARY and int(data.get("version", 0)) == 3:
 		_migrate_pockets(data)
+	if typeof(data) == TYPE_DICTIONARY and int(data.get("version", 0)) == 4:
+		_migrate_stores(data)
 	if typeof(data) != TYPE_DICTIONARY or int(data.get("version", 0)) != SAVE_VERSION:
 		# On met le fichier de côté plutôt que de l'écraser.
 		var path := ProjectSettings.globalize_path(save_file)
@@ -174,8 +193,12 @@ func load_world() -> bool:
 		return false
 	next_id = data["next_id"]
 	items = data["items"]
+	stores = data["stores"]
+	fouilles = data["fouilles"]
+	_sessions = {}
 	players = data["players"]
 	doors = data["doors"]
+	windows = data.get("fenetres", {})
 	ruins = data["ruins"]
 	time = data["time"]
 	phase = data["phase"]
@@ -223,8 +246,17 @@ func _migrate_pockets(data: Dictionary) -> void:
 	data["version"] = 4
 
 
+## Sauvegarde d'avant les meubles qui s'ouvrent (version 4) : tout le butin y était posé à vue,
+## il le reste ; les meubles sont vides, et l'on peut y ranger.
+func _migrate_stores(data: Dictionary) -> void:
+	data["stores"] = {}
+	data["fouilles"] = {}
+	data["version"] = 5
+
+
 ## Un joueur quitte la partie : on retient où il était, il y reviendra.
 func player_left(peer: int) -> void:
+	_sessions.erase(peer)
 	var pdata := _data_of(peer)
 	if pdata.is_empty():
 		return
@@ -245,8 +277,8 @@ func save() -> void:
 		push_error("Sauvegarde impossible : %s" % save_file)
 		return
 	f.store_string(var_to_str({
-		"version": SAVE_VERSION, "next_id": next_id, "items": items, "players": players,
-		"doors": doors, "ruins": ruins, "time": time, "phase": phase, "normal_hours": normal_hours,
+		"version": SAVE_VERSION, "next_id": next_id, "items": items, "stores": stores, "fouilles": fouilles, "players": players,
+		"doors": doors, "fenetres": windows, "ruins": ruins, "time": time, "phase": phase, "normal_hours": normal_hours,
 		"meteo": meteo, "flags": flags, "graine": graine,
 		"actors": pop.actors, "next_actor": pop.next_id, "foret": foret.save_data(),
 	}))
@@ -444,13 +476,14 @@ func _send_status(peer: int) -> void:
 	if Traits.has(pdata["profil"], "myopie") and not _wears(pdata, "lunettes"):
 		effets["myope"] = true
 	# Ce qu'on porte pèse sur les jambes et sur le souffle.
-	Body.apply_burden(effets, Body.burden(Grid.felt_weight(pdata["items"]), pdata["profil"]))
+	Body.apply_burden(effets, Body.burden(Grid.felt_weight(pdata["items"]), pdata["profil"], float(effets.get("portage", 1.0))))
 	effets["sac"] = Grid.has_backpack(pdata["items"])
 	Net.send_status(peer, pdata["items"], {
 		"hp": int(ceil(float(pdata["hp"]))), "corps": pdata["corps"], "argent": int(pdata["argent"]),
 		"profil": pdata["profil"], "dort": pdata["dort"], "vies": int(pdata["vies"]),
 		"effets": effets,
 		"precis": _precise(pdata), "isolation": _insulation(pdata),
+		"proches": _patients_near(peer),
 	})
 
 
@@ -489,6 +522,7 @@ func _update_bodies(dt: float) -> void:
 		if pdata.is_empty():
 			continue
 		_burn_light(peer, pdata, dt)
+		_hazards(peer, pdata)
 		var r: Dictionary = Body.update(pdata["corps"], float(pdata["hp"]), dt, _body_context(peer, pdata))
 		pdata["hp"] = r["hp"]
 		for ev: String in r["events"]:
@@ -560,7 +594,7 @@ func _body_context(peer: int, pdata: Dictionary) -> Dictionary:
 		air += Forest.wind_shelter(pos)   # sous les arbres, moins de vent ; la pluie, elle, passe
 	var pluie := meteo == "pluie" and not dedans and rng.randf() > _rain_cover(pdata)
 	# Marcher chargé demande plus d'effort : on a plus vite faim, soif et chaud.
-	var charge := Body.burden(Grid.felt_weight(pdata["items"]), pdata["profil"])
+	var charge := Body.burden(Grid.felt_weight(pdata["items"]), pdata["profil"], Wounds.apply({}, pdata["corps"])["portage"])
 	return {
 		"air": air, "abri": dedans, "pluie": pluie, "feu": _near_fire(pos),
 		"isolation": _insulation(pdata), "effort": clampf(speed / 6.0 * (1.0 + charge), 0.0, 1.0),
@@ -581,6 +615,8 @@ func _body_event(peer: int, pdata: Dictionary, ev: String) -> void:
 			Net.notify(peer, "Tu vomis.")
 		"rhume":
 			Net.notify(peer, "Tu as pris froid.")
+		_:
+			_wound_event(peer, ev)
 	if pdata["dort"] and ev in ["toux", "vomit"]:
 		wake(peer, "")
 
@@ -745,21 +781,30 @@ func use_item(peer: int, uid: int) -> void:
 			Net.notify(peer, "Cette eau avait un goût de vase.")
 		_consume(inv, it)
 	elif info.has("soin"):
+		# Sans dire où : le soin va à la blessure qui en a le plus besoin (voir care pour viser).
+		var soin: Dictionary = Wounds.care_of(type, etat)
+		var ou: String = Wounds.best_part(body, soin)
+		if ou != "" or soin.get("action", "") == "avaler":
+			care(peer, uid, ou, peer)
+			return
 		match info["soin"]:
 			"bandage":
 				if not Body.bandage(body, profil, float(info.get("force", 6.0))):
-					Net.notify(peer, "Tu ne saignes pas.")
+					Net.notify(peer, "Tu n'as rien à panser.")
 					return
 				_consume(inv, it)
 			"desinfectant":
 				if not Body.disinfect(body, profil):
-					Net.notify(peer, "Aucune plaie fraîche à désinfecter.")
+					Net.notify(peer, "Aucune plaie nue à désinfecter.")
 					return
 				Net.notify(peer, "Ça brûle. La plaie est propre.")
 				_consume(inv, it)
-			"antibio":
-				Body.antibiotics(body)
-				_consume(inv, it)
+			"suture":
+				Net.notify(peer, "Tu n'as rien à recoudre.")
+				return
+			"attelle":
+				Net.notify(peer, "Tu n'as rien de cassé.")
+				return
 			"thermometre":
 				Net.notify(peer, "Thermomètre : %.1f °C." % float(body["temp"]))
 				return
@@ -969,6 +1014,199 @@ func door_between(a: Vector3, b: Vector3) -> int:
 	return -1
 
 
+# --- Fenêtres ---
+
+## L'état d'une fenêtre, qu'on s'apprête à changer (il est alors retenu).
+func _window_state(window_id: int) -> Dictionary:
+	if not windows.has(window_id):
+		windows[window_id] = Windows.default_state()
+	return windows[window_id]
+
+
+func _window_changed(window_id: int) -> void:
+	Net.broadcast_window(window_id, windows[window_id])
+
+
+## E sur une fenêtre ("ouvrir") : l'ouvrir ou la fermer de l'intérieur, dégager le verre d'une
+## fenêtre brisée. F sur une fenêtre fermée ("rideau") : tirer ou ouvrir le rideau.
+func toggle_window(peer: int, window_id: int, quoi: String) -> void:
+	var pdata := _alive(peer)
+	var w := Windows.get_window(window_id)
+	if pdata.is_empty() or w.is_empty() or not Net.states.has(peer):
+		return
+	var pos: Vector3 = Net.states[peer]["pos"]
+	var wpos: Vector3 = w["pos"]
+	if Vector2(pos.x - wpos.x, pos.z - wpos.z).length() > USE_RANGE + 0.6:
+		return
+	var dedans := Windows.side(w, pos) < 0.0
+	var s := Windows.state(windows, window_id)
+	if quoi == "rideau":
+		if not dedans:
+			return
+		s = _window_state(window_id)
+		s["rideau"] = not s["rideau"]
+		noise(wpos, 2.0)
+		_window_changed(window_id)
+		return
+	if int(s["planches"]) > 0:
+		Net.notify(peer, "Elle est barricadée.")
+		return
+	match s["etat"]:
+		"brisee":
+			if not s["eclats"]:
+				return
+			s = _window_state(window_id)
+			s["eclats"] = false
+			noise(wpos, 5.0)
+			Net.notify(peer, "Tu fais tomber le verre resté dans le cadre.")
+		"intacte":
+			if not dedans:
+				Net.notify(peer, "Elle est fermée de l'intérieur.")
+				return
+			s = _window_state(window_id)
+			s["etat"] = "ouverte"
+			s["rideau"] = false
+			noise(wpos, 3.0)
+		_:
+			s = _window_state(window_id)
+			s["etat"] = "intacte"
+			noise(wpos, 3.0)
+	_window_changed(window_id)
+
+
+## Enjamber une fenêtre ouverte ou brisée : lent, et l'on se coupe au verre resté dans le cadre.
+func climb_window(peer: int, window_id: int) -> void:
+	var pdata := _alive(peer)
+	var w := Windows.get_window(window_id)
+	if pdata.is_empty() or w.is_empty() or not Net.states.has(peer):
+		return
+	var pos: Vector3 = Net.states[peer]["pos"]
+	var wpos: Vector3 = w["pos"]
+	if Vector2(pos.x - wpos.x, pos.z - wpos.z).length() > USE_RANGE:
+		return
+	var s := Windows.state(windows, window_id)
+	if not Windows.passable(s):
+		Net.notify(peer, "Elle est barricadée." if int(s["planches"]) > 0 else "Elle est fermée.")
+		return
+	noise(wpos, 5.0)
+	Net.send_climb(peer, Windows.landing(w, -Windows.side(w, pos)), CLIMB_SECONDS)
+	if s["eclats"] and rng.randf() < 0.75 * Traits.factor(pdata["profil"], "coupure"):
+		Net.notify(peer, "Tu t'entailles sur le verre resté dans le cadre.")
+		_glass_cut(peer, pdata, "jambe_g" if rng.randf() < 0.5 else "main_d")
+
+
+## Une entaille de verre (sim/wounds.gd) : elle saigne, et l'éclat reste parfois dedans.
+func _glass_cut(peer: int, pdata: Dictionary, part: String) -> void:
+	Wounds.glass(pdata["corps"], part, pdata["profil"], rng)
+	pdata["hp"] = maxf(0.0, float(pdata["hp"]) - 3.0)
+	if float(pdata["hp"]) <= 0.0:
+		_kill(peer, pdata)
+	else:
+		_changed(peer, pdata)
+
+
+## La vitre casse : cela s'entend de loin.
+func smash_window(window_id: int) -> bool:
+	var w := Windows.get_window(window_id)
+	if w.is_empty() or not Windows.smash(_window_state(window_id)):
+		return false
+	noise(w["pos"], Windows.BRUIT_BRIS)
+	Net.broadcast_world_event("vitre", (w["pos"] as Vector3) + Vector3(0, 1.5, 0), {})
+	_window_changed(window_id)
+	return true
+
+
+## Un mort cogne contre une fenêtre. Renvoie vrai quand il peut passer.
+func bash_window(window_id: int, damage: float) -> bool:
+	var w := Windows.get_window(window_id)
+	if w.is_empty():
+		return true
+	var s := Windows.state(windows, window_id)
+	if Windows.passable(s):
+		return true
+	s = _window_state(window_id)
+	noise(w["pos"], 14.0)
+	if int(s["planches"]) > 0:
+		s["planches"] = int(s["planches"]) - (1 if rng.randf() < damage / 60.0 else 0)
+		_window_changed(window_id)
+		return false
+	s["vitre"] = float(s.get("vitre", Windows.VITRE_HP)) - damage
+	if float(s["vitre"]) > 0.0:
+		Net.broadcast_world_event("cogne_vitre", (w["pos"] as Vector3) + Vector3(0, 1.5, 0), {})
+		return false
+	smash_window(window_id)
+	return true
+
+
+## La fenêtre dont l'ouverture se trouve sur le court trajet de "a" à "b", ou -1.
+func window_between(a: Vector3, b: Vector3) -> int:
+	var w := Windows.between(a, b)
+	return int(w["id"]) if not w.is_empty() else -1
+
+
+## Le coup d'un joueur porte sur une fenêtre : il arrache une planche, ou casse la vitre.
+func _hit_window(peer: int, pdata: Dictionary, w: Dictionary, weapon: Dictionary) -> void:
+	var id := int(w["id"])
+	var s := _window_state(id)
+	if int(s["planches"]) > 0:
+		noise(w["pos"], 14.0)
+		if rng.randf() < float(weapon["degats"]) / 60.0:
+			s["planches"] = int(s["planches"]) - 1
+		_window_changed(id)
+		return
+	if not smash_window(id):
+		return
+	# À main nue, on y laisse de la peau une fois sur deux.
+	if Net.players[peer]["weapon"] == "" and rng.randf() < 0.5 * Traits.factor(pdata["profil"], "coupure"):
+		Net.notify(peer, "Le verre t'ouvre la main.")
+		_glass_cut(peer, pdata, "main_d")
+	else:
+		_wear_weapon(peer, pdata)
+
+
+## La fenêtre que vise le coup d'un joueur (vitre entière ou planches), ou {}.
+func _window_aimed(state: Dictionary, portee: float) -> Dictionary:
+	var feet: Vector3 = state["pos"]
+	var oeil := feet + Vector3(0, 1.0 if state.get("crouch", false) else 1.6, 0)
+	for w: Dictionary in Windows.near(feet, portee + 1.5):
+		var s := Windows.state(windows, int(w["id"]))
+		if not Windows.has_glass(s) and int(s["planches"]) == 0:
+			continue
+		if Windows.aimed_height(w, oeil, state["yaw"], state.get("pitch", 0.0), portee) >= 0.0:
+			return w
+	return {}
+
+
+## Vrai si l'on entre dans ce bâtiment sans rien enfoncer : porte ouverte ou tombée, ruine,
+## fenêtre ouverte ou brisée. La simulation sans corps s'en sert (population.gd).
+func _building_open(building_id: int) -> bool:
+	if ruins.has(building_id) or not doors.has(building_id) or doors[building_id]["open"] or float(doors[building_id]["hp"]) <= 0.0:
+		return true
+	for w: Dictionary in Windows.of_building(building_id):
+		if windows.has(int(w["id"])) and Windows.passable(windows[int(w["id"])]):
+			return true
+	return false
+
+
+## Loin des joueurs, un mort s'acharne sur ce qui le sépare d'un vivant : la porte, ou la
+## fenêtre la plus proche de lui. Mêmes règles que pour un mort qui a un corps.
+func _siege(actor_id: int, building_id: int) -> void:
+	if not pop.actors.has(actor_id) or not doors.has(building_id):
+		return
+	var pos: Vector3 = pop.actors[actor_id]["pos"]
+	var best := -1
+	var dmin := pos.distance_to(_door_pos(building_id))
+	for w: Dictionary in Windows.of_building(building_id):
+		var d := pos.distance_to(w["pos"])
+		if d < dmin:
+			dmin = d
+			best = int(w["id"])
+	if best >= 0:
+		bash_window(best, SIEGE_DAMAGE)
+	else:
+		bash_door(building_id, SIEGE_DAMAGE)
+
+
 # --- Bruit ---
 
 ## Un bruit se produit : tous les zombies à portée l'entendent. La pluie couvre les sons.
@@ -1037,7 +1275,9 @@ func attack(peer: int) -> void:
 		return
 	var weapon: Dictionary = Items.arme(Net.players[peer]["weapon"])
 	var now := Time.get_ticks_msec() / 1000.0
-	if now - float(_last_attack.get(peer, -10.0)) < float(weapon["delai"]) * 0.85:
+	# Un bras blessé frappe moins fort et moins souvent.
+	var bras: Dictionary = Wounds.apply({}, pdata["corps"])
+	if now - float(_last_attack.get(peer, -10.0)) < float(weapon["delai"]) * 0.85 * float(bras["coup_lent"]):
 		return
 	_last_attack[peer] = now
 	Net.broadcast_player_event(peer, "attaque")
@@ -1054,10 +1294,24 @@ func attack(peer: int) -> void:
 			continue
 		if not _in_reach(feet, forward, eye, zombie.global_position, float(weapon["portee"])):
 			continue
-		zombie.hurt(float(weapon["degats"]) / Traits.factor(pdata["profil"], "combat"), feet, float(weapon["recul"]), peer)
+		# Là où le regard porte décide de l'endroit touché : à hauteur de tête et bien en face,
+		# la tête ; vers le bas, les jambes ; un mort à terre se frappe de haut en bas.
+		var vers: Vector3 = zombie.global_position - feet
+		vers.y = 0.0
+		var hauteur := (1.0 if state.get("crouch", false) else 1.6) + tan(clampf(float(state.get("pitch", 0.0)), -1.4, 1.4)) * vers.length()
+		var zone := Horde.hit_zone(hauteur, forward.x * vers.z - forward.z * vers.x, zombie.is_lying())
+		if zone == "rate":
+			continue
+		zombie.hurt(float(weapon["degats"]) * float(bras["coup"]) / Traits.factor(pdata["profil"], "combat"), feet, float(weapon["recul"]), peer, zone)
 		touche = true
 	if touche:
 		_wear_weapon(peer, pdata)
+		_fist_risk(peer, pdata)
+		return
+	# Une fenêtre en face : la vitre casse, ou une planche saute.
+	var fenetre := _window_aimed(state, float(weapon["portee"]))
+	if not fenetre.is_empty():
+		_hit_window(peer, pdata, fenetre, weapon)
 		return
 	# Personne debout devant : le coup peut achever un mort avant qu'il se relève.
 	for id in pop.actors:
@@ -1094,23 +1348,35 @@ func _in_reach(feet: Vector3, forward: Vector3, eye: Vector3, target: Vector3, p
 		return false
 	if dist > 0.3 and forward.dot(to / dist) < 0.5:
 		return false
-	return Net.world.line_clear(eye, target + Vector3(0, 1.2, 0))
+	return Net.world.line_clear(eye, target + Vector3(0, 1.2, 0), true)   # une vitre entière arrête le coup
 
 
 ## Un zombie touche une cible : un joueur (identifiant positif) ou un habitant (négatif).
-func zombie_hits(target: int, damage: float) -> void:
+## "part" : la partie du corps visée (voir Wounds.PARTIES) ; au hasard si elle n'est pas dite.
+func zombie_hits(target: int, damage: float, part := "") -> void:
 	if target < 0:
 		pop.hurt_civil(-target - 1, damage)
 		return
 	var pdata := _alive(target)
 	if pdata.is_empty():
 		return
-	var r: Dictionary = Body.zombie_hit(pdata["corps"], float(pdata["hp"]), damage, pdata["profil"], rng)
+	if not Wounds.PARTIES.has(part):
+		part = Wounds.random_part(rng)
+	# Les vêtements qui couvrent l'endroit arrêtent une partie des dents et des griffes, et s'abîment.
+	var couvert: Dictionary = Wounds.cover(pdata["items"], part)
+	var r: Dictionary = Body.zombie_hit(pdata["corps"], float(pdata["hp"]), damage, pdata["profil"], rng, part, float(couvert["protege"]))
 	pdata["hp"] = r["hp"]
 	if pdata["dort"]:
 		pdata["dort"] = false
 	if r["mordu"]:
-		Net.notify(target, "Il t'a mordu.")
+		Net.notify(target, "Il t'a mordu %s." % Wounds.NOMS_AU[part])
+	elif r["genre"] == "griffure":
+		Net.notify(target, "Il t'a griffé %s." % Wounds.NOMS_AU[part])
+	elif r["pare"]:
+		Net.notify(target, "Ses dents n'ont pas traversé le tissu.")
+	if r["genre"] != "contusion" or r["pare"]:
+		for nom: String in Wounds.scuff(pdata["items"], part, 2.0 if r["pare"] or r["mordu"] else 1.0):
+			Net.notify(target, "%s : en lambeaux, ça ne protège plus de rien." % nom)
 	if float(pdata["hp"]) <= 0.0:
 		_kill(target, pdata)
 	else:
@@ -1125,6 +1391,11 @@ func damage_player(peer: int, amount: float, cause := "zombie") -> void:
 	pdata["hp"] = maxf(0.0, float(pdata["hp"]) - amount)
 	pdata["corps"]["cause"] = cause
 	pdata["dort"] = false
+	if cause == "bombe" and float(pdata["hp"]) > 0.0:
+		# Qui survit au souffle en garde des traces : gravats, éclats, brûlures.
+		Wounds.blast(pdata["corps"], clampf(amount / 90.0, 0.1, 1.0), pdata["profil"], rng)
+		pdata["corps"]["cause"] = cause
+		Net.notify(peer, "Le souffle t'a jeté à terre. Tu es blessé.")
 	if float(pdata["hp"]) <= 0.0:
 		_kill(peer, pdata)
 	else:
@@ -1207,6 +1478,10 @@ func _drain_events() -> void:
 				Net.broadcast_actor_event(id, ev["type"])
 			"grogne":
 				Net.broadcast_actor_event(id, "grogne")
+			"assiege":
+				_siege(id, int(ev["building"]))
+			"debout":
+				Net.broadcast_actor_event(id, "debout")
 			"animal_parti":
 				Net.broadcast_actor_event(id, "parti")
 				for peer in Net.players:
@@ -1214,7 +1489,7 @@ func _drain_events() -> void:
 						Net.notify(peer, "Ton animal, affamé, est parti.")
 
 
-## Un habitant emporte un objet d'un bâtiment : ce qui est pris est perdu.
+## Un habitant emporte un objet d'un bâtiment, pris à vue ou dans un meuble : ce qui est pris est perdu.
 func _loot_building(building_id: int) -> void:
 	var b := Layout.building(building_id)
 	if b.is_empty():
@@ -1223,9 +1498,19 @@ func _loot_building(building_id: int) -> void:
 	for id in items:
 		if Layout.inside(b, items[id]["pos"]):
 			dedans.append(id)
-	if dedans.is_empty():
+	var ranges := []    # [numéro de meuble, objet]
+	for key: int in _store_keys(building_id):
+		for e: Dictionary in stores[key]:
+			ranges.append([key, e])
+	if dedans.is_empty() and ranges.is_empty():
 		return
-	var pris: int = dedans[rng.randi() % dedans.size()]
+	var tirage := rng.randi() % (dedans.size() + ranges.size())
+	if tirage >= dedans.size():
+		var choix: Array = ranges[tirage - dedans.size()]
+		(stores[choix[0]] as Array).erase(choix[1])
+		_store_changed(int(choix[0]))
+		return
+	var pris: int = dedans[tirage]
 	items.erase(pris)
 	Net.broadcast_item_removed(pris)
 
@@ -1256,6 +1541,10 @@ func strike(pos: Vector3, building_id: int) -> void:
 	Net.broadcast_world_event("explosion", pos, {"building": building_id})
 	noise(pos, 120.0)
 	pop.scare(pos, 150.0)
+	# Le souffle fait voler les vitres alentour.
+	for w: Dictionary in Windows.near(pos, 28.0):
+		if Windows.smash(_window_state(int(w["id"]))):
+			_window_changed(int(w["id"]))
 	var b := Layout.building(building_id)
 	if not b.is_empty():
 		ruins[building_id] = true
@@ -1267,6 +1556,10 @@ func strike(pos: Vector3, building_id: int) -> void:
 			if Layout.inside(b, items[id]["pos"]) and rng.randf() < 0.7:
 				items.erase(id)
 				Net.broadcast_item_removed(id)
+		# Ce qui était rangé dans les meubles n'est pas mieux protégé.
+		for key: int in _store_keys(building_id):
+			stores[key] = Containers.wreck(stores[key], rng)
+			_store_changed(key)
 		Net.broadcast_ruins(ruins)
 	for peer in Net.players.keys():
 		if not Net.states.has(peer):
@@ -1317,6 +1610,7 @@ func craft(peer: int, uids: Array, geste: String) -> void:
 	var r: Dictionary = Recipes.RECIPES[rid]
 	var pos: Vector3 = Net.states[peer]["pos"]
 	var door_id := -1
+	var window_id := -1
 	match r.get("pres", ""):
 		"feu":
 			if not _near_fire(pos):
@@ -1329,8 +1623,12 @@ func craft(peer: int, uids: Array, geste: String) -> void:
 		"porte":
 			door_id = _closed_door_near(pos)
 			if door_id < 0 or int(doors[door_id]["planches"]) >= 3:
-				Net.notify(peer, "Il faut une porte fermée, juste là.")
-				return
+				# Pas de porte à condamner : une fenêtre, alors.
+				door_id = -1
+				window_id = _window_to_board(pos)
+				if window_id < 0:
+					Net.notify(peer, "Il faut une porte fermée ou une fenêtre, juste là.")
+					return
 		"courant":
 			if not _generator_runs(pos):
 				Net.notify(peer, "La machine ne s'allume pas : pas de courant.")
@@ -1372,8 +1670,15 @@ func craft(peer: int, uids: Array, geste: String) -> void:
 			var pot: Dictionary = its[types.find("casserole_eau")]
 			pot["etat"]["eau"] = "sure"
 		"barricade":
-			doors[door_id]["planches"] = int(doors[door_id]["planches"]) + 1
-			Net.broadcast_door(door_id, doors[door_id])
+			if door_id >= 0:
+				doors[door_id]["planches"] = int(doors[door_id]["planches"]) + 1
+				Net.broadcast_door(door_id, doors[door_id])
+			elif window_id >= 0:
+				var fen := _window_state(window_id)
+				if fen["etat"] == "ouverte":
+					fen["etat"] = "intacte"
+				fen["planches"] = int(fen["planches"]) + 1
+				_window_changed(window_id)
 		"piles":
 			its[types.find("lampe")]["etat"]["pile"] = 1.0
 	for type: String in r.get("donne", []):
@@ -1389,8 +1694,16 @@ func craft(peer: int, uids: Array, geste: String) -> void:
 		_add_world_item(next_id, r["pose"], _ground_spot(peer, r["pose"], Vector3(-sin(yaw), 0, -cos(yaw)) * 1.1), Items.new_state(r["pose"], time))
 		next_id += 1
 	if r.has("risque") and rng.randf() < float(r["risque"]) * Traits.factor(pdata["profil"], "coupure"):
-		pdata["hp"] = Body.cut(pdata["corps"], float(pdata["hp"]), pdata["profil"])
-		Net.notify(peer, "La lame a ripé : tu t'es entaillé la main.")
+		# La lame ripe sur la main qui tient l'ouvrage ; un gant de travail l'arrête souvent.
+		if rng.randf() < float(Wounds.cover(inv, "main_g")["protege"]):
+			Wounds.scuff(inv, "main_g")
+			Net.notify(peer, "La lame a ripé sur ton gant.")
+		else:
+			pdata["hp"] = Body.cut(pdata["corps"], float(pdata["hp"]), pdata["profil"])
+			Net.notify(peer, "La lame a ripé : tu t'es entaillé la main gauche.")
+	if r.get("pres", "") == "feu" and rng.randf() < 0.05 * Traits.factor(pdata["profil"], "coupure") * (1.0 - float(Wounds.cover(inv, "main_d")["protege"])):
+		Wounds.burn(pdata["corps"], "main_d", rng.randf_range(0.2, 0.5), pdata["profil"])
+		Net.notify(peer, "Tu t'es brûlé la main droite au feu.")
 	if r.has("bruit"):
 		noise(pos, float(r["bruit"]) * Traits.factor(pdata["profil"], "bruit"))
 	Net.send_craft(peer, true, rid)
@@ -1414,6 +1727,18 @@ func _closed_door_near(pos: Vector3) -> int:
 				and (d["pos"] as Vector3).distance_to(pos) < USE_RANGE:
 			return id
 	return -1
+
+
+## La fenêtre la plus proche qu'on peut encore barricader, ou -1.
+func _window_to_board(pos: Vector3) -> int:
+	var best := -1
+	var dmin := INF
+	for w: Dictionary in Windows.near(pos, USE_RANGE):
+		var d := (w["pos"] as Vector3).distance_to(Vector3(pos.x, 0.0, pos.z))
+		if d < dmin and int(Windows.state(windows, int(w["id"]))["planches"]) < Windows.PLANCHES_MAX:
+			dmin = d
+			best = int(w["id"])
+	return best
 
 
 # --- Ce qui est installé par terre : feux, collecteurs, alarmes ---
@@ -1589,3 +1914,414 @@ func pet_stay(peer: int) -> void:
 		return
 	a["etat"] = "suit" if a["etat"] == "reste" else "reste"
 	Net.notify(peer, "%s : %s" % [a["nom"], "« Reste. »" if a["etat"] == "reste" else "« Viens. »"])
+
+# --- Les meubles : fouiller, prendre, ranger ---
+
+var _sessions: Dictionary = {}   # id réseau -> {key, t, vus} : qui fouille quel meuble, et ce qu'il y a déjà vu
+var _froids: Array = []          # numéros des meubles qui gardent au froid
+
+
+## À la création du monde : chaque objet rangé reçoit son numéro et son état.
+func _fill_stores(rangement: Dictionary) -> void:
+	for key: int in rangement:
+		var contenu := []
+		for e: Dictionary in rangement[key]:
+			e["uid"] = next_id
+			next_id += 1
+			e["etat"] = Items.new_state(e["type"], time)
+			if e["type"] == "livre":
+				e["etat"]["livre"] = Recipes.random_book(rng)
+			contenu.append(e)
+		stores[key] = contenu
+
+
+## Les meubles d'un bâtiment qui contiennent quelque chose.
+func _store_keys(building_id: int) -> Array:
+	var out := []
+	for i in Layout.furniture(Layout.building(building_id)).size():
+		if stores.has(Layout.store_key(building_id, i)):
+			out.append(Layout.store_key(building_id, i))
+	return out
+
+
+## Ouvrir un meuble. Il faut être dans le bâtiment, tout près. Ça s'entend, et ce qu'il
+## contient ne se découvre que peu à peu (voir _search_stores).
+func open_store(peer: int, key: int) -> void:
+	var pdata := _alive(peer)
+	var m := Layout.store_at(key)
+	if pdata.is_empty() or m.is_empty() or not Net.states.has(peer) or pdata["dort"]:
+		return
+	var pos: Vector3 = Net.states[peer]["pos"]
+	if not Layout.inside(m["b"], pos) or Containers.distance(m["f"], pos) > Containers.PORTEE:
+		return
+	if not stores.has(key):
+		stores[key] = []
+	var vus := {}
+	if fouilles.has(key):
+		for e: Dictionary in stores[key]:
+			vus[int(e["uid"])] = true
+	_sessions[peer] = {"key": key, "t": -Containers.OUVERTURE, "vus": vus}
+	noise(pos, float(Containers.MEUBLES[m["genre"]]["bruit"]) * Traits.factor(pdata["profil"], "bruit"))
+	Net.broadcast_world_event("fouille", m["f"]["pos"], {"genre": m["genre"]})
+	_send_store(peer)
+
+
+func close_store(peer: int) -> void:
+	if _sessions.erase(peer):
+		Net.send_store(peer, {})
+
+
+## Le meuble que ce joueur a ouvert : {key, genre, contenu, vus, pdata}, ou {} s'il n'en a pas
+## (ou plus : mort, endormi, trop loin).
+func _store_of(peer: int) -> Dictionary:
+	if not _sessions.has(peer):
+		return {}
+	var s: Dictionary = _sessions[peer]
+	var key := int(s["key"])
+	var pdata := _alive(peer)
+	var m := Layout.store_at(key)
+	if pdata.is_empty() or m.is_empty() or pdata["dort"] or not Net.states.has(peer) \
+			or Containers.distance(m["f"], Net.states[peer]["pos"]) > Containers.PORTEE_MAX:
+		close_store(peer)
+		return {}
+	return {"key": key, "genre": m["genre"], "contenu": stores[key], "vus": s["vus"], "pdata": pdata}
+
+
+## Dit au joueur ce qu'il voit du meuble ouvert : seulement ce qu'il a déjà découvert.
+func _send_store(peer: int) -> void:
+	if not _sessions.has(peer):
+		Net.send_store(peer, {})
+		return
+	var s: Dictionary = _sessions[peer]
+	var key := int(s["key"])
+	var visibles := []
+	for e: Dictionary in stores[key]:
+		if s["vus"].has(int(e["uid"])):
+			visibles.append(e.duplicate(true))
+	var reste: bool = visibles.size() < (stores[key] as Array).size() or float(s["t"]) < 0.0
+	if not reste:
+		fouilles[key] = true
+	Net.send_store(peer, {"key": key, "genre": Layout.store_at(key)["genre"], "items": visibles, "reste": reste})
+
+
+## Le contenu d'un meuble a changé : tous ceux qui l'ont ouvert le voient.
+func _store_changed(key: int) -> void:
+	for peer in _sessions.keys():
+		if int(_sessions[peer]["key"]) == key:
+			_send_store(peer)
+
+
+## La fouille avance : un objet de plus se découvre toutes les demi-secondes, plus lentement
+## à tâtons dans le noir, plus vite pour qui a l'habitude. S'éloigner referme le meuble.
+func _search_stores(delta: float) -> void:
+	for peer in _sessions.keys():
+		if not Net.players.has(peer):
+			_sessions.erase(peer)
+			continue
+		var m := _store_of(peer)
+		if m.is_empty():
+			continue
+		var s: Dictionary = _sessions[peer]
+		var cache := {}
+		for e: Dictionary in m["contenu"]:
+			if not s["vus"].has(int(e["uid"])):
+				cache = e
+				break
+		var avant := float(s["t"])
+		if cache.is_empty() and avant >= 0.0:
+			# Tout est vu (ou ce qui restait caché a été emporté entre-temps).
+			if not fouilles.has(m["key"]):
+				_send_store(peer)
+			continue
+		s["t"] = avant + delta
+		if avant < 0.0:
+			# Le temps d'ouvrir. Un meuble vide ou déjà fouillé se montre alors d'un coup.
+			if float(s["t"]) >= 0.0 and cache.is_empty():
+				_send_store(peer)
+			continue
+		if float(s["t"]) >= Containers.search_delay(_gropes(peer), Traits.factor(m["pdata"]["profil"], "fouille")):
+			s["t"] = 0.0
+			s["vus"][int(cache["uid"])] = true
+			_send_store(peer)
+
+
+## Vrai si ce joueur fouille à tâtons : la nuit, sans courant (ou dans une ruine), sans lampe
+## allumée ni feu à côté de lui.
+func _gropes(peer: int) -> bool:
+	var pos: Vector3 = Net.states[peer]["pos"]
+	var b := Layout.building_at(pos)
+	var courant: bool = flags["courant"] and not b.is_empty() and not ruins.has(int(b["id"]))
+	var lampe := false
+	for autre in Net.players:
+		if light_on(autre) and Net.states.has(autre) and (Net.states[autre]["pos"] as Vector3).distance_to(pos) < 5.0:
+			lampe = true
+	return Containers.is_dark(Clock.daylight(time), courant, lampe, _near_fire(pos))
+
+
+## Prendre dans le meuble ouvert. "slot" : "poche" (à la case demandée), "main", "main2",
+## "porte" (l'enfiler), ou "auto" (là où il y a de la place, comme en ramassant). Deux joueurs
+## sur le même meuble : le premier servi, l'autre voit l'objet disparaître.
+func store_take(peer: int, uid: int, slot: String, x: int, y: int, rot: bool, dans: int, poche: int) -> void:
+	var m := _store_of(peer)
+	if m.is_empty():
+		return
+	var contenu: Array = m["contenu"]
+	var e := Containers.find(contenu, uid)
+	if e.is_empty() or not m["vus"].has(uid):
+		_send_store(peer)
+		return
+	var pdata: Dictionary = m["pdata"]
+	var inv: Array = pdata["items"]
+	var type: String = e["type"]
+	# Dans un commerce, tant que la vie est normale, ce qui est en rayon se paie.
+	var prix := int(Items.TYPES[type].get("prix", 0)) if e.get("vente", false) and phase == "normal" else 0
+	if prix > int(pdata["argent"]):
+		Net.notify(peer, "%s : %d €. Tu n'as pas assez." % [Items.nom(type), prix])
+		return
+	var etat: Dictionary = e.get("etat", {})
+	var dedans: Array = etat.get("contenu", [])
+	var entry := {"uid": uid, "type": type, "slot": "poche", "dans": Grid.PANTALON, "poche": 0, "x": 0, "y": 0, "rot": false, "etat": etat}
+	if slot == "poche" and dedans.is_empty():
+		if not Grid.can_place(inv, type, dans, poche, x, y, rot):
+			return
+		entry.merge({"dans": dans, "poche": poche, "x": x, "y": y, "rot": rot}, true)
+	elif Grid.MAINS.has(slot):
+		if not Grid.held(inv, slot).is_empty():
+			Net.notify(peer, "Tu as déjà quelque chose dans cette main.")
+			return
+		entry["slot"] = slot
+	elif slot == "porte" and Grid.wear_error(inv, entry) == "":
+		entry["slot"] = "porte"
+	elif not Grid.place_new(inv, entry, not dedans.is_empty()):
+		Net.notify(peer, "Plus de place : ni poche, ni main libre.")
+		return
+	etat.erase("contenu")
+	contenu.erase(e)
+	inv.append(entry)
+	Grid.unpack(inv, uid, dedans)
+	if prix > 0:
+		pdata["argent"] = int(pdata["argent"]) - prix
+		Net.notify(peer, "%s : %d €. Il te reste %d €." % [Items.nom(type), prix, int(pdata["argent"])])
+	noise(Net.states[peer]["pos"], Containers.BRUIT_GESTE * Traits.factor(pdata["profil"], "bruit"))
+	_store_changed(int(m["key"]))
+	_changed(peer, pdata)
+
+
+## Ranger dans le meuble ouvert un objet qu'on porte. "poche" : le compartiment visé, case x, y ;
+## -1, ou si la place est prise par quelque chose qu'on n'a pas encore vu : là où ça tient.
+## Un sac y va avec ce qu'il contient.
+func store_put(peer: int, uid: int, poche: int, x: int, y: int, rot: bool) -> void:
+	var m := _store_of(peer)
+	if m.is_empty():
+		return
+	var pdata: Dictionary = m["pdata"]
+	var inv: Array = pdata["items"]
+	var it := _find(inv, uid)
+	if it.is_empty():
+		return
+	var contenu: Array = m["contenu"]
+	var spot := {"poche": poche, "x": x, "y": y, "rot": rot}
+	if not Containers.can_place(m["genre"], contenu, it["type"], poche, x, y, rot):
+		spot = Containers.find_spot(m["genre"], contenu, it["type"], Grid.AUCUN, poche)
+	if spot.is_empty():
+		Net.notify(peer, "Ça ne rentre pas là-dedans.")
+		return
+	var etat: Dictionary = it.get("etat", {})
+	var dedans := Grid.pack(inv, uid)
+	if not dedans.is_empty():
+		etat["contenu"] = dedans
+	inv.erase(it)
+	var e := {"uid": uid, "type": it["type"], "etat": etat}
+	e.merge(spot)
+	contenu.append(e)
+	for autre in _sessions:
+		if int(_sessions[autre]["key"]) == int(m["key"]):
+			_sessions[autre]["vus"][uid] = true
+	noise(Net.states[peer]["pos"], Containers.BRUIT_GESTE * Traits.factor(pdata["profil"], "bruit"))
+	_store_changed(int(m["key"]))
+	_changed(peer, pdata)
+
+
+## Déplacer un objet à l'intérieur du meuble ouvert.
+func store_move(peer: int, uid: int, poche: int, x: int, y: int, rot: bool) -> void:
+	var m := _store_of(peer)
+	if m.is_empty():
+		return
+	var e := Containers.find(m["contenu"], uid)
+	if e.is_empty() or not m["vus"].has(uid) or not Containers.can_place(m["genre"], m["contenu"], e["type"], poche, x, y, rot, uid):
+		return
+	e.merge({"poche": poche, "x": x, "y": y, "rot": rot}, true)
+	_store_changed(int(m["key"]))
+
+
+## Les frigos : tant qu'il y a du courant, ce qui s'y trouve se garde bien plus longtemps ;
+## sans courant, porte fermée, ça tourne un peu plus vite qu'à l'air libre.
+func _keep_cold(dt: float) -> void:
+	if _froids.is_empty():
+		for b: Dictionary in Layout.buildings():
+			var meubles := Layout.furniture(b)
+			for i in meubles.size():
+				if Containers.is_cold(Containers.genre(meubles[i])):
+					_froids.append(Layout.store_key(int(b["id"]), i))
+	for key: int in _froids:
+		if stores.has(key) and not (stores[key] as Array).is_empty():
+			var courant: bool = flags["courant"] and not ruins.has(key / 100)
+			Containers.preserve(Layout.store_at(key)["genre"], stores[key], dt, courant)
+
+
+# --- Blessures et soins (les règles sont dans sim/wounds.gd) ---
+
+const CARE_RANGE := 3.0          # distance pour soigner quelqu'un d'autre
+
+## Les joueurs vivants à portée de soin : id réseau -> {nom, corps: {plaies, antidouleur}}.
+## Envoyé à chacun avec sa fiche, pour qu'il voie les blessures de ceux qu'il peut soigner.
+func _patients_near(peer: int) -> Dictionary:
+	var out := {}
+	if not Net.states.has(peer):
+		return out
+	var ici: Vector3 = Net.states[peer]["pos"]
+	for autre in Net.players:
+		if autre == peer or not Net.states.has(autre):
+			continue
+		var pd := _alive(autre)
+		if pd.is_empty() or (Net.states[autre]["pos"] as Vector3).distance_to(ici) > CARE_RANGE:
+			continue
+		out[autre] = {"nom": Net.players[autre]["name"], "corps": {"plaies": pd["corps"]["plaies"], "antidouleur": pd["corps"]["antidouleur"]}}
+	return out
+
+
+## Fiche de celui qu'on veut soigner : soi (cible = soi ou 0), ou un joueur vivant tout près.
+func _patient(peer: int, cible: int) -> Dictionary:
+	if cible == 0 or cible == peer:
+		return _alive(peer)
+	var pd := _alive(cible)
+	if pd.is_empty() or not Net.states.has(peer) or not Net.states.has(cible):
+		return {}
+	if (Net.states[peer]["pos"] as Vector3).distance_to(Net.states[cible]["pos"]) > CARE_RANGE:
+		return {}
+	return pd
+
+
+## Soigner une partie du corps ("part") avec un objet de son inventaire : nettoyer, panser,
+## recoudre, poser une attelle, donner un comprimé. "cible" : l'id réseau de celui qu'on
+## soigne (soi-même, ou un joueur à portée de main).
+func care(peer: int, uid: int, part: String, cible: int) -> void:
+	var pdata := _alive(peer)
+	if pdata.is_empty():
+		return
+	var inv: Array = pdata["items"]
+	var it := _find(inv, uid)
+	if it.is_empty():
+		return
+	var patient := _patient(peer, cible)
+	if patient.is_empty():
+		Net.notify(peer, "Il faut être tout près pour le soigner.")
+		return
+	var autre := not is_same(patient, pdata)
+	var soin: Dictionary = Wounds.care_of(it["type"], it["etat"])
+	if soin.is_empty():
+		Net.notify(peer, "Ça ne soigne rien.")
+		return
+	var r: Dictionary = Wounds.treat(patient["corps"], part, soin, {"soigneur": pdata["profil"], "autre": autre, "rng": rng})
+	if not r["ok"]:
+		Net.notify(peer, r["msg"])
+		return
+	if r.get("antibio", false):
+		Body.antibiotics(patient["corps"])
+	_consume(inv, it)
+	for type: String in r["rend"]:
+		_give(pdata, type, {}, peer)
+	if r["msg"] != "":
+		Net.notify(peer, r["msg"])
+	if autre:
+		Net.notify(cible, "%s te soigne." % Net.players[peer]["name"])
+		_changed(cible, patient)
+	_changed(peer, pdata)
+
+
+## Défaire un soin, sans objet : "pansement" (on récupère des bandes sales), "eclat" (ôter un
+## éclat de verre), "attelle" (on la récupère).
+func uncare(peer: int, quoi: String, part: String, cible: int) -> void:
+	var pdata := _alive(peer)
+	var patient := _patient(peer, cible)
+	if pdata.is_empty() or patient.is_empty():
+		return
+	var r := {}
+	match quoi:
+		"pansement":
+			r = Wounds.undress(patient["corps"], part)
+		"eclat":
+			r = Wounds.extract(patient["corps"], part)
+		"attelle":
+			r = Wounds.unsplint(patient["corps"], part)
+		_:
+			return
+	Net.notify(peer, r["msg"])
+	if not r["ok"]:
+		return
+	for type: String in r["rend"]:
+		_give(pdata, type, {}, peer)
+	if not is_same(patient, pdata):
+		_changed(cible, patient)
+	_changed(peer, pdata)
+
+
+## Ce que les blessures annoncent au fil du temps : "plaie_infectee:bras_g", etc.
+func _wound_event(peer: int, ev: String) -> void:
+	var morceaux := ev.split(":")
+	if morceaux.size() != 2 or not Wounds.NOMS.has(morceaux[1]):
+		return
+	var nom: String = Wounds.NOMS[morceaux[1]]
+	match morceaux[0]:
+		"plaie_infectee":
+			Net.notify(peer, "%s : la plaie est rouge et chaude." % nom)
+		"plaie_guerie":
+			Net.notify(peer, "%s : c'est guéri." % nom)
+		"pansement_sale":
+			Net.notify(peer, "%s : le pansement est sale." % nom)
+	_send_status(peer)
+
+
+## Les petits accidents : se brûler en restant collé au feu, se tordre la cheville en courant
+## trop chargé. Appelé à chaque minute de jeu.
+func _hazards(peer: int, pdata: Dictionary) -> void:
+	if not Net.states.has(peer):
+		return
+	var pos: Vector3 = Net.states[peer]["pos"]
+	var corps: Dictionary = pdata["corps"]
+	for id in items:
+		var def: Dictionary = items[id]
+		if def["type"] == "feu" and Vector2(def["pos"].x - pos.x, def["pos"].z - pos.z).length() < 0.45:
+			var pied := "pied_g" if rng.randf() < 0.5 else "pied_d"
+			if rng.randf() >= float(Wounds.cover(pdata["items"], pied)["protege"]):
+				Wounds.burn(corps, pied, rng.randf_range(0.2, 0.5), pdata["profil"])
+				Net.notify(peer, "Tu as le pied dans les braises !")
+				_changed(peer, pdata)
+			break
+	var vitesse: float = Net.states[peer]["speed"]
+	var charge := Body.burden(Grid.felt_weight(pdata["items"]), pdata["profil"])
+	if vitesse > 4.5 and charge > 0.6 and rng.randf() < 0.004 * charge:
+		var cheville := "pied_g" if rng.randf() < 0.5 else "pied_d"
+		Wounds.add(corps, cheville, "entorse", rng.randf_range(0.3, 0.7), pdata["profil"])
+		Net.notify(peer, "Ta cheville a tourné sous le poids.")
+		_changed(peer, pdata)
+
+
+## Frapper un mort à poings nus : on s'y abîme la main, et parfois ses dents entament la peau.
+func _fist_risk(peer: int, pdata: Dictionary) -> void:
+	if Items.is_weapon(weapon_of(pdata)):
+		return
+	var tire := rng.randf()
+	if tire >= 0.08:
+		return
+	if rng.randf() < float(Wounds.cover(pdata["items"], "main_d")["protege"]):
+		Wounds.scuff(pdata["items"], "main_d")
+		return
+	if tire < 0.02:
+		var w: Dictionary = Wounds.add(pdata["corps"], "main_d", "egratignure", 0.4, pdata["profil"])
+		pdata["corps"]["expo"].append({"reste": Body.EXPOSURE_WINDOW, "chance": Body.SCRATCH_CHANCE, "plaie": int(w["id"]), "genre": "griffure"})
+		Net.notify(peer, "Tes jointures ont heurté ses dents.")
+	else:
+		Wounds.add(pdata["corps"], "main_d", "contusion", 0.35, pdata["profil"])
+		Net.notify(peer, "Tu t'es fait mal à la main en frappant.")
+	_changed(peer, pdata)

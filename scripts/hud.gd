@@ -6,6 +6,8 @@ extends CanvasLayer
 const Clock := preload("res://scripts/sim/clock.gd")
 const Items := preload("res://scripts/items.gd")
 const Layout := preload("res://scripts/layout.gd")
+const Windows := preload("res://scripts/sim/windows.gd")
+const Containers := preload("res://scripts/sim/containers.gd")
 const Recipes := preload("res://scripts/recipes.gd")
 const Body := preload("res://scripts/sim/body.gd")
 const InventoryUI := preload("res://scripts/inventory_ui.gd")
@@ -96,7 +98,10 @@ func _process(delta: float) -> void:
 	# La vue se brouille par vagues plutôt qu'en continu.
 	_pulse += delta
 	var cible := flou * (0.35 + 0.25 * sin(_pulse * 1.3))
-	_vision.color.a = lerpf(_vision.color.a, cible, minf(1.0, 3.0 * delta))
+	# La douleur bat aux tempes : un voile rougeâtre qui va et vient, plus vite que la fatigue.
+	var douleur := float(effets.get("douleur", 0.0))
+	cible = maxf(cible, douleur * (0.1 + 0.14 * maxf(0.0, sin(_pulse * 4.2))))
+	_vision.color = Color(0.02 + 0.2 * douleur, 0.02, 0.03, lerpf(_vision.color.a, cible, minf(1.0, 3.0 * delta)))
 	var dort := bool(Net.status.get("dort", false))
 	_sleep.visible = dort
 	if dort:
@@ -105,6 +110,25 @@ func _process(delta: float) -> void:
 
 
 ## Ce qu'on peut faire de ce qu'on regarde.
+## Ce qu'on peut faire d'une fenêtre, selon son état et le côté où l'on se tient.
+func _window_prompt(id: int) -> String:
+	var s: Dictionary = Windows.state(Net.windows, id)
+	var w: Dictionary = Windows.get_window(id)
+	var dedans: bool = not w.is_empty() and Net.states.has(Net.my_id()) and Windows.side(w, Net.states[Net.my_id()]["pos"]) < 0.0
+	var gestes := ""
+	if int(s["planches"]) == 0:
+		match s["etat"]:
+			"intacte":
+				gestes = "[E] Ouvrir    [F] Rideau" if dedans else ""
+			"ouverte":
+				gestes = "[E] Fermer    [F] Enjamber"
+			"brisee":
+				gestes = "[E] Dégager le verre    [F] Enjamber" if s["eclats"] else "[F] Enjamber"
+	elif dedans and s["etat"] == "intacte":
+		gestes = "[F] Rideau"
+	return Windows.describe(s) + ("    " + gestes if gestes != "" else "")
+
+
 func show_target(target: Dictionary, asleep: bool) -> void:
 	var text := ""
 	if asleep or target.is_empty():
@@ -133,6 +157,8 @@ func show_target(target: Dictionary, asleep: bool) -> void:
 					text = "Porte barricadée"
 				else:
 					text = "[E] Fermer la porte" if d["open"] else "[E] Ouvrir la porte"
+		"window":
+			text = _window_prompt(int(target["id"]))
 		"furniture":
 			match target["type"]:
 				"lit":
@@ -145,6 +171,10 @@ func show_target(target: Dictionary, asleep: bool) -> void:
 					text = "[E] La cuve du réseau d'eau"
 				"generateur":
 					text = "[E] Générateur"
+				_:
+					var meuble: Dictionary = Layout.store_at(Layout.store_key(int(target["building"]), int(target.get("meuble", -1))))
+					if not meuble.is_empty():
+						text = Containers.prompt(meuble["genre"])
 		"actor":
 			var a: Dictionary = Net.actors.get(target["id"], {})
 			if not a.is_empty() and a["mode"] != "dead":

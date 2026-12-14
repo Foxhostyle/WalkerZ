@@ -31,6 +31,8 @@ const TRAITS := {
 		"effets": {"infection": 0.6, "progression": 0.8}},
 	"costaud": {"nom": "Costaud", "cout": 3, "desc": "Tu portes lourd sans que ça te coupe les jambes.",
 		"effets": {"portage": 1.35}},
+	"fouineur": {"nom": "Fouineur", "cout": 2, "desc": "Placards, tiroirs, rayons : tu en fais le tour bien plus vite.",
+		"effets": {"fouille": 0.6}},
 
 	"fumeur": {"nom": "Fumeur", "cout": -3, "desc": "Souffle court, et une toux qui part quand il ne faut pas.",
 		"effets": {"endurance": 0.8, "toux_plus": 1.0}},
