@@ -322,6 +322,43 @@ static func effects(body: Dictionary, hp: float, profile: Dictionary) -> Diction
 	return {"vitesse": vitesse, "endurance": endurance, "flou": flou, "tremble": tremble}
 
 
+# --- La charge : ce qu'on porte pèse sur les jambes et sur le souffle ---
+
+## Kilos ressentis qu'on porte sans y penser, et kilos au-delà desquels on n'avance presque plus.
+const CHARGE_LIBRE := 6.0
+const CHARGE_MAX := 32.0
+
+
+## Encombrement de 0 (on ne sent rien) à 1 (on ploie) et un peu au-delà, selon les kilos
+## ressentis (Grid.felt_weight) et la carrure du personnage (trait « portage »).
+static func burden(kilos: float, profile: Dictionary) -> float:
+	var carrure := Traits.factor(profile, "portage")
+	return clampf((kilos - CHARGE_LIBRE * carrure) / ((CHARGE_MAX - CHARGE_LIBRE) * carrure), 0.0, 1.3)
+
+
+## Ajoute l'effet de la charge aux effets du corps : on ralentit et on s'essouffle peu à peu.
+## Jamais de mur : même écrasé de poids, on avance encore.
+static func apply_burden(effets: Dictionary, charge: float) -> Dictionary:
+	var lent := 1.0 - 0.45 * minf(charge, 1.0) - 0.8 * maxf(charge - 1.0, 0.0)
+	effets["vitesse"] = float(effets.get("vitesse", 1.0)) * lent
+	effets["endurance"] = float(effets.get("endurance", 1.0)) / (1.0 + 1.6 * charge)
+	effets["charge"] = charge
+	return effets
+
+
+## La charge dite en mots ("" tant qu'on ne la sent pas). "sac" : on a un sac sur le dos.
+static func burden_words(charge: float, sac: bool) -> String:
+	if charge < 0.15:
+		return ""
+	if charge < 0.4:
+		return "Tu sens le poids de ton sac" if sac else "Tu es encombré"
+	if charge < 0.7:
+		return "Ton sac te scie les épaules" if sac else "Ce que tu portes te tire sur les bras"
+	if charge < 1.0:
+		return "Tu ploies sous la charge"
+	return "Tu peux à peine avancer sous ce poids"
+
+
 ## L'état du joueur dit en mots, sans chiffres. Avec "precis" (thermomètre ou savoir médical),
 ## la température s'affiche et la fièvre est nommée.
 static func describe(body: Dictionary, hp: float, precis: bool) -> Array[String]:

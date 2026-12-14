@@ -34,6 +34,8 @@ La vallée fait un peu plus de deux kilomètres de long, le long d'une seule rou
 - **Les habitants.** Chacun a une maison, un état de santé et un comportement. Ils ne prennent corps que près des joueurs ; le reste est calculé comme des données, pour que toute la vallée vive.
 - **Les animaux.** Un chien ou un chat choisi à la création. Il a faim (croquettes, viande), il a peur des morts qu'il sent avant toi, il fait du bruit quand il a peur ou faim, et il part s'il n'est pas nourri.
 - **Les objets.** Nourriture qui se gâte, quantités (gorgées, parts, allumettes), armes qui s'usent et cassent, pile de lampe qui se vide, torche qui se consume.
+- **Ce qu'on porte.** On ne range que dans ce qu'on a sur soi : les deux poches du pantalon, celles de la veste, les compartiments d'un sac. Sans sac, il reste deux mains et ses poches. Cinq modèles de sacs traînent dans la vallée (banane, sac d'écolier, sac de sport, sac de randonnée, sac militaire à la caserne), chacun avec ses compartiments. Les objets longs (batte, hache, planche, lance) se tiennent en main, se glissent sous les sangles d'un grand sac, ou, pour les plus courts, dans un sac de sport. Un sac posé garde ce qu'il contient : un autre peut le reprendre tel quel. Retirer sa veste emporte ce qu'elle a dans les poches. À la mort, le sac tombe plein.
+- **Le poids.** Chaque objet pèse son poids, une bouteille s'allège à mesure qu'on la boit. Ce qu'on porte ralentit et coupe le souffle peu à peu, sans jamais bloquer net ; un bon sac à dos soulage, ce qu'on tient à bout de bras pèse davantage. Le jeu le dit en mots (« Ton sac te scie les épaules »), l'infobulle d'un objet aussi (« léger », « lourd »).
 - **La météo.** Clair, couvert, pluie, brouillard : elle change la température, la visibilité, le bruit des pas et remplit les collecteurs.
 
 ## Le personnage
@@ -42,7 +44,7 @@ Dans le menu, **Personnage** ouvre la fiche : un métier (objets et argent de d�
 
 ## Fabriquer
 
-`Tab` ouvre le sac et l'établi. Clic droit sur un objet : « Poser sur l'établi ». Quand ce qui est posé permet quelque chose, on fait le geste à la souris dans le cadre, bouton gauche enfoncé :
+`Tab` ouvre l'inventaire (mains, vêtements, poches, sacs) et l'établi. Chaque joueur trouve son sac d'écolier par terre chez lui, avec dedans ce que son métier lui donne et qui ne tient pas dans ses poches : il s'enfile en le ramassant. Clic droit sur un objet : « Poser sur l'établi ». Quand ce qui est posé permet quelque chose, on fait le geste à la souris dans le cadre, bouton gauche enfoncé :
 
 | Geste | Mouvement |
 |---|---|
@@ -64,7 +66,7 @@ Le jeu ne dit jamais quelle recette existe ni quel geste faire. Tout est faisabl
 | Clic gauche | Frapper |
 | E | Agir : ramasser, ouvrir, dormir, boire au robinet, parler |
 | F | L'autre action : remplir une bouteille, dire à son animal de rester |
-| Tab | Sac et établi (R : pivoter l'objet tenu) |
+| Tab | Poches, sacs et établi (glisser d'une poche à l'autre, R : pivoter, clic droit : actions) |
 | F4 | Lampe (il faut l'avoir en main, avec une pile) |
 | F2, F3 | Lumière forcée, qualité d'image |
 
@@ -72,8 +74,8 @@ Le jeu ne dit jamais quelle recette existe ni quel geste faire. Tout est faisabl
 
 Sans écran, sur la machine du cloud :
 
-- **Tests unitaires** (`tests/unit.gd`, plus de 33 000 vérifications en dix secondes) : horloge, calendrier de l'épidémie, traits, corps, gestes, recettes, objets, plan du monde, chemins, population.
-- **Onze scénarios joués à la place du joueur** (`tests/lancer-tests.sh`) : objets et inventaire, fabrication par gestes, partie à deux et retour après relance, demandes d'un joueur qui a rejoint (porte, robinet, lit), combat, mort et corps qui se relève, poursuite à travers une porte, corps (soif, robinet, sommeil, morsure, visée), animal, journée complète de la vie normale au bombardement, remède de bout en bout.
+- **Tests unitaires** (`tests/unit.gd`, plus de 33 000 vérifications en dix secondes) : horloge, calendrier de l'épidémie, traits, corps, gestes, recettes, objets, poches et sacs, poids, reprise d'une ancienne sauvegarde, plan du monde, chemins, population.
+- **Onze scénarios joués à la place du joueur** (`tests/lancer-tests.sh`) : objets et inventaire à poches (sac posé puis repris avec son contenu), fabrication par gestes, partie à deux et retour après relance, demandes d'un joueur qui a rejoint (porte, robinet, lit), combat, mort et corps qui se relève, poursuite à travers une porte, corps (soif, robinet, sommeil, morsure, visée), animal, journée complète de la vie normale au bombardement, remède de bout en bout.
 
 Avec écran, en rendu logiciel : des images fixes de la maison, de la rue, d'une ville, de l'inventaire et de la fiche de personnage.
 
@@ -92,7 +94,8 @@ Avec écran, en rendu logiciel : des images fixes de la maison, de la rue, d'une
 - Les ruines sont des tas sommaires.
 - Les habitants n'ont ni voix ni conversation : ils disent une phrase quand on leur parle.
 - On ne peut pas grimper, nager, ni conduire : tout le voyage se fait à pied.
-- Les autres joueurs ne voient pas ta lampe.
+- Les autres joueurs ne voient pas ta lampe, ni ton sac sur ton dos.
+- Les capacités des sacs et le seuil d'encombrement sont réglés au jugé ; rien n'oblige à tenir un objet lourd à deux mains.
 
 ## Recettes (ne pas lire pour garder la découverte)
 

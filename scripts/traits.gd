@@ -29,6 +29,8 @@ const TRAITS := {
 		"effets": {"fatigue": 0.75}},
 	"bonne_immunite": {"nom": "Bonnes défenses", "cout": 4, "desc": "Une morsure s'infecte moins souvent, et la maladie avance moins vite.",
 		"effets": {"infection": 0.6, "progression": 0.8}},
+	"costaud": {"nom": "Costaud", "cout": 3, "desc": "Tu portes lourd sans que ça te coupe les jambes.",
+		"effets": {"portage": 1.35}},
 
 	"fumeur": {"nom": "Fumeur", "cout": -3, "desc": "Souffle court, et une toux qui part quand il ne faut pas.",
 		"effets": {"endurance": 0.8, "toux_plus": 1.0}},
@@ -52,6 +54,8 @@ const TRAITS := {
 		"effets": {"sommeil": 0.7}},
 	"allergique": {"nom": "Allergique aux animaux", "cout": -1, "desc": "Pas d'animal de compagnie pour toi.",
 		"effets": {"sans_animal_plus": 1.0}},
+	"chetif": {"nom": "Chétif", "cout": -3, "desc": "Un sac plein te scie vite les épaules.",
+		"effets": {"portage": 0.7}},
 }
 
 ## Le métier donne de quoi commencer et un savoir-faire. "objets" : ce qu'on a chez soi au départ.

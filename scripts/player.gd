@@ -239,8 +239,10 @@ func _physics_process(delta: float) -> void:
 	var libre := not _dead and not _asleep()
 	if libre:
 		if is_on_floor() and Input.is_action_just_pressed("sauter") and stamina > 8.0:
-			velocity.y = JUMP_SPEED
-			stamina -= 6.0
+			# Chargé, on saute moins haut et ça coûte plus de souffle.
+			var charge := float(effets.get("charge", 0.0))
+			velocity.y = JUMP_SPEED * (1.0 - 0.3 * minf(charge, 1.0))
+			stamina -= 6.0 * (1.0 + charge)
 		var input := Input.get_vector("gauche", "droite", "avancer", "reculer")
 		dir = (transform.basis * Vector3(input.x, 0, input.y)).normalized()
 		_crouch = Input.is_action_pressed("accroupi")

@@ -37,7 +37,7 @@ var options: Dictionary = {}      # options de lancement (voir main.gd)
 
 var players: Dictionary = {}      # id réseau -> {name, weapon, dead}
 var world_items: Dictionary = {}  # id d'objet -> {type, pos, etat} : objets posés dans le monde
-var inventory: Array = []         # mes objets : {uid, type, slot, x, y, rot, etat}
+var inventory: Array = []         # mes objets : {uid, type, slot, dans, poche, x, y, rot, etat} (voir grid.gd)
 var health := 100
 var status: Dictionary = {}       # ma fiche : corps, argent, profil, effets… (voir server._send_status)
 var states: Dictionary = {}       # id réseau -> {pos, yaw, pitch, speed, crouch}
@@ -167,9 +167,10 @@ func request_pickup(item_id: int) -> void:
 	request("pickup", [item_id])
 
 
-## Déplace un objet de l'inventaire : slot "sac" (case x, y, pivoté ou non), "main" ou "porte".
-func request_move(uid: int, slot: String, x: int, y: int, rot: bool) -> void:
-	request("move_item", [uid, slot, x, y, rot])
+## Déplace un objet de l'inventaire : slot "main", "main2", "porte", ou "poche" (case x, y,
+## pivoté ou non, du compartiment "poche" du contenant "dans" ; -1 : le pantalon).
+func request_move(uid: int, slot: String, x: int, y: int, rot: bool, dans := -1, poche := 0) -> void:
+	request("move_item", [uid, slot, x, y, rot, dans, poche])
 
 
 func request_use(uid: int) -> void:

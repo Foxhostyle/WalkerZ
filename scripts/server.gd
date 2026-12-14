@@ -13,7 +13,7 @@ const Traits := preload("res://scripts/traits.gd")
 const Population := preload("res://scripts/sim/population.gd")
 const Recipes := preload("res://scripts/recipes.gd")
 
-const SAVE_VERSION := 3
+const SAVE_VERSION := 4
 const PICKUP_RANGE := 4.0
 const USE_RANGE := 2.6           # distance pour se servir d'un meuble (lit, évier) ou d'une porte
 const MAX_HP := 100
@@ -160,6 +160,8 @@ func load_world() -> bool:
 	if not FileAccess.file_exists(save_file):
 		return false
 	var data: Variant = str_to_var(FileAccess.get_file_as_string(save_file))
+	if typeof(data) == TYPE_DICTIONARY and int(data.get("version", 0)) == 3:
+		_migrate_pockets(data)
 	if typeof(data) != TYPE_DICTIONARY or int(data.get("version", 0)) != SAVE_VERSION:
 		# On met le fichier de côté plutôt que de l'écraser.
 		var path := ProjectSettings.globalize_path(save_file)
@@ -191,6 +193,28 @@ func load_world() -> bool:
 	if Net.options.has("temps"):
 		time_factor = float(Net.options["temps"])
 	return true
+
+
+## Sauvegarde d'avant les poches (version 3) : chaque inventaire passe de la grille unique aux
+## contenants. Ce qui ne rentre plus tombe aux pieds du joueur, ou chez lui s'il n'a pas encore joué.
+func _migrate_pockets(data: Dictionary) -> void:
+	var rang := 0
+	for pname: String in data["players"]:
+		var pdata: Dictionary = data["players"][pname]
+		var r: Dictionary = Grid.migrate(pdata["items"])
+		pdata["items"] = r["garde"]
+		var pieds: Vector3 = Layout.standing_spot(Layout.building(Layout.PLAYER_HOME), rang)
+		if typeof(pdata.get("pos")) == TYPE_VECTOR3:
+			pieds = pdata["pos"]
+		var tombes: Array = r["tombe"]
+		for i in tombes.size():
+			var it: Dictionary = tombes[i]
+			var angle := TAU * float(i) / float(tombes.size())
+			var taille: Vector3 = Items.TYPES[it["type"]]["taille"]
+			data["items"][int(it["uid"])] = {"type": it["type"], "etat": it["etat"],
+				"pos": Vector3(pieds.x + cos(angle) * 0.6, pieds.y + taille.y / 2.0, pieds.z + sin(angle) * 0.6)}
+		rang += 1
+	data["version"] = 4
 
 
 ## Un joueur quitte la partie : on retient où il était, il y reviendra.
@@ -285,44 +309,77 @@ func player_data(pname: String, profil: Dictionary = {}) -> Dictionary:
 		var pdata := {"hp": float(MAX_HP), "items": [], "corps": Body.new_body(), "profil": p,
 			"argent": int(metier["argent"]), "dort": false, "vies": 0, "pos": null}
 		players[pname] = pdata
-		var a_donner: Array = (metier["objets"] as Array).duplicate()
-		a_donner.append("veste")
+		# La veste d'abord : ses poches servent à ranger le reste.
+		var a_donner: Array = ["veste"]
 		if Traits.has(p, "myopie"):
 			a_donner.append("lunettes")
+		a_donner.append_array(metier["objets"])
 		if p["animal"] != "aucun":
 			a_donner.append("croquettes")
-		for type: String in a_donner:
-			_give(pdata, type)
+		_start_kit(pdata, a_donner, players.size() - 1)
 		if p["animal"] != "aucun":
 			pop.add_pet(p["animal"], pname, Layout.standing_spot(Layout.building(Layout.PLAYER_HOME), 5))
 	return players[pname]
 
 
-## Met un objet neuf dans l'inventaire d'un joueur (au sol chez lui s'il n'y a plus de place).
-func _give(pdata: Dictionary, type: String, etat := {}, peer := 0) -> void:
-	var entry := {"uid": next_id, "type": type, "slot": "sac", "x": 0, "y": 0, "rot": false,
+## Ce qu'un nouveau joueur a au départ. Il n'a pas de sac sur le dos : ce qu'il porte tient dans
+## ses poches (une arme dans la main), le reste l'attend chez lui, dans son sac d'écolier posé
+## par terre. Ce qui est trop long pour le sac est posé à côté.
+func _start_kit(pdata: Dictionary, types: Array, rang: int) -> void:
+	var inv: Array = pdata["items"]
+	var pieds := Layout.standing_spot(Layout.building(Layout.PLAYER_HOME), rang)
+	var sac_uid := next_id
+	next_id += 1
+	# Un inventaire à part, qui ne contient que le sac : on y range comme on rangerait sur soi.
+	var rangement := [{"uid": sac_uid, "type": "sac_ecole", "slot": "porte", "x": 0, "y": 0, "rot": false, "etat": {}}]
+	for type: String in types:
+		var entry := _new_entry(type)
+		if Grid.place_new(inv, entry, false, true, false):
+			inv.append(entry)
+			continue
+		var spot := Grid.find_spot_in(rangement, type, sac_uid)
+		if spot.is_empty():
+			var taille: Vector3 = Items.TYPES[type]["taille"]
+			_add_world_item(int(entry["uid"]), type, pieds + Vector3(0.45, taille.y / 2.0, 0.0), entry["etat"])
+			continue
+		entry["slot"] = "poche"
+		entry.merge(spot, true)
+		rangement.append(entry)
+	var etat := {}
+	var contenu := Grid.pack(rangement, sac_uid)
+	if not contenu.is_empty():
+		etat["contenu"] = contenu
+	_add_world_item(sac_uid, "sac_ecole", pieds + Vector3(0, float(Items.TYPES["sac_ecole"]["taille"].y) / 2.0, 0), etat)
+
+
+## Un exemplaire neuf, pas encore rangé.
+func _new_entry(type: String, etat := {}) -> Dictionary:
+	var entry := {"uid": next_id, "type": type, "slot": "poche", "dans": Grid.PANTALON, "poche": 0, "x": 0, "y": 0, "rot": false,
 		"etat": etat if not etat.is_empty() else Items.new_state(type, time)}
 	next_id += 1
 	if type == "livre" and not entry["etat"].has("livre"):
 		entry["etat"]["livre"] = Recipes.random_book(rng)
-	if Items.is_clothing(type):
-		entry["slot"] = "porte"
-	else:
-		var spot := Grid.find_spot(pdata["items"], type)
-		if spot.is_empty():
-			var pos := Layout.standing_spot(Layout.building(Layout.PLAYER_HOME), int(entry["uid"])) + Vector3(0, 0.1, 0)
-			if peer != 0:
-				pos = _ground_spot(peer, type, Vector3(0.5, 0, 0).rotated(Vector3.UP, rng.randf() * TAU))
-			_add_world_item(int(entry["uid"]), type, pos, entry["etat"])
-			return
-		entry.merge(spot, true)
-	pdata["items"].append(entry)
+	return entry
 
 
-## Type de l'objet tenu en main, ou "".
+## Met un objet neuf dans l'inventaire d'un joueur : dans une poche, à défaut dans une main
+## libre, à défaut au sol à ses pieds (chez lui s'il n'est pas là).
+func _give(pdata: Dictionary, type: String, etat := {}, peer := 0) -> void:
+	var entry := _new_entry(type, etat)
+	if Grid.place_new(pdata["items"], entry, false, true):
+		pdata["items"].append(entry)
+		return
+	var pos := Layout.standing_spot(Layout.building(Layout.PLAYER_HOME), int(entry["uid"])) + Vector3(0, 0.1, 0)
+	if peer != 0:
+		pos = _ground_spot(peer, type, Vector3(0.5, 0, 0).rotated(Vector3.UP, rng.randf() * TAU))
+	_add_world_item(int(entry["uid"]), type, pos, entry["etat"])
+
+
+## Type de l'arme ou de la lampe tenue dans la main droite, ou "". Ce qu'on porte seulement à
+## la main (un sac, une casserole) ne se montre pas et ne frappe pas : on cogne du poing.
 func weapon_of(pdata: Dictionary) -> String:
 	for it in pdata["items"]:
-		if it["slot"] == "main":
+		if it["slot"] == "main" and Items.is_holdable(it["type"]):
 			return it["type"]
 	return ""
 
@@ -380,6 +437,9 @@ func _send_status(peer: int) -> void:
 		effets["peur"] = true
 	if Traits.has(pdata["profil"], "myopie") and not _wears(pdata, "lunettes"):
 		effets["myope"] = true
+	# Ce qu'on porte pèse sur les jambes et sur le souffle.
+	Body.apply_burden(effets, Body.burden(Grid.felt_weight(pdata["items"]), pdata["profil"]))
+	effets["sac"] = Grid.has_backpack(pdata["items"])
 	Net.send_status(peer, pdata["items"], {
 		"hp": int(ceil(float(pdata["hp"]))), "corps": pdata["corps"], "argent": int(pdata["argent"]),
 		"profil": pdata["profil"], "dort": pdata["dort"], "vies": int(pdata["vies"]),
@@ -402,7 +462,7 @@ func _precise(pdata: Dictionary) -> bool:
 func _insulation(pdata: Dictionary) -> float:
 	var total := 0.0
 	for it: Dictionary in pdata["items"]:
-		if it["slot"] == "porte":
+		if it["slot"] == "porte" and Items.is_clothing(it["type"]):
 			total += float(Items.TYPES[it["type"]]["vetement"]["isolation"])
 	return total
 
@@ -410,7 +470,7 @@ func _insulation(pdata: Dictionary) -> float:
 func _rain_cover(pdata: Dictionary) -> float:
 	var best := 0.0
 	for it: Dictionary in pdata["items"]:
-		if it["slot"] == "porte":
+		if it["slot"] == "porte" and Items.is_clothing(it["type"]):
 			best = maxf(best, float(Items.TYPES[it["type"]]["vetement"]["pluie"]))
 	return best
 
@@ -491,9 +551,11 @@ func _body_context(peer: int, pdata: Dictionary) -> Dictionary:
 	if dedans:
 		air = 19.0 if flags["courant"] else air + 4.0
 	var pluie := meteo == "pluie" and not dedans and rng.randf() > _rain_cover(pdata)
+	# Marcher chargé demande plus d'effort : on a plus vite faim, soif et chaud.
+	var charge := Body.burden(Grid.felt_weight(pdata["items"]), pdata["profil"])
 	return {
 		"air": air, "abri": dedans, "pluie": pluie, "feu": _near_fire(pos),
-		"isolation": _insulation(pdata), "effort": clampf(speed / 6.0, 0.0, 1.0),
+		"isolation": _insulation(pdata), "effort": clampf(speed / 6.0 * (1.0 + charge), 0.0, 1.0),
 		"dort": pdata["dort"], "lit": pdata["dort"] and _near_furniture(pos, "lit"),
 		"profile": pdata["profil"], "rng": rng,
 	}
@@ -586,17 +648,20 @@ func pickup(peer: int, item_id: int) -> void:
 	if prix > int(pdata["argent"]):
 		Net.notify(peer, "%s : %d €. Tu n'as pas assez." % [Items.nom(type), prix])
 		return
-	var entry := {"uid": item_id, "type": type, "slot": "sac", "x": 0, "y": 0, "rot": false, "etat": def.get("etat", {})}
-	if Items.is_weapon(type) and weapon_of(pdata) == "":
-		entry["slot"] = "main"  # une arme va directement en main si la main est libre
-	else:
-		var spot := Grid.find_spot(inv, type)
-		if spot.is_empty():
-			Net.notify(peer, "Inventaire plein.")
-			return
-		entry.merge(spot, true)
+	# Un sac posé garde ce qu'il contient : on le reprend avec tout ce qu'il y a dedans.
+	var etat: Dictionary = def.get("etat", {})
+	var contenu: Array = etat.get("contenu", [])
+	var entry := {"uid": item_id, "type": type, "slot": "poche", "dans": Grid.PANTALON, "poche": 0, "x": 0, "y": 0, "rot": false, "etat": etat}
+	if not Grid.place_new(inv, entry, not contenu.is_empty()):
+		if Items.is_container(type) and not contenu.is_empty():
+			Net.notify(peer, "Il est plein, et tu n'as ni le dos ni une main de libre.")
+		else:
+			Net.notify(peer, "Plus de place : ni poche, ni main libre.")
+		return
+	etat.erase("contenu")
 	items.erase(item_id)
 	inv.append(entry)
+	Grid.unpack(inv, item_id, contenu)
 	if prix > 0:
 		pdata["argent"] = int(pdata["argent"]) - prix
 		Net.notify(peer, "%s : %d €. Il te reste %d €." % [Items.nom(type), prix, int(pdata["argent"])])
@@ -604,7 +669,9 @@ func pickup(peer: int, item_id: int) -> void:
 	_changed(peer, pdata)
 
 
-func move_item(peer: int, uid: int, slot: String, x: int, y: int, rot: bool) -> void:
+## Déplacer un objet de l'inventaire : dans une main ("main", "main2"), sur soi ("porte"), ou
+## dans une poche ("poche" : case x, y du compartiment "poche" du contenant "dans").
+func move_item(peer: int, uid: int, slot: String, x: int, y: int, rot: bool, dans := Grid.PANTALON, poche := 0) -> void:
 	var pdata := _alive(peer)
 	if pdata.is_empty():
 		return
@@ -612,26 +679,26 @@ func move_item(peer: int, uid: int, slot: String, x: int, y: int, rot: bool) -> 
 	var it := _find(inv, uid)
 	if it.is_empty():
 		return
-	if slot == "main":
-		if not Items.is_holdable(it["type"]):
+	if Grid.MAINS.has(slot):
+		var tenu := Grid.held(inv, slot)
+		if not tenu.is_empty() and int(tenu["uid"]) != uid:
+			Net.notify(peer, "Tu as déjà quelque chose dans cette main.")
 			return
-		for other in inv:
-			if other["slot"] == "main" and int(other["uid"]) != uid:
-				Net.notify(peer, "Tu as déjà quelque chose en main.")
-				return
-		it["slot"] = "main"
+		it["slot"] = slot
 	elif slot == "porte":
-		if not Items.is_clothing(it["type"]):
+		var refus := Grid.wear_error(inv, it)
+		if refus != "":
+			Net.notify(peer, refus)
 			return
-		for other in inv:
-			if other["slot"] == "porte" and other["type"] == it["type"] and int(other["uid"]) != uid:
-				Net.notify(peer, "Tu en portes déjà.")
-				return
 		it["slot"] = "porte"
-	elif slot == "sac":
-		if not Grid.can_place(inv, it["type"], x, y, rot, uid):
+	elif slot == "poche":
+		if not Grid.can_place(inv, it["type"], dans, poche, x, y, rot, uid):
+			if not Grid.contents(inv, uid).is_empty():
+				Net.notify(peer, "Vide d'abord ses poches.")
 			return
-		it["slot"] = "sac"
+		it["slot"] = "poche"
+		it["dans"] = dans
+		it["poche"] = poche
 		it["x"] = x
 		it["y"] = y
 		it["rot"] = rot
@@ -690,17 +757,21 @@ func use_item(peer: int, uid: int) -> void:
 		Body.cure(body)
 		Net.notify(peer, "Le remède fait effet.")
 		_consume(inv, it)
-	elif info.has("vetement"):
-		if it["slot"] == "porte":
-			var spot := Grid.find_spot(inv, type)
-			if spot.is_empty():
-				Net.notify(peer, "Pas de place dans le sac.")
-				return
-			it["slot"] = "sac"
-			it.merge(spot, true)
-		else:
+	elif Items.is_wearable(type):
+		if it["slot"] != "porte":
 			move_item(peer, uid, "porte", 0, 0, false)
 			return
+		# Retirer un vêtement ou un sac : vide, il se range ; plein, il part avec ce qu'il a
+		# dans les poches, dans une main libre ou par terre.
+		var spot := Grid.find_spot(inv, type, uid) if Grid.contents(inv, uid).is_empty() else {}
+		if not spot.is_empty():
+			it["slot"] = "poche"
+			it.merge(spot, true)
+		elif Grid.free_hand(inv) != "":
+			it["slot"] = Grid.free_hand(inv)
+		else:
+			Net.notify(peer, "Les mains prises, tu le laisses glisser à terre.")
+			_to_ground(peer, pdata, it, Vector3(0.4, 0, 0).rotated(Vector3.UP, rng.randf() * TAU))
 	elif type == "conserve":
 		Net.notify(peer, "Elle est fermée.")
 		return
@@ -724,12 +795,14 @@ func _consume(inv: Array, it: Dictionary) -> void:
 	it["type"] = vide
 	it["etat"] = Items.new_state(vide, time)
 	# Le nouvel objet n'a pas forcément la même taille : on le replace si besoin.
-	if it["slot"] == "sac" and not Grid.can_place(inv, vide, int(it["x"]), int(it["y"]), it["rot"], int(it["uid"])):
-		var spot := Grid.find_spot(inv, vide)
-		if spot.is_empty():
-			inv.erase(it)
-		else:
+	if it["slot"] == "poche" and not Grid.can_place(inv, vide, int(it["dans"]), int(it["poche"]), int(it["x"]), int(it["y"]), it["rot"], int(it["uid"])):
+		var spot := Grid.find_spot(inv, vide, int(it["uid"]))
+		if not spot.is_empty():
 			it.merge(spot, true)
+		elif Grid.free_hand(inv) != "":
+			it["slot"] = Grid.free_hand(inv)
+		else:
+			inv.erase(it)
 
 
 func drop_item(peer: int, uid: int) -> void:
@@ -742,9 +815,19 @@ func drop_item(peer: int, uid: int) -> void:
 		return
 	var yaw: float = Net.states[peer]["yaw"]
 	var forward := Vector3(-sin(yaw), 0, -cos(yaw))
-	inv.erase(it)
-	_add_world_item(int(it["uid"]), it["type"], _ground_spot(peer, it["type"], forward * 0.9), it["etat"])
+	_to_ground(peer, pdata, it, forward * 0.9)
 	_changed(peer, pdata)
+
+
+## Pose au sol un objet de l'inventaire. Un sac ou une veste emporte ce qu'il a dans les poches.
+func _to_ground(peer: int, pdata: Dictionary, it: Dictionary, offset: Vector3) -> void:
+	var inv: Array = pdata["items"]
+	var etat: Dictionary = it["etat"]
+	var contenu := Grid.pack(inv, int(it["uid"]))
+	if not contenu.is_empty():
+		etat["contenu"] = contenu
+	inv.erase(it)
+	_add_world_item(int(it["uid"]), it["type"], _ground_spot(peer, it["type"], offset), etat)
 
 
 func _add_world_item(item_id: int, type: String, pos: Vector3, etat := {}) -> void:
@@ -1015,12 +1098,14 @@ func damage_player(peer: int, amount: float, cause := "zombie") -> void:
 func _kill(peer: int, pdata: Dictionary) -> void:
 	pdata["hp"] = 0.0
 	pdata["dort"] = false
+	# Le sac tombe avec ce qu'il contient, la veste avec ce qu'elle a dans les poches ; ce qui
+	# était dans les mains et dans les poches du pantalon s'éparpille autour.
 	var inv: Array = pdata["items"]
-	for i in inv.size():
-		var it: Dictionary = inv[i]
-		var angle := TAU * float(i) / float(inv.size())
-		var offset := Vector3(cos(angle), 0, sin(angle)) * 0.6
-		_add_world_item(int(it["uid"]), it["type"], _ground_spot(peer, it["type"], offset), it["etat"])
+	var a_terre := inv.filter(func(it: Dictionary) -> bool:
+		return it["slot"] != "poche" or int(it.get("dans", Grid.PANTALON)) == Grid.PANTALON)
+	for i in a_terre.size():
+		var angle := TAU * float(i) / float(a_terre.size())
+		_to_ground(peer, pdata, a_terre[i], Vector3(cos(angle), 0, sin(angle)) * 0.6)
 	pdata["items"] = []
 	var cause: String = pdata["corps"]["cause"]
 	var nom: String = Net.players[peer]["name"]
@@ -1355,7 +1440,7 @@ func use_placed(peer: int, item_id: int) -> void:
 		"feu":
 			for type: String in ["planche", "baton", "livre"]:
 				var it := _find_type(inv, type)
-				if not it.is_empty() and it["slot"] == "sac":
+				if not it.is_empty() and it["slot"] != "porte":
 					inv.erase(it)
 					def["etat"]["q"] = float(def["etat"].get("q", 0)) + (150.0 if type == "planche" else 60.0)
 					_changed(peer, pdata)

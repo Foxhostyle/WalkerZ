@@ -14,6 +14,7 @@ const Recipes := preload("res://scripts/recipes.gd")
 const Items := preload("res://scripts/items.gd")
 const Grid := preload("res://scripts/grid.gd")
 const Layout := preload("res://scripts/layout.gd")
+const Towns := preload("res://scripts/towns.gd")
 const NavGrid := preload("res://scripts/sim/navgrid.gd")
 const Population := preload("res://scripts/sim/population.gd")
 
@@ -28,8 +29,8 @@ func _initialize() -> void:
 	var tests := [
 		"test_clock", "test_timeline", "test_traits",
 		"test_body_needs", "test_body_cold", "test_body_infection", "test_body_words",
-		"test_gestes", "test_items", "test_recipes_data", "test_recipes_find", "test_recipes_books",
-		"test_layout_buildings", "test_layout_zones", "test_layout_doors_furniture", "test_layout_spawns", "test_layout_loot",
+		"test_gestes", "test_items", "test_grid_pockets", "test_grid_bags", "test_grid_weight", "test_grid_migration", "test_recipes_data", "test_recipes_find", "test_recipes_books",
+		"test_layout_buildings", "test_layout_zones", "test_layout_doors_furniture", "test_layout_spawns", "test_layout_loot", "test_layout_towns",
 		"test_navgrid", "test_navgrid_world",
 		"test_population_start", "test_population_epidemic", "test_population_cure", "test_population_fight",
 		"test_population_flee", "test_population_arrivals", "test_population_pets",
@@ -461,9 +462,15 @@ func test_items() -> bool:
 		ok(taille.x > 0.0 and taille.y > 0.0 and taille.z > 0.0, "%s : taille positive" % type)
 		var cases: Vector2i = info["cases"]
 		ok(cases.x >= 1 and cases.y >= 1, "%s : au moins une case" % type)
-		ok((cases.x <= Grid.COLS and cases.y <= Grid.ROWS) or (cases.y <= Grid.COLS and cases.x <= Grid.ROWS), "%s : tient dans le sac" % type)
 		if not info.has("fixe"):
-			ok(not Grid.find_spot([], type).is_empty(), "%s : se range dans un sac vide" % type)
+			# Tout se range quelque part : dans un compartiment d'un des sacs du jeu.
+			var range_quelque_part := false
+			for sac: String in Items.CONTENANTS:
+				var inv := [{"uid": 1, "type": sac, "slot": "porte", "x": 0, "y": 0, "rot": false, "etat": {}}]
+				if sac != "pantalon" and sac != type and not Grid.find_spot_in(inv, type, 1).is_empty():
+					range_quelque_part = true
+			ok(range_quelque_part, "%s : se range dans au moins un sac" % type)
+			ok(Items.weight(type, Items.new_state(type)) > 0.0, "%s : pèse quelque chose" % type)
 		if info.has("q"):
 			ok(info["q"] is int and (int(info["q"]) > 0 or info.has("fixe")), "%s : quantité de départ positive" % type)
 		if info.has("vide"):
@@ -774,23 +781,22 @@ func _furniture_at(b: Dictionary, pos: Vector3, marge := 0.0) -> Dictionary:
 
 
 func _name_of(b: Dictionary) -> String:
-	return "%s n° %d (%s)" % [b["kind"], int(b["id"]), b["zone"]]
+	return "%s n° %d (%s%s)" % [b["kind"], int(b["id"]), b["zone"], (", plan " + str(b["plan"])) if b.has("plan") else ""]
 
 
 func test_layout_buildings() -> bool:
 	var tous := Layout.buildings()
 	# Le compte prévu par la liste des zones : maisons des deux côtés de la route, sur une ou
 	# deux rangées, plus le grand bâtiment et l'épicerie quand il y en a.
-	var prevu := {"maison": 0, "magasin": 0}
-	for z: Dictionary in Layout.ZONES:
-		prevu["maison"] += 2 * ((z["maisons"] as Array).size() + (z.get("arriere", []) as Array).size())
-		if z.has("magasin"):
-			prevu["magasin"] += 1
-		if z["cle"] != "":
-			prevu[z["cle"]] = int(prevu.get(z["cle"], 0)) + 1
+	# Les villes ont leur plan (scripts/towns.gd) : autant de bâtiments que de plans cités, plus le grand.
 	var total := 0
-	for kind: String in prevu:
-		total += int(prevu[kind])
+	for z: Dictionary in Layout.ZONES:
+		if Towns.est_ville(z["id"]):
+			total += 1
+			for rang: Array in Towns.VILLES[z["id"]]["rangs"]:
+				total += (rang[4] as Array).size()
+			continue
+		total += 2 * (z["maisons"] as Array).size() + (1 if z.has("magasin") else 0) + (1 if z["cle"] != "" else 0)
 	ok(tous.size() == total, "autant de bâtiments que le prévoient les zones (%d pour %d)" % [tous.size(), total])
 	ok(Layout.buildings() == tous, "le plan ne change pas d'un appel à l'autre")
 	var genres := {}
@@ -816,17 +822,26 @@ func test_layout_buildings() -> bool:
 		var dehors := c + Vector3(float(b["w"]) / 2.0 + 0.3, 0, 0)
 		ok(not Layout.inside(b, dehors) and Layout.inside(b, dehors, 0.5), "%s : dehors juste derrière le mur, sauf avec une marge" % _name_of(b))
 		ok(Layout.building_at(dehors).is_empty(), "%s : personne d'autre ne colle à son mur" % _name_of(b))
-	ok(genres == prevu, "maisons, épiceries et grands bâtiments : le compte y est (%s)" % str(genres))
-	# Chaque ville a son grand bâtiment et son épicerie ; le lotissement a la sienne.
+	# Chaque ville a son grand bâtiment, des logements et des commerces ; le lotissement a son épicerie.
 	for z: Dictionary in Layout.ZONES:
 		var cles := 0
 		var epiceries := 0
+		var logements := 0
+		var commerces := 0
 		for b: Dictionary in tous:
 			if b["zone"] == z["id"]:
 				cles += 1 if b["kind"] == z["cle"] else 0
-				epiceries += 1 if b["kind"] == "magasin" else 0
+				epiceries += 1 if b["kind"] in ["magasin", "superette"] else 0
+				logements += 1 if Layout.is_home(b) else 0
+				commerces += 1 if Layout.is_shop(b) else 0
 		ok(cles == (1 if z["cle"] != "" else 0), "zone %s : son grand bâtiment, et un seul" % z["id"])
-		ok(epiceries == (1 if z.has("magasin") else 0), "zone %s : son épicerie, s'il en faut une" % z["id"])
+		if Towns.est_ville(z["id"]):
+			ok(epiceries >= 1 and commerces >= 3, "ville %s : de quoi faire ses courses (%d commerces)" % [z["id"], commerces])
+			ok(logements >= 18, "ville %s : des logements (%d)" % [z["id"], logements])
+		else:
+			ok(epiceries == (1 if z.has("magasin") else 0), "zone %s : son épicerie, s'il en faut une" % z["id"])
+	for genre: String in ["immeuble", "superette", "pharmacie", "quincaillerie", "garage", "ecole", "bar", "police", "mairie", "entrepot"]:
+		ok(genres.get(genre, 0) >= 1, "au moins un bâtiment « %s » dans la vallée" % genre)
 	for cle: String in ["station", "usine", "hopital", "universite", "caserne"]:
 		ok(genres.get(cle, 0) == 1, "un seul bâtiment « %s »" % cle)
 	ok(Layout.building(-1).is_empty() and Layout.building(tous.size()).is_empty(), "numéro inconnu : pas de bâtiment")
@@ -849,7 +864,8 @@ func test_layout_buildings() -> bool:
 		ok(not b.is_empty() and b["zone"] == villes[cle], "« %s » est à %s" % [cle, villes[cle]])
 	ok(Layout.nearest_building("chateau", Vector3.ZERO).is_empty(), "genre inconnu : aucun bâtiment")
 	ok(int(Layout.nearest_building("maison", Vector3(0.5, 0, -9.0))["id"]) == Layout.PLAYER_HOME, "la maison la plus proche de chez soi, c'est chez soi")
-	ok(int(Layout.nearest_building("magasin", Vector3(-500, 0, 0))["id"]) == int(Layout.building_at(Vector3(-520, 0, -11))["id"]), "l'épicerie la plus proche de Brémont est celle de Brémont")
+	ok(Layout.nearest_building("magasin", Vector3(-500, 0, 0))["zone"] == "bremont", "l'épicerie la plus proche de Brémont est celle de Brémont")
+	ok(Layout.is_shop(Layout.nearest_shop(Vector3(-1040, 0, 0))) and Layout.nearest_shop(Vector3(-1040, 0, 0))["zone"] == "sarcy", "le commerce le plus proche de Sarcy est à Sarcy")
 
 	# Le lotissement d'origine.
 	var maisons := Layout.house_centers()
@@ -872,7 +888,8 @@ func test_layout_zones() -> bool:
 		ok(str(z["nom"]) != "", "zone %s : un nom" % z["id"])
 		ok(rect.position.x >= -Layout.WORLD_X and rect.end.x <= Layout.WORLD_X, "zone %s : dans le monde" % z["id"])
 		near(rect.get_center().x, float(z["cx"]), 0.001, "zone %s : centrée sur son milieu" % z["id"])
-		ok(rect.position.y == -Layout.ZONE_DEPTH and rect.size.y == 2.0 * Layout.ZONE_DEPTH, "zone %s : de part et d'autre de la route" % z["id"])
+		ok(rect.position.y == -Layout.zone_depth(z) and rect.size.y == 2.0 * Layout.zone_depth(z), "zone %s : de part et d'autre de la route" % z["id"])
+		ok(Layout.zone_depth(z) == (Towns.PROFONDEUR if Towns.est_ville(z["id"]) else Layout.ZONE_DEPTH) and Layout.zone_depth(z) < 47.0, "zone %s : en deçà des limites de la vallée" % z["id"])
 		ok(Layout.zone_at(Vector3(float(z["cx"]), 0, 0))["id"] == z["id"], "zone %s : zone_at la retrouve" % z["id"])
 		for autre: Dictionary in zones:
 			if autre["id"] != z["id"]:
@@ -882,7 +899,7 @@ func test_layout_zones() -> bool:
 	var ecarts := 0
 	var x := -Layout.WORLD_X - 50.0
 	while x < Layout.WORLD_X + 50.0:
-		for z: float in [-40.0, -33.0, -12.0, 0.0, 7.0, 33.0, 40.0]:
+		for z: float in [-47.0, -40.0, -33.0, -12.0, 0.0, 7.0, 33.0, 40.0, 47.0]:
 			var p := Vector3(x, 0.0, z)
 			var par_rect := ""
 			for zone: Dictionary in zones:
@@ -903,7 +920,8 @@ func test_layout_doors_furniture() -> bool:
 	var tous := Layout.buildings()
 	var portes := Layout.doors()
 	ok(portes.size() == tous.size(), "une porte par bâtiment")
-	var types_meubles := ["table", "etagere", "lit", "evier", "comptoir", "cuve", "generateur"]
+	var types_meubles := ["table", "etagere", "lit", "evier", "comptoir", "cuve", "generateur", "frigo", "placard", "armoire",
+		"canape", "bureau", "rayon", "etabli", "casier", "caisse", "pupitre", "chevet", "machine", "cuisiniere"]
 	for b: Dictionary in tous:
 		var nom := _name_of(b)
 		var c: Vector3 = b["c"]
@@ -911,7 +929,9 @@ func test_layout_doors_furniture() -> bool:
 		var porte: Dictionary = portes[int(b["id"])]
 		var pp: Vector3 = porte["pos"]
 		ok(int(porte["id"]) == int(b["id"]) and int(porte["building"]) == int(b["id"]) and porte["dir"] == dir, "%s : sa porte porte son numéro" % nom)
-		ok(pp.y == 0.0 and pp.x == c.x, "%s : porte au sol, au milieu de la façade" % nom)
+		ok(pp.y == 0.0 and pp.x == c.x + float(b["px"]), "%s : porte au sol, à sa place dans la façade" % nom)
+		ok(absf(float(b["px"])) <= float(b["w"]) / 2.0 - Layout.DOOR_W / 2.0 - 0.4, "%s : porte entre les deux coins de la façade" % nom)
+		ok(b.has("plan") or float(b["px"]) == 0.0, "%s : hors des villes, la porte est au milieu" % nom)
 		near(absf(pp.z - c.z), float(b["d"]) / 2.0, 0.001, "%s : porte dans le mur de façade" % nom)
 		ok(absf(pp.z) < absf(c.z), "%s : porte du côté de la route" % nom)
 		# La porte est un trou : aucun volume à hauteur d'homme n'y passe.
@@ -925,8 +945,10 @@ func test_layout_doors_furniture() -> bool:
 			if size.y >= Layout.HOUSE_H:
 				murs += 1
 		ok(not bouche, "%s : rien ne bouche la porte" % nom)
-		ok(murs == 5, "%s : quatre murs, dont la façade en deux morceaux" % nom)
-		ok(Layout.building_boxes(b).size() == 7 + Layout.furniture(b).size(), "%s : murs, linteau, toit et meubles" % nom)
+		var cloisons := Layout.partitions(b)
+		ok(murs == 5 + cloisons.size(), "%s : quatre murs, dont la façade en deux morceaux, et les cloisons" % nom)
+		ok(Layout.building_boxes(b).size() == 7 + cloisons.size() + Layout.furniture(b).size(), "%s : murs, linteau, cloisons, toit et meubles" % nom)
+		ok(b.has("plan") or cloisons.is_empty(), "%s : hors des villes, une seule pièce" % nom)
 
 		# Le seuil : dehors, devant la porte, sur aucun bâtiment.
 		var seuil := Layout.doorstep(b)
@@ -1074,7 +1096,7 @@ func test_layout_loot() -> bool:
 			if endroits.has(pos):
 				pourri += 1
 			endroits[pos] = true
-			if o.has("vente") != (b["kind"] == "magasin"):
+			if o.has("vente") != Layout.is_shop(b):
 				pourri += 1
 			if remede.has(type):
 				ok(b["kind"] == remede[type], "graine %d : « %s » est dans le bâtiment « %s » (trouvé : %s)" % [graine, type, remede[type], b["kind"]])
@@ -1114,6 +1136,125 @@ func test_layout_loot() -> bool:
 	for kind: String in Layout.BUTIN:
 		for e: Array in Layout.BUTIN[kind]:
 			ok(sortis.has(e[0]), "« %s » finit par sortir dans un monde ou un autre" % e[0])
+	return true
+
+
+## Vrai si deux rectangles (en x, z) se recouvrent de plus de "tolerance".
+func _rects_overlap(a: Rect2, b: Rect2, tolerance := 0.001) -> bool:
+	return a.grow(-tolerance).intersects(b)
+
+
+func _box_rect(size: Vector3, pos: Vector3) -> Rect2:
+	return Rect2(pos.x - size.x / 2.0, pos.z - size.z / 2.0, size.x, size.z)
+
+
+## Les quatre villes : rues, îlots, cloisons, clôtures et mobilier de rue (scripts/towns.gd).
+func test_layout_towns() -> bool:
+	var villes := 0
+	for z: Dictionary in Layout.zones():
+		var id: String = z["id"]
+		if not Towns.est_ville(id):
+			ok(Layout.street_solids(id).is_empty() and (Layout.street_plan(id)["objets"] as Array).is_empty(), "%s : pas une ville, rien dans ses rues" % id)
+			continue
+		villes += 1
+		var rect: Rect2 = z["rect"]
+		var cx: float = z["cx"]
+		var plan: Dictionary = Layout.street_plan(id)
+		var batis: Array = Layout.buildings().filter(func(b: Dictionary) -> bool: return b["zone"] == id)
+		ok(Layout.street_plan(id) == plan and str(Layout.street_solids(id)) == str(Layout.street_solids(id)), "%s : le plan des rues ne change pas d'un appel à l'autre" % id)
+		ok(absf(float(z["demi"]) - Towns.DEMI) < 0.001 and Layout.zone_depth(z) == Towns.PROFONDEUR, "%s : aux dimensions d'une ville" % id)
+		# Les sols : de la chaussée, des trottoirs, une place ; aucun bâtiment sur une chaussée.
+		var genres := {}
+		for sol: Dictionary in plan["sols"]:
+			genres[sol["g"]] = true
+			var r: Rect2 = sol["r"]
+			ok(r.size.x > 0.0 and r.size.y > 0.0, "%s : sol « %s » d'une vraie étendue" % [id, sol["g"]])
+			if sol["g"] != "chaussee":
+				continue
+			for b: Dictionary in batis:
+				if b["kind"] == "garage":
+					continue    # la piste de la station-service va jusqu'à sa façade
+				ok(not _rects_overlap(r, _box_rect(Vector3(b["w"], 1, b["d"]), b["c"])), "%s : %s n'est pas sur la chaussée" % [id, _name_of(b)])
+		ok(genres.has("chaussee") and genres.has("trottoir") and genres.has("dalle") and genres.has("herbe"), "%s : chaussée, trottoirs, allées, herbe" % id)
+		var ville: Dictionary = Towns.VILLES[id]
+		ok((ville["rues"] as Array).size() >= 3, "%s : des rues transversales" % id)
+		for r: Array in ville["rues"]:
+			ok(absf(float(r[0])) < Towns.DEMI - 6.0 and absf(float(r[1])) == 1.0, "%s : rue transversale dans la ville" % id)
+		# Le grand bâtiment est derrière sa place.
+		var place: Dictionary = ville["place"]
+		var cle: Dictionary = batis[batis.size() - 1]
+		ok(cle["kind"] == z["cle"], "%s : le grand bâtiment ferme la liste" % id)
+		var cc: Vector3 = cle["c"]
+		ok(signf(cc.z) == float(place["cote"]) and cc.x - cx > float(place["x0"]) and cc.x - cx < float(place["x1"]), "%s : la place est devant le grand bâtiment" % id)
+		# Clôtures et mobilier : dans la zone, hors des bâtiments, hors du pas des portes.
+		var solides: Array = Layout.street_solids(id)
+		ok(solides.size() > 60, "%s : des clôtures et du mobilier de rue (%d volumes)" % [id, solides.size()])
+		var types := {}
+		for o: Dictionary in plan["objets"]:
+			types[o["t"]] = int(types.get(o["t"], 0)) + 1
+			ok(int(o["rot"]) == 0 or int(o["rot"]) == 1, "%s : %s posé droit ou en travers" % [id, o["t"]])
+		ok(types.get("lampadaire", 0) >= 6 and types.get("voiture", 0) >= 4 and types.get("arbre", 0) >= 4, "%s : lampadaires, voitures, arbres (%s)" % [id, str(types)])
+		ok(types.get("abribus", 0) == 1 and types.get("banc", 0) + types.get("poubelle", 0) >= 3, "%s : un abribus, des bancs et des poubelles" % id)
+		var mal := 0
+		for sv: Array in solides:
+			var r := _box_rect(sv[0], sv[1])
+			if not rect.encloses(r) or absf((sv[1] as Vector3).y - (sv[0] as Vector3).y / 2.0) > 0.001:
+				mal += 1
+			for b: Dictionary in batis:
+				if _rects_overlap(r, _box_rect(Vector3(float(b["w"]) + Layout.WALL, 1, float(b["d"]) + Layout.WALL), b["c"])):
+					mal += 1
+				# Un couloir libre de la porte jusqu'à la rue.
+				var seuil := Layout.doorstep(b, 0.0)
+				var dehors := Layout.doorstep(b, 2.2)
+				if _rects_overlap(r, Rect2(seuil.x - 0.9, minf(seuil.z, dehors.z), 1.8, 2.2)):
+					mal += 1
+			_checks += 1
+		ok(mal == 0, "%s : aucun volume de rue hors zone, dans un bâtiment ou devant une porte (%d défauts)" % [id, mal])
+		# Les deux bouts de la route restent ouverts : on traverse la ville à pied.
+		var nav := _zone_grid(z)
+		var traverse: PackedVector3Array = nav.path(Vector3(cx - Towns.DEMI + 1.0, 0, 0), Vector3(cx + Towns.DEMI - 1.0, 0, 0))
+		ok(not traverse.is_empty() and _path_length(Vector3(cx - Towns.DEMI + 1.0, 0, 0), traverse) < 2.0 * Towns.DEMI + 12.0, "%s : la route traverse la ville, épaves comprises" % id)
+		for cote: float in [1.0, -1.0]:
+			var derriere := Vector3(cx, 0, cote * (Towns.RUE_Z0 + Towns.RUE_Z1) / 2.0)
+			ok(not nav.path(Vector3(cx, 0, 0), nav.nearest_free(derriere)).is_empty(), "%s : on rejoint la rue de derrière (%s)" % [id, "nord" if cote > 0.0 else "sud"])
+
+		# Les intérieurs : cloisons dans les murs, meubles hors des cloisons, places hors des cloisons.
+		for b: Dictionary in batis:
+			var nom := _name_of(b)
+			ok(b.has("plan") and Towns.PLANS.has(b["plan"]) and Towns.PLANS[b["plan"]]["genre"] == b["kind"], "%s : construit sur un plan connu" % nom)
+			var dedans := _box_rect(Vector3(float(b["w"]), 1, float(b["d"])), b["c"])
+			var cloisons: Array = Layout.partitions(b)
+			for cl: Array in cloisons:
+				ok(dedans.encloses(_box_rect(cl[0], cl[1])), "%s : cloison entre les murs" % nom)
+				ok((cl[0] as Vector3).y == Layout.HOUSE_H and minf((cl[0] as Vector3).x, (cl[0] as Vector3).z) < 0.2, "%s : cloison mince, du sol au plafond" % nom)
+				for f: Dictionary in Layout.furniture(b):
+					ok(not _rects_overlap(_box_rect(cl[0], cl[1]), _box_rect(f["size"], f["pos"])), "%s : %s ne traverse pas une cloison" % [nom, f.get("var", f["type"])])
+				for n in 6:
+					var place_n := Layout.standing_spot(b, n)
+					ok(not _box_rect(cl[0], cl[1]).grow(0.3).has_point(Vector2(place_n.x, place_n.z)), "%s : place n° %d à l'écart des cloisons" % [nom, n])
+				for s: Vector3 in Layout.loot_spots(b):
+					ok(s.y > 0.0 or not _box_rect(cl[0], cl[1]).grow(0.15).has_point(Vector2(s.x, s.z)), "%s : pas de butin sous une cloison" % nom)
+			if b["kind"] in ["maison", "immeuble"]:
+				ok(cloisons.size() >= 2, "%s : un logement a plusieurs pièces" % nom)
+			ok(Layout.loot_tables(b).size() == Layout.loot_spots(b).size(), "%s : une table de butin par endroit" % nom)
+	ok(villes == 4, "quatre villes")
+	# Les villes ne sont pas des copies : ni les mêmes bâtiments, ni la même place.
+	var signatures := {}
+	for id: String in Towns.VILLES:
+		var genres := []
+		for b: Dictionary in Layout.buildings():
+			if b["zone"] == id:
+				genres.append(b["plan"])
+		signatures[str(genres)] = true
+		signatures[str(Towns.VILLES[id]["place"]["genre"])] = true
+	ok(signatures.size() == 8, "quatre villes différentes, quatre places différentes")
+	for piece: String in Layout.BUTIN_PIECES:
+		for e: Array in Layout.BUTIN_PIECES[piece]:
+			ok(Items.TYPES.has(e[0]) and not Items.TYPES.get(e[0], {}).has("fixe") and int(e[1]) > 0, "butin de « %s » : objet qui existe (« %s »)" % [piece, e[0]])
+	for nom: String in Towns.PLANS:
+		for m: Array in Towns.PLANS[nom]["meubles"]:
+			ok(Towns.MEUBLES.has(m[0]), "plan « %s » : meuble connu (« %s »)" % [nom, m[0]])
+			ok(m.size() < 5 or Layout.BUTIN_PIECES.has(m[4]), "plan « %s » : pièce connue" % nom)
 	return true
 
 
@@ -1278,9 +1419,28 @@ func _zone_grid(zone: Dictionary) -> RefCounted:
 		var p: Vector3 = d["pos"]
 		if rect.has_point(Vector2(p.x, p.z)):
 			portes.append(p)
+	solides.append_array(Layout.street_solids(zone["id"]))
 	var nav := NavGrid.new()
 	nav.build(rect, solides, portes)
 	return nav
+
+
+## Le point de l'intérieur du bâtiment le plus proche de "cible" où l'on arrive à pied depuis
+## "depart" (cherché autour de la cible, tous les 20 cm). Très loin s'il n'y en a pas.
+func _reachable_near(nav: RefCounted, b: Dictionary, depart: Vector3, cible: Vector3) -> Vector3:
+	var best := Vector3(cible.x + 1000.0, 0.0, cible.z)
+	var dmin := INF
+	for i in range(-9, 10):
+		for j in range(-9, 10):
+			var p := Vector3(cible.x + 0.2 * i, 0.0, cible.z + 0.2 * j)
+			var d := _flat_distance(p, cible)
+			if d >= dmin or not Layout.inside(b, p) or not nav.is_free(p):
+				continue
+			if _flat_distance(p, depart) > 0.5 and nav.path(depart, p).is_empty():
+				continue
+			dmin = d
+			best = p
+	return best
 
 
 func test_navgrid_world() -> bool:
@@ -1296,6 +1456,7 @@ func test_navgrid_world() -> bool:
 			var porte: Vector3 = Layout.doors()[int(b["id"])]["pos"]
 			ok(nav.is_free(seuil) and nav.is_free(porte), "%s : seuil et porte libres" % nom)
 			ok(nav.line_free(seuil, Layout.doorstep(b, -1.2)), "%s : on passe la porte tout droit" % nom)
+			ok(nav.is_free(Layout.doorstep(b, -1.2)), "%s : un pas derrière la porte, la place est libre" % nom)
 			# La carte compte par cases de 40 cm : une place libre peut tomber dans une case
 			# entamée par un meuble voisin, mais alors la case d'à côté est libre.
 			var coince := 0
@@ -1313,11 +1474,18 @@ func test_navgrid_world() -> bool:
 			ok(chemin[chemin.size() - 1].distance_to(dedans) < 0.6, "%s : le chemin mène à l'intérieur" % nom)
 			ok(_path_clear(nav, rue, chemin), "%s : le chemin ne traverse ni mur ni meuble" % nom)
 			ok(_path_distance(rue, chemin, porte) < Layout.DOOR_W / 2.0, "%s : le chemin passe par la porte (à %.2f m de son milieu)" % [nom, _path_distance(rue, chemin, porte)])
-			ok(not nav.line_free(Layout.doorstep(b, 2.0) + Vector3(2.5, 0, 0), dedans + Vector3(2.5, 0, 0)), "%s : pas de passage à travers la façade" % nom)
+			# À côté de la porte, vers le milieu de la façade : c'est le mur.
+			var a_cote := Vector3(-2.5 if float(b["px"]) > 0.0 else 2.5, 0, 0)
+			ok(not nav.line_free(Layout.doorstep(b, 1.4) + a_cote, Layout.doorstep(b, -1.0) + a_cote), "%s : pas de passage à travers la façade" % nom)
 			# Et jusqu'à chaque meuble où l'on pose le butin.
 			for f: Dictionary in Layout.furniture(b):
-				var devant: Vector3 = nav.nearest_free(f["pos"])
-				ok(nav.is_free(devant) and Layout.inside(b, devant) and not nav.path(dedans, devant).is_empty(), "%s : on atteint %s" % [nom, f["type"]])
+				var devant := _reachable_near(nav, b, dedans, f["pos"])
+				var portee := minf((f["size"] as Vector3).x, (f["size"] as Vector3).z) / 2.0 + 0.9
+				ok(_flat_distance(devant, f["pos"]) < portee, "%s : on atteint %s (au plus près : %.2f m)" % [nom, f.get("var", f["type"]), _flat_distance(devant, f["pos"])])
+			# Et jusqu'à chaque objet : à portée de main d'un endroit où l'on arrive à pied.
+			for s: Vector3 in Layout.loot_spots(b):
+				var pres := _reachable_near(nav, b, dedans, s)
+				ok(_flat_distance(pres, s) < 1.1, "%s : on atteint le butin posé en %s (au plus près : %.2f m)" % [nom, s, _flat_distance(pres, s)])
 	# Chez les joueurs : les places de départ sont libres, et on sort jusqu'à la batte d'en face.
 	var tilleuls := _zone_grid(Layout.zones()[0])
 	for id in range(1, 9):
@@ -1411,14 +1579,18 @@ func test_population_start() -> bool:
 		var n := int(par_batiment.get(int(b["id"]), 0))
 		if int(b["id"]) == Layout.PLAYER_HOME:
 			ok(n == 0, "personne chez les joueurs")
-		elif b["kind"] == "maison":
-			ok(n == 2 or n == 3, "%s : deux ou trois habitants (%d)" % [_name_of(b), n])
-		elif b["kind"] == "magasin":
-			ok(n == 1, "%s : un épicier" % _name_of(b))
-		elif b["kind"] == "station":
-			ok(n == 2, "%s : deux employés" % _name_of(b))
 		else:
-			ok(n == 4, "%s : quatre personnes" % _name_of(b))
+			var prevus: Array = Layout.residents(b)
+			ok(n >= int(prevus[0]) and n <= int(prevus[1]) and n >= 1 and n <= 6, "%s : de %d à %d personnes (%d)" % [_name_of(b), prevus[0], prevus[1], n])
+			if b["kind"] == "maison" and not b.has("plan"):
+				ok(n == 2 or n == 3, "%s : deux ou trois habitants (%d)" % [_name_of(b), n])
+			elif b["kind"] == "magasin":
+				ok(n == 1, "%s : un épicier" % _name_of(b))
+			elif b["kind"] == "station":
+				ok(n == 2, "%s : deux employés" % _name_of(b))
+			elif Layout.BATIMENTS_CLES.has(b["kind"]):
+				ok(n == 4, "%s : quatre personnes" % _name_of(b))
+	ok(pop.actors.size() < 400, "moins de quatre cents habitants dans la vallée (%d)" % pop.actors.size())
 	# La part de contaminés : une minorité aux Tilleuls, davantage dans les villes, jamais zéro.
 	for zone: String in par_zone:
 		ok(int(malades_zone.get(zone, 0)) >= 1, "%s : au moins un contaminé au départ" % zone)
@@ -1532,7 +1704,7 @@ func test_population_epidemic() -> bool:
 		var a: Dictionary = pop.actors[id]
 		ok(Population.KINDS.has(a["kind"]) and Population.MODES.has(a["mode"]), "fiche %d : genre et mode connus (%s, %s)" % [int(id), a["kind"], a["mode"]])
 		var p: Vector3 = a["pos"]
-		ok(absf(p.x) <= Layout.WORLD_X + 200.0 and absf(p.z) <= Layout.ZONE_DEPTH and p.y == 0.0, "fiche %d : reste dans la vallée, au sol" % int(id))
+		ok(absf(p.x) <= Layout.WORLD_X + 200.0 and absf(p.z) <= Towns.PROFONDEUR and p.y == 0.0, "fiche %d : reste dans la vallée, au sol" % int(id))
 		if a["kind"] == "civil":
 			ok((a["sante"] == "mort") == (a["mode"] == "dead"), "fiche %d : mort ou vivant, pas les deux" % int(id))
 	return true
@@ -1938,4 +2110,287 @@ func test_population_pets() -> bool:
 	var terre: Vector3 = nina["pos"]
 	_run_pop(chats, 0.0, 60.0, 15.0, suit, "survie")
 	ok(nina["pos"] == terre, "terré, il ne suit plus son maître")
+	return true
+
+
+# --- Inventaire à poches, sacs, poids ---
+
+## Un objet d'inventaire pour les tests.
+func _inv_item(uid: int, type: String, slot: String, dans := -1, poche := 0, x := 0, y := 0, rot := false) -> Dictionary:
+	return {"uid": uid, "type": type, "slot": slot, "dans": dans, "poche": poche, "x": x, "y": y, "rot": rot, "etat": Items.new_state(type)}
+
+
+func test_grid_pockets() -> bool:
+	# Les contenants sont bien décrits.
+	for type: String in Items.CONTENANTS:
+		var c: Dictionary = Items.CONTENANTS[type]
+		ok(type == "pantalon" or Items.TYPES.has(type), "%s : un contenant est un objet (sauf le pantalon)" % type)
+		ok(c.has("nom") and c.has("place") and float(c.get("confort", 0.0)) > 0.0, "%s : nom, place, confort" % type)
+		ok(not (c["poches"] as Array).is_empty(), "%s : au moins une poche" % type)
+		for p: Dictionary in c["poches"]:
+			var cases: Vector2i = p["cases"]
+			ok(p["nom"] != "" and cases.x >= 1 and cases.y >= 1, "%s : poche nommée, d'au moins une case" % type)
+			ok(not p.get("sangle", false) or float(p.get("long", 0.0)) > 0.0, "%s : une sangle tient du long" % type)
+		if Items.TYPES.has(type) and c["place"] != "":
+			ok(Items.is_bag(type) and Items.is_wearable(type) and not Items.is_clothing(type), "%s : un sac se porte, sans être un vêtement" % type)
+	ok(Items.is_container("veste") and Items.is_clothing("veste") and not Items.is_bag("veste"), "la veste a des poches")
+	ok(not Items.is_container("pull") and not Items.is_container("conserve"), "ni le pull ni une conserve n'ont de poches")
+	var sacs := 0
+	for type: String in Items.CONTENANTS:
+		if Items.TYPES.has(type) and Items.is_bag(type):
+			sacs += 1
+	ok(sacs >= 5, "au moins cinq modèles de sacs (%d)" % sacs)
+
+	# Sans sac : le pantalon seul, deux poches d'une case sur deux.
+	var nu: Array = []
+	ok(Grid.containers(nu).size() == 1 and Grid.containers(nu)[0]["type"] == "pantalon", "sans rien : le pantalon seulement")
+	ok(Grid.can_place(nu, "conserve", Grid.PANTALON, 0, 0, 0, false), "une conserve dans la poche gauche")
+	ok(Grid.can_place(nu, "eau", Grid.PANTALON, 1, 0, 0, false), "une bouteille debout dans la poche droite")
+	ok(not Grid.can_place(nu, "eau", Grid.PANTALON, 1, 0, 0, true), "pas couchée : la poche est trop étroite")
+	ok(not Grid.can_place(nu, "conserve", Grid.PANTALON, 2, 0, 0, false), "pas de troisième poche")
+	ok(not Grid.can_place(nu, "conserve", Grid.PANTALON, 0, 0, 2, false), "pas hors de la poche")
+	ok(not Grid.can_place(nu, "conserve", Grid.PANTALON, 0, -1, 0, false), "pas de case négative")
+	ok(not Grid.can_place(nu, "conserve", 42, 0, 0, 0, false), "pas dans un contenant qu'on n'a pas")
+	ok(not Grid.can_place(nu, "inconnu", Grid.PANTALON, 0, 0, 0, false), "pas un objet qui n'existe pas")
+	ok(Grid.find_spot(nu, "casserole").is_empty(), "une casserole ne tient dans aucune poche de pantalon")
+	for long: String in ["batte", "hache", "planche", "lance", "baton", "batte_cloutee", "lance_couteau"]:
+		ok(Grid.is_long(long), "%s : objet long" % long)
+		ok(Grid.find_spot(nu, long).is_empty(), "%s : ne rentre dans aucune poche" % long)
+	ok(not Grid.is_long("couteau") and not Grid.is_long("scie"), "un couteau, une scie ne sont pas « longs »")
+
+	# Chevauchement, par poche.
+	var inv: Array = [_inv_item(1, "conserve", "poche", Grid.PANTALON, 0, 0, 0)]
+	ok(not Grid.can_place(inv, "conserve", Grid.PANTALON, 0, 0, 0, false), "case prise")
+	ok(Grid.can_place(inv, "conserve", Grid.PANTALON, 0, 0, 1, false), "case d'en dessous libre")
+	ok(Grid.can_place(inv, "conserve", Grid.PANTALON, 1, 0, 0, false), "l'autre poche n'est pas gênée")
+	ok(not Grid.can_place(inv, "eau", Grid.PANTALON, 0, 0, 0, false), "la bouteille chevaucherait la conserve")
+	ok(Grid.can_place(inv, "conserve", Grid.PANTALON, 0, 0, 0, false, 1), "un objet ne se gêne pas lui-même")
+	var spot := Grid.find_spot(inv, "eau")
+	ok(spot == {"dans": Grid.PANTALON, "poche": 1, "x": 0, "y": 0, "rot": false}, "la bouteille trouve la poche droite (%s)" % [spot])
+
+	# La veste portée ajoute ses poches ; rangée ou posée, non.
+	inv.append(_inv_item(2, "veste", "porte"))
+	ok(Grid.containers(inv).size() == 2, "pantalon et veste")
+	ok(Grid.can_place(inv, "livre", 2, 0, 0, 0, false), "un livre dans une poche de veste")
+	ok(Grid.can_place(inv, "montre", 2, 2, 0, 0, false) and not Grid.can_place(inv, "livre", 2, 2, 0, 0, false), "la poche intérieure : une montre, pas un livre")
+	ok(Grid.find_spot(inv, "casserole").is_empty() and Grid.find_spot(inv, "seau").is_empty(), "ni casserole ni seau dans les poches : il faut un sac, ou une main")
+	ok(Grid.find_spot(inv, "pain").get("rot", false) == true, "un pain tient dans une poche, glissé debout")
+	ok(not Grid.can_place(inv, "veste", 2, 0, 0, 0, false, 2), "une veste ne se range pas dans sa propre poche")
+	inv.append(_inv_item(3, "pomme", "poche", 2, 0, 0, 0))
+	ok(Grid.contents(inv, 2).size() == 1 and Grid.contents(inv, Grid.PANTALON).size() == 1, "contenu par contenant")
+
+	# Les mains.
+	ok(Grid.free_hand(inv) == "main2", "la main gauche d'abord")
+	inv.append(_inv_item(4, "planche", "main2"))
+	ok(Grid.free_hand(inv) == "main" and Grid.held(inv, "main2")["type"] == "planche", "puis la droite")
+	inv.append(_inv_item(5, "batte", "main"))
+	ok(Grid.free_hand(inv) == "", "deux mains, pas trois")
+
+	# Recevoir un objet : arme en main droite, sinon poche, sinon main, sinon rien.
+	var recu: Array = []
+	var e := _inv_item(10, "couteau", "poche")
+	ok(Grid.place_new(recu, e) and e["slot"] == "main", "une arme va dans la main droite vide")
+	recu.append(e)
+	e = _inv_item(11, "marteau", "poche")
+	ok(Grid.place_new(recu, e) and e["slot"] == "poche" and int(e["dans"]) == Grid.PANTALON, "la suivante dans une poche")
+	recu.append(e)
+	e = _inv_item(12, "veste", "poche")
+	ok(Grid.place_new(recu, e, false, true) and e["slot"] == "porte", "un vêtement reçu s'enfile")
+	recu.append(e)
+	e = _inv_item(13, "veste", "poche")
+	ok(Grid.place_new(recu, e, false, true) and e["slot"] != "porte", "pas deux vestes l'une sur l'autre")
+	e = _inv_item(14, "planche", "poche")
+	ok(Grid.place_new(recu, e) and e["slot"] == "main2", "une planche : dans la main libre")
+	recu.append(e)
+	e = _inv_item(15, "planche", "poche")
+	ok(not Grid.place_new(recu, e), "une deuxième planche : plus de main")
+	e = _inv_item(16, "seau", "poche")
+	ok(not Grid.place_new([], e, false, false, false), "sans les mains, un seau ne va nulle part sans sac")
+	return true
+
+
+func test_grid_bags() -> bool:
+	var inv: Array = []
+	var sac := _inv_item(1, "sac_ecole", "poche")
+	ok(Grid.place_new(inv, sac) and sac["slot"] == "porte", "un sac ramassé s'enfile si le dos est libre")
+	inv.append(sac)
+	ok(Grid.has_backpack(inv), "sac sur le dos")
+	var autre := _inv_item(2, "sac_rando", "poche")
+	ok(Grid.wear_error(inv, autre) != "", "pas deux sacs sur le dos")
+	ok(Grid.place_new(inv, autre) and autre["slot"] == "poche" and int(autre["dans"]) == 1, "le second, vide, se plie dans le premier")
+	var banane := _inv_item(3, "banane", "poche")
+	ok(Grid.wear_error(inv, banane) == "", "une banane en plus du sac à dos : oui")
+	banane["slot"] = "porte"
+	inv.append(banane)
+	ok(Grid.wear_error(inv, _inv_item(4, "banane", "poche")) != "", "pas deux bananes")
+	var ordre := []
+	for c: Dictionary in Grid.containers(inv):
+		ordre.append(c["type"])
+	ok(ordre == ["pantalon", "banane", "sac_ecole"], "ordre de rangement : pantalon, banane, sac (%s)" % [ordre])
+
+	# Compartiments de tailles différentes.
+	ok(Grid.can_place(inv, "casserole", 1, 0, 2, 2, false), "casserole au fond du compartiment principal")
+	ok(not Grid.can_place(inv, "casserole", 1, 0, 3, 3, false), "pas à cheval sur le bord")
+	ok(Grid.can_place(inv, "scie", 1, 0, 0, 0, false), "une scie tient debout dans le sac d'écolier")
+	ok(not Grid.can_place(inv, "scie", 1, 1, 0, 0, false) and Grid.can_place(inv, "scie", 1, 1, 0, 0, true), "dans la poche avant, seulement couchée")
+	ok(Grid.find_spot_in(inv, "batte", 1).is_empty(), "une batte ne rentre pas dans un sac d'écolier")
+	ok(Grid.find_spot(inv, "batte").is_empty(), "ni ailleurs sur soi")
+
+	# Les objets longs : sangles du sac de randonnée, fond du sac de sport.
+	var rando: Array = [_inv_item(1, "sac_rando", "porte")]
+	var sangle := -1
+	for i in Grid.pockets("sac_rando").size():
+		if Grid.pockets("sac_rando")[i].get("sangle", false):
+			sangle = i
+	ok(sangle >= 0, "le sac de randonnée a des sangles")
+	for long: String in ["batte", "hache", "planche", "lance", "lance_couteau", "baton"]:
+		var s := Grid.find_spot(rando, long)
+		ok(not s.is_empty() and int(s["poche"]) == sangle, "%s : sous les sangles du sac de randonnée" % long)
+	ok(not Grid.can_place(rando, "conserve", 1, sangle, 0, 0, false), "on ne sangle pas une conserve")
+	ok(not Grid.can_place(rando, "batte", 1, 0, 0, 0, false), "une batte ne rentre pas dans le compartiment principal")
+	rando.append(_inv_item(2, "batte", "poche", 1, sangle, 0, 0))
+	ok(Grid.find_spot(rando, "hache").is_empty(), "une seule chose sous les sangles")
+	var sport: Array = [_inv_item(1, "sac_sport", "porte")]
+	ok(not Grid.find_spot(sport, "batte").is_empty() and not Grid.find_spot(sport, "hache").is_empty(), "une batte, une hache tiennent dans un sac de sport")
+	ok(Grid.find_spot(sport, "lance").is_empty() and Grid.find_spot(sport, "baton").is_empty(), "pas une lance ni un bâton : trop longs")
+	var milit: Array = [_inv_item(1, "sac_militaire", "porte")]
+	milit.append(_inv_item(2, "hache", "poche", 1, 5, 0, 0))
+	ok(not Grid.find_spot(milit, "batte").is_empty(), "le sac militaire a deux sangles")
+
+	# Un sac tenu à la main reste ouvert ; rangé, non.
+	var tenu: Array = [_inv_item(1, "sac_ecole", "main2")]
+	ok(Grid.container_type(tenu, 1) == "sac_ecole" and Grid.can_place(tenu, "pain", 1, 0, 0, 0, false), "on range dans un sac tenu à la main")
+	tenu[0]["slot"] = "poche"
+	ok(Grid.container_type(tenu, 1) == "" and not Grid.can_place(tenu, "pain", 1, 0, 0, 0, false), "pas dans un sac plié dans une poche")
+
+	# Un sac plein ne se range pas ; posé, il garde son contenu ; repris, il le rend.
+	inv = [_inv_item(1, "sac_ecole", "porte"), _inv_item(2, "sac_rando", "main2"),
+		_inv_item(3, "conserve", "poche", 2, 0, 1, 1), _inv_item(4, "eau", "poche", 2, 3, 0, 0, false), _inv_item(5, "pain", "poche", 1, 0, 0, 0)]
+	inv[3]["etat"]["q"] = 2
+	ok(Grid.find_spot(inv, "sac_rando", 2).is_empty(), "un sac plein ne se plie pas dans un autre")
+	ok(not Grid.can_place(inv, "sac_rando", 1, 0, 0, 0, false, 2), "refusé aussi case par case")
+	var plein := _inv_item(9, "sac_rando", "poche")
+	ok(Grid.place_new(inv, plein, true) and plein["slot"] == "main", "un sac plein ramassé, dos pris : dans la main qui reste")
+	var contenu := Grid.pack(inv, 2)
+	ok(contenu.size() == 2 and inv.size() == 3, "poser le sac emporte ses deux objets, pas le pain de l'autre sac")
+	ok(Grid.contents(inv, 2).is_empty() and Grid.contents(inv, 1).size() == 1, "l'inventaire ne les a plus")
+	var eau_posee := {}
+	for c: Dictionary in contenu:
+		ok(not c.has("slot") and not c.has("dans") and c.has("poche"), "le contenu gardé ne dit que sa poche et sa case")
+		if c["type"] == "eau":
+			eau_posee = c
+	ok(int(eau_posee.get("etat", {}).get("q", 0)) == 2 and int(eau_posee["poche"]) == 3, "la bouteille entamée garde son état et sa place")
+	var lui: Array = [_inv_item(2, "sac_rando", "porte")]
+	Grid.unpack(lui, 2, contenu)
+	ok(lui.size() == 3 and Grid.contents(lui, 2).size() == 2, "un autre le ramasse avec ce qu'il contient")
+	var eau := Grid.find(lui, 4)
+	ok(eau["slot"] == "poche" and int(eau["dans"]) == 2 and int(eau["poche"]) == 3 and int(eau["etat"]["q"]) == 2, "tout est à la même place")
+	ok(not Grid.can_place(lui, "conserve", 2, 0, 1, 1, false) and Grid.can_place(lui, "conserve", 2, 0, 0, 0, false), "et occupe bien ses cases")
+	return true
+
+
+func test_grid_weight() -> bool:
+	# Des poids réalistes.
+	near(Items.weight("eau", {"q": 4}), 1.05, 0.001, "une bouteille pleine : un kilo")
+	ok(Items.weight("eau", {"q": 1}) < 0.4 and Items.weight("eau", {"q": 1}) > Items.weight("bouteille"), "presque vide : presque rien, mais plus que vide")
+	ok(Items.weight("essence", {"q": 2}) > Items.weight("essence", {"q": 1}), "un bidon se vide et s'allège")
+	ok(Items.weight("clous", {"q": 1}) < Items.weight("clous", {"q": 12}), "des clous en moins, du poids en moins")
+	ok(Items.weight("centrifugeuse") > Items.weight("hache") and Items.weight("hache") > Items.weight("couteau"), "centrifugeuse > hache > couteau")
+	ok(Items.weight("feu") == 0.0, "ce qui est fixe ne se porte pas")
+	ok(Items.weight("sac_militaire") > Items.weight("banane"), "un grand sac pèse déjà à vide")
+	ok(Items.weight_word(0.02) != Items.weight_word(0.4) and Items.weight_word(0.4) != Items.weight_word(3.0) and Items.weight_word(3.0) != Items.weight_word(8.0), "des mots différents du plus léger au plus lourd")
+	for mot: String in [Items.weight_word(0.0), Items.weight_word(1.0), Items.weight_word(50.0)]:
+		ok(mot != "" and not mot.contains("kg") and mot == mot.strip_edges(), "le poids se dit en mots (« %s »)" % mot)
+
+	# Ce qu'on porte, et ce qu'on en sent.
+	var inv: Array = [_inv_item(1, "sac_ecole", "porte"), _inv_item(2, "eau", "poche", 1, 0, 0, 0), _inv_item(3, "conserve", "poche", Grid.PANTALON, 0, 0, 0)]
+	near(Grid.carried_weight(inv), 0.6 + 1.05 + 0.45, 0.001, "poids porté : la somme")
+	near(Grid.weight_of(inv, inv[0]), 0.6 + 1.05, 0.001, "poids d'un sac : lui et ce qu'il contient")
+	near(Grid.weight_packed("sac_ecole", {"contenu": Grid.pack(inv.duplicate(), 1)}), 0.6 + 1.05, 0.001, "pareil une fois posé")
+	near(Grid.felt_weight(inv), 0.6 + 1.05 + 0.45, 0.001, "sac d'écolier : ni mieux ni pire")
+	var en_main: Array = [_inv_item(1, "sac_ecole", "main2"), _inv_item(2, "eau", "poche", 1, 0, 0, 0)]
+	var sur_dos: Array = [_inv_item(1, "sac_ecole", "porte"), _inv_item(2, "eau", "poche", 1, 0, 0, 0)]
+	ok(Grid.felt_weight(en_main) > Grid.felt_weight(sur_dos), "le même sac pèse plus à bout de bras que sur le dos")
+	var rando: Array = [_inv_item(1, "sac_rando", "porte"), _inv_item(2, "essence", "poche", 1, 0, 0, 0)]
+	var sport: Array = [_inv_item(1, "sac_sport", "porte"), _inv_item(2, "essence", "poche", 1, 0, 0, 0)]
+	ok(Grid.felt_weight(rando) < Grid.felt_weight(sport), "un sac de randonnée soulage, un sac de sport non")
+	ok(Grid.felt_weight([_inv_item(1, "veste", "porte")]) < Items.weight("veste"), "une veste portée pèse moins que dans les bras")
+
+	# L'encombrement : progressif, jamais un mur, selon la carrure.
+	var normal := {"traits": [], "metier": "employe"}
+	var costaud := {"traits": ["costaud"], "metier": "employe"}
+	var chetif := {"traits": ["chetif"], "metier": "employe"}
+	ok(Traits.TRAITS["costaud"]["cout"] > 0 and Traits.TRAITS["chetif"]["cout"] < 0, "costaud coûte, chétif rapporte")
+	ok(Body.burden(0.0, normal) == 0.0 and Body.burden(Body.CHARGE_LIBRE, normal) == 0.0, "peu de choses : on ne sent rien")
+	near(Body.burden(Body.CHARGE_MAX, normal), 1.0, 0.001, "à la charge maximale : 1")
+	var avant := -1.0
+	var vitesse_avant := 2.0
+	for kg in range(0, 61, 3):
+		var c := Body.burden(float(kg), normal)
+		ok(c >= avant, "%d kg : la charge ne baisse jamais" % kg)
+		avant = c
+		var ef: Dictionary = Body.apply_burden({"vitesse": 1.0, "endurance": 1.0}, c)
+		ok(float(ef["vitesse"]) <= vitesse_avant and float(ef["vitesse"]) > 0.25, "%d kg : on ralentit peu à peu, sans jamais s'arrêter (%.2f)" % [kg, float(ef["vitesse"])])
+		ok(float(ef["endurance"]) > 0.25 and float(ef["endurance"]) <= 1.0, "%d kg : le souffle baisse sans s'annuler" % kg)
+		ok(vitesse_avant == 2.0 or vitesse_avant - float(ef["vitesse"]) < 0.12, "%d kg : pas de marche d'escalier" % kg)
+		vitesse_avant = float(ef["vitesse"])
+	ok(Body.burden(20.0, costaud) < Body.burden(20.0, normal) and Body.burden(20.0, normal) < Body.burden(20.0, chetif), "costaud < normal < chétif pour vingt kilos")
+	var leger: Dictionary = Body.apply_burden({"vitesse": 0.85, "endurance": 0.7}, 0.0)
+	ok(leger["vitesse"] == 0.85 and leger["endurance"] == 0.7 and leger["charge"] == 0.0, "sans charge, rien ne change")
+	var lourd: Dictionary = Body.apply_burden({"vitesse": 1.0, "endurance": 1.0}, 1.0)
+	near(float(lourd["vitesse"]), 0.55, 0.001, "chargé à bloc : un peu plus de la moitié de sa vitesse")
+	ok(float(lourd["endurance"]) < 0.5, "et le souffle court")
+
+	# Les mots : rien tant qu'on ne sent rien, jamais de chiffre.
+	ok(Body.burden_words(0.0, true) == "" and Body.burden_words(0.1, false) == "", "léger : pas un mot")
+	var vus := {}
+	for c: float in [0.2, 0.5, 0.8, 1.1]:
+		for sac: bool in [true, false]:
+			var mot := Body.burden_words(c, sac)
+			ok(mot != "", "charge %.1f : un mot" % c)
+			vus[mot] = true
+			for chiffre: String in "0123456789":
+				ok(not mot.contains(chiffre), "« %s » : pas de chiffre" % mot)
+	ok(vus.size() >= 5, "des mots qui changent avec la charge")
+	ok(Body.burden_words(0.5, true).contains("sac") and not Body.burden_words(0.5, false).contains("sac"), "on ne parle du sac que si on en a un")
+	return true
+
+
+func test_grid_migration() -> bool:
+	# Un inventaire d'avant les poches : une grille 7x5, slot "sac".
+	var vieux := [
+		{"uid": 1, "type": "veste", "slot": "porte", "x": 0, "y": 0, "rot": false, "etat": {}},
+		{"uid": 2, "type": "couteau", "slot": "main", "x": 0, "y": 0, "rot": false, "etat": {"usure": 0.3}},
+		{"uid": 3, "type": "eau", "slot": "sac", "x": 0, "y": 0, "rot": false, "etat": {"q": 3, "eau": "sure"}},
+		{"uid": 4, "type": "conserve", "slot": "sac", "x": 1, "y": 0, "rot": false, "etat": {}},
+		{"uid": 5, "type": "casserole", "slot": "sac", "x": 2, "y": 0, "rot": false, "etat": {}},
+		{"uid": 6, "type": "casserole", "slot": "sac", "x": 4, "y": 0, "rot": false, "etat": {}},
+		{"uid": 7, "type": "batte", "slot": "sac", "x": 6, "y": 0, "rot": false, "etat": {}},
+		{"uid": 8, "type": "planche", "slot": "sac", "x": 0, "y": 2, "rot": true, "etat": {}},
+		{"uid": 9, "type": "seau", "slot": "sac", "x": 0, "y": 3, "rot": false, "etat": {}},
+		{"uid": 10, "type": "bache", "slot": "sac", "x": 2, "y": 3, "rot": false, "etat": {}},
+		{"uid": 11, "type": "objet_disparu", "slot": "sac", "x": 5, "y": 3, "rot": false, "etat": {}},
+	]
+	var r := Grid.migrate(vieux)
+	var garde: Array = r["garde"]
+	var tombe: Array = r["tombe"]
+	ok(garde.size() + tombe.size() == 10, "rien ne se perd, sauf ce qui n'existe plus (%d + %d)" % [garde.size(), tombe.size()])
+	ok(Grid.find(garde, 1)["slot"] == "porte", "la veste reste sur le dos")
+	ok(Grid.find(garde, 2)["slot"] == "main" and float(Grid.find(garde, 2)["etat"]["usure"]) == 0.3, "le couteau reste en main, avec son usure")
+	ok(Grid.find(garde, 3)["slot"] == "poche" and int(Grid.find(garde, 3)["etat"]["q"]) == 3, "la bouteille va dans une poche, entamée comme avant")
+	ok(not tombe.is_empty(), "sans sac, tout ne rentre plus : le reste tombe")
+	var ids := {}
+	for it: Dictionary in garde + tombe:
+		ok(not ids.has(int(it["uid"])), "aucun objet en double")
+		ids[int(it["uid"])] = true
+	# Ce qui est gardé est rangé selon les nouvelles règles.
+	for it: Dictionary in garde:
+		ok(it["slot"] in ["main", "main2", "porte", "poche"], "emplacement d'aujourd'hui (%s)" % it["slot"])
+		if it["slot"] == "poche":
+			var sans := garde.filter(func(o: Dictionary) -> bool: return o != it)
+			ok(Grid.can_place(sans, it["type"], int(it["dans"]), int(it["poche"]), int(it["x"]), int(it["y"]), it["rot"]), "%s : à une place valable" % it["type"])
+	ok(Grid.held(garde, "main2").size() > 0, "la main gauche, libre, sert aussi")
+	for it: Dictionary in tombe:
+		ok(Grid.find_spot(garde, it["type"]).is_empty(), "%s est tombé faute de place" % it["type"])
+	ok(Grid.migrate([])["garde"].is_empty() and Grid.migrate([])["tombe"].is_empty(), "inventaire vide : rien")
 	return true

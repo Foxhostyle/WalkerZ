@@ -303,6 +303,9 @@ func _refresh_state() -> void:
 		mots.append("La peur te serre le ventre")
 	if effets.get("myope", false):
 		mots.append("Sans tes lunettes, tout est flou au loin")
+	var charge := Body.burden_words(float(effets.get("charge", 0.0)), effets.get("sac", false))
+	if charge != "":
+		mots.append(charge)
 	_state.text = "\n".join(mots)
 
 

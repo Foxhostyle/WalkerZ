@@ -145,6 +145,17 @@ const TYPES := {
 		"taille": Vector3(0.3, 0.06, 0.25), "cases": Vector2i(2, 2), "vetement": {"isolation": 2.0, "pluie": 0.9}, "prix": 25},
 	"lunettes": {"nom": "Lunettes", "court": "Lunettes", "couleur": Color(0.15, 0.15, 0.15),
 		"taille": Vector3(0.14, 0.04, 0.05), "cases": Vector2i(1, 1), "vetement": {"isolation": 0.0, "pluie": 0.0}},
+	# --- Sacs : se portent sur le dos ou à la taille ; leurs compartiments sont dans CONTENANTS ---
+	"banane": {"nom": "Sacoche banane", "court": "Banane", "couleur": Color(0.55, 0.15, 0.2),
+		"taille": Vector3(0.3, 0.12, 0.1), "cases": Vector2i(2, 1), "prix": 12},
+	"sac_ecole": {"nom": "Sac d'écolier", "court": "Sac école", "couleur": Color(0.2, 0.3, 0.6),
+		"taille": Vector3(0.3, 0.42, 0.18), "cases": Vector2i(2, 2), "prix": 25},
+	"sac_sport": {"nom": "Sac de sport", "court": "Sac sport", "couleur": Color(0.12, 0.12, 0.14),
+		"taille": Vector3(0.6, 0.28, 0.28), "cases": Vector2i(3, 2), "prix": 30},
+	"sac_rando": {"nom": "Sac de randonnée", "court": "Sac rando", "couleur": Color(0.75, 0.4, 0.12),
+		"taille": Vector3(0.34, 0.62, 0.24), "cases": Vector2i(3, 3), "prix": 80},
+	"sac_militaire": {"nom": "Sac militaire", "court": "Sac milit", "couleur": Color(0.3, 0.33, 0.2),
+		"taille": Vector3(0.38, 0.66, 0.28), "cases": Vector2i(3, 3)},
 	# --- Lire ---
 	"livre": {"nom": "Livre", "court": "Livre", "couleur": Color(0.35, 0.2, 0.15),
 		"taille": Vector3(0.15, 0.04, 0.21), "cases": Vector2i(1, 2), "livre": true, "prix": 7},
@@ -159,6 +170,56 @@ const TYPES := {
 		"taille": Vector3(0.3, 0.25, 0.3), "cases": Vector2i(2, 2), "remede": true, "outil": ["centrifuge"]},
 	"remede": {"nom": "Remède", "court": "Remède", "couleur": Color(0.3, 0.9, 0.9),
 		"taille": Vector3(0.1, 0.22, 0.1), "cases": Vector2i(1, 2), "remede": true, "q": 6, "vide": ""},
+}
+
+## Ce qui a des poches. Chaque compartiment est une petite grille à lui.
+##   place   : où ça se porte ("dos", "taille") ; "" pour un vêtement (un seul de chaque sorte)
+##   confort : un sac bien fait répartit la charge ; le poids ressenti est divisé par ce nombre
+##   poches  : {nom, cases (largeur x hauteur)} ; "long" : longueur (m) du plus long objet qu'on
+##             peut y glisser (batte, planche…) ; "sangle" : ne tient que des objets longs
+## "pantalon" n'est pas un objet : tout le monde en porte un.
+const CONTENANTS := {
+	"pantalon": {"nom": "Pantalon", "place": "", "confort": 1.0, "poches": [
+		{"nom": "Gauche", "cases": Vector2i(1, 2)}, {"nom": "Droite", "cases": Vector2i(1, 2)}]},
+	"veste": {"nom": "Veste", "place": "", "confort": 1.0, "poches": [
+		{"nom": "Gauche", "cases": Vector2i(1, 2)}, {"nom": "Droite", "cases": Vector2i(1, 2)},
+		{"nom": "Intér.", "cases": Vector2i(1, 1)}]},
+	"impermeable": {"nom": "Imperméable", "place": "", "confort": 1.0, "poches": [
+		{"nom": "Ventrale", "cases": Vector2i(2, 1)}]},
+	"banane": {"nom": "Banane", "place": "taille", "confort": 1.0, "poches": [
+		{"nom": "Poche", "cases": Vector2i(3, 2)}, {"nom": "Devant", "cases": Vector2i(2, 1)}]},
+	"sac_ecole": {"nom": "Sac d'écolier", "place": "dos", "confort": 1.0, "poches": [
+		{"nom": "Principal", "cases": Vector2i(4, 4)}, {"nom": "Poche avant", "cases": Vector2i(3, 2)}]},
+	"sac_sport": {"nom": "Sac de sport", "place": "dos", "confort": 0.8, "poches": [
+		{"nom": "Principal", "cases": Vector2i(6, 3), "long": 1.0}, {"nom": "Poche de bout", "cases": Vector2i(2, 2)}]},
+	"sac_rando": {"nom": "Sac de randonnée", "place": "dos", "confort": 1.3, "poches": [
+		{"nom": "Principal", "cases": Vector2i(5, 5)}, {"nom": "Poche avant", "cases": Vector2i(3, 2)},
+		{"nom": "Rabat", "cases": Vector2i(3, 1)},
+		{"nom": "Côté g.", "cases": Vector2i(1, 3)}, {"nom": "Côté d.", "cases": Vector2i(1, 3)},
+		{"nom": "Sangles", "cases": Vector2i(1, 4), "long": 2.0, "sangle": true}]},
+	"sac_militaire": {"nom": "Sac militaire", "place": "dos", "confort": 1.2, "poches": [
+		{"nom": "Principal", "cases": Vector2i(6, 5)}, {"nom": "Poche avant", "cases": Vector2i(4, 2)},
+		{"nom": "Rabat", "cases": Vector2i(4, 1)},
+		{"nom": "Côté g.", "cases": Vector2i(1, 3)}, {"nom": "Côté d.", "cases": Vector2i(1, 3)},
+		{"nom": "Sangle g.", "cases": Vector2i(1, 4), "long": 2.0, "sangle": true},
+		{"nom": "Sangle d.", "cases": Vector2i(1, 4), "long": 2.0, "sangle": true}]},
+}
+
+## Poids en kilos d'un exemplaire plein. Ce qui se vide (bouteille, bidon) s'allège à mesure.
+## Un type absent de la table pèse selon la place qu'il prend (voir weight).
+const POIDS := {
+	"conserve": 0.45, "conserve_ouverte": 0.42, "boite_vide": 0.05, "pain": 0.4, "pomme": 0.15, "barre": 0.05,
+	"riz": 1.0, "riz_cuit": 1.6, "viande": 0.4, "viande_cuite": 0.3, "croquettes": 2.0,
+	"eau": 1.05, "bouteille": 0.04, "soda": 0.35, "alcool": 1.1,
+	"bandage": 0.05, "bandes": 0.05, "desinfectant": 0.15, "antibiotiques": 0.03, "thermometre": 0.02,
+	"couteau": 0.2, "ouvre_boite": 0.1, "marteau": 0.6, "scie": 0.5, "hache": 1.8, "allumettes": 0.02, "briquet": 0.02,
+	"lampe": 0.3, "piles": 0.1, "radio": 0.5, "montre": 0.06, "telephone": 0.18, "corde": 0.8, "ruban": 0.15,
+	"clous": 0.5, "planche": 2.5, "baton": 0.6, "tissu": 0.2, "casserole": 0.9, "casserole_eau": 2.9, "bache": 1.2,
+	"seau": 0.6, "fil": 0.02, "essence": 4.5, "alarme": 0.4,
+	"batte": 0.9, "batte_cloutee": 1.0, "lance": 0.6, "lance_couteau": 0.8, "torche": 0.7,
+	"veste": 1.2, "pull": 0.5, "bonnet": 0.08, "impermeable": 0.4, "lunettes": 0.03,
+	"banane": 0.2, "sac_ecole": 0.6, "sac_sport": 0.8, "sac_rando": 1.8, "sac_militaire": 2.4,
+	"livre": 0.4, "echantillon": 0.3, "reactif": 0.8, "notes": 0.3, "centrifugeuse": 6.0, "remede": 0.3,
 }
 
 ## Ce que vaut un coup à mains nues.
@@ -249,6 +310,8 @@ static func label(type: String, etat: Dictionary, t := 0.0, titre := "") -> Stri
 			texte += ", pile vide"
 		elif pile < 0.25:
 			texte += ", pile faible"
+	if etat.has("contenu") and not (etat["contenu"] as Array).is_empty():
+		texte += ", il y a des choses dedans"
 	var usure := float(etat.get("usure", 0.0))
 	if usure > 0.85:
 		texte += ", près de casser"
@@ -257,6 +320,49 @@ static func label(type: String, etat: Dictionary, t := 0.0, titre := "") -> Stri
 	elif usure > 0.2:
 		texte += ", marqué par les coups"
 	return texte
+
+
+## Vrai si l'objet a des poches (sac, veste…).
+static func is_container(type: String) -> bool:
+	return CONTENANTS.has(type)
+
+
+## Vrai pour un sac : il se porte à une place du corps ("dos", "taille").
+static func is_bag(type: String) -> bool:
+	return CONTENANTS.has(type) and CONTENANTS[type]["place"] != ""
+
+
+## Vrai si l'objet se porte sur soi : vêtement ou sac.
+static func is_wearable(type: String) -> bool:
+	return is_clothing(type) or is_bag(type)
+
+
+## Poids en kilos d'un exemplaire, sans ce qu'il contient. Ce qui se compte (gorgées, clous)
+## s'allège à mesure qu'on s'en sert, jusqu'au poids de l'emballage vide.
+static func weight(type: String, etat := {}) -> float:
+	var info: Dictionary = TYPES.get(type, {})
+	if info.has("fixe"):
+		return 0.0
+	var cases: Vector2i = info.get("cases", Vector2i(1, 1))
+	var plein := float(POIDS.get(type, 0.25 * cases.x * cases.y))
+	if not info.has("q") or not etat.has("q") or int(info["q"]) <= 0:
+		return plein
+	var reste: String = info.get("vide", "")
+	var vide := float(POIDS[reste]) if POIDS.has(reste) else plein * 0.15
+	return lerpf(minf(vide, plein), plein, clampf(float(etat["q"]) / float(info["q"]), 0.0, 1.0))
+
+
+## Le poids dit en mots, pour l'infobulle de l'inventaire.
+static func weight_word(kg: float) -> String:
+	if kg < 0.12:
+		return "ne pèse rien"
+	if kg < 0.7:
+		return "léger"
+	if kg < 2.0:
+		return "pèse un peu"
+	if kg < 5.0:
+		return "lourd"
+	return "très lourd"
 
 
 ## Use l'arme d'un coup porté. "qualite" : soin mis à la fabriquer (1 = normal). Renvoie vrai si elle casse.

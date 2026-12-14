@@ -5,6 +5,7 @@ extends RefCounted
 ## par l'hôte, à la création du monde.
 
 const Items := preload("res://scripts/items.gd")
+const Towns := preload("res://scripts/towns.gd")
 
 const HOUSE_W := 8.0
 const HOUSE_D := 8.0
@@ -14,23 +15,29 @@ const DOOR_W := 1.2
 const DOOR_H := 2.1
 
 const PLAYER_HOME := 4   # la maison des joueurs : celle du milieu, côté sud
-const ZONE_DEPTH := 34.0 # demi-profondeur d'une zone, de part et d'autre de la route
+const ZONE_DEPTH := 34.0 # demi-profondeur d'une zone, de part et d'autre de la route (les villes : "prof")
 
 ## Les lieux. "maisons" : décalages en x des maisons (une au nord, une au sud à chaque fois) ;
-## "arriere" : pareil pour la seconde rangée, derrière ;
-## "cle" : grand bâtiment côté nord ; "magasin" : décalage en x de l'épicerie, côté sud.
+## "cle" : grand bâtiment ; "magasin" : décalage en x de l'épicerie, côté sud ;
+## "prof" : demi-profondeur de la zone si ce n'est pas ZONE_DEPTH.
+## Les quatre villes ont un vrai plan (rues, îlots, bâtiments à plusieurs pièces) : scripts/towns.gd.
 const ZONES := [
 	{"id": "tilleuls", "nom": "Les Tilleuls", "cx": 0.0, "demi": 60.0, "maisons": [-12.0, 0.0, 12.0], "cle": "", "magasin": 30.0},
 	{"id": "station", "nom": "La station des eaux", "cx": 170.0, "demi": 36.0, "maisons": [], "cle": "station"},
-	{"id": "bremont", "nom": "Brémont", "cx": -520.0, "demi": 60.0, "maisons": [-52.0, -40.0, -28.0, -16.0, 16.0, 28.0, 40.0, 52.0], "arriere": [-46.0, -34.0, -22.0, 22.0, 34.0, 46.0], "cle": "usine", "magasin": 0.0},
-	{"id": "sarcy", "nom": "Sarcy", "cx": -1040.0, "demi": 60.0, "maisons": [-52.0, -40.0, -28.0, -16.0, 16.0, 28.0, 40.0, 52.0], "arriere": [-46.0, -34.0, -22.0, 22.0, 34.0, 46.0], "cle": "hopital", "magasin": 0.0},
-	{"id": "aurele", "nom": "Saint-Aurèle", "cx": 520.0, "demi": 60.0, "maisons": [-52.0, -40.0, -28.0, -16.0, 16.0, 28.0, 40.0, 52.0], "arriere": [-46.0, -34.0, -22.0, 22.0, 34.0, 46.0], "cle": "universite", "magasin": 0.0},
-	{"id": "valdor", "nom": "Valdor", "cx": 1040.0, "demi": 60.0, "maisons": [-52.0, -40.0, -28.0, -16.0, 16.0, 28.0, 40.0, 52.0], "arriere": [-46.0, -34.0, -22.0, 22.0, 34.0, 46.0], "cle": "caserne", "magasin": 0.0},
+	{"id": "bremont", "nom": "Brémont", "cx": -520.0, "demi": 70.0, "prof": 46.0, "maisons": [], "cle": "usine"},
+	{"id": "sarcy", "nom": "Sarcy", "cx": -1040.0, "demi": 70.0, "prof": 46.0, "maisons": [], "cle": "hopital"},
+	{"id": "aurele", "nom": "Saint-Aurèle", "cx": 520.0, "demi": 70.0, "prof": 46.0, "maisons": [], "cle": "universite"},
+	{"id": "valdor", "nom": "Valdor", "cx": 1040.0, "demi": 70.0, "prof": 46.0, "maisons": [], "cle": "caserne"},
 ]
 const WORLD_X := 1110.0   # demi-longueur du monde
 
 const NOMS_BATIMENTS := {"maison": "Maison", "magasin": "Épicerie", "station": "Station des eaux", "usine": "Usine Novalys",
-	"hopital": "Hôpital de Sarcy", "universite": "Université", "caserne": "Caserne"}
+	"hopital": "Hôpital de Sarcy", "universite": "Université", "caserne": "Caserne",
+	"immeuble": "Immeuble", "superette": "Supérette", "pharmacie": "Pharmacie", "quincaillerie": "Quincaillerie",
+	"garage": "Station-service", "ecole": "École", "bar": "Bar-restaurant", "police": "Poste de police", "mairie": "Mairie",
+	"entrepot": "Entrepôt"}
+## Les bâtiments du remède : les bombes les épargnent.
+const BATIMENTS_CLES := ["station", "usine", "hopital", "universite", "caserne"]
 
 ## Ce qu'on trouve, selon le lieu. Chaque entrée : [type, poids].
 const BUTIN := {
@@ -38,18 +45,56 @@ const BUTIN := {
 		["allumettes", 2], ["briquet", 1], ["couteau", 2], ["ouvre_boite", 2], ["livre", 4], ["piles", 2], ["lampe", 1],
 		["tissu", 2], ["pull", 2], ["bonnet", 1], ["casserole", 2], ["bouteille", 1], ["marteau", 1], ["clous", 1],
 		["planche", 2], ["ruban", 1], ["corde", 1], ["alcool", 1], ["desinfectant", 1], ["fil", 1], ["radio", 1],
-		["montre", 1], ["seau", 1], ["bache", 1], ["thermometre", 1], ["viande", 1], ["croquettes", 1], ["impermeable", 1]],
+		["montre", 1], ["seau", 1], ["bache", 1], ["thermometre", 1], ["viande", 1], ["croquettes", 1], ["impermeable", 1],
+		["sac_ecole", 2], ["sac_sport", 1], ["banane", 1]],
 	"magasin": [["conserve", 6], ["eau", 6], ["pain", 3], ["pomme", 3], ["barre", 4], ["riz", 3], ["soda", 4], ["allumettes", 2],
 		["briquet", 2], ["piles", 3], ["ruban", 2], ["corde", 1], ["alcool", 2], ["ouvre_boite", 2], ["croquettes", 2],
-		["bandage", 2], ["desinfectant", 1], ["couteau", 1], ["lampe", 1], ["bache", 1], ["seau", 1], ["viande", 2], ["livre", 1]],
+		["bandage", 2], ["desinfectant", 1], ["couteau", 1], ["lampe", 1], ["bache", 1], ["seau", 1], ["viande", 2], ["livre", 1],
+		["sac_rando", 1], ["banane", 1]],
 	"hopital": [["bandage", 6], ["desinfectant", 5], ["antibiotiques", 4], ["thermometre", 2], ["fil", 3], ["eau", 2], ["alcool", 1], ["livre", 1]],
-	"usine": [["marteau", 2], ["scie", 2], ["clous", 3], ["planche", 4], ["corde", 2], ["ruban", 3], ["bache", 2], ["seau", 2], ["hache", 1], ["alcool", 1]],
-	"universite": [["livre", 8], ["eau", 2], ["barre", 2], ["piles", 1], ["lampe", 1], ["soda", 2], ["telephone", 1]],
-	"caserne": [["conserve", 5], ["eau", 4], ["bandage", 3], ["hache", 1], ["couteau", 2], ["essence", 2], ["radio", 1], ["piles", 2], ["corde", 2], ["lampe", 2], ["veste", 1], ["antibiotiques", 1]],
+	"usine": [["marteau", 2], ["scie", 2], ["clous", 3], ["planche", 4], ["corde", 2], ["ruban", 3], ["bache", 2], ["seau", 2], ["hache", 1], ["alcool", 1], ["sac_sport", 1]],
+	"universite": [["livre", 8], ["eau", 2], ["barre", 2], ["piles", 1], ["lampe", 1], ["soda", 2], ["telephone", 1], ["sac_ecole", 3]],
+	"caserne": [["conserve", 5], ["eau", 4], ["bandage", 3], ["hache", 1], ["couteau", 2], ["essence", 2], ["radio", 1], ["piles", 2], ["corde", 2], ["lampe", 2], ["veste", 1], ["antibiotiques", 1], ["sac_militaire", 2]],
 	"station": [["planche", 2], ["ruban", 1], ["seau", 1], ["bouteille", 2]],
+	"immeuble": [["conserve", 4], ["eau", 4], ["pain", 2], ["barre", 3], ["riz", 2], ["soda", 3], ["livre", 4], ["piles", 2],
+		["briquet", 2], ["allumettes", 1], ["couteau", 2], ["ouvre_boite", 2], ["casserole", 2], ["pull", 2], ["bonnet", 1],
+		["telephone", 2], ["radio", 1], ["lampe", 1], ["bandage", 1], ["sac_ecole", 2], ["sac_sport", 1], ["tissu", 1]],
+	"superette": [["conserve", 8], ["eau", 7], ["pain", 4], ["pomme", 4], ["barre", 4], ["riz", 4], ["soda", 5], ["viande", 3],
+		["croquettes", 3], ["allumettes", 2], ["briquet", 2], ["piles", 3], ["ouvre_boite", 2], ["alcool", 3], ["casserole", 1],
+		["bouteille", 1], ["bandage", 1], ["desinfectant", 1], ["couteau", 1], ["sac_sport", 1], ["tissu", 1]],
+	"pharmacie": [["bandage", 7], ["desinfectant", 6], ["antibiotiques", 3], ["thermometre", 3], ["fil", 2], ["alcool", 2],
+		["eau", 2], ["barre", 1], ["lunettes", 1], ["livre", 1]],
+	"quincaillerie": [["marteau", 3], ["scie", 3], ["clous", 5], ["planche", 4], ["corde", 3], ["ruban", 4], ["bache", 3],
+		["seau", 3], ["hache", 2], ["lampe", 2], ["piles", 3], ["allumettes", 1], ["briquet", 1], ["couteau", 1], ["fil", 1]],
+	"garage": [["essence", 3], ["ruban", 3], ["corde", 2], ["marteau", 1], ["lampe", 2], ["piles", 2], ["bache", 2], ["seau", 2],
+		["soda", 3], ["barre", 3], ["eau", 2], ["briquet", 2], ["tissu", 2], ["bouteille", 1]],
+	"ecole": [["livre", 7], ["barre", 3], ["pomme", 3], ["eau", 3], ["sac_ecole", 4], ["bandage", 1], ["ruban", 1], ["tissu", 1],
+		["bonnet", 1], ["impermeable", 1], ["telephone", 1], ["desinfectant", 1]],
+	"bar": [["alcool", 6], ["soda", 5], ["eau", 4], ["conserve", 3], ["pain", 3], ["viande", 2], ["allumettes", 2], ["briquet", 2],
+		["couteau", 2], ["casserole", 2], ["ouvre_boite", 2], ["bouteille", 2], ["riz", 1], ["radio", 1]],
+	"police": [["lampe", 3], ["piles", 3], ["radio", 2], ["bandage", 3], ["telephone", 2], ["corde", 2], ["impermeable", 2],
+		["veste", 1], ["eau", 3], ["conserve", 2], ["barre", 2], ["couteau", 1], ["desinfectant", 1], ["montre", 1], ["sac_sport", 1]],
+	"mairie": [["livre", 5], ["telephone", 2], ["piles", 2], ["lampe", 1], ["eau", 3], ["radio", 1], ["montre", 1], ["soda", 1],
+		["barre", 1], ["ruban", 1], ["bandage", 1], ["lunettes", 1]],
+	"entrepot": [["conserve", 7], ["eau", 6], ["riz", 5], ["croquettes", 3], ["soda", 3], ["planche", 4], ["clous", 2],
+		["bache", 3], ["corde", 3], ["ruban", 2], ["seau", 2], ["piles", 2], ["bouteille", 1], ["tissu", 2]],
+}
+## Dans les logements des villes, ce qu'on trouve dépend de la pièce : la table de butin d'un
+## meuble (clé "butin") passe avant celle du bâtiment.
+const BUTIN_PIECES := {
+	"cuisine": [["conserve", 6], ["eau", 4], ["pain", 3], ["pomme", 3], ["riz", 3], ["soda", 2], ["barre", 2], ["viande", 1],
+		["croquettes", 1], ["couteau", 3], ["ouvre_boite", 3], ["casserole", 3], ["allumettes", 2], ["briquet", 1],
+		["bouteille", 1], ["alcool", 1]],
+	"salon": [["livre", 6], ["radio", 1], ["piles", 2], ["lampe", 1], ["telephone", 1], ["montre", 1], ["allumettes", 1],
+		["soda", 1], ["lunettes", 1], ["fil", 1], ["sac_ecole", 1], ["banane", 1]],
+	"chambre": [["pull", 3], ["bonnet", 2], ["tissu", 2], ["impermeable", 1], ["veste", 1], ["livre", 2], ["bandage", 2],
+		["desinfectant", 1], ["thermometre", 1], ["montre", 1], ["lampe", 1], ["piles", 1], ["sac_sport", 1], ["sac_ecole", 1]],
+	"atelier": [["marteau", 2], ["clous", 3], ["planche", 3], ["scie", 1], ["ruban", 2], ["corde", 2], ["bache", 2], ["seau", 2],
+		["hache", 1], ["lampe", 1], ["piles", 1]],
 }
 ## Ce qui s'y trouve à coup sûr.
-const BUTIN_SUR := {"hopital": ["echantillon"], "usine": ["reactif"], "universite": ["notes"], "caserne": ["centrifugeuse", "essence"]}
+const BUTIN_SUR := {"hopital": ["echantillon"], "usine": ["reactif"], "universite": ["notes"], "caserne": ["centrifugeuse", "essence", "sac_militaire"],
+	"garage": ["essence"]}
 
 static var _buildings: Array = []
 static var _doors: Array = []
@@ -98,18 +143,22 @@ static func zones() -> Array:
 	var out := []
 	for z: Dictionary in ZONES:
 		var zone := z.duplicate()
-		zone["rect"] = Rect2(float(z["cx"]) - float(z["demi"]), -ZONE_DEPTH, float(z["demi"]) * 2.0, ZONE_DEPTH * 2.0)
+		var prof := zone_depth(z)
+		zone["rect"] = Rect2(float(z["cx"]) - float(z["demi"]), -prof, float(z["demi"]) * 2.0, prof * 2.0)
 		out.append(zone)
 	return out
 
 
+## Demi-profondeur d'une zone : les villes s'étendent plus loin de la route que les hameaux.
+static func zone_depth(zone: Dictionary) -> float:
+	return float(zone.get("prof", ZONE_DEPTH))
+
+
 ## La zone qui contient ce point, ou {} (en rase campagne, sur la route).
 static func zone_at(pos: Vector3) -> Dictionary:
-	if absf(pos.z) > ZONE_DEPTH:
-		return {}
 	for z: Dictionary in ZONES:
 		if absf(pos.x - float(z["cx"])) <= float(z["demi"]):
-			return z
+			return z if absf(pos.z) <= zone_depth(z) else {}
 	return {}
 
 
@@ -125,13 +174,16 @@ static func buildings() -> Array:
 		out.append(_building(out.size(), "tilleuls", "maison", c, HOUSE_W, HOUSE_D))
 	for z: Dictionary in ZONES:
 		var cx: float = z["cx"]
+		if Towns.est_ville(z["id"]):
+			# Une ville : son plan vient de towns.gd (le grand bâtiment en fait partie).
+			for t: Dictionary in Towns.batiments(z["id"], cx):
+				var b := _building(out.size(), z["id"], t["kind"], t["c"], t["w"], t["d"])
+				b.merge(t, true)
+				out.append(b)
+			continue
 		if z["id"] != "tilleuls":
 			for cz: float in [10.0, -10.0]:
 				for dx: float in z["maisons"]:
-					out.append(_building(out.size(), z["id"], "maison", Vector3(cx + dx, 0, cz), HOUSE_W, HOUSE_D))
-			# Une seconde rangée derrière la première : c'est ce qui fait une ville d'un hameau.
-			for cz: float in [26.0, -26.0]:
-				for dx: float in z.get("arriere", []):
 					out.append(_building(out.size(), z["id"], "maison", Vector3(cx + dx, 0, cz), HOUSE_W, HOUSE_D))
 		if z["cle"] != "":
 			out.append(_building(out.size(), z["id"], z["cle"], Vector3(cx, 0, 13.0), 18.0, 12.0))
@@ -142,7 +194,7 @@ static func buildings() -> Array:
 
 
 static func _building(id: int, zone: String, kind: String, c: Vector3, w: float, d: float) -> Dictionary:
-	return {"id": id, "zone": zone, "kind": kind, "c": c, "w": w, "d": d, "h": HOUSE_H, "dir": street_dir(c)}
+	return {"id": id, "zone": zone, "kind": kind, "c": c, "w": w, "d": d, "h": HOUSE_H, "dir": street_dir(c), "px": 0.0}
 
 
 static func building(id: int) -> Dictionary:
@@ -170,11 +222,44 @@ static func nearest_building(kind: String, pos: Vector3) -> Dictionary:
 	return best
 
 
+## Le commerce le plus proche (épicerie, supérette, pharmacie, bar…), ou {}.
+static func nearest_shop(pos: Vector3) -> Dictionary:
+	var best := {}
+	var dmin := INF
+	for b: Dictionary in buildings():
+		if not Towns.COMMERCES.has(b["kind"]):
+			continue
+		var d := (b["c"] as Vector3).distance_squared_to(pos)
+		if d < dmin:
+			dmin = d
+			best = b
+	return best
+
+
+## Vrai si on y habite (maison, immeuble).
+static func is_home(b: Dictionary) -> bool:
+	return Towns.LOGEMENTS.has(b.get("kind", ""))
+
+
+## Vrai si on y vend (épicerie, supérette, pharmacie, quincaillerie, station-service, bar).
+static func is_shop(b: Dictionary) -> bool:
+	return Towns.COMMERCES.has(b.get("kind", ""))
+
+
+## Combien de personnes y vivent ou y travaillent : [au moins, au plus].
+static func residents(b: Dictionary) -> Array:
+	return Towns.habitants(b)
+
+
 ## Meubles d'un bâtiment : [{type, size, pos}] (pos = centre du volume).
-## Types : table, etagere, lit, evier, comptoir, cuve, generateur.
+## Types qui servent au jeu : table, etagere, lit, evier, comptoir, cuve, generateur ; les villes
+## en ajoutent (frigo, placard, armoire, canape, bureau, rayon, etabli…), avec "var" pour le dessin.
 static func furniture(b: Dictionary) -> Array:
 	var id := int(b["id"])
 	if _furniture.has(id):
+		return _furniture[id]
+	if b.has("plan"):
+		_furniture[id] = Towns.meubles(b)
 		return _furniture[id]
 	var c: Vector3 = b["c"]
 	var dir: float = b["dir"]
@@ -225,6 +310,8 @@ static func furniture(b: Dictionary) -> Array:
 
 
 ## Volumes qu'on ne traverse pas pour un bâtiment : [taille, centre]. La porte reste un trou.
+## Dans l'ordre : le fond, les deux côtés, la façade de part et d'autre de la porte, le linteau,
+## les cloisons (partitions(b) en dit le nombre), le toit, puis les meubles.
 static func building_boxes(b: Dictionary) -> Array:
 	var c: Vector3 = b["c"]
 	var dir: float = b["dir"]
@@ -233,20 +320,54 @@ static func building_boxes(b: Dictionary) -> Array:
 	var h: float = b["h"]
 	var t := WALL
 	var front_z := c.z + dir * d / 2.0
-	var seg_w := (w - DOOR_W) / 2.0
-	var seg_x := DOOR_W / 2.0 + seg_w / 2.0
+	var px: float = c.x + float(b.get("px", 0.0))    # milieu de la porte
+	var gauche := px - DOOR_W / 2.0 - (c.x - w / 2.0)
+	var droite := c.x + w / 2.0 - (px + DOOR_W / 2.0)
 	var out := [
 		[Vector3(w, h, t), Vector3(c.x, h / 2.0, c.z - dir * d / 2.0)],
 		[Vector3(t, h, d), Vector3(c.x - w / 2.0, h / 2.0, c.z)],
 		[Vector3(t, h, d), Vector3(c.x + w / 2.0, h / 2.0, c.z)],
-		[Vector3(seg_w, h, t), Vector3(c.x - seg_x, h / 2.0, front_z)],
-		[Vector3(seg_w, h, t), Vector3(c.x + seg_x, h / 2.0, front_z)],
-		[Vector3(DOOR_W, h - DOOR_H, t), Vector3(c.x, (h + DOOR_H) / 2.0, front_z)],
-		[Vector3(w + 0.6, 0.2, d + 0.6), Vector3(c.x, h + 0.1, c.z)],
+		[Vector3(gauche, h, t), Vector3(c.x - w / 2.0 + gauche / 2.0, h / 2.0, front_z)],
+		[Vector3(droite, h, t), Vector3(c.x + w / 2.0 - droite / 2.0, h / 2.0, front_z)],
+		[Vector3(DOOR_W, h - DOOR_H, t), Vector3(px, (h + DOOR_H) / 2.0, front_z)],
 	]
+	out.append_array(partitions(b))
+	out.append([Vector3(w + 0.6, 0.2, d + 0.6), Vector3(c.x, h + 0.1, c.z)])
 	for f: Dictionary in furniture(b):
 		out.append([f["size"], f["pos"]])
 	return out
+
+
+## Cloisons intérieures : [taille, centre]. On passe d'une pièce à l'autre par les trous laissés
+## entre deux cloisons (pas de porte intérieure).
+static func partitions(b: Dictionary) -> Array:
+	return Towns.cloisons(b) if b.has("plan") else []
+
+
+## Ce qui gêne le passage dans les rues d'une zone (clôtures, voitures, lampadaires, bancs…) :
+## [taille, centre]. Rien pour une zone qui n'est pas une ville.
+static func street_solids(zone_id: String) -> Array:
+	if not Towns.est_ville(zone_id):
+		return []
+	return Towns.solides(zone_id, _zone_cx(zone_id), _zone_buildings(zone_id))
+
+
+## Sols, clôtures et mobilier de rue d'une ville, pour le dessin (voir towns.gd, amenagement).
+static func street_plan(zone_id: String) -> Dictionary:
+	if not Towns.est_ville(zone_id):
+		return {"sols": [], "clotures": [], "objets": []}
+	return Towns.amenagement(zone_id, _zone_cx(zone_id), _zone_buildings(zone_id))
+
+
+static func _zone_cx(zone_id: String) -> float:
+	for z: Dictionary in ZONES:
+		if z["id"] == zone_id:
+			return z["cx"]
+	return 0.0
+
+
+static func _zone_buildings(zone_id: String) -> Array:
+	return buildings().filter(func(b: Dictionary) -> bool: return b["zone"] == zone_id)
 
 
 ## Portes : {id, building, pos (au sol, au milieu de l'ouverture), dir}. Une par bâtiment, même numéro.
@@ -258,7 +379,7 @@ static func doors() -> Array:
 		var c: Vector3 = b["c"]
 		var dir: float = b["dir"]
 		out.append({"id": int(b["id"]), "building": int(b["id"]), "dir": dir,
-			"pos": Vector3(c.x, 0.0, c.z + dir * float(b["d"]) / 2.0)})
+			"pos": Vector3(c.x + float(b.get("px", 0.0)), 0.0, c.z + dir * float(b["d"]) / 2.0)})
 	_doors = out
 	return out
 
@@ -271,7 +392,7 @@ static func inside(b: Dictionary, pos: Vector3, marge := 0.0) -> bool:
 
 ## Bâtiment qui contient ce point, ou {}.
 static func building_at(pos: Vector3) -> Dictionary:
-	if absf(pos.z) > ZONE_DEPTH:
+	if absf(pos.z) > Towns.PROFONDEUR:
 		return {}
 	for b: Dictionary in buildings():
 		if inside(b, pos):
@@ -281,6 +402,8 @@ static func building_at(pos: Vector3) -> Dictionary:
 
 ## Un endroit libre où se tenir dans un bâtiment (n = 0, 1, 2… pour ne pas s'empiler).
 static func standing_spot(b: Dictionary, n: int) -> Vector3:
+	if b.has("plan"):
+		return Towns.tenir(b, n)
 	var c: Vector3 = b["c"]
 	var dir: float = b["dir"]
 	return Vector3(c.x - 0.8 + float(n % 3) * 0.9, 0.0, c.z + dir * (0.4 + 1.0 * float((n / 3) % 2)))
@@ -290,7 +413,7 @@ static func standing_spot(b: Dictionary, n: int) -> Vector3:
 static func doorstep(b: Dictionary, distance := 1.2) -> Vector3:
 	var c: Vector3 = b["c"]
 	var dir: float = b["dir"]
-	return Vector3(c.x, 0.0, c.z + dir * (float(b["d"]) / 2.0 + distance))
+	return Vector3(c.x + float(b.get("px", 0.0)), 0.0, c.z + dir * (float(b["d"]) / 2.0 + distance))
 
 
 # --- Butin ---
@@ -302,18 +425,39 @@ static func loot_spots(b: Dictionary) -> Array:
 		var size: Vector3 = f["size"]
 		var pos: Vector3 = f["pos"]
 		var haut := pos.y + size.y / 2.0
-		match f["type"]:
-			"table", "comptoir":
-				out.append(Vector3(pos.x - size.x * 0.25, haut, pos.z))
-				out.append(Vector3(pos.x + size.x * 0.25, haut, pos.z))
-			"etagere":
-				out.append(Vector3(pos.x - 0.6, haut, pos.z))
+		# Le long du plus grand côté du meuble.
+		var long := Vector3(1, 0, 0) if size.x >= size.z else Vector3(0, 0, 1)
+		var l := maxf(size.x, size.z)
+		match int(Towns.DESSUS.get(f.get("var", f["type"]), 0)):
+			1:
 				out.append(Vector3(pos.x, haut, pos.z))
-				out.append(Vector3(pos.x + 0.6, haut, pos.z))
+			2:
+				out.append(Vector3(pos.x, haut, pos.z) - long * (l * 0.25))
+				out.append(Vector3(pos.x, haut, pos.z) + long * (l * 0.25))
+			3:
+				out.append(Vector3(pos.x, haut, pos.z) - long * (l * 0.3))
+				out.append(Vector3(pos.x, haut, pos.z))
+				out.append(Vector3(pos.x, haut, pos.z) + long * (l * 0.3))
+	if b.has("plan"):
+		out.append_array(Towns.sols(b))
+		return out
 	var c: Vector3 = b["c"]
 	var dir: float = b["dir"]
 	out.append(Vector3(c.x + float(b["w"]) / 2.0 - 1.0, 0.0, c.z + dir * 2.5))
 	out.append(Vector3(c.x - float(b["w"]) / 2.0 + 1.0, 0.0, c.z + dir * 2.5))
+	return out
+
+
+## La table de butin de chaque endroit de loot_spots : celle de la pièce si le meuble en a une
+## ("cuisine", "chambre"…), sinon celle du bâtiment.
+static func loot_tables(b: Dictionary) -> Array:
+	var out := []
+	for f: Dictionary in furniture(b):
+		var table: Array = BUTIN_PIECES[f["butin"]] if f.has("butin") else BUTIN[b["kind"]]
+		for i in int(Towns.DESSUS.get(f.get("var", f["type"]), 0)):
+			out.append(table)
+	while out.size() < loot_spots(b).size():
+		out.append(BUTIN[b["kind"]])
 	return out
 
 
@@ -335,12 +479,14 @@ static func initial_items(graine := 0) -> Array:
 			spots.append(Vector3(table.x, table.y * 2.0, table.z))
 		else:
 			types = (BUTIN_SUR.get(kind, []) as Array).duplicate()
-			var combien := spots.size() if kind != "maison" else rng.randi_range(4, spots.size())
+			# Un logement n'est jamais plein ; un commerce ou un grand bâtiment l'est.
+			var tables := loot_tables(b)
+			var combien := spots.size() if not is_home(b) else rng.randi_range(4, maxi(4, spots.size() - 2))
 			while types.size() < combien:
-				types.append(_pick(BUTIN[kind], rng))
+				types.append(_pick(tables[types.size()], rng))
 		for i in mini(types.size(), spots.size()):
 			var def := {"type": types[i], "pos": _resting(types[i], spots[i])}
-			if kind == "magasin":
+			if is_shop(b):
 				def["vente"] = true
 			out.append(def)
 	# La batte : par terre, juste à droite en entrant dans la maison en face de celle des joueurs.
@@ -352,7 +498,7 @@ static func initial_items(graine := 0) -> Array:
 	out.append({"type": "livre", "livre": "carte", "pos": _resting("livre", standing_spot(chez_soi, 5) + Vector3(1.6, 0.0, 0.0))})
 	var hopital := nearest_building("hopital", Vector3(-1040, 0, 0))
 	if not hopital.is_empty():
-		out.append({"type": "livre", "livre": "aubrac", "pos": _resting("livre", (hopital["c"] as Vector3) + Vector3(0, 0, -2.0))})
+		out.append({"type": "livre", "livre": "aubrac", "pos": _resting("livre", standing_spot(hopital, 1))})
 	return out
 
 

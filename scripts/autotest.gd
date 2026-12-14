@@ -1,7 +1,8 @@
 extends Node
 ## Tests automatiques, lancés avec --test=SCENARIO (voir main.gd). Le jeu tourne normalement
 ## et ce script joue à la place du joueur, puis affiche ce qui a réussi ou échoué.
-##   objets       : ramasser, ranger, porter, manger, boire, lire, ouvrir une conserve à l'établi
+##   objets       : ramasser, enfiler un sac, ranger de poche en poche, porter, manger, boire, lire,
+##                  poser le sac avec ce qu'il contient, ouvrir une conserve à l'établi
 ##   persistance  : après "objets" et relance de l'hôte, tout doit être resté en l'état
 ##   combat       : un zombie arrive, on le tue à la batte (hôte seul)
 ##   mort         : se laisser tuer ; les objets tombent, le corps se relève, on revient par la route
@@ -82,38 +83,67 @@ func _objets() -> void:
 	_check("veste portee au depart", _item("veste").get("slot", "") == "porte")
 	_check("fiche du corps recue", Net.status.has("corps") and Net.status.has("effets"))
 
-	# Ramasser : le couteau va en main, le reste dans le sac.
+	_check("pas de sac sur le dos au depart", not Grid.has_backpack(Net.inventory))
+	_check("la charge est connue, et nulle les mains vides", float(Net.status["effets"].get("charge", -1.0)) == 0.0)
+
+	# Ramasser : le couteau va en main, le reste dans les poches du pantalon et de la veste.
 	_check("couteau ramasse", await _take("couteau"))
 	_check("couteau en main", _item("couteau").get("slot", "") == "main")
 	_check("arme annoncee aux autres", Net.players[Net.my_id()]["weapon"] == "couteau")
 	_check("conserve ramassee", await _take("conserve"))
+	_check("conserve dans une poche du pantalon", _item("conserve").get("slot", "") == "poche" and int(_item("conserve")["dans"]) == Grid.PANTALON)
 	_check("eau ramassee", await _take("eau"))
-	_check("pain ramasse", await _take("pain"))
+	var veste := int(_item("veste")["uid"])
 	_check("livre ramasse", await _take("livre"))
+	_check("pantalon plein : le livre va dans une poche de la veste", int(_item("livre").get("dans", -9)) == veste)
+	_check("pain ramasse", await _take("pain"))
+	_check("le pain se glisse debout dans l'autre poche de la veste", int(_item("pain").get("dans", -9)) == veste and _item("pain")["rot"] == true)
+	# Sans sac, on ne porte presque rien : deux mains et ses poches.
+	_check("casserole ramassee", await _take("casserole"))
+	_check("trop grosse pour une poche : la casserole reste dans la main gauche", _item("casserole").get("slot", "") == "main2")
+	Net.request_move(int(_item("conserve")["uid"]), "main2", 0, 0, false)
+	await _wait(0.3)
+	_check("une main ne tient qu'une chose", _item("conserve")["slot"] == "poche")
+	var carte := _find("livre")
+	await _take("livre")
+	_check("ni poche ni main libre : le second livre reste par terre", carte >= 0 and Net.world_items.has(carte))
 
-	# Ranger dans la grille.
+	# Le sac : il attend par terre, on l'enfile en le ramassant.
+	_check("sac d'ecolier ramasse", await _take("sac_ecole"))
+	var sac := int(_item("sac_ecole")["uid"])
+	_check("sac sur le dos", _item("sac_ecole").get("slot", "") == "porte" and Grid.has_backpack(Net.inventory))
+	Net.request_pickup(carte)
+	await _wait(0.3)
+	_check("avec un sac, le second livre trouve sa place dedans", not Net.world_items.has(carte) and Net.inventory.any(func(it: Dictionary) -> bool: return int(it["uid"]) == carte and int(it.get("dans", -9)) == sac))
+	Net.request_drop(carte)
+	Net.request_move(int(_item("casserole")["uid"]), "poche", 0, 0, false, sac, 0)
+	await _wait(0.3)
+	_check("la casserole passe de la main au sac", int(_item("casserole").get("dans", -9)) == sac and _item("casserole")["slot"] == "poche")
+
+	# Ranger d'une poche à l'autre : du pantalon vers le compartiment principal du sac.
 	var eau := int(_item("eau")["uid"])
-	var ex := -1
-	var ey := -1
-	for y in Grid.ROWS - 1:
-		for x in range(Grid.COLS - 1, -1, -1):
-			if ex < 0 and Grid.can_place(Net.inventory, "eau", x, y, true, eau):
-				ex = x
-				ey = y
-	Net.request_move(eau, "sac", ex, ey, true)
+	Net.request_move(eau, "poche", 2, 1, true, sac, 0)
 	await _wait(0.3)
 	var e := _item("eau")
-	_check("eau deplacee et pivotee en (%d,%d)" % [ex, ey], int(e["x"]) == ex and int(e["y"]) == ey and e["rot"] == true)
+	_check("eau rangee dans le sac, pivotee, en (2,1)", int(e["dans"]) == sac and int(e["poche"]) == 0 and int(e["x"]) == 2 and int(e["y"]) == 1 and e["rot"] == true)
 	var conserve := _item("conserve")
-	Net.request_move(eau, "sac", int(conserve["x"]), int(conserve["y"]), false)
+	Net.request_move(eau, "poche", int(conserve["x"]), int(conserve["y"]), false, int(conserve["dans"]), int(conserve["poche"]))
 	await _wait(0.3)
-	_check("chevauchement refuse", int(_item("eau")["x"]) == ex)
-	Net.request_move(eau, "sac", Grid.COLS, 0, true)
+	_check("chevauchement refuse", int(_item("eau")["dans"]) == sac and int(_item("eau")["x"]) == 2)
+	Net.request_move(eau, "poche", 4, 0, true, sac, 0)
 	await _wait(0.3)
-	_check("depassement de la grille refuse", int(_item("eau")["x"]) == ex)
-	Net.request_move(int(_item("pain")["uid"]), "main", 0, 0, false)
+	_check("depassement du compartiment refuse", int(_item("eau")["x"]) == 2)
+	Net.request_move(eau, "poche", 0, 0, false, sac, 7)
+	Net.request_move(eau, "poche", 0, 0, false, 999999, 0)
+	Net.request_move(eau, "poche", 0, 0, false, eau, 0)
 	await _wait(0.3)
-	_check("du pain ne se prend pas en main", _item("pain")["slot"] == "sac")
+	_check("poche ou contenant qui n'existe pas : refuse", int(_item("eau")["dans"]) == sac and int(_item("eau")["x"]) == 2)
+	Net.request_move(int(_item("casserole")["uid"]), "poche", 0, 0, false, Grid.PANTALON, 0)
+	await _wait(0.3)
+	_check("une casserole ne rentre pas dans une poche de pantalon", int(_item("casserole")["dans"]) == sac)
+	Net.request_move(int(_item("pain")["uid"]), "poche", 0, 3, false, sac, 0)
+	await _wait(0.3)
+	_check("pain range au fond du sac", int(_item("pain")["dans"]) == sac and int(_item("pain")["y"]) == 3)
 
 	# Manger, boire : la quantité baisse.
 	Net.request_use(int(_item("pain")["uid"]))
@@ -126,28 +156,63 @@ func _objets() -> void:
 	await _wait(0.3)
 	_check("une conserve fermee ne se mange pas", not _item("conserve").is_empty())
 
-	# Vêtements.
-	var veste := int(_item("veste")["uid"])
+	# Vêtements : la veste part avec ce qu'elle a dans les poches.
 	Net.request_use(veste)
 	await _wait(0.3)
-	_check("veste retiree, dans le sac", _item("veste")["slot"] == "sac")
+	_check("veste retiree, poches pleines : elle passe dans la main gauche", _item("veste")["slot"] == "main2")
+	_check("le livre est toujours dans sa poche", int(_item("livre")["dans"]) == veste)
+	Net.request_move(veste, "poche", 0, 0, false, sac, 0)
+	await _wait(0.3)
+	_check("une veste aux poches pleines ne se range pas dans le sac", _item("veste")["slot"] == "main2")
 	Net.request_use(veste)
 	await _wait(0.3)
 	_check("veste remise", _item("veste")["slot"] == "porte")
+
+	# Poser le sac : il tombe avec ce qu'il contient, et se reprend tel quel.
+	var avant := Net.inventory.size()
+	Net.request_drop(sac)
+	await _wait(0.4)
+	_check("sac pose au sol", _item("sac_ecole").is_empty() and Net.world_items.has(sac))
+	var contenu: Array = Net.world_items.get(sac, {}).get("etat", {}).get("contenu", [])
+	_check("il a emporte la casserole, l'eau et le pain (%d objets)" % contenu.size(), contenu.size() == 3 and _item("eau").is_empty() and _item("pain").is_empty())
+	_check("la conserve, dans le pantalon, est restee", not _item("conserve").is_empty())
+	_check("ce qu'il contient n'est pas eparpille au sol", not Net.world_items.has(eau))
+	Net.request_move(int(_item("conserve")["uid"]), "poche", 0, 0, false, sac, 0)
+	await _wait(0.3)
+	_check("on ne range rien dans un sac pose", int(_item("conserve")["dans"]) == Grid.PANTALON)
+	Net.request_pickup(sac)
+	await _wait(0.4)
+	e = _item("eau")
+	_check("sac repris, sur le dos", _item("sac_ecole").get("slot", "") == "porte" and Net.inventory.size() == avant)
+	_check("l'eau est revenue a sa place, entamee comme avant", not e.is_empty() and int(e["dans"]) == sac and int(e["x"]) == 2 and int(e["y"]) == 1 and e["rot"] == true and int(e["etat"]["q"]) == 3)
+	_check("le sac repris ne garde pas de double de son contenu", not _item("sac_ecole")["etat"].has("contenu"))
 
 	# Inventaire à la souris : mêmes gestes qu'un joueur.
 	var ui: Control = Net.world.hud.inventory
 	ui.open()
 	_check("inventaire ouvert", ui.visible)
 	var c := _item("conserve")
-	ui.press_left(ui.cell_center(int(c["x"]), int(c["y"])))
-	ui.release_left(ui.cell_center(6, 4))
+	ui.press_left(ui.cell_center(int(c["dans"]), int(c["poche"]), int(c["x"]), int(c["y"])))
+	ui.release_left(ui.cell_center(sac, 0, 3, 3))
 	await _wait(0.3)
 	c = _item("conserve")
-	_check("souris : conserve glissee en (6,4)", int(c["x"]) == 6 and int(c["y"]) == 4)
-	ui.press_right(ui.cell_center(6, 4))
+	_check("souris : conserve glissee du pantalon au sac, en (3,3)", int(c["dans"]) == sac and int(c["x"]) == 3 and int(c["y"]) == 3)
+	ui.press_left(ui.cell_center(sac, 0, 3, 3))
+	ui.release_left(ui.cell_center(sac, 1, 1, 0))
+	await _wait(0.3)
+	c = _item("conserve")
+	_check("souris : puis dans la poche avant du sac", int(c["dans"]) == sac and int(c["poche"]) == 1 and int(c["x"]) == 1)
+	ui.press_left(ui.cell_center(sac, 1, 1, 0))
+	ui.release_left(ui.slot_center("main2"))
+	await _wait(0.3)
+	_check("souris : conserve glissee dans la main gauche", _item("conserve")["slot"] == "main2")
+	ui.press_right(ui.slot_center("main2"))
 	_check("souris : menu du clic droit", ui._menu.size() >= 2)
 	ui.press_left(Vector2(5, 5))
+	ui._run("stow", _item("conserve"))
+	await _wait(0.3)
+	_check("« Ranger » la remet dans une poche", _item("conserve")["slot"] == "poche")
+	_check("le poids se dit en mots dans l'infobulle", ui._label_of(_item("conserve")).contains("léger") and not ui._label_of(_item("conserve")).contains("kg"))
 
 	# Lire.
 	ui._run("read", _item("livre"))
@@ -189,7 +254,12 @@ func _objets() -> void:
 
 
 func _persistance() -> void:
-	_check("conserve ouverte toujours dans le sac", not _item("conserve_ouverte").is_empty())
+	_check("conserve ouverte toujours la", _item("conserve_ouverte").get("slot", "") == "poche")
+	var sac := _item("sac_ecole")
+	_check("sac toujours sur le dos", sac.get("slot", "") == "porte")
+	_check("eau toujours dans le sac, a sa place", not sac.is_empty() and int(_item("eau").get("dans", -9)) == int(sac["uid"]) and int(_item("eau")["x"]) == 2 and _item("eau")["rot"] == true)
+	_check("casserole toujours dans le sac", not sac.is_empty() and int(_item("casserole").get("dans", -9)) == int(sac["uid"]))
+	_check("livre toujours dans la poche de la veste", int(_item("livre").get("dans", -9)) == int(_item("veste").get("uid", -8)))
 	_check("couteau toujours en main", _item("couteau").get("slot", "") == "main")
 	_check("eau toujours entamee", int(_item("eau").get("etat", {}).get("q", 0)) == 3)
 	_check("veste toujours portee", _item("veste").get("slot", "") == "porte")
@@ -230,6 +300,14 @@ func _mort() -> void:
 	var pop = Net.server.pop
 	_check("couteau ramasse", await _take("couteau"))
 	_check("eau ramassee", await _take("eau"))
+	_check("conserve ramassee", await _take("conserve"))
+	_check("sac ramasse", await _take("sac_ecole"))
+	var sac := int(_item("sac_ecole")["uid"])
+	var eau := int(_item("eau")["uid"])
+	var conserve := int(_item("conserve")["uid"])
+	Net.request_move(eau, "poche", 0, 0, false, sac, 0)
+	await _wait(0.3)
+	_check("eau dans le sac", int(_item("eau")["dans"]) == sac)
 	_goto(Vector3(0, 0.2, 0))
 	var z: Dictionary = pop.spawn_zombie(Vector3(6, 0, 0), 0.0)
 	var t := 0.0
@@ -246,6 +324,9 @@ func _mort() -> void:
 		if (Net.world_items[id]["pos"] as Vector3).distance_to(_me().global_position) < 3.0:
 			au_sol += 1
 	_check("les objets sont tombes au sol (%d)" % au_sol, au_sol >= 3)
+	var dans_le_sac: Array = Net.world_items.get(sac, {}).get("etat", {}).get("contenu", [])
+	_check("le sac est tombe avec l'eau dedans", dans_le_sac.size() == 1 and int(dans_le_sac[0]["uid"]) == eau and not Net.world_items.has(eau))
+	_check("la conserve, qui etait dans le pantalon, est tombee a part", Net.world_items.has(conserve))
 	var corps := {}
 	for id in pop.actors:
 		if pop.actors[id].get("nom", "") == Net.my_name:
@@ -433,6 +514,22 @@ func _corps() -> void:
 	_check("deux planches et des allumettes : le feu prend", _find("feu") >= 0)
 	_check("les deux planches y sont passees", _item("planche").is_empty())
 	_check("une allumette de moins", int(_item("allumettes")["etat"]["q"]) == 7)
+	# Le poids : un sac militaire chargé à bloc ralentit et coupe le souffle, sans arrêter net.
+	var leger: Dictionary = (Net.status["effets"] as Dictionary).duplicate()
+	Net.server._give(moi, "sac_militaire", {}, 1)
+	for type: String in ["centrifugeuse", "essence", "essence", "essence", "casserole_eau", "croquettes"]:
+		Net.server._give(moi, type, {}, 1)
+	Net.server._send_status(1)
+	await _wait(0.2)
+	var lourd: Dictionary = Net.status["effets"]
+	_check("sac militaire sur le dos, charge dedans", Grid.has_backpack(Net.inventory) and int(_item("centrifugeuse").get("dans", -9)) == int(_item("sac_militaire")["uid"]))
+	_check("charge sentie (%.2f pour %.0f kg)" % [float(lourd["charge"]), Grid.carried_weight(Net.inventory)], float(lourd["charge"]) > 0.3 and float(leger["charge"]) < 0.1)
+	_check("on ralentit, sans s'arreter (%.2f -> %.2f)" % [float(leger["vitesse"]), float(lourd["vitesse"])], float(lourd["vitesse"]) < float(leger["vitesse"]) - 0.1 and float(lourd["vitesse"]) > 0.3)
+	_check("le souffle baisse (%.2f -> %.2f)" % [float(leger["endurance"]), float(lourd["endurance"])], float(lourd["endurance"]) < float(leger["endurance"]) * 0.8)
+	_check("le HUD le dit en mots, sans chiffre", Net.world.hud._state.text.contains("sac") or Net.world.hud._state.text.contains("charge") or Net.world.hud._state.text.contains("poids"))
+	Net.request_drop(int(_item("sac_militaire")["uid"]))
+	await _wait(0.3)
+	_check("sac pose : la charge retombe (%.2f)" % float(Net.status["effets"]["charge"]), float(Net.status["effets"]["charge"]) < float(lourd["charge"]) * 0.5 and _item("centrifugeuse").is_empty())
 	# Dormir : il faut un lit, et le temps file.
 	Net.request("sleep", [true])
 	await _wait(0.3)
@@ -476,7 +573,9 @@ func _animal() -> void:
 	_check("le chien est la", not chien.is_empty() and chien["kind"] == "chien")
 	if chien.is_empty():
 		return
-	_check("des croquettes dans le sac", not _item("croquettes").is_empty())
+	_check("les croquettes attendent dans le sac, a la maison", _item("croquettes").is_empty())
+	_check("sac ramasse", await _take("sac_ecole"))
+	_check("des croquettes dans le sac", int(_item("croquettes").get("dans", -9)) == int(_item("sac_ecole")["uid"]))
 	await _wait(0.6)
 	_check("il a pris corps", Net.world.actor_node(int(chien["id"])) != null)
 	_goto(Vector3(0, 0.2, -2.0))
@@ -517,6 +616,8 @@ func _remede() -> void:
 			if Net.world_items[id]["type"] == type:
 				ou = Layout.building_at(Net.world_items[id]["pos"]).get("kind", "")
 		_check("%s : a trouver (%s)" % [type, ou], ou == lieux[type])
+	# Sans sac, impossible de tout rapporter : on enfile le sien avant de partir.
+	_check("sac ramasse", await _take("sac_ecole"))
 	# Le voyage jusqu'à l'hôpital, pour de vrai : on prend l'échantillon sur place.
 	_check("echantillon pris a l'hopital de Sarcy", await _take("echantillon"))
 	_check("la-bas, on est a Sarcy", Layout.zone_at(_me().global_position).get("id", "") == "sarcy")
@@ -626,14 +727,42 @@ func _shot() -> void:
 		get_viewport().get_texture().get_image().save_png(screenshot)
 
 
-## L'inventaire ouvert, une conserve et un couteau sur l'établi, quelques gestes faits.
+## L'inventaire ouvert : un sac de randonnée sur le dos, une banane à la taille, des objets dans
+## plusieurs poches, une hache sous les sangles, une conserve et un couteau sur l'établi.
 func _vue_inventaire() -> void:
-	for type: String in ["couteau", "conserve", "eau", "pain", "livre", "allumettes"]:
+	if Net.server != null:
+		var moi: Dictionary = Net.server.players[Net.my_name]
+		for type: String in ["sac_rando", "banane", "hache", "bandage", "lampe", "corde", "riz", "croquettes", "scie", "bache", "desinfectant", "barre", "piles", "briquet"]:
+			Net.server._give(moi, type, {}, 1)
+	for type: String in ["couteau", "conserve", "eau", "pain", "livre", "allumettes", "pomme", "casserole"]:
 		await _take(type)
+	if Net.server != null:
+		Net.server._send_status(1)
+		await _wait(0.3)
+		var sac := int(_item("sac_rando")["uid"])
+		var banane := int(_item("banane")["uid"])
+		# Quelques objets déplacés à la main, pour que chaque compartiment montre quelque chose.
+		var rangement := [["casserole", sac, 0, 0, 0, false], ["croquettes", sac, 0, 2, 0, false], ["bache", sac, 0, 0, 2, false],
+			["scie", sac, 0, 4, 0, false], ["riz", sac, 0, 2, 2, false], ["corde", sac, 2, 0, 0, false], ["pain", sac, 1, 0, 0, false],
+			["lampe", sac, 3, 0, 0, false], ["bandage", sac, 1, 0, 1, false], ["desinfectant", sac, 1, 1, 1, false],
+			["piles", banane, 0, 0, 0, false], ["briquet", banane, 0, 1, 0, false], ["barre", banane, 1, 0, 0, false],
+			["allumettes", banane, 0, 2, 1, false], ["pomme", Grid.PANTALON, 0, 0, 0, false], ["livre", sac, 4, 0, 0, false],
+			["hache", sac, 5, 0, 0, false]]
+		# Deux passes : la première libère des places que la seconde occupe.
+		for passe in 2:
+			for r: Array in rangement:
+				var it := _item(r[0])
+				if not it.is_empty():
+					Net.request_move(int(it["uid"]), "poche", r[3], r[4], r[5], r[1], r[2])
+			await _wait(0.3)
+		Net.request_move(int(_item("couteau")["uid"]), "main", 0, 0, false)
+		await _wait(0.3)
 	var ui: Control = Net.world.hud.inventory
 	ui.open()
 	ui.put_on_bench(int(_item("conserve")["uid"]))
 	ui.put_on_bench(int(_item("couteau")["uid"]))
+	if not _item("croquettes").is_empty():
+		ui._mouse = ui._item_rect(_item("croquettes")).get_center()
 	await _wait(0.5)
 	await _shot()
 
