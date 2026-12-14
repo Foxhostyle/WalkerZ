@@ -6,7 +6,9 @@
 |---|---|
 | ![La fiche de personnage](simulation/fiche.jpg) | ![Le sac et l'établi](simulation/inventaire.jpg) |
 | ![Des voisins, chez eux](simulation/habitant.jpg) | ![La rue, le soir de l'annonce](simulation/panique.jpg) |
-| ![Brémont, une des quatre villes](simulation/ville.jpg) | ![La station des eaux](simulation/station.jpg) |
+| ![Une rue de Saint-Aurèle](simulation/ville.jpg) | ![Une maison à plusieurs pièces](simulation/ville_interieur.jpg) |
+| ![Sarcy](simulation/ville_sarcy.jpg) | ![Une pharmacie](simulation/ville_pharmacie.jpg) |
+| ![Le sous-bois](simulation/foret-sous-bois.jpg) | ![La rivière](simulation/foret-riviere.jpg) |
 
 *Images calculées sans carte graphique, en rendu logiciel.*
 
@@ -22,7 +24,11 @@
 
 Une heure de jeu dure deux minutes ; une journée, quarante-huit. Dormir fait passer le temps douze fois plus vite, à condition que tous les joueurs dorment.
 
-La vallée fait un peu plus de deux kilomètres de long, le long d'une seule route : Sarcy, Brémont, les Tilleuls, la station, Saint-Aurèle, Valdor. Chaque ville compte une trentaine de bâtiments : des maisons sur deux rangées, une épicerie et le grand bâtiment qui fait sa raison d'être. Une carte routière traîne dans la maison de départ.
+La vallée fait un peu plus de deux kilomètres de long et 240 mètres de large, le long d'une seule route : Sarcy, Brémont, les Tilleuls, la station, Saint-Aurèle, Valdor. Une carte routière traîne dans la maison de départ.
+
+**Les villes.** Chacune a sa grand-rue, ses rues arrière et transversales, ses trottoirs, ses jardins clos, ses voitures garées et ses épaves en travers. Sarcy vit autour de l'hôpital (pharmacie, école), Brémont autour de l'usine (maisons ouvrières, entrepôts, quincaillerie), Saint-Aurèle autour de l'université (immeubles bas, supérette), Valdor autour de la caserne (mairie, police, station-service). Vingt genres de bâtiments, chacun avec son butin logique ; les maisons ont plusieurs pièces et ce qu'on y trouve dépend de la pièce. 146 bâtiments et environ 340 habitants en tout.
+
+**La forêt et la rivière.** Entre les lieux, la forêt : chênes, hêtres, bouleaux, châtaigniers, épicéas, pins, rochers et souches. Les troncs arrêtent, le couvert cache (les morts y voient moitié moins loin), il y fait plus sombre et les pas dans les feuilles s'entendent davantage. Deux sentiers la traversent. Au sud coule la rivière, qu'on passe à pied, plus vite aux gués : on y boit et on y remplit ses bouteilles, à ses risques tant que l'eau n'a pas bouilli. On y ramasse du bois mort, des mûres, des noisettes, des châtaignes, du plantain et deux champignons dont un rend malade ; un livre du jeu dit lequel. Tout repousse en un à quatre jours.
 
 ## Ce que le jeu simule
 
@@ -74,13 +80,17 @@ Le jeu ne dit jamais quelle recette existe ni quel geste faire. Tout est faisabl
 
 Sans écran, sur la machine du cloud :
 
-- **Tests unitaires** (`tests/unit.gd`, plus de 33 000 vérifications en dix secondes) : horloge, calendrier de l'épidémie, traits, corps, gestes, recettes, objets, poches et sacs, poids, reprise d'une ancienne sauvegarde, plan du monde, chemins, population.
-- **Onze scénarios joués à la place du joueur** (`tests/lancer-tests.sh`) : objets et inventaire à poches (sac posé puis repris avec son contenu), fabrication par gestes, partie à deux et retour après relance, demandes d'un joueur qui a rejoint (porte, robinet, lit), combat, mort et corps qui se relève, poursuite à travers une porte, corps (soif, robinet, sommeil, morsure, visée), animal, journée complète de la vie normale au bombardement, remède de bout en bout.
+- **Tests unitaires** (`tests/unit.gd`, plus de 140 000 vérifications) : horloge, calendrier de l'épidémie, traits, corps, gestes, recettes, objets, poches et sacs, poids, reprise d'une ancienne sauvegarde, plan du monde, chemins, population.
+- **Douze scénarios joués à la place du joueur** (`tests/lancer-tests.sh`) : objets et inventaire à poches (sac posé puis repris avec son contenu), fabrication par gestes, partie à deux et retour après relance, demandes d'un joueur qui a rejoint (porte, robinet, lit), combat, mort et corps qui se relève, poursuite à travers une porte, corps (soif, robinet, sommeil, morsure, visée), animal, journée complète de la vie normale au bombardement, remède de bout en bout.
 
-Avec écran, en rendu logiciel : des images fixes de la maison, de la rue, d'une ville, de l'inventaire et de la fiche de personnage.
+Le douzième scénario se passe en forêt : troncs qui arrêtent, cueillette, champignon qui rend malade, bouteille remplie à la rivière, mort qui ne voit pas un joueur immobile sous les arbres.
+
+Avec écran, en rendu logiciel : des images fixes de la maison, des rues des quatre villes, d'intérieurs, de la forêt, de la rivière, de l'inventaire et de la fiche de personnage.
 
 ## Ce qui n'a pas été vérifié
 
+- **La fluidité avec le nouveau décor** : les villes ajoutent environ 1,1 million de triangles et la forêt 132 000 arbres et plantes. Jamais essayé sur une carte graphique.
+- **La forêt et la cueillette vues par un joueur qui a rejoint** la partie.
 - **Aucune partie n'a été jouée à la main.** Le dosage (vitesse de la faim, nombre de zombies, durée des trajets, prix) est réglé au jugé.
 - **Le son** : trente-cinq sons fabriqués par le code se jouent sans erreur, mais personne ne les a entendus.
 - **La fluidité** avec soixante-dix personnages à l'écran et un monde de deux kilomètres.
@@ -90,7 +100,11 @@ Avec écran, en rendu logiciel : des images fixes de la maison, de la rue, d'une
 
 ## Défauts connus
 
-- Les villes sont habillées simplement (murs, toit, fenêtres peintes, enseigne) ; seul le lotissement a le décor soigné de la vitrine.
+- Les sauvegardes d'avant le 14 décembre 2026 ne sont plus compatibles (les bâtiments des villes ont changé de numéro).
+- Immeubles : seul le rez-de-chaussée se visite. Les lampadaires n'éclairent pas.
+- La nuit en forêt est presque noire ; de près, les fougères sont des étoiles plates.
+- Pour boire à la rivière il faut viser l'eau de près, donc regarder vers le bas depuis la berge.
+- Une arme ramassée la main droite prise part en poche ou en main gauche, où elle ne frappe pas.
 - Les ruines sont des tas sommaires.
 - Les habitants n'ont ni voix ni conversation : ils disent une phrase quand on leur parle.
 - On ne peut pas grimper, nager, ni conduire : tout le voyage se fait à pied.

@@ -17,6 +17,7 @@ extends RefCounted
 ##   age       : secondes depuis qu'il s'est relevé (il ralentit en vieillissant)
 
 const Layout := preload("res://scripts/layout.gd")
+const Towns := preload("res://scripts/towns.gd")
 const Clock := preload("res://scripts/sim/clock.gd")
 const Forest := preload("res://scripts/sim/forest.gd")
 
@@ -715,7 +716,7 @@ static func _arrived(pos: Vector3, but: Vector3) -> bool:
 
 ## Garde un but dans la vallée. Entre les lieux habités, on peut errer jusqu'au fond de la forêt.
 static func _clamp_zone(p: Vector3) -> Vector3:
-	var fond := Forest.LIMIT_Z - 6.0 if Forest.in_forest(p) else 30.0
+	var fond := Forest.LIMIT_Z - 6.0 if Forest.in_forest(p) else (Towns.PROFONDEUR - 2.0 if absf(p.x) > 430.0 else 30.0)
 	return Vector3(clampf(p.x, -Layout.WORLD_X, Layout.WORLD_X), 0.0, clampf(p.z, -fond, fond))
 
 

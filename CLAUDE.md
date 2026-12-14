@@ -26,12 +26,14 @@ Simulation d'épidémie de zombies en coopération (jusqu'à 6 joueurs), à la p
 | `scripts/sim/body.gd` | Le corps : faim, soif, fatigue, froid, sang, infection, mots d'état |
 | `scripts/sim/population.gd` | Habitants, malades, zombies et animaux en données ; seuls ceux proches d'un joueur ont un corps |
 | `scripts/sim/navgrid.gd` | Grille de chemins par lieu |
+| `scripts/towns.gd`, `decor_ville.gd` | Plan des quatre villes (rues, îlots, genres de bâtiments, mobilier de rue) ; leur habillage |
+| `scripts/sim/forest.gd`, `forest_view.gd` | Forêt, rivière, sentiers, cueillette (calcul pur, mêmes arbres chez tous) ; leur habillage |
 | `scripts/traits.gd` | Métiers, traits, défauts, animaux |
 | `scripts/recipes.gd`, `gestes.gd` | Recettes et livres ; reconnaissance des gestes de souris |
 | `scripts/actor.gd` | Zombie, habitant, chien, chat : comportement chez l'hôte, marionnette chez les autres |
 | `scripts/player.gd` | Le joueur : déplacement, souffle, visée, actions |
 | `scripts/sounds.gd` | Sons fabriqués par le code |
-| `scripts/grid.gd`, `inventory_ui.gd`, `items.gd`, `hud.gd` | Inventaire en grille et établi, objets, affichage |
+| `scripts/grid.gd`, `inventory_ui.gd`, `items.gd`, `hud.gd` | Inventaire à contenants (poches, sacs, deux mains), poids, établi, objets, affichage |
 | `scripts/decor.gd`, `decor_maison.gd` | Habillage du jeu, qualité automatique (F2 lumière, F3 qualité, F4 lampe) |
 | `scripts/vitrine/` | Décor, matières, personnages animés ; partagés par la vitrine et le jeu |
 | `scripts/autotest.gd` | Scénarios de test joués à la place du joueur |
@@ -43,7 +45,7 @@ Simulation d'épidémie de zombies en coopération (jusqu'à 6 joueurs), à la p
 
 Les options du jeu se passent après `--` (liste en tête de `scripts/main.gd`) ; celles de la vitrine sont en tête de `scripts/vitrine/vitrine.gd`.
 
-**Tests** (tests unitaires puis onze scénarios, sans fenêtre, une douzaine de minutes) :
+**Tests** (tests unitaires puis douze scénarios, sans fenêtre, une quinzaine de minutes) :
 
 - Windows : `powershell -ExecutionPolicy Bypass -File tests\lancer-tests.ps1`
 - Linux : `GODOT=/chemin/vers/godot tests/lancer-tests.sh` (ajouter `--tout` pour voir aussi les réussites)
@@ -58,7 +60,7 @@ Le code de sortie est le nombre d'échecs. Les scénarios se jouent en temps ré
 curl -sSL -o g.zip https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip && unzip -q g.zip
 ```
 
-**Capture d'écran sans carte graphique** (rendu logiciel, compter environ 3 minutes par image) :
+**Capture d'écran sans carte graphique** (rendu logiciel, compter environ 3 minutes par image ; chaque Godot prend près de 3 Go, pas plus de deux à la fois ; `--cam=x,y,z,vx,vy,vz` place la caméra, `--meteo=brouillard` choisit le temps) :
 
 ```bash
 VK_ICD_FILENAMES=/opt/lavapipe/lvp_icd.json xvfb-run -a godot --path . -- \
