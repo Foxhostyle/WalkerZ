@@ -348,6 +348,8 @@ func _combat() -> void:
 	var z: Dictionary = pop.spawn_zombie(Vector3(10, 0, 0), 80.0 * Clock.HOUR)
 	await _wait(1.0)
 	_check("le zombie a pris corps", Net.world.actor_node(int(z["id"])) != null)
+	# Il ne regarde pas forcément par ici : un bruit, pour qu'il vienne.
+	Net.server.noise(_me().global_position, 20.0)
 	var kill := await _fight(int(z["id"]), 40.0)
 	_check("zombie tue a la batte", kill)
 	_check("son corps reste a terre", pop.actors.has(int(z["id"])) and z["mode"] == "dead")
@@ -374,6 +376,8 @@ func _mort() -> void:
 	while Net.health > 0 and t < 60.0:
 		await _wait(0.2)
 		t += 0.2
+		if int(t * 5.0) % 25 == 5:
+			Net.server.noise(_me().global_position, 20.0)    # qu'il vienne, même s'il regardait ailleurs
 	_check("tue par le zombie", Net.health <= 0)
 	await _wait(0.5)
 	_check("annonce de la mort a tous", Net.players[Net.my_id()]["dead"] == true)
@@ -1621,6 +1625,7 @@ func _fight(id: int, max_seconds: float) -> bool:
 			me.global_position -= to.normalized() * 0.08
 		elif to.length() <= 2.1:
 			me._try_attack()
+	print("TEST   (il vit encore : %s, a %.1f m, vie %.0f, joueur %d)" % [Net.actors[id]["mode"], (Net.actors[id]["pos"] as Vector3).distance_to(me.global_position), float(Net.actors[id]["hp"]), Net.health])
 	return false
 
 
@@ -2470,17 +2475,19 @@ func _vue_fenetre() -> void:
 	var r := _fen("rideau")
 	var c := _fen("vitre")
 	Windows.smash(server._window_state(int(c["id"])))
+	server._window_state(int(c["id"]))["planches"] = 1
 	server._window_changed(int(c["id"]))
+	server.set_door(Layout.PLAYER_HOME, false)
 	server._window_state(int(r["id"]))["planches"] = 2
 	server._window_changed(int(r["id"]))
 	var milieu := ((r["pos"] as Vector3) + (c["pos"] as Vector3)) / 2.0
 	var n: Vector3 = r["n"]
-	var ici := milieu - n * 3.4
+	var ici := milieu - n * 2.7
 	_goto(Vector3(ici.x, 0.2, ici.z))
 	for w: Dictionary in [r, c]:
-		var p := Windows.landing(w, 1.0) + n * 0.5
+		var p := Windows.landing(w, 1.0) + n * 0.1
 		var z: Dictionary = server.pop.spawn_zombie(p, 30.0 * Clock.HOUR, "traine")
 		z["yaw"] = atan2(n.x, n.z)
-	await _wait(2.0)
-	await _aim(milieu + Vector3(0, 1.35, 0))
+	await _wait(1.2)
+	await _aim(milieu + Vector3(0, 1.45, 0))
 	await _shot()

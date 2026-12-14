@@ -1,6 +1,6 @@
 # Walker Z — la simulation d'épidémie
 
-*État du jeu au 13 décembre 2026. Ce document dit ce que le jeu simule, comment on y joue, ce qui a été vérifié et ce qui ne l'a pas été. La dernière partie contient les recettes : ne pas la lire si tu veux les découvrir en jouant.*
+*État du jeu au 14 décembre 2026. Ce document dit ce que le jeu simule, comment on y joue, ce qui a été vérifié et ce qui ne l'a pas été. La dernière partie contient les recettes : ne pas la lire si tu veux les découvrir en jouant.*
 
 | | |
 |---|---|
@@ -9,6 +9,8 @@
 | ![Une rue de Saint-Aurèle](simulation/ville.jpg) | ![Une maison à plusieurs pièces](simulation/ville_interieur.jpg) |
 | ![Sarcy](simulation/ville_sarcy.jpg) | ![Une pharmacie](simulation/ville_pharmacie.jpg) |
 | ![Le sous-bois](simulation/foret-sous-bois.jpg) | ![La rivière](simulation/foret-riviere.jpg) |
+| ![Un placard ouvert](simulation/fouille.jpg) | ![Le panneau de santé](simulation/sante.jpg) |
+| ![Un groupe de morts](simulation/horde.jpg) | ![Une fenêtre brisée, une autre barricadée](simulation/fenetre.jpg) |
 
 *Images calculées sans carte graphique, en rendu logiciel.*
 
@@ -32,11 +34,19 @@ La vallée fait un peu plus de deux kilomètres de long et 240 mètres de large,
 
 ## Ce que le jeu simule
 
-- **Le corps.** Faim, soif, fatigue, température (air, pluie, vêtements, abri, feu), saignement, morsure qui s'infecte ou non, intoxication (eau douteuse, viande crue, nourriture avariée), rhume. Rien n'est chiffré à l'écran : le jeu dit « Tu as soif », « Tu grelottes », « La plaie est chaude et te lance ». Un thermomètre, ou le trait Secouriste, donne des mots plus précis.
+- **Le corps.** Faim, soif, fatigue, température (air, pluie, vêtements, abri, feu), blessures, intoxication (eau douteuse, viande crue, nourriture avariée), rhume. Rien n'est chiffré à l'écran : le jeu dit « Tu as soif », « Tu grelottes », « La plaie est chaude et te lance ». Un thermomètre, ou le trait Secouriste, donne des mots plus précis.
 - **La morsure.** Elle ne condamne pas à coup sûr. Désinfecter tôt réduit beaucoup le risque. Si l'infection prend, les antibiotiques la ralentissent sans la guérir ; seul le remède guérit. Un joueur qui meurt laisse un corps qui se relève.
+- **Les blessures.** Onze parties du corps (tête, cou, torse, bras, mains, jambes, pieds) et dix genres de blessure : égratignure, griffure, coupure, lacération, morsure, éclat de verre, brûlure, contusion, entorse, fracture. Chacune saigne, fait mal et guérit à son rythme, d'un jour pour une égratignure à dix pour une fracture. Une jambe blessée fait boiter et empêche de courir ; un bras blessé affaiblit les coups, allonge les gestes de fabrication et réduit ce qu'on porte ; la douleur fatigue et gâche le sommeil.
+- **Les soins.** Nettoyer (désinfectant, alcool, à défaut de l'eau propre), panser (bandage, bandes de tissu, plantain), recoudre une plaie profonde au fil, poser une attelle sur une fracture ou une entorse, prendre un antidouleur. Un pansement se salit en moins d'un jour : il faut le changer, et faire bouillir les bandes sales avant de les reposer. Une plaie sale s'infecte, donne de la fièvre et peut tuer ; les antibiotiques guérissent cette infection-là, pas celle des morts. On soigne mieux un autre que soi-même. Tout se lit et se fait dans l'onglet Santé de l'inventaire, sur une silhouette, en mots.
+- **Les vêtements protègent.** Blouson de cuir, gants, jean épais, bottes, casque, et un peu la veste, le pull et le bonnet : un coup arrêté ne laisse qu'un bleu, et le vêtement s'abîme.
 - **L'eau.** Le robinet contamine tant qu'il coule. L'eau de pluie et de rivière se boit bouillie.
 - **Le bruit et la vue.** Courir, frapper, scier, clouer, tousser, un chien qui aboie : tout s'entend de plus ou moins loin. La nuit et dans le brouillard les morts voient moins loin, mais une lampe allumée se voit de très loin. S'accroupir rend discret.
+- **Les morts.** Ils ne se ressemblent pas : la plupart traînent, quelques-uns sont vifs les premières heures, d'autres rampent ; plus ou moins solides, plus ou moins sourds. Ils se dégradent en quatre jours (plus lents, sens émoussés, plus fragiles). Un coup à la tête vaut presque deux coups au torse ; les coups aux jambes finissent par le faire ramper ; abattu autrement qu'à la tête, il peut n'être que sonné et se relever. Les corps restent au sol.
+- **Les groupes.** Un mort qui s'excite entraîne ses voisins. Sans proie, ils se resserrent et dérivent le long de la route. Un grand bruit (explosion, générateur, vitre, cri, chien) les déplace de loin, même là où aucun joueur ne regarde. Un mort qui a perdu sa proie va là où il l'a vue en dernier, puis cherche. À plusieurs, ils enfoncent une porte plus vite.
 - **Les portes.** On les ferme, les morts les enfoncent, des planches clouées les font tenir plus longtemps.
+- **Les fenêtres.** 539 vraies fenêtres, les mêmes chez tous. On voit à travers, les morts aussi. On les ouvre de l'intérieur, on les brise (ça s'entend à trente mètres), on les enjambe lentement ; passer sans dégager le verre entaille le plus souvent. Les morts cognent à la vitre derrière laquelle ils ont vu quelqu'un, la brisent et passent. On les barricade comme une porte, jusqu'à trois planches, qui bouchent aussi la vue. Un rideau se tire.
+- **Les meubles.** Le butin est rangé là où il serait : nourriture au placard et au frigo, linge dans l'armoire, petits objets dans le chevet, outils à l'atelier ; un peu reste à vue. Fouiller prend du temps (le contenu se découvre objet par objet, plus lentement dans le noir) et fait du bruit. On peut y ranger ses affaires. Il faut rester devant : en s'éloignant, le meuble se referme. Les pillards se servent aussi dans les meubles, et une bombe détruit l'essentiel de ce qu'ils contiennent. En magasin, avant l'annonce, ce qui est en rayon se paie.
+- **Le froid.** Tant qu'il y a du courant, le frigo garde la nourriture six fois plus longtemps et le congélateur quarante fois. Sans courant, porte fermée, elle s'y gâte un peu plus vite qu'à l'air.
 - **Les habitants.** Chacun a une maison, un état de santé et un comportement. Ils ne prennent corps que près des joueurs ; le reste est calculé comme des données, pour que toute la vallée vive.
 - **Les animaux.** Un chien ou un chat choisi à la création. Il a faim (croquettes, viande), il a peur des morts qu'il sent avant toi, il fait du bruit quand il a peur ou faim, et il part s'il n'est pas nourri.
 - **Les objets.** Nourriture qui se gâte, quantités (gorgées, parts, allumettes), armes qui s'usent et cassent, pile de lampe qui se vide, torche qui se consume.
@@ -69,10 +79,10 @@ Le jeu ne dit jamais quelle recette existe ni quel geste faire. Tout est faisabl
 | Maj | Courir (le souffle s'épuise) |
 | Espace | Sauter |
 | Ctrl | S'accroupir |
-| Clic gauche | Frapper |
-| E | Agir : ramasser, ouvrir, dormir, boire au robinet, parler |
-| F | L'autre action : remplir une bouteille, dire à son animal de rester |
-| Tab | Poches, sacs et établi (glisser d'une poche à l'autre, R : pivoter, clic droit : actions) |
+| Clic gauche | Frapper (viser haut touche la tête ; un mort à terre se frappe en visant vers le bas) |
+| E | Agir : ramasser, ouvrir, fouiller un meuble, ouvrir une fenêtre ou en dégager le verre, dormir, boire au robinet, parler |
+| F | L'autre action : remplir une bouteille, dire à son animal de rester, enjamber une fenêtre ouverte ou brisée, tirer le rideau |
+| Tab | Poches, sacs, établi et onglet Santé (glisser d'une poche à l'autre ou un soin sur une partie du corps, R : pivoter, clic droit : actions) |
 | F4 | Lampe (il faut l'avoir en main, avec une pile) |
 | F2, F3 | Lumière forcée, qualité d'image |
 
@@ -101,6 +111,11 @@ Avec écran, en rendu logiciel : des images fixes de la maison, des rues des qua
 ## Défauts connus
 
 - Les sauvegardes d'avant le 14 décembre 2026 ne sont plus compatibles (les bâtiments des villes ont changé de numéro).
+- Un meuble fouillé reste une boîte fermée à l'image : ni porte qui s'ouvre, ni animation. L'évier, le lit et la table ne contiennent rien ; les immeubles n'ont pas de frigo. Pendant la fouille, l'établi n'est pas disponible.
+- La silhouette du panneau de santé est faite de formes simples ; l'objet qu'on glisse masque en partie la partie visée.
+- Près d'une porte fermée, la barricade va à la porte et non à la fenêtre. On ne retire ses planches qu'à coups. Pas de volets.
+- De loin, un mort peut préférer une porte fermée à une fenêtre brisée. Le rampant se lit mal à l'image.
+- 4 maisons sur 108 n'ont aucune fenêtre ; entrepôts et usine non plus.
 - Immeubles : seul le rez-de-chaussée se visite. Les lampadaires n'éclairent pas.
 - La nuit en forêt est presque noire ; de près, les fougères sont des étoiles plates.
 - Pour boire à la rivière il faut viser l'eau de près, donc regarder vers le bas depuis la berge.
@@ -130,6 +145,9 @@ Avec écran, en rendu logiciel : des images fixes de la maison, des rues des qua
 | Viande cuite, riz cuit | viande ; riz + casserole d'eau | | tourner | près d'un feu |
 | Collecteur de pluie | bâche, seau | corde ou ruban adhésif | tourner | |
 | Porte barricadée | planche, 3 clous | marteau | frapper | près d'une porte, bruit |
+| Fenêtre barricadée | planche, 3 clous | marteau | frapper | près d'une fenêtre, sans porte fermée à portée ; trois planches au plus |
+| Attelle | 2 bâtons, bandes (ou un lien) | | tourner | |
+| Bandes propres | bandes sales, casserole d'eau | | tourner | près d'un feu |
 | Alarme | 2 boîtes vides | corde ou ruban adhésif | tourner | |
 | Lampe rechargée | lampe, piles | | tourner | |
 | Remède | échantillon, réactif | notes, centrifugeuse | tourner longtemps | à la station, générateur en marche |
