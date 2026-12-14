@@ -20,11 +20,11 @@ const CHAUD := 1.25          # frigo sans courant, porte fermée : ça tourne pl
 const DETRUIT := 0.7         # part du contenu perdue quand une bombe touche le bâtiment
 
 ## Ce qui se garde au frais, ce qui se pend dans une armoire, ce qui traîne dans un tiroir de chevet.
-const FRAIS := ["viande", "pomme", "soda", "eau", "pain", "antibiotiques"]
+const FRAIS := ["viande", "pomme", "soda", "eau", "pain", "antibiotiques", "carotte", "chou", "tomate"]
 const LINGE := ["pull", "bonnet", "veste", "impermeable", "tissu", "lunettes", "banane", "sac_ecole", "sac_sport", "sac_rando", "sac_militaire",
 	"blouson_cuir", "jean_epais", "gants", "bottes", "casque"]
 const CHEVET := ["livre", "montre", "lampe", "piles", "bandage", "desinfectant", "thermometre", "antibiotiques", "lunettes",
-	"telephone", "allumettes", "briquet", "fil", "antidouleur"]
+	"telephone", "allumettes", "briquet", "fil", "antidouleur", "savon"]
 
 ## Les genres de meubles qui s'ouvrent.
 ##   nom     : titre du panneau ; invite : ce qu'on lit en le visant (« [E] Fouiller le placard »)
@@ -69,12 +69,68 @@ const MEUBLES := {
 	"pupitre": {"nom": "Pupitre", "invite": "le pupitre", "bruit": 2.5, "objets": [0, 1],
 		"garde": ["livre", "barre", "pomme", "telephone", "lunettes", "ruban"], "defaut": [["livre", 3], ["barre", 1]],
 		"poches": [{"nom": "Casier", "cases": Vector2i(3, 1)}]},
+	# Ce qui suit est rempli après tout le reste, par un tirage à part ("apres") : le butin des
+	# meubles d'avant ne change pas d'une version à l'autre.
+	"evier": {"nom": "Sous l'évier", "invite": "sous l'évier", "bruit": 3.0, "objets": [0, 2], "apres": true,
+		"garde": ["seau", "tissu", "ruban", "bache", "bouteille", "desinfectant", "gants", "allumettes", "corde", "alcool"],
+		"defaut": [["seau", 3], ["tissu", 3], ["bouteille", 2], ["gants", 2], ["ruban", 1], ["desinfectant", 1], ["bache", 1]],
+		"poches": [{"nom": "Dessous", "cases": Vector2i(3, 2)}]},
+	"lit": {"nom": "Sous le lit", "invite": "sous le lit", "bruit": 2.0, "objets": [0, 1], "apres": true,
+		"garde": ["sac_sport", "sac_ecole", "bottes", "livre", "batte", "lampe", "pull", "tissu", "jean_epais", "banane"],
+		"defaut": [["livre", 3], ["tissu", 2], ["bottes", 1], ["sac_sport", 1], ["lampe", 1]],
+		"poches": [{"nom": "Dessous", "cases": Vector2i(5, 2), "long": 1.4}]},
+	"voiture": {"nom": "Voiture", "invite": "la voiture", "bruit": 5.0, "objets": [0, 3], "apres": true,
+		"defaut": [["eau", 3], ["livre", 2], ["ruban", 2], ["corde", 2], ["lampe", 2], ["piles", 1], ["tissu", 2], ["bache", 2],
+			["gants", 1], ["barre", 2], ["soda", 1], ["lunettes", 1], ["briquet", 2], ["essence", 1], ["impermeable", 1],
+			["sac_sport", 1], ["marteau", 1], ["couteau", 1], ["telephone", 1], ["bandage", 1]],
+		"poches": [{"nom": "Coffre", "cases": Vector2i(5, 3), "long": 1.2}, {"nom": "Boîte à gants", "cases": Vector2i(2, 1)}]},
+	"epave": {"nom": "Épave", "invite": "l'épave", "bruit": 5.0, "objets": [0, 1], "apres": true,
+		"defaut": [["tissu", 3], ["bouteille", 2], ["ruban", 1], ["corde", 1], ["livre", 1], ["briquet", 1], ["eau", 1]],
+		"poches": [{"nom": "Coffre", "cases": Vector2i(5, 3), "long": 1.2}, {"nom": "Boîte à gants", "cases": Vector2i(2, 1)}]},
+	"ambulance": {"nom": "Ambulance", "invite": "l'ambulance", "bruit": 5.0, "objets": [2, 4], "apres": true,
+		"defaut": [["bandage", 5], ["desinfectant", 3], ["attelle", 2], ["antidouleur", 2], ["fil", 1], ["thermometre", 1], ["eau", 1]],
+		"poches": [{"nom": "Cellule", "cases": Vector2i(5, 3), "long": 1.2}, {"nom": "Boîte à gants", "cases": Vector2i(2, 1)}]},
+	# Un corps au sol : ce qu'il a sur lui se tire à la première fouille (voir corpse_loot).
+	"corps": {"nom": "Corps", "invite": "le corps", "bruit": 2.0, "objets": [0, 0], "apres": true,
+		"poches": [{"nom": "Poches", "cases": Vector2i(2, 2)}, {"nom": "Sur lui", "cases": Vector2i(3, 2)}]},
 }
+
+## Comment chaque genre de meuble se montre ouvert (voir open_view) ; absent : rien ne bouge.
+const OUVERTURES := {"placard": "portes", "armoire": "portes", "frigo": "porte", "casier": "porte", "cuisiniere": "porte",
+	"evier": "portes", "chevet": "tiroir", "bureau": "tiroir", "comptoir": "tiroir", "pupitre": "tiroir", "etabli": "tiroir",
+	"caisse": "couvercle", "voiture": "coffre", "epave": "coffre", "ambulance": "coffre"}
+
+## Les voitures garées sont souvent fermées à clé : il faut casser une vitre. Les épaves et
+## l'ambulance sont restées ouvertes.
+const VOITURE_FERMEE := 0.55
+const GENRES_VOITURE := ["voiture", "epave", "ambulance"]
+
+## Ce qu'un mort avait sur lui, selon ce qu'il était : [au moins, au plus] objets, puis la table.
+const CORPS := {
+	"habitant": [[0, 2], [["telephone", 4], ["montre", 3], ["briquet", 3], ["allumettes", 1], ["barre", 2], ["lunettes", 2], ["bonnet", 1], ["piles", 1], ["livre", 1]]],
+	"soignant": [[1, 3], [["bandage", 5], ["desinfectant", 3], ["antidouleur", 3], ["thermometre", 2], ["fil", 1], ["montre", 1], ["telephone", 1]]],
+	"ouvrier": [[1, 2], [["gants", 4], ["ruban", 3], ["briquet", 2], ["couteau", 1], ["clous", 2], ["barre", 2], ["telephone", 1], ["montre", 1]]],
+	"soldat": [[1, 3], [["conserve", 3], ["bandage", 3], ["couteau", 2], ["lampe", 2], ["piles", 2], ["briquet", 1], ["gants", 1], ["corde", 1]]],
+	"policier": [[1, 2], [["lampe", 4], ["piles", 2], ["radio", 2], ["bandage", 1], ["telephone", 2], ["montre", 1]]],
+	"etudiant": [[0, 2], [["livre", 4], ["telephone", 3], ["barre", 3], ["briquet", 1], ["lunettes", 1], ["soda", 1]]],
+	"commercant": [[0, 2], [["montre", 2], ["telephone", 3], ["briquet", 2], ["ouvre_boite", 1], ["barre", 2], ["ruban", 1]]],
+	# Arrivé par la route : il a marché longtemps avec ce qu'il avait pu emporter.
+	"voyageur": [[0, 2], [["bouteille", 3], ["eau", 1], ["barre", 2], ["briquet", 2], ["allumettes", 1], ["couteau", 1], ["bandes_sales", 2], ["tissu", 2], ["conserve", 1], ["piles", 1]]],
+	# Un joueur : ce qu'il portait est tombé autour de lui en mourant.
+	"joueur": [[0, 0], []],
+}
+## Ce qu'était quelqu'un d'après l'endroit où il vivait ou travaillait (genre du bâtiment).
+const CORPS_DE := {"maison": "habitant", "immeuble": "habitant", "hopital": "soignant", "pharmacie": "soignant",
+	"usine": "ouvrier", "entrepot": "ouvrier", "quincaillerie": "ouvrier", "garage": "ouvrier", "caserne": "soldat",
+	"police": "policier", "universite": "etudiant", "ecole": "etudiant", "magasin": "commercant", "superette": "commercant",
+	"bar": "commercant", "mairie": "habitant", "station": "ouvrier"}
 
 
 ## Genre d'un meuble du plan (voir Layout.furniture) s'il s'ouvre, "" sinon.
 static func genre(f: Dictionary) -> String:
 	var g: String = f.get("var", f.get("type", ""))
+	if not MEUBLES.has(g):
+		g = f.get("type", "")    # un grand lit, un lit d'hôpital : un lit
 	return g if MEUBLES.has(g) else ""
 
 
@@ -216,6 +272,88 @@ static func fill(g: String, base: Array, rng: RandomNumberGenerator, vente := fa
 		for e: Dictionary in contenu:
 			e["vente"] = true
 	return contenu
+
+
+## Vrai si ce meuble est rempli par le tirage à part (voir MEUBLES, "apres").
+static func is_late(g: String) -> bool:
+	return MEUBLES.has(g) and MEUBLES[g].get("apres", false)
+
+
+# --- Voitures et corps ---
+
+## Vrai si cette voiture est fermée à clé au début de la partie : il faudra briser une vitre.
+static func car_locked(g: String, key: int, graine: int) -> bool:
+	if g != "voiture":
+		return false
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash([key, graine, 41])
+	return rng.randf() < VOITURE_FERMEE
+
+
+## Ce qu'était un mort : "joueur", sinon d'après le bâtiment d'où il venait ("" : la route).
+static func corpse_kind(batiment: String, joueur := false) -> String:
+	if joueur:
+		return "joueur"
+	return CORPS_DE.get(batiment, "voyageur")
+
+
+## Ce qu'un corps a sur lui, rangé dans ses poches : [{type, poche, x, y, rot}].
+static func corpse_loot(quoi: String, rng: RandomNumberGenerator) -> Array:
+	var def: Array = CORPS.get(quoi, CORPS["voyageur"])
+	var table: Array = def[1]
+	if table.is_empty():
+		return []
+	var types := []
+	for i in rng.randi_range(int(def[0][0]), int(def[0][1])):
+		types.append(pick(table, rng))
+	return pack_types("corps", types)
+
+
+# --- Ce qui se voit d'un meuble ouvert ---
+
+## Les pièces à dessiner pour montrer un meuble ouvert, du côté de celui qui le fouille :
+## [{size, xf (dans le monde), couleur}]. Une ou deux portes battantes et le fond sombre, un
+## tiroir tiré, un couvercle levé, le hayon d'une voiture. "size" et "pos" : le volume du meuble
+## (pos au centre) ; "depuis" : où se tient celui qui fouille. Rien pour ce qui n'a pas de porte.
+static func open_view(g: String, size: Vector3, pos: Vector3, depuis: Vector3) -> Array:
+	var sorte: String = OUVERTURES.get(g, "")
+	if sorte == "":
+		return []
+	# La face tournée vers celui qui fouille ; le coffre d'une voiture est au bout le plus proche.
+	var d := depuis - pos
+	var en_x := absf(d.x) / maxf(size.x, 0.01) > absf(d.z) / maxf(size.z, 0.01)
+	if sorte == "coffre":
+		en_x = size.x >= size.z
+	var n := Vector3(signf(d.x) if d.x != 0.0 else 1.0, 0, 0) if en_x else Vector3(0, 0, signf(d.z) if d.z != 0.0 else 1.0)
+	var l := size.z if en_x else size.x      # largeur de la face
+	var p := size.x if en_x else size.z      # profondeur
+	var h := size.y
+	var face := Transform3D(Basis(Vector3.UP.cross(n), Vector3.UP, n), pos + n * (p / 2.0))
+	var sombre := Color(0.07, 0.06, 0.055)
+	var clair := Color(0.86, 0.86, 0.84) if g == "frigo" else Color(0.72, 0.7, 0.64)
+	var out := []
+	match sorte:
+		"porte", "portes":
+			out.append({"size": Vector3(l * 0.9, h * 0.86, 0.012), "xf": face * Transform3D(Basis.IDENTITY, Vector3(0, 0, 0.008)), "couleur": sombre})
+			var battants := [-1.0] if sorte == "porte" else [-1.0, 1.0]
+			var lb := l * (0.92 if sorte == "porte" else 0.45)
+			for cote: float in battants:
+				var gond := Vector3(cote * l * 0.46, 0, 0.01)
+				var tourne := Basis(Vector3.UP, cote * deg_to_rad(105.0))
+				out.append({"size": Vector3(lb, h * 0.86, 0.025), "xf": face * Transform3D(tourne, gond + tourne * Vector3(-cote * lb / 2.0, 0, 0)), "couleur": clair})
+		"tiroir":
+			out.append({"size": Vector3(l * 0.7, 0.14, 0.34), "xf": face * Transform3D(Basis.IDENTITY, Vector3(0, h * 0.25, 0.17)), "couleur": clair})
+			out.append({"size": Vector3(l * 0.62, 0.012, 0.28), "xf": face * Transform3D(Basis.IDENTITY, Vector3(0, h * 0.25 + 0.066, 0.17)), "couleur": sombre})
+		"couvercle":
+			var leve := Basis(Vector3.RIGHT, deg_to_rad(-70.0))
+			out.append({"size": Vector3(l, 0.03, p), "xf": face * Transform3D(leve, Vector3(0, h / 2.0, -p) + leve * Vector3(0, 0, p / 2.0)), "couleur": clair})
+			out.append({"size": Vector3(l * 0.9, 0.012, p * 0.9), "xf": face * Transform3D(Basis.IDENTITY, Vector3(0, h / 2.0 + 0.008, -p / 2.0)), "couleur": sombre})
+		"coffre":
+			# Le hayon levé au bout de la voiture, et l'ouverture sombre dessous.
+			var hayon := Basis(Vector3.RIGHT, deg_to_rad(-65.0))
+			out.append({"size": Vector3(l * 0.82, 0.04, 0.95), "xf": face * Transform3D(hayon, Vector3(0, h * 0.2, -0.85) + hayon * Vector3(0, 0, 0.475)), "couleur": Color(0.3, 0.31, 0.33)})
+			out.append({"size": Vector3(l * 0.74, h * 0.3, 0.012), "xf": face * Transform3D(Basis.IDENTITY, Vector3(0, 0.0, 0.01)), "couleur": sombre})
+	return out
 
 
 # --- Fouiller ---

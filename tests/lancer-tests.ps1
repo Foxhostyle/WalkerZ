@@ -131,6 +131,11 @@ $h = Start-TestHost @('--host', '--name=Hote', '--save=user://test_fenetres.sav'
 Invoke-Game @('--join=127.0.0.1', '--name=Ami', '--test=fenetres-suite')
 Stop-TestHost $h
 
+"=== 22. Savoir-faire et moral : apprendre en faisant, lire, l'arme qui s'use moins, panique et reconfort ==="
+Invoke-Solo 'savoir' @('--sans-habitants')
+"=== 23. Hote relance : ce qu'on a appris et le moral sont restes ==="
+Invoke-Game @('--host', '--name=Hote', '--save=user://test_savoir.sav', '--test=savoir-suite', '--sans-habitants')
+
 Remove-Item "$env:APPDATA\Godot\app_userdata\Walker Z\test*.sav" -ErrorAction SilentlyContinue
 "=== Total des echecs : $total ==="
 exit $total

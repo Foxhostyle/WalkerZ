@@ -83,6 +83,7 @@ func _ready() -> void:
 		_model = Personnage.new()
 		_model.type = "survivant"
 		_model.graine = peer_id
+		_model.avec_sac = false    # son vrai sac, s'il en porte un : voir set_look
 		add_child(_model)
 		_model.suivre(global_position, rotation.y)
 		_hand.free()
@@ -107,8 +108,7 @@ func set_weapon(type: String) -> void:
 		return
 	_weapon = type
 	if not is_local:
-		_model.batte_visible = type != ""
-		return
+		return    # ce que tient une marionnette vient de set_look
 	if Net.world != null and Net.world.decor != null:
 		Net.world.decor.lampe_permise = Items.TYPES.get(type, {}).has("lumiere")
 	if _swing != null:
@@ -133,6 +133,99 @@ func set_weapon(type: String) -> void:
 		var visual := Items.make_mesh(type)
 		visual.position.y = 0.28  # tenue par le bas du manche
 		_hand.add_child(visual)
+
+
+## Marionnette : ce que les autres voient de ce joueur (voir server.look_of) : ce qu'il tient
+## dans chaque main, le sac sur son dos, sa lampe allumée, s'il boite, s'il fouille.
+var _look: Dictionary = {}
+var _porte: Dictionary = {}      # "main", "main2", "sac" -> le modèle accroché au corps
+var _lampe: SpotLight3D
+var _halo: MeshInstance3D
+
+func set_look(vu: Dictionary) -> void:
+	if is_local or _model == null or vu == _look:
+		return
+	_look = vu.duplicate()
+	var main: String = vu.get("main", "")
+	# La batte du personnage est sculptée avec lui ; tout le reste est un objet du jeu qu'on accroche.
+	_model.batte_visible = main in ["batte", "batte_cloutee"]
+	_model.boiterie = float(vu.get("boite", 0.0))
+	_model.penche = 1.0 if int(vu.get("fouille", -1)) >= 0 else 0.0
+	for quoi: String in ["main", "main2", "sac"]:
+		var type: String = vu.get(quoi, "")
+		if quoi == "main" and _model.batte_visible:
+			type = ""
+		var tenu: Node3D = _porte.get(quoi)
+		if tenu != null and tenu.get_meta("type", "") == type:
+			continue
+		if tenu != null:
+			tenu.queue_free()
+			_porte.erase(quoi)
+		if type == "" or not Items.TYPES.has(type):
+			continue
+		var pivot := Node3D.new()
+		pivot.set_meta("type", type)
+		pivot.top_level = true
+		var visual := Items.make_mesh(type)
+		var taille: Vector3 = Items.TYPES[type]["taille"]
+		if quoi == "sac":
+			visual.position = Vector3(0.0, 0.02, 0.13 + taille.z / 2.0)    # contre le dos
+			if taille.x > 0.5:
+				visual.rotation.z = 0.5    # un sac de sport se porte en travers
+		elif Items.TYPES[type].has("allonge"):
+			visual.position.y = maxf(taille.x, maxf(taille.y, taille.z)) / 2.0 - 0.1    # tenu par le bas du manche
+		add_child(pivot)
+		pivot.add_child(visual)
+		_porte[quoi] = pivot
+	var allumee: bool = vu.get("lampe", false)
+	if allumee and _lampe == null:
+		# Le faisceau éclaire ce qu'il regarde ; le point de lumière se voit de très loin la nuit.
+		_lampe = SpotLight3D.new()
+		_lampe.position = Vector3(0.2, -0.35, -0.3)
+		_lampe.light_color = Color(1.0, 0.93, 0.8)
+		_lampe.light_energy = 6.0
+		_lampe.spot_range = 28.0
+		_lampe.spot_angle = 26.0
+		_lampe.spot_angle_attenuation = 0.7
+		_lampe.spot_attenuation = 1.3
+		_lampe.light_volumetric_fog_energy = 2.0
+		_head.add_child(_lampe)
+		var boule := SphereMesh.new()
+		boule.radius = 0.045
+		boule.height = 0.09
+		var mat := StandardMaterial3D.new()
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.albedo_color = Color(1.0, 0.95, 0.8)
+		mat.emission_enabled = true
+		mat.emission = Color(1.0, 0.93, 0.8)
+		mat.emission_energy_multiplier = 8.0
+		mat.disable_fog = true
+		boule.material = mat
+		_halo = MeshInstance3D.new()
+		_halo.mesh = boule
+		_halo.position = Vector3(0.2, -0.35, -0.42)
+		_head.add_child(_halo)
+	if _lampe != null:
+		_lampe.visible = allumee
+		_halo.visible = allumee
+
+
+## Marionnette : vrai si les autres voient ceci ("main", "main2", "sac", "lampe") sur ce joueur.
+func shows(quoi: String) -> String:
+	if quoi == "lampe":
+		return "oui" if _lampe != null and _lampe.visible else ""
+	if quoi == "main" and _model != null and _model.batte_visible:
+		return str(_look.get("main", ""))
+	var tenu: Node3D = _porte.get(quoi)
+	return str(tenu.get_meta("type", "")) if tenu != null else ""
+
+
+## Les objets portés suivent la main ou le dos du personnage.
+func _carry() -> void:
+	for quoi: String in _porte:
+		var os: String = {"main": "batte", "main2": "main_g", "sac": "poitrine"}[quoi]
+		var t: Transform3D = _model.os_monde(os)
+		(_porte[quoi] as Node3D).global_transform = Transform3D(t.basis.orthonormalized(), t.origin)
 
 
 func set_dead(dead: bool) -> void:
@@ -189,6 +282,7 @@ func apply_state(state: Dictionary, delta: float) -> void:
 	var pitch: float = state["pitch"]
 	var devant := -global_transform.basis.z
 	_model.regarder(global_position + Vector3(0, EYE_HEIGHT, 0) + (devant * cos(pitch) + Vector3.UP * sin(pitch)) * 6.0)
+	_carry()
 
 
 func _asleep() -> bool:
@@ -210,6 +304,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			_try_attack()
 		else:
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	elif event.is_action_pressed("echanger") and not _dead and not _asleep():
+		Net.request("swap_hands")
 	elif _dead and event is InputEventKey and event.pressed and not event.echo \
 			and (event.keycode == KEY_ENTER or event.keycode == KEY_KP_ENTER):
 		Net.request_respawn()
@@ -227,7 +323,8 @@ func _try_attack() -> void:
 	# Un bras blessé arme lentement (l'hôte applique la même règle).
 	var lent := float((Net.status.get("effets", {}) as Dictionary).get("coup_lent", 1.0))
 	_next_attack = now + float(weapon["delai"]) * (1.6 if _winded else 1.0) * lent
-	stamina = maxf(0.0, stamina - (3.0 + 8.0 * float(weapon["delai"])) * Traits.factor(profil, "combat"))
+	# Qui a l'habitude de frapper s'y essouffle moins (clé "souffle_coup" : voir sim/skills.gd).
+	stamina = maxf(0.0, stamina - (3.0 + 8.0 * float(weapon["delai"])) * Traits.factor(profil, "combat") * float((Net.status.get("effets", {}) as Dictionary).get("souffle_coup", 1.0)))
 	if stamina <= 0.0:
 		_winded = true
 	play_attack()
@@ -306,8 +403,9 @@ func _light() -> void:
 		return
 	var charge := false
 	for it: Dictionary in Net.inventory:
-		if it["slot"] == "main" and Items.TYPES.get(it["type"], {}).has("lumiere"):
-			charge = float((it.get("etat", {}) as Dictionary).get("pile", 1.0)) > 0.0
+		# Dans une main ou dans l'autre : on éclaire de la gauche en tenant la batte de la droite.
+		if it["slot"] in ["main", "main2"] and Items.TYPES.get(it["type"], {}).has("lumiere"):
+			charge = charge or float((it.get("etat", {}) as Dictionary).get("pile", 1.0)) > 0.0
 	Net.world.decor.lampe_permise = charge
 	var on: bool = Net.world.decor.lampe_allumee()
 	if on != _light_sent:
@@ -418,11 +516,22 @@ func _looked() -> Dictionary:
 	if collider.has_meta("window_id"):
 		return {"kind": "window", "id": int(collider.get_meta("window_id"))}
 	if collider.has_meta("furniture"):
-		return {"kind": "furniture", "type": str(collider.get_meta("furniture")), "building": int(collider.get_meta("building")),
-			"meuble": int(collider.get_meta("meuble", -1))}
+		# "cle" : le numéro de ce qu'on fouille (meuble d'un bâtiment, ou voiture) ; "accroupi" :
+		# c'est en se baissant qu'on regarde sous un lit ou sous un évier.
+		var vise := {"kind": "furniture", "type": str(collider.get_meta("furniture")), "building": int(collider.get_meta("building")),
+			"meuble": int(collider.get_meta("meuble", -1)), "accroupi": _crouch}
+		vise["cle"] = int(collider.get_meta("store")) if collider.has_meta("store") else Layout.store_key(int(vise["building"]), int(vise["meuble"]))
+		return vise
 	if collider.get("actor_id") != null:
 		return {"kind": "actor", "id": int(collider.get("actor_id"))}
 	return {}
+
+
+func _has(type: String) -> bool:
+	for it: Dictionary in Net.inventory:
+		if it["type"] == type:
+			return true
+	return false
 
 
 ## E : l'action évidente. F : l'autre (remplir une bouteille, dire à son animal de rester).
@@ -437,14 +546,20 @@ func _interact(target: Dictionary, second: bool) -> void:
 			elif not second:
 				Net.request_pickup(id)
 				Net.world.sound("ramasse")
+			else:
+				Net.request("use_placed", [id])   # ce qui se manie sans se ramasser (lancer un groupe électrogène)
 		"door":
 			if not second:
 				Net.request("toggle_door", [target["id"]])
+			elif int((Net.doors.get(target["id"], {}) as Dictionary).get("planches", 0)) > 0:
+				Net.request("unboard", ["porte", target["id"]])    # au marteau, sans cogner
 		"window":
 			# E : ouvrir, fermer, dégager le verre. F : l'enjamber si on peut, sinon le rideau.
 			var fen: Dictionary = Windows.state(Net.windows, int(target["id"]))
 			if not second:
 				Net.request("toggle_window", [target["id"], "ouvrir"])
+			elif int(fen["planches"]) > 0 and _has("marteau"):
+				Net.request("unboard", ["fenetre", target["id"]])
 			elif Windows.passable(fen):
 				Net.request("climb_window", [target["id"]])
 			else:
@@ -452,13 +567,18 @@ func _interact(target: Dictionary, second: bool) -> void:
 		"furniture":
 			match target["type"]:
 				"lit":
-					if not second:
+					if not second and target.get("accroupi", false):
+						Net.request("open_store", [int(target.get("cle", -1))])    # sous le lit
+					elif not second:
 						Net.request("sleep", [true])
 				"evier", "riviere":
+					if not second and target["type"] == "evier" and target.get("accroupi", false):
+						Net.request("open_store", [int(target.get("cle", -1))])    # le placard sous l'évier
+						return
 					var uid := -1
 					if second:
 						for it: Dictionary in Net.inventory:
-							if it["type"] in ["bouteille", "casserole"] or (it["type"] in ["eau", "casserole_eau"] and Items.quantity(it["type"], it["etat"]) < int(Items.TYPES[it["type"]]["q"])):
+							if it["type"] in ["bouteille", "casserole", "jerrican"] or (it["type"] in ["eau", "casserole_eau", "jerrican_eau"] and Items.quantity(it["type"], it["etat"]) < int(Items.TYPES[it["type"]]["q"])):
 								uid = int(it["uid"])
 								break
 						if uid < 0:
@@ -472,11 +592,15 @@ func _interact(target: Dictionary, second: bool) -> void:
 						Net.request("use_furniture", [target["type"]])
 				_:
 					# Un meuble qui s'ouvre : l'hôte dit ce qu'on y découvre, peu à peu.
-					var cle := Layout.store_key(int(target["building"]), int(target.get("meuble", -1)))
+					var cle := int(target.get("cle", Layout.store_key(int(target["building"]), int(target.get("meuble", -1)))))
 					if not second and not Layout.store_at(cle).is_empty():
 						Net.request("open_store", [cle])
 		"actor":
-			if second:
+			var perso: Dictionary = Net.actors.get(target["id"], {})
+			if perso.get("mode", "") == "dead":
+				if not second:
+					Net.request("open_store", [Layout.CORPS + int(target["id"])])    # fouiller le corps
+			elif second:
 				Net.request("pet_stay")
 			else:
 				Net.request("talk", [target["id"]])

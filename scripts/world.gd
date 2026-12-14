@@ -16,6 +16,10 @@ const Geo := preload("res://scripts/vitrine/geo.gd")
 const Forest := preload("res://scripts/sim/forest.gd")
 const ForestView := preload("res://scripts/forest_view.gd")
 const Windows := preload("res://scripts/sim/windows.gd")
+const Containers := preload("res://scripts/sim/containers.gd")
+const AutonomieView := preload("res://scripts/autonomie_view.gd")
+const Eclairage := preload("res://scripts/eclairage.gd")
+const Lights := preload("res://scripts/sim/lights.gd")
 
 const EMBODY_RANGE := 70.0    # hôte : un personnage prend corps à cette distance d'un joueur
 const DISEMBODY_RANGE := 85.0 # … et le perd au-delà
@@ -27,6 +31,7 @@ const LAYER_GLASS := 32       # vitres et planches des fenêtres : arrêtent les
 
 var hud: CanvasLayer
 var decor: Node3D             # l'habillage (absent sans écran)
+var eclairage: Node3D         # lampadaires et fenêtres éclairées (absent sans écran)
 
 var _solid: Node3D
 var _players: Dictionary = {}     # id réseau -> noeud joueur
@@ -180,11 +185,57 @@ func _sync_players() -> void:
 		var info: Dictionary = Net.players[id]
 		_players[id].set_display_name(info["name"])
 		_players[id].set_weapon(info["weapon"])
+		_players[id].set_look(info.get("vu", {}))
 		_players[id].set_dead(info["dead"])
 	for id in _players.keys():
 		if not Net.players.has(id):
 			_players[id].queue_free()
 			_players.erase(id)
+	_sync_open()
+
+
+# --- Meubles ouverts ---
+
+var _open_nodes: Dictionary = {}   # numéro de meuble -> ce qui le montre ouvert (porte, tiroir, coffre)
+
+## Un meuble qu'un joueur fouille se voit ouvert chez tous : une porte battante, un tiroir tiré,
+## le coffre d'une voiture levé. Il se referme quand plus personne n'y a les mains.
+func _sync_open() -> void:
+	var voulus := {}
+	for id in Net.players:
+		var key := int((Net.players[id].get("vu", {}) as Dictionary).get("fouille", -1))
+		if key >= 0 and not voulus.has(key):
+			voulus[key] = Net.states[id]["pos"] if Net.states.has(id) else Vector3.INF
+	for key: int in _open_nodes.keys():
+		if not voulus.has(key):
+			(_open_nodes[key] as Node3D).queue_free()
+			_open_nodes.erase(key)
+	for key: int in voulus:
+		if _open_nodes.has(key):
+			continue
+		var m: Dictionary = Layout.store_at(key)
+		if m.is_empty():
+			continue
+		var f: Dictionary = m["f"]
+		var qui: Vector3 = voulus[key]
+		var vue := Containers.open_view(m["genre"], f["size"], f["pos"], qui if qui != Vector3.INF else (f["pos"] as Vector3) + Vector3(0, 0, 1))
+		var node := Node3D.new()
+		node.name = "Ouvert%d" % key
+		add_child(node)
+		for piece: Dictionary in vue:
+			var box := BoxMesh.new()
+			box.size = piece["size"]
+			box.material = _flat_mat(piece["couleur"], 0.0)
+			var mi := MeshInstance3D.new()
+			mi.mesh = box
+			mi.transform = piece["xf"]
+			node.add_child(mi)
+		_open_nodes[key] = node
+
+
+## Vrai si ce meuble est montré ouvert (pour les tests).
+func is_shown_open(key: int) -> bool:
+	return _open_nodes.has(key)
 
 
 func _on_player_event(peer: int, what: String) -> void:
@@ -271,7 +322,8 @@ func _spawn_item(id: int) -> void:
 	body.collision_mask = 0
 	body.position = def["pos"]
 	body.set_meta("item_id", id)
-	var visual := Items.make_mesh(def["type"])
+	# Parcelle, groupe, pompe, poêle : dessinés d'après leur état ; le reste d'après son genre.
+	var visual: MeshInstance3D = AutonomieView.build(def) if AutonomieView.has(def["type"]) else Items.make_mesh(def["type"])
 	if info.has("allonge"):
 		visual.rotation.x = PI / 2.0
 	body.add_child(visual)
@@ -334,7 +386,10 @@ func _on_clock() -> void:
 		_rain.emitting = Net.meteo == "pluie"
 	if decor != null:
 		decor.set_power(Net.flags.get("courant", true))
-	sound_loop("moteur", float(Net.flags.get("generateur", 0.0)) > Net.time and _local_zone() == "station", -6.0)
+	var ici: Vector3 = Net.states[Net.my_id()]["pos"] if Net.states.has(Net.my_id()) else Vector3.INF
+	sound_loop("moteur", (float(Net.flags.get("generateur", 0.0)) > Net.time and _local_zone() == "station") or AutonomieView.motor_near(ici, Net.world_items), -6.0)
+	if DisplayServer.get_name() != "headless":
+		AutonomieView.sync_power(self, Net.flags)   # les pièces d'une maison branchée sur un groupe
 
 
 func _local_zone() -> String:
@@ -358,6 +413,9 @@ func _update_light() -> void:
 	elif (h >= 5.5 and h < 6.5) or (h >= 18.5 and h < 20.5):
 		voulu = "crepuscule"
 	decor.set_fog({"clair": 0.22, "couvert": 0.35, "pluie": 0.6, "brouillard": 1.3}.get(Net.meteo, 0.35))
+	decor.set_moon(Lights.moonlight(Net.meteo))
+	if eclairage != null:
+		eclairage.regler(h, Net.flags.get("courant", true), Net.windows, Net.ruins)
 	if voulu != _light:
 		_light = voulu
 		decor.set_light(voulu)
@@ -375,6 +433,9 @@ func _build_environment() -> void:
 	add_child(decor)
 	_build_valley()
 	_build_rain()
+	eclairage = Eclairage.new()
+	eclairage.name = "Eclairage"
+	add_child(eclairage)
 
 
 ## Les volumes qu'on ne traverse pas. Ils sont invisibles : l'habillage les recouvre.
@@ -389,7 +450,14 @@ func _build_collisions() -> void:
 	_box(Vector3(1, 6, Forest.LIMIT_Z * 2.0 + 4.0), Vector3(Layout.WORLD_X + 15.0, 3, 0))
 	_box(Vector3(1, 6, Forest.LIMIT_Z * 2.0 + 4.0), Vector3(-Layout.WORLD_X - 15.0, 3, 0))
 	for s: Array in _loose_solids():
-		_box(s[0], s[1])
+		var volume := _box(s[0], s[1])
+		# Une voiture se fouille (coffre, boîte à gants) : on la vise comme un meuble.
+		if (s[0] as Vector3).y == 1.4 and maxf((s[0] as Vector3).x, (s[0] as Vector3).z) == 4.2:
+			var cle := Layout.vehicle_at(s[1])
+			if cle >= 0:
+				volume.set_meta("furniture", Layout.vehicles()[cle]["type"])
+				volume.set_meta("building", -1)
+				volume.set_meta("store", cle)
 	for b: Dictionary in Layout.buildings():
 		var meubles := Layout.furniture(b)
 		var boites := Layout.building_boxes(b)
@@ -451,6 +519,14 @@ func _build_grids() -> void:
 				solides.append_array(Layout.building_boxes(b))
 		var grid := NavGrid.new()
 		grid.build(rect, solides, portes.filter(func(p: Vector3) -> bool: return rect.has_point(Vector2(p.x, p.z))))
+		# Les portes : fermées, elles coûtent aux morts d'autant plus qu'elles sont solides.
+		for d: Dictionary in Layout.doors():
+			var dp: Vector3 = d["pos"]
+			if rect.has_point(Vector2(dp.x, dp.z)):
+				grid.add_door(int(d["id"]), dp, Layout.DOOR_W)
+				var etat: Dictionary = Net.doors.get(int(d["id"]), {})
+				if not etat.is_empty():
+					grid.set_door_cost(int(d["id"]), NavGrid.door_cost(etat["open"], float(etat["hp"]), int(etat["planches"])))
 		# Les fenêtres : des murs pour la grille, sauf celles qu'on peut enjamber.
 		for w: Dictionary in Windows.all():
 			var wp: Vector3 = w["pos"]
@@ -500,6 +576,10 @@ func _refresh_door(id: int, silent := false) -> void:
 	var pivot: Node3D = n["pivot"]
 	var broken := float(d["hp"]) <= 0.0
 	var open: bool = d["open"] or broken
+	# Hôte : la grille de chemins apprend ce que la porte coûte désormais aux morts.
+	for z: Dictionary in _grids:
+		if z["grid"].has_door(id):
+			z["grid"].set_door_cost(id, NavGrid.door_cost(d["open"], float(d["hp"]), int(d["planches"])))
 	leaf.visible = not broken
 	leaf.collision_layer = 0 if broken else (LAYER_OBJECTS if open else LAYER_DECOR | LAYER_OBJECTS)
 	var angle := (1.75 * float(n["dir"])) if open else 0.0

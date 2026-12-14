@@ -17,9 +17,11 @@ extends RefCounted
 ##   intox, rhume  : secondes de maladie restantes
 ##   toux          : secondes avant la prochaine quinte
 ##   cause         : ce qui a fait perdre de la vie en dernier (pour dire de quoi on est mort)
+##   panique, peine, ennui, endurci… : le moral (voir mood.gd)
 
 const Traits := preload("res://scripts/traits.gd")
 const Wounds := preload("res://scripts/sim/wounds.gd")
+const Mood := preload("res://scripts/sim/mood.gd")
 
 const HOUR := 3600.0
 const MAX_HP := 100.0
@@ -37,12 +39,14 @@ const COMFORT := 16.0              # en dessous de cette température ressentie,
 
 
 static func new_body() -> Dictionary:
-	return {
+	var corps := {
 		"faim": 85.0, "soif": 85.0, "fatigue": 10.0, "temp": 37.0, "mouille": 0.0,
 		"sang": 0.0, "infection": -1.0, "expo": [], "antibio": 0.0,
 		"intox": 0.0, "rhume": 0.0, "toux": 1800.0, "cause": "",
 		"plaies": [], "plaie_id": 0, "antidouleur": 0.0,
 	}
+	corps.merge(Mood.new_mood())
+	return corps
 
 
 ## Complète un corps venu d'une ancienne sauvegarde.
@@ -95,7 +99,7 @@ static func update(body: Dictionary, hp: float, dt: float, ctx: Dictionary) -> D
 
 	# Fatigue.
 	if dort:
-		var qualite := Traits.factor(profile, "sommeil") * (1.0 if ctx.get("lit", false) else 0.7) * (1.0 - 0.5 * douleur)
+		var qualite := Traits.factor(profile, "sommeil") * (1.0 if ctx.get("lit", false) else 0.7) * (1.0 - 0.5 * douleur) * Mood.sleep_factor(body)
 		body["fatigue"] = maxf(0.0, float(body["fatigue"]) - SLEEP_PER_HOUR * qualite * h)
 	else:
 		var f := FATIGUE_PER_HOUR * Traits.factor(profile, "fatigue") * (1.0 + effort * 0.6) * (1.0 + 0.6 * douleur)
@@ -316,7 +320,8 @@ static func drink(body: Dictionary, amount: float, source: String, risque: float
 ## Manger. "avarie" : vrai si l'aliment est gâté.
 static func eat(body: Dictionary, amount: float, water: float, avarie: bool, profile: Dictionary, rng: RandomNumberGenerator) -> Array:
 	var events: Array = []
-	body["faim"] = minf(100.0, float(body["faim"]) + amount * Traits.factor(profile, "cuisine"))
+	# Abattu, on n'a plus d'appétit : le même repas cale moins.
+	body["faim"] = minf(100.0, float(body["faim"]) + amount * Traits.factor(profile, "cuisine") * Mood.appetite(body))
 	body["soif"] = clampf(float(body["soif"]) + water, 0.0, 100.0)
 	if avarie and rng.randf() < 0.7 * Traits.factor(profile, "intox"):
 		body["intox"] = maxf(float(body["intox"]), 12.0 * HOUR)
@@ -333,7 +338,8 @@ static func poison(body: Dictionary, heures: float) -> Array:
 # --- Ce que le joueur en perçoit ---
 
 ## Effets sur le jeu : {vitesse, endurance, flou, tremble}, plus ceux des blessures
-## (boite, course, coup, coup_lent, gestes, portage, douleur : voir Wounds.apply).
+## (boite, course, coup, coup_lent, gestes, portage, douleur : voir Wounds.apply) et ceux du
+## moral (tunnel, abattu : voir Mood.apply).
 static func effects(body: Dictionary, hp: float, profile: Dictionary) -> Dictionary:
 	var vitesse := 1.0
 	var endurance := Traits.factor(profile, "endurance")
@@ -374,7 +380,7 @@ static func effects(body: Dictionary, hp: float, profile: Dictionary) -> Diction
 		vitesse *= 0.85
 		flou = maxf(flou, 0.3)
 	# Les blessures : boiterie, bras qui lâche, vue trouble, douleur.
-	return Wounds.apply({"vitesse": vitesse, "endurance": endurance, "flou": flou, "tremble": tremble}, body)
+	return Mood.apply(Wounds.apply({"vitesse": vitesse, "endurance": endurance, "flou": flou, "tremble": tremble}, body), body)
 
 
 # --- La charge : ce qu'on porte pèse sur les jambes et sur le souffle ---
@@ -417,7 +423,7 @@ static func burden_words(charge: float, sac: bool) -> String:
 
 ## L'état du joueur dit en mots, sans chiffres. Avec "precis" (thermomètre ou savoir médical),
 ## la température s'affiche et la fièvre est nommée.
-static func describe(body: Dictionary, hp: float, precis: bool) -> Array[String]:
+static func describe(body: Dictionary, hp: float, precis: bool, profile: Dictionary = {}) -> Array[String]:
 	var out: Array[String] = []
 	if hp < 25.0:
 		out.append("Tu tiens à peine debout.")
@@ -471,6 +477,7 @@ static func describe(body: Dictionary, hp: float, precis: bool) -> Array[String]
 	if (body["expo"] as Array).any(func(e: Dictionary) -> bool: return e.get("genre", "") != "griffure"):
 		out.append("La morsure te lance.")
 	out.append_array(Wounds.summary(body))
+	out.append_array(Mood.words(body, profile))
 	if stage(body) >= 2:
 		out.append("Ta vue se trouble. Quelque chose ne va vraiment pas.")
 	if precis:

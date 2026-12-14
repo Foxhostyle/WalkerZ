@@ -9,6 +9,7 @@ const Layout := preload("res://scripts/layout.gd")
 const Windows := preload("res://scripts/sim/windows.gd")
 const Containers := preload("res://scripts/sim/containers.gd")
 const Recipes := preload("res://scripts/recipes.gd")
+const Provisions := preload("res://scripts/sim/provisions.gd")
 const Body := preload("res://scripts/sim/body.gd")
 const InventoryUI := preload("res://scripts/inventory_ui.gd")
 
@@ -21,6 +22,7 @@ var _state: Label
 var _stamina: ColorRect
 var _flash: ColorRect
 var _vision: ColorRect
+var _tunnel: TextureRect         # la panique rétrécit la vue : les bords s'assombrissent
 var _sleep: Control
 var _sleep_text: Label
 var _death: Control
@@ -39,6 +41,24 @@ func _ready() -> void:
 	_vision.color = Color(0.02, 0.02, 0.03, 0.0)
 	add_child(_vision)
 	_vision.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	# Les bords de la vue, qui se ferment quand la peur monte.
+	var degrade := Gradient.new()
+	degrade.offsets = PackedFloat32Array([0.0, 0.45, 1.0])
+	degrade.colors = PackedColorArray([Color(0, 0, 0, 0), Color(0, 0, 0, 0), Color(0, 0, 0, 0.92)])
+	var halo := GradientTexture2D.new()
+	halo.gradient = degrade
+	halo.fill = GradientTexture2D.FILL_RADIAL
+	halo.fill_from = Vector2(0.5, 0.5)
+	halo.fill_to = Vector2(1.0, 0.5)
+	halo.width = 256
+	halo.height = 256
+	_tunnel = TextureRect.new()
+	_tunnel.texture = halo
+	_tunnel.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_tunnel.stretch_mode = TextureRect.STRETCH_SCALE
+	_tunnel.modulate.a = 0.0
+	add_child(_tunnel)
+	_tunnel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	# Voile rouge quand on prend un coup.
 	_flash = ColorRect.new()
 	_flash.color = Color(0.7, 0.0, 0.0, 0.0)
@@ -102,6 +122,9 @@ func _process(delta: float) -> void:
 	var douleur := float(effets.get("douleur", 0.0))
 	cible = maxf(cible, douleur * (0.1 + 0.14 * maxf(0.0, sin(_pulse * 4.2))))
 	_vision.color = Color(0.02 + 0.2 * douleur, 0.02, 0.03, lerpf(_vision.color.a, cible, minf(1.0, 3.0 * delta)))
+	# La panique : la vue se resserre, et bat avec le cœur.
+	var tunnel := float(effets.get("tunnel", 0.0))
+	_tunnel.modulate.a = lerpf(_tunnel.modulate.a, tunnel * (0.8 + 0.2 * sin(_pulse * 6.0)), minf(1.0, 2.0 * delta))
 	var dort := bool(Net.status.get("dort", false))
 	_sleep.visible = dort
 	if dort:
@@ -124,9 +147,18 @@ func _window_prompt(id: int) -> String:
 				gestes = "[E] Fermer    [F] Enjamber"
 			"brisee":
 				gestes = "[E] Dégager le verre    [F] Enjamber" if s["eclats"] else "[F] Enjamber"
+	elif dedans and _a_un_marteau():
+		gestes = "[F] Déclouer une planche"
 	elif dedans and s["etat"] == "intacte":
 		gestes = "[F] Rideau"
 	return Windows.describe(s) + ("    " + gestes if gestes != "" else "")
+
+
+func _a_un_marteau() -> bool:
+	for it: Dictionary in Net.inventory:
+		if it["type"] == "marteau":
+			return true
+	return false
 
 
 func show_target(target: Dictionary, asleep: bool) -> void:
@@ -146,15 +178,17 @@ func show_target(target: Dictionary, asleep: bool) -> void:
 					text = "[E] Nourrir le feu"
 				elif type == "collecteur":
 					text = "[E] Collecteur d'eau de pluie"
+				elif Provisions.prompt(type, etat, Net.time) != "":
+					text = Provisions.prompt(type, etat, Net.time)   # parcelle, groupe, collet, pompe, poêle
 				else:
-					text = "[E] Prendre : %s" % Items.label(type, etat, Net.time, titre)
+					text = "[E] Prendre : %s%s" % [Items.label(type, etat, Net.time, titre), InventoryUI.toxic_word(type)]
 					if def.get("vente", false) and Net.phase == "normal":
 						text += "  —  %d €" % int(Items.TYPES[type].get("prix", 0))
 		"door":
 			var d: Dictionary = Net.doors.get(target["id"], {})
 			if not d.is_empty() and float(d["hp"]) > 0.0:
 				if int(d["planches"]) > 0 and not d["open"]:
-					text = "Porte barricadée"
+					text = "Porte barricadée" + ("    [F] Déclouer une planche" if _a_un_marteau() else "")
 				else:
 					text = "[E] Fermer la porte" if d["open"] else "[E] Ouvrir la porte"
 		"window":
@@ -162,9 +196,9 @@ func show_target(target: Dictionary, asleep: bool) -> void:
 		"furniture":
 			match target["type"]:
 				"lit":
-					text = "[E] Dormir"
+					text = "[E] Regarder sous le lit" if target.get("accroupi", false) else "[E] Dormir"
 				"evier":
-					text = "[E] Boire au robinet    [F] Remplir un récipient"
+					text = "[E] Fouiller sous l'évier" if target.get("accroupi", false) else "[E] Boire au robinet    [F] Remplir un récipient"
 				"riviere":
 					text = "[E] Boire à la rivière    [F] Remplir un récipient"
 				"cuve":
@@ -172,12 +206,14 @@ func show_target(target: Dictionary, asleep: bool) -> void:
 				"generateur":
 					text = "[E] Générateur"
 				_:
-					var meuble: Dictionary = Layout.store_at(Layout.store_key(int(target["building"]), int(target.get("meuble", -1))))
+					var meuble: Dictionary = Layout.store_at(int(target.get("cle", Layout.store_key(int(target["building"]), int(target.get("meuble", -1))))))
 					if not meuble.is_empty():
 						text = Containers.prompt(meuble["genre"])
 		"actor":
 			var a: Dictionary = Net.actors.get(target["id"], {})
-			if not a.is_empty() and a["mode"] != "dead":
+			if not a.is_empty() and a["mode"] == "dead" and a["kind"] in ["zombie", "civil"]:
+				text = "[E] Fouiller le corps"
+			elif not a.is_empty() and a["mode"] != "dead":
 				if a["kind"] == "civil":
 					text = "[E] Parler"
 				elif a["kind"] in ["chien", "chat"]:
@@ -329,9 +365,9 @@ func _refresh_state() -> void:
 	if not Net.status.has("corps"):
 		_state.text = ""
 		return
-	var mots: Array[String] = Body.describe(Net.status["corps"], float(Net.health), Net.status.get("precis", false))
+	var mots: Array[String] = Body.describe(Net.status["corps"], float(Net.health), Net.status.get("precis", false), Net.status.get("profil", {}))
 	var effets: Dictionary = Net.status.get("effets", {})
-	if effets.get("peur", false):
+	if effets.get("peur", false) and not mots.has("La peur te serre le ventre.") and not mots.has("Tu paniques : tes mains ne t'obéissent plus."):
 		mots.append("La peur te serre le ventre")
 	if effets.get("myope", false):
 		mots.append("Sans tes lunettes, tout est flou au loin")

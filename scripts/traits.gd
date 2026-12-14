@@ -33,6 +33,8 @@ const TRAITS := {
 		"effets": {"portage": 1.35}},
 	"fouineur": {"nom": "Fouineur", "cout": 2, "desc": "Placards, tiroirs, rayons : tu en fais le tour bien plus vite.",
 		"effets": {"fouille": 0.6}},
+	"sang_froid": {"nom": "Sang-froid", "cout": 3, "desc": "Les morts, le noir, le sang : tu gardes la tête claire quand d'autres la perdent.",
+		"effets": {"panique": 0.55}},
 
 	"fumeur": {"nom": "Fumeur", "cout": -3, "desc": "Souffle court, et une toux qui part quand il ne faut pas.",
 		"effets": {"endurance": 0.8, "toux_plus": 1.0}},
@@ -49,7 +51,7 @@ const TRAITS := {
 	"myope": {"nom": "Myope", "cout": -2, "desc": "Sans tes lunettes, le lointain est flou.",
 		"effets": {"myopie_plus": 1.0}},
 	"peureux": {"nom": "Peureux", "cout": -3, "desc": "Près des morts, tes mains tremblent et ton souffle s'emballe.",
-		"effets": {"peur_plus": 1.0}},
+		"effets": {"peur_plus": 1.0, "panique": 1.6}},
 	"fragile": {"nom": "Fragile", "cout": -4, "desc": "Les coups te font plus mal et tu saignes davantage.",
 		"effets": {"degats": 1.2, "saignement": 1.4}},
 	"insomniaque": {"nom": "Insomniaque", "cout": -2, "desc": "Le sommeil te repose mal.",

@@ -19,6 +19,9 @@ const Traits := preload("res://scripts/traits.gd")
 const Clock := preload("res://scripts/sim/clock.gd")
 const Wounds := preload("res://scripts/sim/wounds.gd")
 const Containers := preload("res://scripts/sim/containers.gd")
+const Provisions := preload("res://scripts/sim/provisions.gd")
+const Skills := preload("res://scripts/sim/skills.gd")
+const Mood := preload("res://scripts/sim/mood.gd")
 
 const PAD := 20.0
 const TITLE_H := 30.0
@@ -100,7 +103,7 @@ func open() -> void:
 func close() -> void:
 	_drag = {}
 	_menu = []
-	_book = ""
+	_close_book()
 	_working = false
 	visible = false
 	_by_store = false
@@ -171,7 +174,7 @@ func _input(event: InputEvent) -> void:
 		return
 	elif event.is_action_pressed("ui_cancel"):
 		if _book != "":
-			_book = ""
+			_close_book()
 			queue_redraw()
 		else:
 			close()
@@ -201,7 +204,7 @@ func _gui_input(event: InputEvent) -> void:
 func press_left(pos: Vector2, now := 0.0) -> void:
 	_mouse = pos
 	if _book != "":
-		_book = ""
+		_close_book()
 		queue_redraw()
 		return
 	if not _menu.is_empty():
@@ -330,6 +333,12 @@ func press_right(pos: Vector2) -> void:
 			_menu.append({"label": "Utiliser", "action": "use"})
 		if info.has("livre"):
 			_menu.append({"label": "Lire", "action": "read"})
+		if Provisions.USAGES.has(type):
+			_menu.append({"label": Provisions.USAGES[type], "action": "use"})   # pêcher, tendre un collet, fendre du bois…
+		if type == "alcool":
+			_menu.append({"label": "Boire une rasade", "action": "sip"})
+		if info.has("fume"):
+			_menu.append({"label": "Fumer", "action": "use"})
 		if Items.is_wearable(type):
 			var mettre := "Mettre"
 			if Items.is_bag(type):
@@ -370,8 +379,13 @@ func _run(action: String, it: Dictionary) -> void:
 				Net.world.sound("mange" if info.has("mange") else ("boit" if info.has("boit") else "tissu"))
 		"read":
 			_book = "aubrac" if it["type"] == "notes" else str(it["etat"].get("livre", ""))
+			Net.request("read", [uid, true])   # lire prend du temps : l'hôte fait avancer les pages
 			if Net.world != null:
 				Net.world.sound("page")
+		"sip":
+			Net.request("sip", [uid])
+			if Net.world != null:
+				Net.world.sound("boit")
 		"equip":
 			# Ce qui frappe ou éclaire va dans la main droite ; le reste, dans la première main libre.
 			var main := Grid.free_hand(Net.inventory)
@@ -459,7 +473,24 @@ func needed(rid: String) -> int:
 	var tremble := float((Net.status.get("effets", {}) as Dictionary).get("tremble", 0.0))
 	# Une main ou un bras blessé : il faut s'y reprendre.
 	var blesse := float((Net.status.get("effets", {}) as Dictionary).get("gestes", 1.0))
-	return maxi(1, int(ceil(float(Recipes.RECIPES[rid]["effort"]) * Traits.factor(profil, "gestes") * (1.0 + 0.4 * tremble) * blesse)))
+	# … et ce que les mains ont appris à force de faire (rien pour un débutant).
+	return Skills.strokes(Net.status.get("savoir", {}), rid, Recipes.RECIPES[rid], float(Recipes.RECIPES[rid]["effort"]) * Traits.factor(profil, "gestes") * (1.0 + 0.4 * tremble) * blesse)
+
+
+## Referme le livre ouvert, et le dit à l'hôte : on ne lit plus.
+func _close_book() -> void:
+	if _book != "":
+		Net.request("read", [0, false])
+	_book = ""
+
+
+## Ce qu'on sait d'un champignon en le regardant : rien, tant qu'on n'a ni l'habitude des bois
+## ni lu jusqu'au bout le livre qui le décrit.
+static func toxic_word(type: String) -> String:
+	if not (Items.TYPES.get(type, {}).get("mange", {}) as Dictionary).has("toxique"):
+		return ""
+	var pages := Skills.pages_of(Recipes.LIVRES["foret"]["texte"]) if Recipes.LIVRES.has("foret") else 0
+	return ", celui qui rend malade" if Skills.knows_toxic(Net.status.get("savoir", {}), pages) else ""
 
 
 # --- Géométrie ---
@@ -613,7 +644,7 @@ func _store_label(e: Dictionary) -> String:
 		return ""
 	var etat: Dictionary = e.get("etat", {})
 	var titre := Recipes.book_title(str(etat.get("livre", ""))) if e["type"] == "livre" else ""
-	var texte := "%s — %s" % [Items.label(e["type"], etat, Net.time, titre), Items.weight_word(Grid.weight_packed(e["type"], etat))]
+	var texte := "%s%s — %s" % [Items.label(e["type"], etat, Net.time, titre), toxic_word(e["type"]), Items.weight_word(Grid.weight_packed(e["type"], etat))]
 	if e.get("vente", false) and Net.phase == "normal":
 		texte += "  —  %d €" % int(Items.TYPES[e["type"]].get("prix", 0))
 	return texte
@@ -786,7 +817,7 @@ func _label_of(it: Dictionary) -> String:
 	var titre := ""
 	if it["type"] == "livre":
 		titre = Recipes.book_title(str(it["etat"].get("livre", "")))
-	var texte := Items.label(it["type"], it["etat"], Net.time, titre)
+	var texte := Items.label(it["type"], it["etat"], Net.time, titre) + toxic_word(it["type"])
 	return "%s — %s" % [texte, Items.weight_word(Grid.weight_of(Net.inventory, it))]
 
 
@@ -897,8 +928,9 @@ func _draw() -> void:
 		if _craft_msg != "":
 			_text(_craft_msg, cadre.position + Vector2(10.0, 22.0), 14, C_TEXT)
 
-	# Le panneau de santé, à la place de l'établi quand on l'a choisi.
+	# Le panneau de santé, à la place de l'établi quand on l'a choisi ; ou ce qu'on sait faire.
 	_sante_draw(titre_y)
+	_savoir_draw(titre_y)
 
 	# Surbrillance de l'endroit visé : vert si l'objet y tient, rouge sinon.
 	if dragging:
@@ -987,15 +1019,19 @@ func _draw() -> void:
 		draw_rect(page, Color(0.87, 0.83, 0.72))
 		draw_rect(page, Color(0.3, 0.25, 0.2), false, 2.0)
 		draw_string(_font, page.position + Vector2(30.0, 46.0), livre["titre"], HORIZONTAL_ALIGNMENT_LEFT, 560.0, 22, Color(0.15, 0.1, 0.08))
-		draw_multiline_string(_font, page.position + Vector2(30.0, 84.0), livre["texte"], HORIZONTAL_ALIGNMENT_LEFT, 560.0, corps_livre, -1, Color(0.18, 0.14, 0.1))
-		draw_string(_font, page.position + Vector2(30.0, page_h - 20.0), "Clic ou Échap : refermer", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.4, 0.35, 0.3))
+		# On ne voit que ce qu'on a déjà lu : les pages viennent avec le temps, s'il y a de quoi y voir.
+		var lu := float(((Net.status.get("savoir", {}) as Dictionary).get("lu", {}) as Dictionary).get(_book, 0.0))
+		var fini := lu >= float(Skills.pages_of(livre["texte"]))
+		draw_multiline_string(_font, page.position + Vector2(30.0, 84.0), Skills.read_part(livre["texte"], lu), HORIZONTAL_ALIGNMENT_LEFT, 560.0, corps_livre, -1, Color(0.18, 0.14, 0.1))
+		var pied := "Clic ou Échap : refermer" if fini else "Tu lis. Les pages viennent avec le temps.    Clic ou Échap : refermer"
+		draw_string(_font, page.position + Vector2(30.0, page_h - 20.0), pied, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.4, 0.35, 0.3))
 
 
 ## L'état du corps et de la charge, en mots.
 func _state_lines() -> Array:
 	var lignes: Array = []
 	if Net.status.has("corps"):
-		lignes = Body.describe(Net.status["corps"], float(Net.health), Net.status.get("precis", false))
+		lignes = Body.describe(Net.status["corps"], float(Net.health), Net.status.get("precis", false), Net.status.get("profil", {}))
 	var effets: Dictionary = Net.status.get("effets", {})
 	var charge := Body.burden_words(float(effets.get("charge", 0.0)), effets.get("sac", false))
 	if charge != "":
@@ -1145,12 +1181,13 @@ var _sante_qui := 0              # qui l'on regarde : 0 = soi, sinon l'id résea
 
 ## Vrai si le panneau de santé est à l'écran (un meuble ouvert prend toute la colonne).
 func sante_open() -> bool:
-	return _sante and not _fouille()
+	return _sante and not _savoir and not _fouille()
 
 
 ## Affiche ou cache le panneau de santé (aussi appelé par les tests).
 func show_sante(on: bool, qui := 0) -> void:
 	_sante = on
+	_savoir = false
 	_sante_qui = qui
 	_working = false
 	queue_redraw()
@@ -1260,9 +1297,14 @@ func _sante_press(pos: Vector2) -> bool:
 	if _fouille():
 		return false
 	var onglets := _sante_tabs()
+	if _savoir_tab().has_point(pos):
+		show_savoir(true)
+		return true
 	if (onglets[1] as Rect2).has_point(pos) or (onglets[0] as Rect2).has_point(pos):
 		show_sante((onglets[1] as Rect2).has_point(pos), _sante_qui)
 		return true
+	if _savoir:
+		return _sante_col().has_point(pos)   # l'établi est caché dessous
 	if not _sante:
 		return false
 	var gens := _sante_gens()
@@ -1279,6 +1321,8 @@ func _sante_press(pos: Vector2) -> bool:
 ## On lâche un objet sur la silhouette : s'il soigne, on demande à l'hôte. Renvoie vrai si
 ## l'objet a été lâché dans la colonne de santé (soigné ou non, il ne va pas ailleurs).
 func _sante_drop(it: Dictionary, pos: Vector2) -> bool:
+	if _savoir and not _fouille() and _sante_col().has_point(pos):
+		return true   # rien à poser sur ce qu'on sait
 	if not sante_open() or not _sante_col().has_point(pos) or it.get("slot", "") == "meuble":
 		return false
 	var soin: Dictionary = Wounds.care_of(it["type"], it.get("etat", {}))
@@ -1436,3 +1480,82 @@ func _sante_draw(titre_y: float) -> void:
 		_text("Les comprimés endorment la douleur.", Vector2(col.position.x, col.end.y - 24.0), 11, C_DIM)
 	_text("Glisser un soin sur la partie · clic droit", Vector2(col.position.x, col.end.y - 6.0), 11, C_DIM)
 
+
+
+# --- Ce qu'on sait faire, et le moral : des mots, à la place de l'établi quand on l'a choisi ---
+
+var _savoir := false             # l'encart des savoir-faire est affiché à la place de l'établi
+
+
+## Le titre du milieu, entre ÉTABLI et SANTÉ, qui sert d'onglet.
+func _savoir_tab() -> Rect2:
+	var col := _sante_col()
+	return Rect2(col.position.x + 86.0, _panel_rect().position.y + PAD - 4.0, 74.0, 26.0)
+
+
+func savoir_tab_center() -> Vector2:
+	return _savoir_tab().get_center()
+
+
+## Affiche ou cache l'encart des savoir-faire (aussi appelé par les tests).
+func show_savoir(on: bool) -> void:
+	_savoir = on
+	_working = false
+	queue_redraw()
+
+
+## Les lignes de l'encart : [[texte, vif]…] par chapitre, sans aucun chiffre.
+func savoir_lines() -> Dictionary:
+	var savoir: Dictionary = Net.status.get("savoir", {})
+	var mains := []
+	var mots := Skills.describe(savoir)
+	for i in Skills.ORDRE.size():
+		var id: String = Skills.ORDRE[i]
+		var texte: String = mots[i]
+		if Skills.studied(savoir, id):
+			texte += " Ce que tu as lu ne demande qu'à servir."
+		mains.append([texte, Skills.rank(Skills.level(savoir, id)) > 0])
+	var tete := []
+	for ligne: String in Mood.summary(Net.status.get("corps", {}), Net.status.get("profil", {})):
+		tete.append([ligne, true])
+	var lus := []
+	var lu: Dictionary = savoir.get("lu", {})
+	for livre: String in lu:
+		if Recipes.LIVRES.has(livre) and float(lu[livre]) > 0.0:
+			var fini := float(lu[livre]) >= float(Skills.pages_of(Recipes.LIVRES[livre]["texte"]))
+			lus.append(["« %s » : %s" % [Recipes.book_title(livre), "lu jusqu'au bout" if fini else "commencé"], fini])
+	return {"mains": mains, "tete": tete, "lus": lus}
+
+
+func _savoir_draw(titre_y: float) -> void:
+	if _fouille():
+		return
+	var col := _sante_col()
+	var x_titre := col.position.x + 90.0
+	if not _savoir:
+		_text("SAVOIR", Vector2(x_titre, titre_y), 15, C_DIM)
+		return
+	# On recouvre l'établi (ou la santé), titres compris.
+	var fond := Rect2(Vector2(col.position.x - 8.0, _panel_rect().position.y + 4.0), Vector2(col.size.x + 16.0, _panel_rect().size.y - 8.0))
+	draw_rect(fond, Color(C_PANEL, 1.0))
+	_text("ÉTABLI", Vector2(col.position.x, titre_y), 15, C_DIM)
+	_text("SAVOIR", Vector2(x_titre, titre_y), 15, C_TEXT)
+	draw_line(Vector2(x_titre, titre_y + 5.0), Vector2(x_titre + 60.0, titre_y + 5.0), C_TEXT, 1.0)
+	_text("SANTÉ", Vector2(col.end.x - 58.0, titre_y), 15, C_DIM)
+	var lignes := savoir_lines()
+	var y := col.position.y + 12.0
+	var bas := col.end.y - 8.0
+	for chapitre: Array in [["Ce que tes mains savent", lignes["mains"]], ["Dans ta tête", lignes["tete"]], ["Ce que tu as lu", lignes["lus"]]]:
+		var contenu: Array = chapitre[1]
+		if contenu.is_empty() or y > bas - 30.0:
+			continue
+		_text(chapitre[0], Vector2(col.position.x, y), 12, C_DIM)
+		draw_line(Vector2(col.position.x, y + 5.0), Vector2(col.end.x, y + 5.0), C_LINE)
+		y += 22.0
+		for ligne: Array in contenu:
+			var h := _font.get_multiline_string_size(ligne[0], HORIZONTAL_ALIGNMENT_LEFT, col.size.x, 12).y
+			if y + h > bas:
+				break
+			draw_multiline_string(_font, Vector2(col.position.x, y), ligne[0], HORIZONTAL_ALIGNMENT_LEFT, col.size.x, 12, -1, C_TEXT if ligne[1] else C_DIM)
+			y += h + 4.0
+		y += 14.0

@@ -98,6 +98,8 @@ const TYPES := {
 		"coups": 300, "arme": {"degats": 45, "portee": 1.9, "delai": 1.2, "recul": 0.45}},
 	"allumettes": {"nom": "Allumettes", "court": "Allum.", "couleur": Color(0.6, 0.35, 0.15),
 		"taille": Vector3(0.14, 0.05, 0.1), "cases": Vector2i(1, 1), "outil": ["feu"], "q": 8, "vide": "", "prix": 1},
+	"cigarettes": {"nom": "Paquet de cigarettes", "court": "Cigar.", "couleur": Color(0.85, 0.82, 0.78),
+		"taille": Vector3(0.06, 0.09, 0.025), "cases": Vector2i(1, 1), "q": 10, "vide": "", "prix": 9, "fume": true},
 	"briquet": {"nom": "Briquet", "court": "Briquet", "couleur": Color(0.9, 0.5, 0.1),
 		"taille": Vector3(0.03, 0.08, 0.02), "cases": Vector2i(1, 1), "outil": ["feu"], "q": 30, "vide": "", "prix": 2},
 	"lampe": {"nom": "Lampe torche", "court": "Lampe", "couleur": Color(0.2, 0.2, 0.22),
@@ -134,7 +136,7 @@ const TYPES := {
 	"fil": {"nom": "Fil et aiguille", "court": "Fil", "couleur": Color(0.9, 0.9, 0.95),
 		"taille": Vector3(0.06, 0.03, 0.06), "cases": Vector2i(1, 1), "soin": "suture", "q": 4, "vide": "", "prix": 3},
 	"essence": {"nom": "Bidon d'essence", "court": "Essence", "couleur": Color(0.75, 0.15, 0.1),
-		"taille": Vector3(0.2, 0.3, 0.12), "cases": Vector2i(2, 2), "q": 2, "vide": ""},
+		"taille": Vector3(0.2, 0.3, 0.12), "cases": Vector2i(2, 2), "q": 2, "vide": "bidon"},
 	"alarme": {"nom": "Alarme de fortune", "court": "Alarme", "couleur": Color(0.6, 0.6, 0.62),
 		"taille": Vector3(0.3, 0.16, 0.14), "cases": Vector2i(2, 1)},
 	# --- Ce qui s'installe par terre et ne se ramasse pas ---
@@ -205,6 +207,92 @@ const TYPES := {
 		"taille": Vector3(0.3, 0.25, 0.3), "cases": Vector2i(2, 2), "remede": true, "outil": ["centrifuge"]},
 	"remede": {"nom": "Remède", "court": "Remède", "couleur": Color(0.3, 0.9, 0.9),
 		"taille": Vector3(0.1, 0.22, 0.1), "cases": Vector2i(1, 2), "remede": true, "q": 6, "vide": ""},
+	# --- Vivre en autonomie : courant, eau, potager, pêche, collets, conserves ---
+	# (les règles sont dans sim/power.gd, sim/garden.gd et sim/provisions.gd)
+	"groupe": {"nom": "Groupe électrogène", "court": "Groupe é.", "couleur": Color(0.8, 0.45, 0.1),
+		"taille": Vector3(0.62, 0.5, 0.44), "cases": Vector2i(5, 4), "prix": 400},
+	"bidon": {"nom": "Bidon vide", "court": "Bidon", "couleur": Color(0.6, 0.2, 0.15),
+		"taille": Vector3(0.2, 0.3, 0.12), "cases": Vector2i(2, 2), "prix": 8},
+	"tuyau": {"nom": "Tuyau souple", "court": "Tuyau", "couleur": Color(0.2, 0.5, 0.25),
+		"taille": Vector3(0.22, 0.06, 0.22), "cases": Vector2i(2, 1), "prix": 6},
+	"huile": {"nom": "Huile moteur", "court": "Huile", "couleur": Color(0.85, 0.7, 0.15),
+		"taille": Vector3(0.1, 0.24, 0.07), "cases": Vector2i(1, 2), "q": 2, "vide": "", "prix": 12},
+	"pelle": {"nom": "Bêche", "court": "Bêche", "couleur": Color(0.4, 0.42, 0.38),
+		"taille": Vector3(0.18, 0.04, 1.1), "cases": Vector2i(1, 4), "allonge": true, "outil": ["beche"], "prix": 22,
+		"coups": 160, "arme": {"degats": 24, "portee": 2.0, "delai": 1.0, "recul": 0.35}},
+	"graines_carotte": {"nom": "Graines de carotte", "court": "Gr. car.", "couleur": Color(0.9, 0.55, 0.2),
+		"taille": Vector3(0.08, 0.01, 0.12), "cases": Vector2i(1, 1), "prix": 2},
+	"graines_chou": {"nom": "Graines de chou", "court": "Gr. chou", "couleur": Color(0.5, 0.7, 0.45),
+		"taille": Vector3(0.08, 0.01, 0.12), "cases": Vector2i(1, 1), "prix": 2},
+	"graines_tomate": {"nom": "Graines de tomate", "court": "Gr. tom.", "couleur": Color(0.85, 0.25, 0.2),
+		"taille": Vector3(0.08, 0.01, 0.12), "cases": Vector2i(1, 1), "prix": 2},
+	"haricots": {"nom": "Haricots secs", "court": "Haricots", "couleur": Color(0.85, 0.8, 0.65),
+		"taille": Vector3(0.12, 0.05, 0.12), "cases": Vector2i(1, 1), "mange": {"faim": 9.0, "eau": -1.0, "cru": true}, "prix": 2},
+	"pomme_de_terre": {"nom": "Pomme de terre", "court": "P. terre", "couleur": Color(0.62, 0.5, 0.3),
+		"taille": Vector3(0.1, 0.07, 0.08), "cases": Vector2i(1, 1), "mange": {"faim": 10.0, "eau": 1.0, "cru": true}, "frais": 720.0, "prix": 1},
+	"carotte": {"nom": "Carotte", "court": "Carotte", "couleur": Color(0.9, 0.5, 0.15),
+		"taille": Vector3(0.04, 0.04, 0.18), "cases": Vector2i(1, 1), "mange": {"faim": 7.0, "eau": 2.0}, "frais": 240.0, "prix": 1},
+	"chou": {"nom": "Chou", "court": "Chou", "couleur": Color(0.45, 0.65, 0.4),
+		"taille": Vector3(0.18, 0.15, 0.18), "cases": Vector2i(1, 1), "mange": {"faim": 9.0, "eau": 3.0}, "frais": 200.0, "prix": 2},
+	"tomate": {"nom": "Tomate", "court": "Tomate", "couleur": Color(0.82, 0.16, 0.12),
+		"taille": Vector3(0.08, 0.07, 0.08), "cases": Vector2i(1, 1), "mange": {"faim": 6.0, "eau": 6.0}, "frais": 96.0, "prix": 1},
+	"legumes": {"nom": "Légumes émincés", "court": "Légumes", "couleur": Color(0.6, 0.65, 0.3),
+		"taille": Vector3(0.14, 0.05, 0.14), "cases": Vector2i(1, 1), "mange": {"faim": 8.0, "eau": 3.0}, "frais": 24.0},
+	"pdt_cuite": {"nom": "Pomme de terre cuite", "court": "P.t.cuite", "couleur": Color(0.75, 0.62, 0.35),
+		"taille": Vector3(0.1, 0.07, 0.08), "cases": Vector2i(1, 1), "mange": {"faim": 22.0, "eau": 1.0}, "frais": 48.0},
+	"soupe": {"nom": "Soupe de légumes", "court": "Soupe", "couleur": Color(0.7, 0.55, 0.2),
+		"taille": Vector3(0.2, 0.1, 0.2), "cases": Vector2i(2, 2), "mange": {"faim": 20.0, "eau": 14.0}, "q": 3, "vide": "", "frais": 36.0},
+	"ragout": {"nom": "Ragoût", "court": "Ragoût", "couleur": Color(0.5, 0.3, 0.15),
+		"taille": Vector3(0.2, 0.1, 0.2), "cases": Vector2i(2, 2), "mange": {"faim": 30.0, "eau": 8.0}, "q": 4, "vide": "", "frais": 36.0},
+	"bocal": {"nom": "Bocal vide", "court": "Bocal", "couleur": Color(0.8, 0.88, 0.85),
+		"taille": Vector3(0.1, 0.16, 0.1), "cases": Vector2i(1, 2), "prix": 3},
+	"bocal_legumes": {"nom": "Bocal de légumes", "court": "Bocal l.", "couleur": Color(0.55, 0.6, 0.3),
+		"taille": Vector3(0.1, 0.16, 0.1), "cases": Vector2i(1, 2), "mange": {"faim": 16.0, "eau": 4.0}, "q": 2, "vide": "bocal"},
+	"sel": {"nom": "Gros sel", "court": "Sel", "couleur": Color(0.92, 0.92, 0.95),
+		"taille": Vector3(0.1, 0.16, 0.07), "cases": Vector2i(1, 1), "q": 6, "vide": "", "prix": 1},
+	"viande_salee": {"nom": "Viande salée", "court": "Viande s.", "couleur": Color(0.6, 0.3, 0.3),
+		"taille": Vector3(0.18, 0.05, 0.14), "cases": Vector2i(1, 1), "mange": {"faim": 30.0, "eau": -8.0}, "frais": 240.0},
+	"viande_sechee": {"nom": "Viande séchée", "court": "V. séchée", "couleur": Color(0.35, 0.18, 0.12),
+		"taille": Vector3(0.16, 0.03, 0.12), "cases": Vector2i(1, 1), "mange": {"faim": 28.0, "eau": -4.0}, "frais": 480.0},
+	"poisson": {"nom": "Poisson", "court": "Poisson", "couleur": Color(0.55, 0.62, 0.68),
+		"taille": Vector3(0.08, 0.05, 0.28), "cases": Vector2i(1, 2), "mange": {"faim": 16.0, "eau": 2.0, "cru": true}, "frais": 18.0},
+	"poisson_cuit": {"nom": "Poisson grillé", "court": "Poiss. g.", "couleur": Color(0.5, 0.4, 0.25),
+		"taille": Vector3(0.08, 0.05, 0.28), "cases": Vector2i(1, 2), "mange": {"faim": 30.0, "eau": 0.0}, "frais": 30.0},
+	"poisson_fume": {"nom": "Poisson fumé", "court": "Poiss. f.", "couleur": Color(0.4, 0.28, 0.15),
+		"taille": Vector3(0.08, 0.04, 0.26), "cases": Vector2i(1, 2), "mange": {"faim": 26.0, "eau": -4.0}, "frais": 360.0},
+	"lapin": {"nom": "Lapin de garenne", "court": "Lapin", "couleur": Color(0.5, 0.42, 0.33),
+		"taille": Vector3(0.14, 0.12, 0.36), "cases": Vector2i(2, 2), "frais": 24.0},
+	"canne": {"nom": "Canne à pêche", "court": "Canne", "couleur": Color(0.5, 0.4, 0.22),
+		"taille": Vector3(0.03, 0.03, 1.5), "cases": Vector2i(1, 4), "allonge": true},
+	"hamecon": {"nom": "Hameçon", "court": "Hameçon", "couleur": Color(0.6, 0.6, 0.65),
+		"taille": Vector3(0.04, 0.01, 0.05), "cases": Vector2i(1, 1)},
+	"vers": {"nom": "Vers de terre", "court": "Vers", "couleur": Color(0.55, 0.32, 0.3),
+		"taille": Vector3(0.08, 0.04, 0.08), "cases": Vector2i(1, 1), "q": 3, "vide": ""},
+	"fil_fer": {"nom": "Fil de fer", "court": "Fil fer", "couleur": Color(0.5, 0.5, 0.52),
+		"taille": Vector3(0.16, 0.04, 0.16), "cases": Vector2i(1, 1), "q": 3, "vide": "", "prix": 4},
+	"collet": {"nom": "Collet", "court": "Collet", "couleur": Color(0.45, 0.45, 0.4),
+		"taille": Vector3(0.14, 0.03, 0.14), "cases": Vector2i(1, 1)},
+	"charbon": {"nom": "Charbon de bois", "court": "Charbon", "couleur": Color(0.1, 0.1, 0.1),
+		"taille": Vector3(0.14, 0.08, 0.14), "cases": Vector2i(1, 1)},
+	"filtre": {"nom": "Filtre de fortune", "court": "Filtre", "couleur": Color(0.55, 0.6, 0.6),
+		"taille": Vector3(0.12, 0.3, 0.12), "cases": Vector2i(1, 2), "outil": ["filtre"], "q": 6, "vide": "bouteille"},
+	"jerrican": {"nom": "Jerrican", "court": "Jerrican", "couleur": Color(0.25, 0.4, 0.7),
+		"taille": Vector3(0.3, 0.42, 0.18), "cases": Vector2i(2, 3), "contenant": 20, "prix": 15},
+	"jerrican_eau": {"nom": "Jerrican d'eau", "court": "Jerr. eau", "couleur": Color(0.25, 0.45, 0.85),
+		"taille": Vector3(0.3, 0.42, 0.18), "cases": Vector2i(2, 3), "boit": 22.0, "q": 20, "vide": "jerrican"},
+	"savon": {"nom": "Savon", "court": "Savon", "couleur": Color(0.9, 0.88, 0.7),
+		"taille": Vector3(0.09, 0.03, 0.06), "cases": Vector2i(1, 1), "q": 8, "vide": "", "prix": 1},
+	"buche": {"nom": "Bûche", "court": "Bûche", "couleur": Color(0.42, 0.3, 0.18),
+		"taille": Vector3(0.14, 0.14, 0.4), "cases": Vector2i(1, 2)},
+	# Ce qui s'installe et se manie sur place.
+	"parcelle": {"nom": "Parcelle de potager", "court": "Parcelle", "couleur": Color(0.25, 0.17, 0.1),
+		"taille": Vector3(1.2, 0.14, 1.2), "cases": Vector2i(2, 2), "fixe": true},
+	"collet_pose": {"nom": "Collet tendu", "court": "Collet", "couleur": Color(0.45, 0.45, 0.4),
+		"taille": Vector3(0.3, 0.3, 0.3), "cases": Vector2i(1, 1), "fixe": true},
+	"pompe_main": {"nom": "Pompe à main", "court": "Pompe", "couleur": Color(0.15, 0.3, 0.2),
+		"taille": Vector3(0.4, 1.3, 0.5), "cases": Vector2i(2, 2), "fixe": true},
+	"poele": {"nom": "Poêle à bois", "court": "Poêle", "couleur": Color(0.12, 0.12, 0.13),
+		"taille": Vector3(0.6, 0.85, 0.5), "cases": Vector2i(2, 2), "fixe": true},
 }
 
 ## Ce qui a des poches. Chaque compartiment est une petite grille à lui.
@@ -249,7 +337,7 @@ const POIDS := {
 	"riz": 1.0, "riz_cuit": 1.6, "viande": 0.4, "viande_cuite": 0.3, "croquettes": 2.0,
 	"eau": 1.05, "bouteille": 0.04, "soda": 0.35, "alcool": 1.1,
 	"bandage": 0.05, "bandes": 0.05, "desinfectant": 0.15, "antibiotiques": 0.03, "thermometre": 0.02,
-	"couteau": 0.2, "ouvre_boite": 0.1, "marteau": 0.6, "scie": 0.5, "hache": 1.8, "allumettes": 0.02, "briquet": 0.02,
+	"couteau": 0.2, "ouvre_boite": 0.1, "marteau": 0.6, "scie": 0.5, "hache": 1.8, "allumettes": 0.02, "briquet": 0.02, "cigarettes": 0.03,
 	"lampe": 0.3, "piles": 0.1, "radio": 0.5, "montre": 0.06, "telephone": 0.18, "corde": 0.8, "ruban": 0.15,
 	"clous": 0.5, "planche": 2.5, "baton": 0.6, "tissu": 0.2, "casserole": 0.9, "casserole_eau": 2.9, "bache": 1.2,
 	"seau": 0.6, "fil": 0.02, "essence": 4.5, "alarme": 0.4,
@@ -260,6 +348,13 @@ const POIDS := {
 	"banane": 0.2, "sac_ecole": 0.6, "sac_sport": 0.8, "sac_rando": 1.8, "sac_militaire": 2.4,
 	"baies": 0.15, "cepe": 0.1, "amanite": 0.08, "noisettes": 0.12, "chataignes": 0.3, "chataignes_grillees": 0.25, "plantain": 0.03,
 	"livre": 0.4, "echantillon": 0.3, "reactif": 0.8, "notes": 0.3, "centrifugeuse": 6.0, "remede": 0.3,
+	"groupe": 34.0, "bidon": 0.5, "tuyau": 0.4, "huile": 1.0, "pelle": 1.8,
+	"graines_carotte": 0.02, "graines_chou": 0.02, "graines_tomate": 0.02, "haricots": 0.2,
+	"pomme_de_terre": 0.2, "carotte": 0.1, "chou": 0.8, "tomate": 0.12, "legumes": 0.25, "pdt_cuite": 0.2,
+	"soupe": 1.2, "ragout": 1.6, "bocal": 0.3, "bocal_legumes": 0.9, "sel": 0.5,
+	"viande_salee": 0.35, "viande_sechee": 0.2, "poisson": 0.4, "poisson_cuit": 0.3, "poisson_fume": 0.25, "lapin": 1.6,
+	"canne": 0.4, "hamecon": 0.01, "vers": 0.03, "fil_fer": 0.3, "collet": 0.05, "charbon": 0.15, "filtre": 0.3,
+	"jerrican": 1.2, "jerrican_eau": 21.0, "savon": 0.1, "buche": 2.0,
 }
 
 ## Ce que vaut un coup à mains nues.
@@ -279,6 +374,27 @@ static func is_weapon(type: String) -> bool:
 ## Ce qui se tient en main : une arme, une lampe, une torche.
 static func is_holdable(type: String) -> bool:
 	return TYPES.has(type) and (TYPES[type].has("arme") or TYPES[type].has("lumiere"))
+
+
+## Vrai si l'objet ne se tient qu'à deux mains : ce qui est très lourd (une caisse, une
+## centrifugeuse, un générateur), ce qui est long et pesant (hache, planche), un grand sac
+## qu'on porte à bout de bras. "deux_mains" dans TYPES force la réponse dans un sens ou l'autre.
+const DEUX_MAINS_KG := 5.0        # au-delà, une seule main ne suffit plus
+const DEUX_MAINS_LONG_KG := 1.5   # pour ce qui est long (quatre cases et plus)
+
+static func two_handed(type: String) -> bool:
+	if not TYPES.has(type):
+		return false
+	var info: Dictionary = TYPES[type]
+	if info.has("deux_mains"):
+		return bool(info["deux_mains"])
+	var cases: Vector2i = info.get("cases", Vector2i(1, 1))
+	var kg := weight(type)
+	if kg >= DEUX_MAINS_KG:
+		return true
+	if maxi(cases.x, cases.y) >= 4 and kg >= DEUX_MAINS_LONG_KG:
+		return true
+	return is_bag(type) and CONTENANTS[type]["place"] == "dos" and cases.x * cases.y >= 6
 
 
 static func is_clothing(type: String) -> bool:
@@ -342,6 +458,10 @@ static func label(type: String, etat: Dictionary, t := 0.0, titre := "") -> Stri
 		texte += ", eau de rivière"
 	elif etat.get("eau", "sure") == "pluie":
 		texte += ", eau de pluie"
+	elif etat.get("eau", "sure") == "filtree":
+		texte += ", eau filtrée"
+	elif etat.get("eau", "sure") == "puits":
+		texte += ", eau de puits"
 	if is_spoiled(etat, t):
 		texte += ", ça sent mauvais"
 	if etat.has("pile"):

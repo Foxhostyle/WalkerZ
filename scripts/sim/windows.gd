@@ -129,6 +129,41 @@ static func side(w: Dictionary, pos: Vector3) -> float:
 	return 1.0 if (pos.x - p.x) * n.x + (pos.z - p.z) * n.z >= 0.0 else -1.0
 
 
+# --- Barricader, déclouer ---
+
+const CLOUS_PAR_PLANCHE := 3   # ce qu'on enfonce pour faire tenir une planche
+const CLOU_REDRESSE := 0.5     # chance qu'un clou arraché serve encore
+const BRUIT_DECLOUE := 7.0     # arracher une planche au marteau s'entend bien moins que la clouer
+
+
+## Parmi des points au sol, le rang de celui qui est le plus en face de qui regarde vers "yaw"
+## depuis "pos" ; -1 s'il n'y en a aucun. Près d'une porte et d'une fenêtre, on barricade celle
+## qu'on vise.
+static func most_aimed(pos: Vector3, yaw: float, points: Array) -> int:
+	var devant := Vector2(-sin(yaw), -cos(yaw))
+	var best := -1
+	var mieux := -INF
+	for i in points.size():
+		var p: Vector3 = points[i]
+		var vers := Vector2(p.x - pos.x, p.z - pos.z)
+		# Collé dessus, la direction ne veut plus rien dire : on le tient pour visé.
+		var face := 1.0 if vers.length() < 0.05 else devant.dot(vers.normalized())
+		if face > mieux:
+			mieux = face
+			best = i
+	return best
+
+
+## Combien de clous resservent quand on décloue une planche : chacun a une chance sur deux
+## d'être tordu. La planche, elle, se récupère toujours.
+static func nails_back(rng: RandomNumberGenerator) -> int:
+	var n := 0
+	for i in CLOUS_PAR_PLANCHE:
+		if rng.randf() < CLOU_REDRESSE:
+			n += 1
+	return n
+
+
 # --- Leur état ---
 
 static func default_state() -> Dictionary:

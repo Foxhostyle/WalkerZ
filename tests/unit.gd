@@ -22,6 +22,12 @@ const Forest := preload("res://scripts/sim/forest.gd")
 const Containers := preload("res://scripts/sim/containers.gd")
 const Horde := preload("res://scripts/sim/horde.gd")
 const Windows := preload("res://scripts/sim/windows.gd")
+const Power := preload("res://scripts/sim/power.gd")
+const Garden := preload("res://scripts/sim/garden.gd")
+const Provisions := preload("res://scripts/sim/provisions.gd")
+const Skills := preload("res://scripts/sim/skills.gd")
+const Mood := preload("res://scripts/sim/mood.gd")
+const Lights := preload("res://scripts/sim/lights.gd")
 
 var _failed := 0
 var _checks := 0
@@ -45,6 +51,10 @@ func _initialize() -> void:
 		"test_horde_varietes", "test_horde_coups", "test_horde_donnees", "test_windows_places", "test_windows_etats", "test_windows_chemins",
 		"test_forest_terrain", "test_forest_trees", "test_forest_gather", "test_forest_sight", "test_forest_steer",
 	]
+	tests.append_array(["test_skills_progress", "test_skills_effects", "test_skills_reading", "test_skills_words",
+		"test_mood_panic", "test_mood_gloom", "test_mood_comfort", "test_mood_effects"])
+	tests.append_array(["test_hands_rules", "test_hands_look", "test_boards_aim", "test_navgrid_doors",
+		"test_containers_late", "test_containers_cars_corpses", "test_containers_open", "test_lights"])
 	for extra: String in _extra_tests():
 		tests.append(extra)
 	for t: String in tests:
@@ -60,7 +70,8 @@ func _initialize() -> void:
 
 ## Les modules ajoutés au fil du projet déclarent leurs tests dans tests/unit_*.gd.
 func _extra_tests() -> Array:
-	return []
+	return ["test_power_generator", "test_power_buildings", "test_power_gas", "test_garden_growth", "test_garden_harvest",
+		"test_provisions_fishing", "test_provisions_snares", "test_provisions_keeping", "test_provisions_water_wood", "test_autonomie_books"]
 
 
 func ok(condition: bool, label: String) -> void:
@@ -451,7 +462,7 @@ func test_gestes() -> bool:
 # --- Objets ---
 
 func test_items() -> bool:
-	var usages := ["coupe", "frappe", "scie", "feu", "lie", "ouvre", "savoir", "centrifuge"]
+	var usages := ["coupe", "frappe", "scie", "feu", "lie", "ouvre", "savoir", "centrifuge", "beche", "filtre"]
 	var soins := ["bandage", "desinfectant", "antibio", "thermometre", "suture", "attelle", "antidouleur"]
 	ok(Items.TYPES.size() > 50, "le catalogue est là")
 	for type: String in Items.TYPES:
@@ -628,8 +639,8 @@ func test_recipes_data() -> bool:
 		if r.has("pose"):
 			ok(Items.TYPES.has(r["pose"]) and Items.TYPES[r["pose"]].has("fixe"), "%s : pose une installation qui existe" % id)
 		ok(r.has("donne") or r.has("pose") or r.has("special"), "%s : sert à quelque chose" % id)
-		ok(["", "feu", "porte", "abri", "courant"].has(r.get("pres", "")), "%s : condition de lieu connue" % id)
-		ok(["", "bouillir", "barricade", "piles"].has(r.get("special", "")), "%s : cas à part connu" % id)
+		ok(["", "feu", "porte", "abri", "courant", "terre"].has(r.get("pres", "")), "%s : condition de lieu connue" % id)
+		ok(["", "bouillir", "barricade", "piles", "filtrer"].has(r.get("special", "")), "%s : cas à part connu" % id)
 		if r.get("special", "") == "bouillir":
 			ok((r.get("garde", []) as Array).has("casserole_eau"), "%s : on fait bouillir une casserole d'eau" % id)
 		if r.get("special", "") == "piles":
@@ -719,7 +730,7 @@ func test_recipes_books() -> bool:
 		tires[id] = int(tires.get(id, 0)) + 1
 	ok(tires.size() == Recipes.LIVRES_COURANTS.size(), "tous les livres courants sortent")
 	for id: String in tires:
-		ok(int(tires[id]) > 25, "le livre %s sort assez souvent (%d/400)" % [id, int(tires[id])])
+		ok(int(tires[id]) > 15, "le livre %s sort assez souvent (%d/400)" % [id, int(tires[id])])
 	ok(Recipes.random_book(_rng(8)) == Recipes.random_book(_rng(8)), "même graine, même livre")
 
 	# Chaque recette est expliquée par un livre : il nomme ce qu'il faut et le geste à faire.
@@ -749,6 +760,28 @@ func test_recipes_books() -> bool:
 		"attelle_lien": ["os", ["corde", "ruban adhésif"]],
 		"bouillir_bandes": ["secours", ["bandes sales", "bouillir", "casserole d'eau", "feu", "tournant"]],
 		"remede": ["aubrac", ["sang", "réactif", "centrifugeuse", "notes", "courant", "remuant"]],
+		"becher": ["potager", ["bêche", "coups secs", "parcelle"]],
+		"graines_tomate": ["potager", ["écrase", "frotte", "pépins"]],
+		"emincer_pdt": ["conserves", ["pomme de terre", "couteau", "taille"]],
+		"emincer_carotte": ["conserves", ["carotte", "longs traits"]],
+		"emincer_chou": ["conserves", ["un chou en donne deux parts"]],
+		"emincer_tomate": ["conserves", ["tomate"]],
+		"emincer_haricots": ["conserves", ["haricots"]],
+		"cuire_pdt": ["conserves", ["se cuit seule près du feu", "tournant"]],
+		"soupe": ["conserves", ["deux parts de légumes émincés", "casserole d'eau pleine", "feu", "tournant", "trois bols"]],
+		"ragout": ["conserves", ["viande crue en plus", "quatre parts"]],
+		"bocal_legumes": ["conserves", ["bocal vide", "deux parts", "casserole d'eau", "stériliser", "tournant"]],
+		"saler_viande": ["conserves", ["gros sel", "frotte", "va-et-vient", "dix jours"]],
+		"secher_viande": ["conserves", ["près du feu", "frotte", "vingt jours"]],
+		"cuire_poisson": ["conserves", ["le poisson se grille", "tournant"]],
+		"fumer_poisson": ["conserves", ["poisson fumé quinze"]],
+		"depecer": ["armes", ["lapin", "couteau", "entailles", "deux morceaux"]],
+		"hamecon": ["armes", ["clou", "marteau", "coups secs"]],
+		"canne": ["armes", ["bâton souple", "fil à coudre", "hameçon", "tournant"]],
+		"collet_fil": ["armes", ["fil de fer", "nœud coulant", "tournant"]],
+		"collet_corde": ["armes", ["bout de corde", "deux fois plus long"]],
+		"filtre": ["scout", ["bouteille vide", "tissu", "charbon de bois", "tournant"]],
+		"filtrer": ["scout", ["casserole d'eau et le filtre", "verse en tournant", "six fois"]],
 	}
 	# Celles qu'aucun livre n'explique aujourd'hui (à découvrir en essayant).
 	var sans_livre := ["tissu_pull", "piles_lampe"]
@@ -2207,8 +2240,8 @@ func test_grid_pockets() -> bool:
 
 	# Les mains.
 	ok(Grid.free_hand(inv) == "main2", "la main gauche d'abord")
-	inv.append(_inv_item(4, "planche", "main2"))
-	ok(Grid.free_hand(inv) == "main" and Grid.held(inv, "main2")["type"] == "planche", "puis la droite")
+	inv.append(_inv_item(4, "seau", "main2"))
+	ok(Grid.free_hand(inv) == "main" and Grid.held(inv, "main2")["type"] == "seau", "puis la droite")
 	inv.append(_inv_item(5, "batte", "main"))
 	ok(Grid.free_hand(inv) == "", "deux mains, pas trois")
 
@@ -2225,11 +2258,11 @@ func test_grid_pockets() -> bool:
 	recu.append(e)
 	e = _inv_item(13, "veste", "poche")
 	ok(Grid.place_new(recu, e, false, true) and e["slot"] != "porte", "pas deux vestes l'une sur l'autre")
-	e = _inv_item(14, "planche", "poche")
-	ok(Grid.place_new(recu, e) and e["slot"] == "main2", "une planche : dans la main libre")
+	e = _inv_item(14, "seau", "poche")
+	ok(Grid.place_new(recu, e) and e["slot"] == "main2", "un seau : dans la main libre")
 	recu.append(e)
-	e = _inv_item(15, "planche", "poche")
-	ok(not Grid.place_new(recu, e), "une deuxième planche : plus de main")
+	e = _inv_item(15, "seau", "poche")
+	ok(not Grid.place_new(recu, e), "un deuxième seau : plus de main")
 	e = _inv_item(16, "seau", "poche")
 	ok(not Grid.place_new([], e, false, false, false), "sans les mains, un seau ne va nulle part sans sac")
 	return true
@@ -2296,7 +2329,7 @@ func test_grid_bags() -> bool:
 	ok(Grid.find_spot(inv, "sac_rando", 2).is_empty(), "un sac plein ne se plie pas dans un autre")
 	ok(not Grid.can_place(inv, "sac_rando", 1, 0, 0, 0, false, 2), "refusé aussi case par case")
 	var plein := _inv_item(9, "sac_rando", "poche")
-	ok(Grid.place_new(inv, plein, true) and plein["slot"] == "main", "un sac plein ramassé, dos pris : dans la main qui reste")
+	ok(not Grid.place_new(inv, plein, true), "un sac plein ramassé, dos pris, un grand sac déjà à bout de bras : plus de main (il en faut deux)")
 	var contenu := Grid.pack(inv, 2)
 	ok(contenu.size() == 2 and inv.size() == 3, "poser le sac emporte ses deux objets, pas le pain de l'autre sac")
 	ok(Grid.contents(inv, 2).is_empty() and Grid.contents(inv, 1).size() == 1, "l'inventaire ne les a plus")
@@ -2796,12 +2829,12 @@ func test_containers_grids() -> bool:
 		ok(not info.has("garde") or info.has("defaut"), "%s : un meuble difficile a sa propre table de butin" % genre)
 	ok(Containers.capacity("placard") == 18 and Containers.capacity("armoire") == 24 and Containers.capacity("rayon") == 36 and Containers.capacity("chevet") == 4, "capacités : placard 18, armoire 24, rayonnage 36, chevet 4")
 	ok(Containers.is_cold("frigo") and not Containers.is_cold("placard") and not Containers.is_cold("armoire"), "seul le frigo garde au froid")
-	ok(Containers.pockets("inconnu").is_empty() and Containers.prompt("lit") == "", "un genre inconnu n'a ni compartiment ni invite")
+	ok(Containers.pockets("inconnu").is_empty() and Containers.prompt("canape") == "", "un genre inconnu n'a ni compartiment ni invite")
 
 	# Tous les meubles du plan : ils s'ouvrent, ou ce sont ceux où il n'y a rien à ranger.
-	var fermes := ["table", "lit", "lit2", "lit_hopital", "evier", "canape", "machine", "cuve", "generateur"]
+	var fermes := ["table", "canape", "machine", "cuve", "generateur"]
 	for nom: String in Towns.MEUBLES:
-		ok(Containers.MEUBLES.has(nom) != fermes.has(nom), "meuble « %s » : il s'ouvre, ou il est de ceux qui ne s'ouvrent pas" % nom)
+		ok((Containers.genre({"type": Towns.MEUBLES[nom][0], "var": nom}) != "") != fermes.has(nom), "meuble « %s » : il s'ouvre, ou il est de ceux qui ne s'ouvrent pas" % nom)
 	var vus := {}
 	for b: Dictionary in Layout.buildings():
 		var meubles := Layout.furniture(b)
@@ -2817,6 +2850,9 @@ func test_containers_grids() -> bool:
 		if Layout.is_home(b):
 			var genres := meubles.map(func(f: Dictionary) -> String: return Containers.genre(f))
 			ok(genres.has("placard") and (genres.has("frigo") or b["kind"] == "immeuble"), "%s : une maison a un placard et un frigo, un immeuble des placards" % _name_of(b))
+	for key: int in Layout.vehicles():
+		vus[Layout.vehicles()[key]["type"]] = true
+	vus["corps"] = true    # les corps ne sont pas au plan : c'est l'hôte qui sait où ils gisent
 	ok(vus.size() == Containers.MEUBLES.size(), "chaque genre de meuble existe quelque part dans la vallée (%d sur %d)" % [vus.size(), Containers.MEUBLES.size()])
 	ok(Layout.store_at(-1).is_empty() and Layout.store_at(99999999).is_empty() and Layout.store_at(Layout.store_key(Layout.PLAYER_HOME, 99)).is_empty(), "un numéro qui ne désigne rien ne désigne rien")
 
@@ -2891,12 +2927,12 @@ func test_containers_loot() -> bool:
 					defauts += 1
 				if (info.get("sauf", []) as Array).has(type):
 					defauts += 1
-				if e.has("vente") != Layout.is_shop(m["b"]):
+				if e.has("vente") != (not (m["b"] as Dictionary).is_empty() and Layout.is_shop(m["b"])):
 					defauts += 1
 				if Items.TYPES[type].has("mange") or type in ["conserve", "riz"]:
 					manger += 1
 					# Les maisons du lotissement n'ont qu'une pièce : l'étagère y sert aussi de garde-manger.
-					if genre in ["placard", "frigo"] or m["f"].get("butin", "") == "cuisine" or not Layout.is_home(m["b"]) or not m["b"].has("plan"):
+					if genre in ["placard", "frigo"] or m["f"].get("butin", "") == "cuisine" or (m["b"] as Dictionary).is_empty() or not Layout.is_home(m["b"]) or not m["b"].has("plan"):
 						manger_cuisine += 1
 		ok(defauts == 0, "graine %d : chaque meuble rempli existe, n'est pas trop plein, et ne contient que ce qui lui va (%d défauts)" % [graine, defauts])
 		var a_vue: int = (butin["vue"] as Array).size()
@@ -4310,4 +4346,1487 @@ func test_windows_chemins() -> bool:
 	near(_path_length(a2, monde.path(a2, b2)), gain, 0.01, "le chemin des vivants ne change pas")
 	var rue := Vector3(float(zone["cx"]), 0.0, 0.0)
 	ok(not monde.path(rue, Layout.standing_spot(maison, 0), true).is_empty(), "depuis la rue, un mort trouve toujours un chemin")
+	return true
+
+
+# --- Savoir-faire (sim/skills.gd) ---
+
+func _sans_chiffre(lignes: Array) -> bool:
+	for ligne: String in lignes:
+		for c in ligne:
+			if c >= "0" and c <= "9":
+				return false
+	return true
+
+
+func test_skills_progress() -> bool:
+	var debutant := Skills.new_skills(Traits.default_profile())
+	ok(Skills.ORDRE.size() >= 10, "une dizaine de savoir-faire au moins (%d)" % Skills.ORDRE.size())
+	for id: String in Skills.ORDRE:
+		ok(Skills.level(debutant, id) == 0.0, "%s : un employé sans trait part de zéro" % id)
+		ok(Skills.MOTS.has(id) and (Skills.MOTS[id] as Array).size() == Skills.RANGS.size() + 1 and Skills.PROGRES.has(id), "%s : des mots pour chaque rang, et un pour le progrès" % id)
+	# La pratique fait monter, de moins en moins.
+	var s := Skills.new_skills()
+	var premier := 0.0
+	var dernier := 0.0
+	var avant := 0.0
+	var monte := true
+	for i in 400:
+		Skills.practice(s, "contondant", 1.0)
+		var n := Skills.level(s, "contondant")
+		monte = monte and n > avant
+		if i == 0:
+			premier = n - avant
+		dernier = n - avant
+		avant = n
+	ok(monte, "chaque coup porté apprend quelque chose")
+	ok(dernier < premier * 0.1, "rendement décroissant : le 400e coup apprend dix fois moins que le premier (%.5f contre %.5f)" % [dernier, premier])
+	ok(Skills.level(s, "contondant") < 1.0 and Skills.level(s, "contondant") > 0.95, "on approche la maîtrise sans jamais l'atteindre")
+	ok(Skills.level(s, "lame") == 0.0, "frapper à la batte n'apprend rien sur les lames")
+	# C'est lent : un mort demande une demi-douzaine de coups ; dix morts ne font pas un combattant.
+	var dix := Skills.new_skills()
+	for i in 60:
+		Skills.practice(dix, "contondant", float(Skills.GAIN["coup"]))
+	ok(Skills.rank(Skills.level(dix, "contondant")) == 1, "soixante coups portés : un rang de gagné, pas plus (niveau %.2f)" % Skills.level(dix, "contondant"))
+	near(Skills.level({"xp": {"lame": Skills.xp_for(0.5)}}, "lame"), 0.5, 0.0001, "xp_for est l'inverse de la courbe")
+	# Métiers et traits : un niveau de départ, une vitesse.
+	var menuisier := {"traits": [], "metier": "menuisier"}
+	var sm := Skills.new_skills(menuisier)
+	near(Skills.level(sm, "menuiserie"), 0.3, 0.001, "le menuisier commence avec le coup de main")
+	ok(Skills.level(sm, "secours") == 0.0, "… mais ne sait pas soigner")
+	ok(Skills.level(Skills.new_skills({"traits": [], "metier": "infirmier"}), "secours") > 0.3, "l'infirmier sait soigner")
+	ok(Skills.level(Skills.new_skills({"traits": ["sportif"], "metier": "employe"}), "endurance") > 0.2, "le sportif a du souffle")
+	ok(Skills.start_level({"traits": ["bricoleur"], "metier": "menuisier"}, "menuiserie") == 0.3, "métier et trait ne s'additionnent pas : on garde le meilleur")
+	var a := Skills.new_skills()
+	var b := Skills.new_skills()
+	Skills.practice(a, "menuiserie", 5.0, Traits.default_profile())
+	Skills.practice(b, "menuiserie", 5.0, {"traits": ["maladroit"], "metier": "employe"})
+	ok(float(b["xp"]["menuiserie"]) < float(a["xp"]["menuiserie"]), "le maladroit apprend le bricolage moins vite")
+	ok(Skills.speed(menuisier, "menuiserie") > 1.0 and Skills.speed(menuisier, "cuisine") == 1.0, "le menuisier apprend plus vite son métier, pas la cuisine")
+	ok(Skills.speed({"traits": [], "metier": "sans_emploi"}, "couture") > 1.0, "le sans-emploi a du temps pour tout apprendre")
+	for source: String in Skills.DEPART.keys() + Skills.VITESSE.keys():
+		ok(Traits.METIERS.has(source) or Traits.TRAITS.has(source), "« %s » est un métier ou un trait connu" % source)
+		for id: String in (Skills.DEPART.get(source, {}) as Dictionary).keys() + (Skills.VITESSE.get(source, {}) as Dictionary).keys():
+			ok(id == "*" or Skills.ORDRE.has(id), "« %s » : savoir-faire connu (%s)" % [source, id])
+	# L'érosion : rien pendant trois jours, puis très lentement, jamais sous le départ.
+	var e := Skills.new_skills(menuisier)
+	Skills.practice(e, "menuiserie", 60.0, menuisier)
+	Skills.practice(e, "lame", 30.0, menuisier)
+	var haut := float(e["xp"]["menuiserie"])
+	Skills.erode(e, 2.9 * Skills.DAY, menuisier)
+	ok(float(e["xp"]["menuiserie"]) == haut, "trois jours sans pratique : rien ne se perd")
+	for i in 10:
+		Skills.erode(e, Skills.DAY, menuisier)
+	var perdu := (haut - float(e["xp"]["menuiserie"])) / haut
+	ok(perdu > 0.05 and perdu < 0.2, "dix jours de plus : on perd un peu la main (%.0f %%)" % (perdu * 100.0))
+	Skills.practice(e, "menuiserie", 0.1, menuisier)
+	var repris := float(e["xp"]["menuiserie"])
+	Skills.erode(e, Skills.DAY, menuisier)
+	ok(float(e["xp"]["menuiserie"]) == repris, "pratiquer remet le compteur à zéro")
+	for i in 2000:
+		Skills.erode(e, Skills.DAY, menuisier)
+	near(Skills.level(e, "menuiserie"), 0.3, 0.001, "des années sans toucher un outil : il reste le métier")
+	ok(float(e["xp"]["lame"]) == 0.0 or Skills.level(e, "lame") < 0.01, "… et ce qui n'était pas du métier s'oublie")
+	# Les anciennes sauvegardes se complètent.
+	var vieux := Skills.repair({}, menuisier)
+	near(Skills.level(vieux, "menuiserie"), 0.3, 0.001, "une fiche d'avant les savoir-faire reçoit ceux de son métier")
+	var partiel := Skills.repair({"xp": {"lame": 40.0}}, {})
+	ok(float(partiel["xp"]["lame"]) == 40.0 and partiel["xp"].has("fouille") and partiel.has("lu") and partiel.has("etude") and partiel["repos"].has("lame"), "un savoir incomplet est complété sans rien perdre")
+	ok(Skills.repair("n'importe quoi").has("xp"), "un savoir illisible est remplacé")
+	ok(Skills.practice({}, "lame", 1.0)["gain"] == 0.0 and Skills.practice(s, "inconnu", 1.0)["gain"] == 0.0, "pratiquer l'inconnu ne casse rien")
+	return true
+
+
+func test_skills_effects() -> bool:
+	var debutant := Skills.new_skills(Traits.default_profile())
+	for id: String in Skills.ORDRE:
+		for effet: String in Skills.EFFETS:
+			ok(Skills.factor(debutant, id, effet) == 1.0, "débutant inchangé : %s / %s vaut 1" % [id, effet])
+		ok(Skills.quality_bonus(debutant, id) == 0.0, "débutant : aucune qualité ajoutée (%s)" % id)
+	ok(Skills.factor({}, "lame", "coup") == 1.0, "sans savoir du tout (ancien client) : 1")
+	for rid: String in Recipes.RECIPES:
+		var r: Dictionary = Recipes.RECIPES[rid]
+		ok(Skills.ORDRE.has(Skills.recipe_skill(rid, r)), "recette « %s » : elle exerce un savoir-faire connu" % rid)
+		ok(Skills.strokes(debutant, rid, r, float(r["effort"])) == int(r["effort"]), "recette « %s » : un débutant fait autant de gestes qu'avant" % rid)
+		ok(Skills.craft_gain(r) >= 0.5 and Skills.craft_gain(r) <= 2.5, "recette « %s » : pratique bornée" % rid)
+	for rid: String in Skills.RECETTE_SAVOIR:
+		ok(Recipes.RECIPES.has(rid), "recette « %s » connue des recettes" % rid)
+	ok(Skills.recipe_skill("lance", Recipes.RECIPES["lance"]) == "menuiserie" and Skills.recipe_skill("cuire_riz", Recipes.RECIPES["cuire_riz"]) == "cuisine"
+		and Skills.recipe_skill("bandes", Recipes.RECIPES["bandes"]) == "couture" and Skills.recipe_skill("attelle", Recipes.RECIPES["attelle"]) == "secours", "lance : bricolage ; riz : cuisine ; bandes : couture ; attelle : secours")
+	# Un maître.
+	var maitre := Skills.new_skills()
+	for id: String in Skills.ORDRE:
+		maitre["xp"][id] = 2000.0
+	near(Skills.factor(maitre, "menuiserie", "gestes"), 0.6, 0.001, "maître : 40 %% de gestes en moins")
+	ok(Skills.strokes(maitre, "batte_cloutee", Recipes.RECIPES["batte_cloutee"], 8.0) == 5, "batte cloutée : 5 gestes au lieu de 8")
+	ok(Skills.strokes(maitre, "piles_lampe", Recipes.RECIPES["piles_lampe"], 0.4) == 1, "jamais moins d'un geste")
+	near(Skills.factor(maitre, "menuiserie", "coupure"), 0.4, 0.001, "maître : la lame ripe 60 %% moins souvent")
+	near(Skills.quality_bonus(maitre, "menuiserie"), 0.25, 0.001, "maître : un quart de qualité en plus")
+	near(Skills.factor(maitre, "contondant", "coup"), 1.3, 0.001, "maître : des coups 30 %% plus forts")
+	near(Skills.factor(maitre, "secours", "soin"), 1.4, 0.001, "maître : des soins 40 %% plus sûrs")
+	near(Skills.factor(maitre, "fouille", "fouille"), 0.6, 0.001, "maître : fouille 40 %% plus rapide")
+	near(Skills.factor(maitre, "discretion", "bruit"), 0.7, 0.001, "maître : 30 %% de bruit en moins")
+	near(Skills.factor(maitre, "force", "portage"), 1.25, 0.001, "maître : un quart de charge en plus")
+	# L'arme s'use moins : même batte, même nombre de coups.
+	var neuve := {}
+	var experte := {}
+	for i in 50:
+		Items.wear("batte", neuve, Skills.factor(debutant, "contondant", "usure"))
+		Items.wear("batte", experte, Skills.factor(maitre, "contondant", "usure"))
+	var temoin := {}
+	for i in 50:
+		Items.wear("batte", temoin)
+	ok(float(neuve["usure"]) == float(temoin["usure"]), "débutant : l'arme s'use comme avant")
+	near(float(experte["usure"]) / float(neuve["usure"]), 1.0 / 1.6, 0.001, "maître : l'arme s'use 1,6 fois moins vite")
+	# Les soins : le pansement d'une main exercée tient mieux (Wounds.treat, option « adresse »).
+	var c1 := Body.new_body()
+	var c2 := Body.new_body()
+	Wounds.add(c1, "jambe_g", "coupure", 0.5)
+	Wounds.add(c2, "jambe_g", "coupure", 0.5)
+	var bandage: Dictionary = Wounds.care_of("bandage")
+	Wounds.treat(c1, "jambe_g", bandage, {"adresse": Skills.factor(debutant, "secours", "soin")})
+	Wounds.treat(c2, "jambe_g", bandage, {"adresse": Skills.factor(maitre, "secours", "soin")})
+	var temoin_c := Body.new_body()
+	Wounds.add(temoin_c, "jambe_g", "coupure", 0.5)
+	Wounds.treat(temoin_c, "jambe_g", bandage, {})
+	ok(float(c1["plaies"][0]["pans_tenue"]) == float(temoin_c["plaies"][0]["pans_tenue"]), "débutant : le pansement tient comme avant")
+	near(float(c2["plaies"][0]["pans_tenue"]) / float(c1["plaies"][0]["pans_tenue"]), 1.4, 0.001, "maître : il tient 1,4 fois mieux")
+	# Le souffle, les coups.
+	var effets := Skills.apply({"endurance": 1.0}, debutant, "contondant")
+	ok(float(effets["endurance"]) == 1.0 and float(effets["souffle_coup"]) == 1.0, "débutant : souffle inchangé")
+	effets = Skills.apply({"endurance": 1.0}, maitre, "contondant")
+	near(float(effets["endurance"]), 1.25, 0.001, "maître : un quart de souffle en plus")
+	near(float(effets["souffle_coup"]), 0.7, 0.001, "… et des coups qui essoufflent 30 %% de moins")
+	ok(Skills.weapon_skill("", false, false) == "poings" and Skills.weapon_skill("batte", true, false) == "contondant"
+		and Skills.weapon_skill("couteau", true, true) == "lame" and Skills.weapon_skill("hache", true, true) == "lame" and Skills.weapon_skill("lance", true, false) == "lame", "poings, batte, couteau, hache, lance : chacun son savoir-faire")
+	for type: String in Items.TYPES:
+		if Items.is_weapon(type):
+			ok(Skills.ORDRE.has(Skills.weapon_skill(type, true, Items.has_tool(type, "coupe"))), "arme « %s » : savoir-faire connu" % type)
+	return true
+
+
+func test_skills_reading() -> bool:
+	for livre: String in Skills.LIVRE_SAVOIR:
+		ok(Recipes.LIVRES.has(livre) and Skills.ORDRE.has(Skills.LIVRE_SAVOIR[livre]), "livre « %s » : il existe et éclaire un savoir-faire connu" % livre)
+	var texte: String = Recipes.LIVRES["secours"]["texte"]
+	var pages := Skills.pages_of(texte)
+	ok(pages >= 3 and Skills.pages_of("court") == 1, "le livre de secours fait plusieurs pages (%d), un mot en fait une" % pages)
+	# Ce qui empêche de lire.
+	ok(Skills.reading_trouble({}) == "", "au calme et à la lumière, on lit")
+	ok(Skills.reading_trouble({"sombre": true}) != "", "pas dans le noir")
+	ok(Skills.reading_trouble({"vitesse": 1.4}) != "", "pas en marchant")
+	ok(Skills.reading_trouble({"douleur": 0.8}) != "" and Skills.reading_trouble({"douleur": 0.3}) == "", "pas quand on a très mal ; un peu mal, si")
+	ok(Skills.reading_trouble({"dort": true}) != "", "pas en dormant")
+	# Lire prend du temps.
+	var s := Skills.new_skills()
+	var r: Dictionary = Skills.read(s, "secours", pages, Skills.PAGE_SECONDES, 1.0)
+	near(float(r["pages"]), 1.0, 0.001, "six minutes de jeu : une page")
+	ok(not r["fini"] and float(s["lu"]["secours"]) == 1.0, "le livre n'est pas fini")
+	var debut := Skills.read_part(texte, 1.0)
+	ok(debut.length() < texte.length() and debut.length() > 150 and texte.begins_with(debut.trim_suffix(" …")), "on ne voit que ce qu'on a lu (%d signes sur %d)" % [debut.length(), texte.length()])
+	ok(Skills.read_part(texte, 0.0) == "" and Skills.read_part(texte, float(pages)) == texte, "rien au début, tout à la fin")
+	var etudiant := Skills.new_skills()
+	Skills.read(etudiant, "secours", pages, Skills.PAGE_SECONDES, Traits.factor({"traits": [], "metier": "etudiant"}, "lecture"))
+	near(float(etudiant["lu"]["secours"]), 1.5, 0.001, "l'étudiant lit une fois et demie plus vite")
+	# Une séance a ses limites.
+	var long := Skills.new_skills()
+	r = Skills.read(long, "x", 40, 100.0 * Skills.PAGE_SECONDES)
+	ok(r["las"] and float(long["lu"]["x"]) == Skills.SEANCE_PAGES, "dix pages d'affilée, puis les lignes se brouillent")
+	r = Skills.read(long, "x", 40, Skills.PAGE_SECONDES)
+	ok(float(r["pages"]) == 0.0 and r["las"], "insister ne sert à rien")
+	Skills.erode(long, Skills.PAUSE_SECONDES)
+	r = Skills.read(long, "x", 40, Skills.PAGE_SECONDES)
+	ok(float(r["pages"]) > 0.0, "deux heures de pause : on peut reprendre")
+	# Lire prépare la pratique : elle rapporte double tant qu'il reste de l'étude.
+	var lecteur := Skills.new_skills()
+	Skills.read(lecteur, "secours", pages, 4.0 * Skills.PAGE_SECONDES)
+	ok(Skills.studied(lecteur, "secours") and Skills.level(lecteur, "secours") == 0.0, "lire ne donne aucun niveau : seulement de quoi apprendre plus vite")
+	near(float(lecteur["etude"]["secours"]), 4.0 * Skills.ETUDE_PAR_PAGE, 0.001, "quatre pages : six points d'étude en avance")
+	var ignorant := Skills.new_skills()
+	var g1: float = Skills.practice(lecteur, "secours", 2.0)["gain"]
+	var g0: float = Skills.practice(ignorant, "secours", 2.0)["gain"]
+	near(g1, 2.0 * g0, 0.001, "le même pansement apprend deux fois plus à qui a lu")
+	for i in 10:
+		Skills.practice(lecteur, "secours", 2.0)
+	ok(not Skills.studied(lecteur, "secours"), "l'étude s'épuise en pratiquant")
+	near(float(Skills.practice(lecteur, "secours", 2.0)["gain"]), g0, 0.001, "ensuite, on apprend au rythme de tout le monde")
+	near(float(lecteur["xp"]["secours"]) - 12.0 * 2.0, 6.0, 0.001, "au total, la lecture a donné exactement son avance")
+	# Relire ne redonne rien.
+	var relu := Skills.new_skills()
+	Skills.read(relu, "carte", 2, 10.0 * Skills.PAGE_SECONDES)
+	r = Skills.read(relu, "carte", 2, 10.0 * Skills.PAGE_SECONDES)
+	ok(r["fini"] and float(r["pages"]) == 0.0 and float(relu["lu"]["carte"]) == 2.0, "un livre lu est lu")
+	ok(not relu["etude"].has("carte") and relu["etude"].is_empty(), "la carte routière n'apprend aucun savoir-faire")
+	# Le champignon : on le reconnaît quand on sait.
+	var pf := Skills.pages_of(Recipes.LIVRES["foret"]["texte"])
+	var bois := Skills.new_skills()
+	ok(not Skills.knows_toxic(bois, pf), "le débutant ne reconnaît pas le champignon qui rend malade")
+	Skills.read(bois, "foret", pf, 3.0 * Skills.PAGE_SECONDES)
+	ok(not Skills.knows_toxic(bois, pf), "ni celui qui a seulement commencé le livre")
+	Skills.erode(bois, Skills.PAUSE_SECONDES)
+	Skills.read(bois, "foret", pf, 100.0 * Skills.PAGE_SECONDES)
+	ok(Skills.knows_toxic(bois, pf), "le livre lu jusqu'au bout, on sait")
+	var coureur := Skills.new_skills()
+	coureur["xp"]["cueillette"] = Skills.xp_for(Skills.CHAMPIGNON + 0.01)
+	ok(Skills.knows_toxic(coureur, pf) and Skills.knows_toxic(coureur), "l'habitude des bois suffit, sans livre")
+	return true
+
+
+func test_skills_words() -> bool:
+	var s := Skills.new_skills()
+	var mots := Skills.describe(s)
+	ok(mots.size() == Skills.ORDRE.size(), "une phrase par savoir-faire")
+	ok(mots.has("Tu couds mal.") and mots.has("Tu bricoles mal."), "le débutant : « Tu couds mal. »")
+	s["xp"]["lame"] = 2000.0
+	ok(Skills.describe(s).has("Tu manies la hache sans y penser."), "le maître : « Tu manies la hache sans y penser. »")
+	var tous := []
+	for id: String in Skills.ORDRE:
+		tous.append_array(Skills.MOTS[id])
+		tous.append(Skills.PROGRES[id])
+	ok(_sans_chiffre(tous), "aucun chiffre dans les mots des savoir-faire")
+	var vus := {}
+	for ligne: String in tous:
+		vus[ligne] = true
+	ok(vus.size() == tous.size(), "aucune phrase en double")
+	# Le mot discret : seulement quand un rang est passé.
+	var p := Skills.new_skills()
+	var dits := 0
+	for i in 2000:
+		if Skills.practice(p, "cuisine", 0.5)["progres"] != "":
+			dits += 1
+	ok(dits == Skills.RANGS.size(), "un progrès se sent à chaque rang passé, pas à chaque geste (%d fois)" % dits)
+	ok(Skills.rank(0.0) == 0 and Skills.rank(0.1) == 1 and Skills.rank(0.54) == 2 and Skills.rank(0.99) == 4, "cinq rangs")
+	return true
+
+
+# --- Le moral (sim/mood.gd) ---
+
+func _mood_run(corps: Dictionary, heures: float, ctx: Dictionary) -> void:
+	for i in int(heures * 60.0):
+		Mood.update(corps, 60.0, ctx)
+
+
+func test_mood_panic() -> bool:
+	var calme := Body.new_body()
+	_mood_run(calme, 5.0, {"dedans": true, "compagnie": true})
+	ok(float(calme["panique"]) == 0.0 and float(calme["peine"]) == 0.0, "au calme, en compagnie : rien ne bouge")
+	# Chaque cause, seule.
+	ok(Mood.panic_target(calme, {}) == 0.0, "aucune cause : aucune peur")
+	ok(Mood.panic_target(calme, {"morts": 1}) == Mood.PAR_MORT, "un mort tout près fait peur")
+	ok(Mood.panic_target(calme, {"morts": 3}) > 2.5 * Mood.PAR_MORT, "trois, trois fois plus")
+	ok(Mood.panic_target(calme, {"morts": 40}) == Mood.panic_target(calme, {"morts": Mood.MORTS_MAX}), "au-delà de quatre, la peur est déjà entière")
+	ok(Mood.panic_target(calme, {"noir": true}) == Mood.NOIR, "le noir inquiète")
+	ok(Mood.panic_target(calme, {"noir": true, "morts": 1}) > Mood.NOIR + Mood.PAR_MORT, "le noir avec des morts dedans, bien davantage")
+	ok(Mood.panic_target(calme, {"sang": 2.0}) == Mood.SANG and Mood.panic_target(calme, {"sang": 9.0}) == Mood.SANG_FORT, "voir son sang couler ; le voir pisser")
+	ok(Mood.panic_target(calme, {"seul": true}) == 0.0, "être seul n'effraie pas quand tout est tranquille")
+	ok(Mood.panic_target(calme, {"seul": true, "morts": 1}) == Mood.PAR_MORT + Mood.SEUL, "… mais seul devant un mort, oui")
+	# Ce qui rassure.
+	ok(Mood.panic_target(calme, {"morts": 2, "feu": true}) == 2.0 * Mood.PAR_MORT - Mood.RASSURE, "un feu rassure")
+	ok(Mood.panic_target(calme, {"morts": 2, "compagnie": true}) == 2.0 * Mood.PAR_MORT - Mood.RASSURE, "quelqu'un à côté aussi")
+	ok(Mood.panic_target(calme, {"morts": 2, "dort": true}) < 0.5 * 2.0 * Mood.PAR_MORT, "endormi, on ne sait pas ce qui rôde")
+	# Les traits.
+	var devant := {"morts": 2, "seul": true}
+	var peureux := {"traits": ["peureux"], "metier": "employe"}
+	var froid := {"traits": ["sang_froid"], "metier": "employe"}
+	ok(Traits.TRAITS.has("sang_froid") and int(Traits.TRAITS["sang_froid"]["cout"]) > 0, "le sang-froid est une qualité qui se paie")
+	var base := Mood.panic_target(calme, devant)
+	ok(Mood.panic_target(calme, devant.merged({"profile": peureux})) > base * 1.5, "le peureux panique davantage")
+	ok(Mood.panic_target(calme, devant.merged({"profile": froid})) < base * 0.6, "celui qui a du sang-froid, bien moins")
+	# Vite montée, lente à retomber.
+	var c := Body.new_body()
+	_mood_run(c, 5.0 / 60.0, {"morts": 4, "noir": true, "seul": true})
+	ok(float(c["panique"]) > 75.0, "cinq minutes devant quatre morts dans le noir : la panique (%.0f)" % float(c["panique"]))
+	ok(Mood.words(c).has("Tu paniques : tes mains ne t'obéissent plus."), "… dite en mots")
+	_mood_run(c, 5.0 / 60.0, {})
+	ok(float(c["panique"]) > 40.0, "cinq minutes après, on tremble encore (%.0f)" % float(c["panique"]))
+	_mood_run(c, 1.0, {})
+	ok(float(c["panique"]) < 5.0, "une heure après, c'est passé")
+	# On s'habitue, lentement.
+	var veteran := Body.new_body()
+	_mood_run(veteran, 2.0, {"morts": 2})
+	ok(float(veteran["endurci"]) > 0.0 and float(veteran["endurci"]) < 0.1, "deux heures près d'eux : on s'y fait à peine (%.3f)" % float(veteran["endurci"]))
+	_mood_run(veteran, 40.0, {"morts": 3})
+	ok(float(veteran["endurci"]) >= 1.0, "des dizaines d'heures : on ne les voit plus")
+	near(Mood.panic_target(veteran, {"morts": 2}), 2.0 * Mood.PAR_MORT * (1.0 - Mood.ENDURCI_PANIQUE), 0.01, "endurci, la même scène fait 70 %% moins peur")
+	_mood_run(veteran, 100.0, {})
+	ok(float(veteran["endurci"]) >= 1.0, "ce qu'on a vu ne s'oublie pas")
+	var tueur := Body.new_body()
+	for i in 100:
+		Mood.witness(tueur, "tue")
+	near(float(tueur["endurci"]), 100.0 * Mood.ENDURCI_PAR_TUE, 0.001, "abattre des morts endurcit aussi, un peu")
+	return true
+
+
+func test_mood_gloom() -> bool:
+	# Chaque cause d'abattement, seule, sur dix heures (en compagnie pour ôter la solitude du compte).
+	var temoin := Body.new_body()
+	temoin["peine"] = 40.0
+	_mood_run(temoin, 10.0, {})
+	near(float(temoin["peine"]), 40.0 + 10.0 * float(Mood.PEINE["temps"]), 0.01, "le temps finit par consoler, lentement")
+	var causes := {
+		"la pluie sur le dos": {"pluie": true},
+		"des corps dans la maison": {"corps": 2, "dedans": true},
+		"le noir": {"noir": true},
+	}
+	for nom: String in causes:
+		var c := Body.new_body()
+		c["peine"] = 40.0
+		c["occupe"] = 1.0e9   # occupé : l'ennui ne s'en mêle pas
+		_mood_run(c, 10.0, causes[nom])
+		ok(float(c["peine"]) > float(temoin["peine"]) + 8.0, "%s : la peine monte (%.0f contre %.0f)" % [nom, float(c["peine"]), float(temoin["peine"])])
+	var dehors := Body.new_body()
+	dehors["peine"] = 40.0
+	_mood_run(dehors, 10.0, {"corps": 2})
+	near(float(dehors["peine"]), float(temoin["peine"]), 0.01, "un cadavre dans la rue pèse moins que dans la maison : rien, ici")
+	# La solitude : elle s'installe, sans jamais abattre à elle seule.
+	var seul := Body.new_body()
+	_mood_run(seul, 200.0, {"seul": true})
+	ok(float(seul["peine"]) > 15.0 and float(seul["peine"]) <= Mood.SOLITUDE_MAX + 1.0, "seul des jours durant : un fond de tristesse, sans plus (%.0f)" % float(seul["peine"]))
+	ok(Mood.words(seul).is_empty(), "… qui ne se dit pas encore")
+	# L'ennui : enfermé sans rien faire.
+	var enferme := Body.new_body()
+	_mood_run(enferme, 10.0, {"dedans": true, "seul": true})
+	ok(float(enferme["ennui"]) > 40.0 and Mood.words(enferme).has("Tu t'ennuies."), "dix heures enfermé sans rien faire : l'ennui (%.0f)" % float(enferme["ennui"]))
+	_mood_run(enferme, 6.0, {"dedans": true, "seul": true})
+	ok(Mood.words(enferme).has("Tu tournes en rond entre ces murs."), "seize heures : on tourne en rond")
+	var avant := float(enferme["peine"])
+	_mood_run(enferme, 5.0, {"dedans": true})
+	ok(float(enferme["peine"]) > avant + 5.0, "l'ennui finit en cafard")
+	var ennui_avant := float(enferme["ennui"])
+	_mood_run(enferme, 3.0, {"dedans": false})
+	near(float(enferme["ennui"]), ennui_avant + 3.0 * float(Mood.ENNUI["dehors"]), 0.01, "sortir le chasse")
+	var actif := Body.new_body()
+	for i in 600:
+		Mood.busy(actif)
+		Mood.update(actif, 60.0, {"dedans": true})
+	ok(float(actif["ennui"]) == 0.0, "qui s'occupe les mains ne s'ennuie pas, même enfermé")
+	var lecteur := Body.new_body()
+	lecteur["ennui"] = 60.0
+	_mood_run(lecteur, 2.0, {"dedans": true, "lecture": true})
+	ok(float(lecteur["ennui"]) <= 20.0, "lire chasse l'ennui plus vite que tout")
+	# Voir mourir.
+	var t := Body.new_body()
+	Mood.witness(t, "mort_joueur")
+	ok(float(t["peine"]) == 30.0 and float(t["panique"]) == 40.0, "voir mourir un compagnon : le choc")
+	Mood.witness(t, "mort_habitant")
+	ok(float(t["peine"]) == 38.0, "voir mourir un habitant pèse aussi, moins")
+	var bete := Body.new_body()
+	Mood.witness(bete, "mort_animal")
+	ok(float(bete["peine"]) == 25.0, "perdre son animal")
+	var dur := Body.new_body()
+	dur["endurci"] = 1.0
+	Mood.witness(dur, "mort_joueur")
+	near(float(dur["peine"]), 30.0 * (1.0 - Mood.ENDURCI_PEINE), 0.001, "endurci, on encaisse mieux")
+	# Manger toujours la même chose, froide.
+	var m := Body.new_body()
+	ok(Mood.meal(m, "conserve_ouverte", false) == "" and Mood.meal(m, "conserve_ouverte", false) == "", "deux conserves de suite : rien à dire")
+	ok(Mood.meal(m, "conserve_ouverte", false) != "" and float(m["peine"]) == 5.0, "la troisième, froide : ça ne passe plus")
+	ok(Mood.meal(m, "pomme", false) == "" and float(m["peine"]) == 5.0, "changer de menu suffit")
+	for i in 20:
+		Mood.meal(m, "riz", false)
+	ok((m["menu"] as Array).size() == Mood.MENU, "on ne se souvient que des derniers repas")
+	return true
+
+
+func test_mood_comfort() -> bool:
+	var temoin := Body.new_body()
+	temoin["peine"] = 60.0
+	_mood_run(temoin, 5.0, {})
+	var remedes := {
+		"un feu": {"feu": true},
+		"la musique de la radio": {"musique": true},
+		"la compagnie": {"compagnie": true},
+		"lire": {"lecture": true},
+		"dormir au sec dans un lit": {"dort": true, "lit_sec": true},
+	}
+	for nom: String in remedes:
+		var c := Body.new_body()
+		c["peine"] = 60.0
+		_mood_run(c, 5.0, remedes[nom])
+		ok(float(c["peine"]) < float(temoin["peine"]) - 10.0, "%s : la peine recule (%.0f contre %.0f)" % [nom, float(c["peine"]), float(temoin["peine"])])
+	var mal := Body.new_body()
+	mal["peine"] = 60.0
+	_mood_run(mal, 5.0, {"dort": true})
+	ok(float(mal["peine"]) > float(temoin["peine"]), "dormir par terre ou trempé ne console pas")
+	# Le repas chaud.
+	var r := Body.new_body()
+	r["peine"] = 40.0
+	r["panique"] = 30.0
+	ok(Mood.meal(r, "riz_cuit", true) != "" and float(r["peine"]) == 32.0 and float(r["panique"]) == 20.0, "un repas chaud remet d'aplomb")
+	Mood.meal(r, "riz_cuit", true)
+	ok(Mood.meal(r, "riz_cuit", true) != "" and float(r["peine"]) == 16.0, "chaud, on ne s'en lasse pas")
+	# L'alcool : tout de suite mieux, puis la note.
+	var a := Body.new_body()
+	a["peine"] = 50.0
+	a["panique"] = 60.0
+	var soif := float(a["soif"])
+	Mood.drink(a)
+	ok(float(a["peine"]) == 35.0 and float(a["panique"]) == 40.0 and float(a["soif"]) < soif, "une rasade : moins de peine, moins de peur, plus soif")
+	ok(Mood.panic_target(a, {"morts": 2}) < Mood.panic_target(Body.new_body(), {"morts": 2}), "ivre, on a moins peur")
+	ok(float(Body.effects(a, 100.0, {}).get("flou", 0.0)) == 0.0, "une seule : la vue reste nette")
+	Mood.drink(a)
+	var ivre: Dictionary = Body.effects(a, 100.0, {})
+	ok(float(ivre["flou"]) >= 0.35 and float(ivre["tremble"]) >= 0.3, "deux : la vue se brouille, les mains tremblent")
+	ok(Mood.words(a).has("L'alcool te tourne la tête."), "… dit en mots")
+	a["peine"] = 0.0
+	_mood_run(a, 6.5, {"compagnie": true, "feu": true})
+	ok(float(a["ivresse"]) == 0.0 and float(a["cuite"]) > 0.0 and Mood.words(a).has("Ta tête cogne : tu as trop bu."), "six heures après : la tête cogne")
+	var sobre := Body.new_body()
+	var b := Body.new_body()
+	b["cuite"] = 4.0 * Mood.HOUR
+	_mood_run(sobre, 3.0, {})
+	_mood_run(b, 3.0, {})
+	ok(float(b["peine"]) > float(sobre["peine"]) + 5.0 and float(b["soif"]) < float(sobre["soif"]), "le lendemain se paie : cafard et soif")
+	_mood_run(b, 2.0, {})
+	ok(float(b["cuite"]) == 0.0, "puis ça passe")
+	for i in 10:
+		Mood.drink(sobre)
+	ok(float(sobre["ivresse"]) == Mood.IVRESSE_MAX, "l'ivresse a un plafond")
+	# Le tabac.
+	var fumeur := {"traits": ["fumeur"], "metier": "employe"}
+	var f := Body.new_body()
+	f["panique"] = 60.0
+	f["peine"] = 30.0
+	Mood.smoke(f, fumeur)
+	ok(float(f["panique"]) == 35.0 and float(f["peine"]) == 24.0, "une cigarette calme le fumeur")
+	ok(float(f["toux"]) <= 600.0, "… et la toux n'est pas loin")
+	ok(float(Body.effects(f, 100.0, fumeur)["endurance"]) < Traits.factor(fumeur, "endurance"), "… et le souffle s'en ressent")
+	var n := Body.new_body()
+	n["panique"] = 60.0
+	Mood.smoke(n, {})
+	ok(float(n["panique"]) == 50.0 and float(n["toux"]) <= 60.0, "qui ne fume pas y gagne peu et tousse aussitôt")
+	_mood_run(f, 2.1, {})
+	ok(float(f["tabac"]) == 0.0, "deux heures après, l'effet est passé")
+	ok(not Mood.words(f, fumeur).has("Tu donnerais cher pour une cigarette."), "pas encore en manque")
+	_mood_run(f, 7.0, {})
+	ok(Mood.words(f, fumeur).has("Tu donnerais cher pour une cigarette."), "huit heures sans tabac : le fumeur est à cran")
+	ok(not Mood.words(f, {}).has("Tu donnerais cher pour une cigarette."), "le non-fumeur, jamais")
+	ok(Mood.panic_target(f, {"morts": 1, "profile": fumeur}) > Mood.PAR_MORT, "en manque, on s'affole plus vite")
+	return true
+
+
+func test_mood_effects() -> bool:
+	# Débutant inchangé : un corps neuf n'a aucun effet de moral.
+	var neuf := Body.new_body()
+	var e: Dictionary = Body.effects(neuf, 100.0, {})
+	ok(float(e["tremble"]) == 0.0 and float(e["endurance"]) == 1.0 and float(e["gestes"]) == 1.0 and float(e["flou"]) == 0.0 and not e.has("tunnel") and not e.has("abattu"), "corps neuf : ni tremblement, ni souffle court, ni gestes ralentis")
+	ok(Mood.appetite(neuf) == 1.0 and Mood.sleep_factor(neuf) == 1.0, "… appétit et sommeil entiers")
+	ok(Body.describe(neuf, 100.0, false) == (["Tu te sens bien."] as Array[String]), "… et il se sent bien")
+	# Sous les seuils, rien non plus.
+	var leger := Body.new_body()
+	leger["panique"] = 29.0
+	leger["peine"] = 29.0
+	e = Body.effects(leger, 100.0, {})
+	ok(float(e["tremble"]) == 0.0 and float(e["endurance"]) == 1.0 and float(e["gestes"]) == 1.0, "nerveux ou cafardeux sans plus : aucun effet")
+	# La panique.
+	var p := Body.new_body()
+	p["panique"] = 90.0
+	e = Body.effects(p, 100.0, {})
+	ok(float(e["tremble"]) == 1.0, "panique : les mains tremblent (le tremblement du froid, réutilisé)")
+	near(float(e["endurance"]), 0.65, 0.001, "… le souffle raccourcit de 35 %%")
+	ok(float(e["tunnel"]) == 1.0, "… la vue se resserre")
+	p["panique"] = 55.0
+	e = Body.effects(p, 100.0, {})
+	ok(float(e["tremble"]) > 0.4 and float(e["tremble"]) < 0.6 and float(e["tunnel"]) > 0.3 and float(e["tunnel"]) < 0.45, "à mi-chemin, tout est à mi-chemin")
+	near(Mood.sleep_factor(p), 0.85, 0.001, "la peur gâche le sommeil")
+	# L'abattement.
+	var a := Body.new_body()
+	a["peine"] = 90.0
+	e = Body.effects(a, 100.0, {})
+	near(float(e["gestes"]), 1.4, 0.001, "abattu : 40 %% de gestes en plus")
+	near(Mood.appetite(a), 0.65, 0.001, "… l'appétit coupé d'un tiers")
+	near(Mood.sleep_factor(a), 0.6, 0.001, "… le sommeil gâché de 40 %%")
+	# Ces effets passent bien par le corps : manger, dormir.
+	var gai := Body.new_body()
+	gai["faim"] = 20.0
+	a["faim"] = 20.0
+	Body.eat(gai, 30.0, 0.0, false, {}, _rng())
+	Body.eat(a, 30.0, 0.0, false, {}, _rng())
+	near(float(gai["faim"]), 50.0, 0.001, "le même repas cale un homme en forme…")
+	near(float(a["faim"]), 20.0 + 30.0 * 0.65, 0.001, "… et moins un homme abattu")
+	gai["fatigue"] = 80.0
+	a["fatigue"] = 80.0
+	var ctx := {"dort": true, "lit": true, "air": 19.0, "abri": true}
+	Body.update(gai, 100.0, Body.HOUR, ctx)
+	Body.update(a, 100.0, Body.HOUR, ctx)
+	near(80.0 - float(gai["fatigue"]), Body.SLEEP_PER_HOUR, 0.001, "une heure de lit repose comme avant")
+	near(80.0 - float(a["fatigue"]), Body.SLEEP_PER_HOUR * 0.6, 0.001, "… et 40 %% de moins quand on est abattu")
+	# Les mots, sans chiffres, et repris par Body.describe.
+	var lignes := []
+	for panique: float in [0.0, 30.0, 60.0, 90.0]:
+		for peine: float in [0.0, 30.0, 60.0, 90.0]:
+			for ennui: float in [0.0, 50.0, 80.0]:
+				var c := Body.new_body()
+				c["panique"] = panique
+				c["peine"] = peine
+				c["ennui"] = ennui
+				lignes.append_array(Mood.words(c))
+				lignes.append_array(Mood.summary(c))
+	ok(_sans_chiffre(lignes), "aucun chiffre dans les mots du moral")
+	var triste := Body.new_body()
+	triste["peine"] = 60.0
+	triste["panique"] = 60.0
+	var dit := Body.describe(triste, 100.0, false)
+	ok(dit.has("Tu es abattu.") and dit.has("La peur te serre le ventre.") and not dit.has("Tu te sens bien."), "Body.describe dit la peur et l'abattement")
+	ok(Mood.summary(neuf).size() == 1, "la fiche dit toujours un mot du moral, même quand tout va")
+	var endurci := Body.new_body()
+	endurci["endurci"] = 0.8
+	ok(Mood.summary(endurci).has("Les morts ne te font plus grand-chose."), "… et ce à quoi on s'est fait")
+	# Les corps d'avant le moral se complètent.
+	var vieux := {"faim": 50.0, "soif": 50.0, "fatigue": 10.0, "temp": 37.0, "mouille": 0.0, "sang": 0.0, "infection": -1.0, "expo": [], "antibio": 0.0, "intox": 0.0, "rhume": 0.0, "toux": 100.0, "cause": ""}
+	Body.repair(vieux)
+	for cle: String in Mood.new_mood():
+		ok(vieux.has(cle), "ancienne sauvegarde : « %s » ajouté" % cle)
+	ok(float(vieux["faim"]) == 50.0, "… sans toucher au reste")
+	Mood.update(vieux, 60.0, {"morts": 2})
+	ok(float(vieux["panique"]) > 0.0, "… et le moral y vit")
+	var nu := {}
+	Mood.update(nu, 60.0, {"morts": 1})
+	ok(Mood.words(nu).size() >= 0 and float(Mood.apply({}, {}).get("tremble", 0.0)) == 0.0, "un corps sans moral du tout ne casse rien")
+	return true
+
+
+# --- Vivre en autonomie (sim/power.gd, sim/garden.gd, sim/provisions.gd) ---
+
+## Fait tourner (ou reposer) un groupe pendant "heures" heures, par pas d'une minute.
+func _run_gen(etat: Dictionary, heures: float, dedans := false, graine := 1) -> Array:
+	var events: Array = []
+	var r := _rng(graine)
+	for i in int(round(heures * 60.0)):
+		events.append_array(Power.step(etat, 60.0, dedans, r))
+	return events
+
+
+func _mots_seuls(texte: String) -> bool:
+	for c in texte:
+		if c >= "0" and c <= "9":
+			return false
+	return texte.strip_edges() != ""
+
+
+func test_power_generator() -> bool:
+	var g := Power.new_state()
+	ok(Power.start(g) == "vide" and not g["marche"], "réservoir vide : il ne démarre pas")
+	ok(Power.refuel(g, 2) == 2 and float(g["q"]) == 2.0, "un bidon : deux unités")
+	near(Power.hours_left(g), 16.0, 0.01, "un bidon plein promet seize heures")
+	ok(Power.refuel(g, 10) == 4 and float(g["q"]) == Power.RESERVOIR and Power.refuel(g, 1) == 0, "le réservoir s'arrête à trois bidons")
+	near(Power.hours_left(g), 48.0, 0.01, "le plein : deux jours")
+	# La consommation : une unité en huit heures, puis la panne sèche.
+	g = Power.new_state()
+	Power.refuel(g, 1)
+	ok(Power.start(g) == "" and g["marche"], "avec de l'essence, il démarre")
+	ok(_run_gen(g, 7.9).is_empty() and g["marche"] and float(g["q"]) > 0.0, "une unité : il tourne encore au bout de 7 h 54")
+	var evs := _run_gen(g, 0.2)
+	ok(evs == ["seche"] and not g["marche"] and float(g["q"]) == 0.0, "… et tombe en panne sèche à huit heures (%s)" % str(evs))
+	ok(Power.start(g) == "vide", "à sec, il ne repart pas")
+	ok(_run_gen(g, 5.0).is_empty() and float(g["q"]) == 0.0, "à l'arrêt, il ne boit rien")
+	# La chauffe : dix heures d'affilée dehors, trois fois moins enfermé.
+	g = Power.new_state()
+	Power.refuel(g, 6)
+	Power.start(g)
+	ok(_run_gen(g, 9.9).is_empty() and g["marche"], "9 h 54 d'affilée : il tient")
+	ok(_run_gen(g, 0.2) == ["surchauffe"] and not g["marche"], "à dix heures il cale, brûlant")
+	near(float(g["q"]), 6.0 - 10.0 / 8.0, 0.05, "il a bu ce que dix heures demandent")
+	ok(Power.start(g) == "chaud", "brûlant, il refuse de repartir")
+	_run_gen(g, 0.9)
+	ok(Power.start(g) == "chaud", "cinquante-quatre minutes de repos : encore trop chaud")
+	_run_gen(g, 0.2)
+	ok(Power.start(g) == "" and g["marche"], "une heure et il repart")
+	var dedans := Power.new_state()
+	Power.refuel(dedans, 6)
+	Power.start(dedans)
+	ok(_run_gen(dedans, 3.2, true).is_empty() and _run_gen(dedans, 0.3, true) == ["surchauffe"], "enfermé, il cale au bout de trois heures vingt")
+	_run_gen(dedans, 2.1)
+	ok(float(dedans["chaleur"]) == 0.0, "deux heures à l'arrêt : froid")
+	# L'usure et la panne.
+	ok(Power.breakdown_chance(0.1) == 0.0 and Power.breakdown_chance(Power.USURE_SURE) == 0.0, "bien entretenu, jamais de panne")
+	near(Power.breakdown_chance(0.8), 0.1, 0.001, "usé : une chance sur dix par heure")
+	var use := Power.new_state()
+	use["usure"] = 0.0
+	Power.refuel(use, 6)
+	var tourne := 0.0
+	while tourne < 30.0:
+		use["chaleur"] = 0.0
+		use["q"] = 6.0
+		Power.start(use)
+		_run_gen(use, 5.0)
+		tourne += 5.0
+	near(float(use["usure"]), 30.0 / Power.USURE_HEURES, 0.005, "trente heures de marche : un cinquième de la vie d'une vidange")
+	ok(use["marche"] and not use["panne"], "… et aucune panne tant qu'il est entretenu")
+	var pannes := 0
+	var sains := 0
+	for i in 60:
+		var vieux := Power.new_state()
+		vieux["usure"] = 0.95
+		Power.refuel(vieux, 6)
+		Power.start(vieux)
+		if _run_gen(vieux, 6.0, false, 100 + i).has("panne"):
+			pannes += 1
+			ok(vieux["panne"] and not vieux["marche"] and Power.start(vieux) == "panne", "en panne : il ne repart pas")
+			Power.service(vieux)
+			ok(not vieux["panne"] and float(vieux["usure"]) < Power.USURE_SURE and Power.start(vieux) == "", "la vidange le remet en route")
+		var neuf := Power.new_state()
+		Power.refuel(neuf, 6)
+		Power.start(neuf)
+		if not _run_gen(neuf, 6.0, false, 100 + i).has("panne"):
+			sains += 1
+	ok(pannes > 30 and pannes < 60, "mal entretenu, il tombe en panne plus d'une fois sur deux en six heures (%d/60)" % pannes)
+	ok(sains == 60, "entretenu, jamais (%d/60)" % sains)
+	var chaud := Power.new_state()
+	chaud["chaleur"] = 0.9
+	chaud["usure"] = 0.0
+	chaud["q"] = 6.0
+	chaud["marche"] = true
+	Power.step(chaud, 360.0, false, _rng(2))
+	near(float(chaud["usure"]), 0.1 / Power.USURE_HEURES * 4.0, 0.0002, "brûlant, il s'use quatre fois plus vite")
+	# Les mots.
+	for e: Dictionary in [Power.new_state(), g, use, {"q": 0.4, "marche": true, "usure": 0.9, "chaleur": 0.9}, {"panne": true}, {}]:
+		ok(_mots_seuls(Power.describe(e)), "le groupe se décrit en mots (« %s »)" % Power.describe(e))
+	ok(Power.describe({"q": 0.0}).contains("à sec") and Power.describe({"q": 5.0, "marche": true}).contains("il tourne"), "à sec, ou il tourne")
+	ok(Items.TYPES.has("groupe") and Items.weight("groupe") > 25.0 and Items.two_handed("groupe"), "le groupe est lourd : il se porte à deux mains")
+	ok(Items.TYPES["essence"]["vide"] == "bidon" and Items.TYPES.has("tuyau") and Items.TYPES.has("huile"), "bidon, tuyau, huile")
+	ok(Power.BRUIT >= 30.0 and Power.BRUIT > Horde.COHESION, "il s'entend de loin : plus loin qu'un groupe de morts ne se tient")
+	return true
+
+
+func test_power_buildings() -> bool:
+	var chez := Layout.building(Layout.PLAYER_HOME)
+	var devant := Layout.doorstep(chez, 3.0)
+	ok(Power.building_fed(devant, Layout.buildings()) == Layout.PLAYER_HOME, "posé à trois mètres de la porte : il alimente la maison")
+	ok(Power.building_fed(chez["c"], Layout.buildings()) == Layout.PLAYER_HOME, "posé dedans : aussi (et il enfume)")
+	near(Power.distance_to_building(chez, devant), 3.0, 0.01, "distance au mur")
+	ok(Power.distance_to_building(chez, chez["c"]) == 0.0, "dedans : distance nulle")
+	ok(Power.building_fed(Vector3(260.0, 0.0, 30.0), Layout.buildings()) == -1, "en pleine forêt : il n'alimente rien")
+	var loin: Vector3 = (chez["c"] as Vector3) + Vector3(0.0, 0.0, float(chez["dir"]) * (float(chez["d"]) / 2.0 + Power.PORTEE + 0.5))
+	ok(Power.building_fed(loin, [chez]) == -1, "au-delà de sept mètres du mur : rien")
+	# Un seul bâtiment : le plus proche.
+	for b: Dictionary in Layout.buildings():
+		if int(b["id"]) % 9 == 0:
+			ok(Power.building_fed(Layout.doorstep(b, 1.0), Layout.buildings()) == int(b["id"]), "%s : un groupe devant la porte alimente ce bâtiment" % _name_of(b))
+	# Le courant par bâtiment.
+	ok(Power.has_power(true, 3, []) and Power.has_power(true, 3, [7]), "le réseau marche : tout le monde a du courant")
+	ok(not Power.has_power(false, 3, []) and not Power.has_power(false, 3, [7]), "réseau coupé, pas de groupe : rien")
+	ok(Power.has_power(false, 7, [7]) and Power.has_power(false, 7, [2, 7]), "réseau coupé, un groupe branché : ce bâtiment-là seulement")
+	ok(not Power.has_power(true, 7, [7], true) and not Power.has_power(false, -1, [-1]), "une ruine n'a plus de courant")
+	# Le froid suit : le frigo du bâtiment alimenté garde la viande, celui du voisin la laisse tourner.
+	var ici := [_entry(1, "viande", 0, 0, 0, false, Items.new_state("viande", 0.0))]
+	var voisin := [_entry(1, "viande", 0, 0, 0, false, Items.new_state("viande", 0.0))]
+	var t := 0.0
+	while t < 48.0 * Clock.HOUR:
+		Containers.preserve("frigo", ici, 60.0, Power.has_power(false, 4, [4]))
+		Containers.preserve("frigo", voisin, 60.0, Power.has_power(false, 5, [4]))
+		t += 60.0
+	ok(not Items.is_spoiled(ici[0]["etat"], t), "frigo branché sur le groupe : la viande est bonne après deux jours")
+	ok(Items.is_spoiled(voisin[0]["etat"], t), "frigo du voisin, sans courant : elle est gâtée")
+	return true
+
+
+func test_power_gas() -> bool:
+	var corps := Body.new_body()
+	var events: Array = []
+	var vie := {"perte": 0.0}
+	var respire := func(heures: float, expose: bool) -> void:
+		for i in int(round(heures * 60.0)):
+			var r := Power.gas(corps, 60.0, expose)
+			events.append_array(r["events"])
+			vie["perte"] = float(vie["perte"]) + float(r["perte"])
+	respire.call(1.0, false)
+	ok(not corps.has("gaz") and events.is_empty() and Power.gas_word(corps) == "", "au grand air : rien")
+	respire.call(0.45, true)
+	ok(events.is_empty(), "vingt-sept minutes enfermé avec le groupe : rien encore")
+	respire.call(0.1, true)
+	ok(events == ["gaz_tete"] and Power.gas_word(corps) != "", "à la demi-heure : mal à la tête")
+	respire.call(0.6, true)
+	ok(events == ["gaz_tete", "gaz_vertige"], "au bout d'une heure et quart : la tête tourne")
+	respire.call(0.65, true)
+	ok(events == ["gaz_tete", "gaz_vertige", "gaz_nausee"] and float(vie["perte"]) == 0.0, "avant deux heures : la nausée, mais on tient encore debout")
+	respire.call(0.75, true)
+	ok(float(vie["perte"]) > 0.0 and float(corps["gaz"]) == Power.GAZ_MORTEL, "à deux heures et demie, la dose est mortelle")
+	var avant := float(vie["perte"])
+	respire.call(1.0, true)
+	near(float(vie["perte"]) - avant, Power.GAZ_PV_PAR_HEURE, 0.5, "… et la vie s'en va en un peu plus d'une heure")
+	ok(Power.GAZ_PV_PAR_HEURE * 1.5 > Body.MAX_HP, "personne n'y survit deux heures de plus")
+	ok(events.size() == 3, "chaque alerte n'est dite qu'une fois")
+	# Sortir à l'air : la dose retombe, lentement.
+	avant = float(vie["perte"])
+	respire.call(0.1, false)
+	ok(float(vie["perte"]) == avant and float(corps["gaz"]) < Power.GAZ_MORTEL, "dehors, la vie ne s'en va plus")
+	respire.call(2.0, false)
+	ok(corps.has("gaz") and float(corps["gaz"]) > Power.GAZ_TETE, "deux heures dehors : la tête fait encore mal")
+	respire.call(2.0, false)
+	ok(not corps.has("gaz") and Power.gas_word(corps) == "", "quatre heures dehors : tout est évacué")
+	for cle: String in Power.GAZ_MOTS:
+		ok(_mots_seuls(Power.GAZ_MOTS[cle]) and not (Power.GAZ_MOTS[cle] as String).to_lower().contains("gaz"), "%s : des mots, et pas d'explication" % cle)
+	return true
+
+
+## Fait pousser une parcelle pendant "jours" jours, par pas de dix minutes. "arrose" : on arrose dès que la terre sèche.
+func _grow(etat: Dictionary, jours: float, temp: float, arrose: bool, graine := 1, pluie := false) -> void:
+	var r := _rng(graine)
+	for i in int(round(jours * 144.0)):
+		if arrose and float(etat.get("eau", 0.0)) < 0.5:
+			Garden.water(etat, 2)
+		Garden.step(etat, 600.0, {"temp": temp, "pluie": pluie}, r)
+
+
+## Une parcelle semée qui n'attrape pas de maladie pendant l'essai (la graine du hasard est choisie pour).
+func _healthy(plante: String, jours: float, temp: float) -> Dictionary:
+	for graine in range(1, 40):
+		var etat := Garden.new_state()
+		Garden.sow(etat, Garden.PLANTES[plante]["semence"])
+		_grow(etat, jours, temp, true, graine)
+		if not etat.get("malade", false):
+			return etat
+	return {}
+
+
+func test_garden_growth() -> bool:
+	ok(Garden.PLANTES.size() >= 5, "au moins cinq cultures")
+	for p: String in Garden.PLANTES:
+		var info: Dictionary = Garden.PLANTES[p]
+		ok(Items.TYPES.has(info["semence"]) and Garden.plant_of(info["semence"]) == p and Garden.is_seed(info["semence"]), "%s : sa semence existe" % p)
+		ok(Items.TYPES.has(Garden.LEGUMES[p]) and Items.TYPES[Garden.LEGUMES[p]].has("mange"), "%s : donne quelque chose qui se mange" % p)
+		ok(info["graines"] == "" or Items.TYPES.has(info["graines"]), "%s : ses graines existent" % p)
+		ok(info["graines"] != "" or info["semence"] == Garden.LEGUMES[p] or p == "tomate", "%s : on peut toujours en ressemer" % p)
+	ok(not Garden.is_seed("pomme") and Garden.plant_of("clous") == "", "une pomme, des clous : pas des semences")
+	var terre := Garden.new_state()
+	ok(Garden.stage(terre) == "nue" and not Garden.sow(terre, "clous") and Garden.sow(terre, "haricots") and not Garden.sow(terre, "graines_chou"), "on sème une chose à la fois, et une vraie semence")
+	ok(Garden.stage(terre) == "semis" and not Garden.is_ripe(terre), "à peine semé : rien à récolter")
+	# Arrosés, par temps doux : les jours annoncés.
+	for p: String in Garden.PLANTES:
+		var jours := float(Garden.PLANTES[p]["jours"])
+		var avant := _healthy(p, jours - 0.3, 14.0)
+		ok(not avant.is_empty() and not Garden.is_ripe(avant) and Garden.stage(avant) == "pousse", "%s : pas encore mûr la veille" % p)
+		var apres := _healthy(p, jours + 0.1, 14.0)
+		ok(not apres.is_empty() and Garden.is_ripe(apres) and Garden.stage(apres) == "mur", "%s : mûr en %d jours" % [p, int(jours)])
+	# Le froid ralentit : en arrière-saison (8 °C), plus de la moitié du temps en plus.
+	near(Garden.warmth(12.0), 1.0, 0.001, "douze degrés : à plein")
+	near(Garden.warmth(7.0), 0.5, 0.001, "sept degrés : moitié moins vite")
+	ok(Garden.warmth(-5.0) == Garden.POUSSE_MIN and Garden.warmth(30.0) == 1.0, "bornes de la pousse")
+	var frais := _healthy("haricot", 4.1, 7.0)
+	ok(not frais.is_empty() and not Garden.is_ripe(frais) and float(frais["pousse"]) > 0.4 and float(frais["pousse"]) < 0.6, "haricots à sept degrés : à mi-chemin au bout de quatre jours")
+	# L'eau : sans arrosage, la terre sèche, la plante cale puis crève.
+	var soif := Garden.new_state()
+	soif["eau"] = 1.0
+	Garden.sow(soif, "graines_carotte")
+	_grow(soif, 1.0, 14.0, false, 3)
+	ok(float(soif["eau"]) > Garden.EAU_BONNE and float(soif["sante"]) == 1.0, "un jour après l'arrosage : la terre est encore humide")
+	_grow(soif, 0.6, 14.0, false, 3)
+	ok(float(soif["eau"]) < Garden.EAU_BASSE, "un jour et demi : elle est sèche")
+	var pousse := float(soif["pousse"])
+	_grow(soif, 1.0, 14.0, false, 3)
+	ok(float(soif["pousse"]) == pousse and float(soif["sante"]) < 0.7 and not Garden.is_dead(soif), "terre sèche : plus rien ne pousse, la plante se fane")
+	_grow(soif, 1.5, 14.0, false, 3)
+	ok(Garden.is_dead(soif) and Garden.stage(soif) == "morte" and not Garden.is_ripe(soif), "deux jours de soif de plus : crevée")
+	ok(Garden.harvest(soif, _rng(1)).is_empty() and Garden.stage(soif) == "nue", "on l'arrache : rien à manger, la terre est libre")
+	# La pluie arrose.
+	var pluie := Garden.new_state()
+	pluie["eau"] = 0.0
+	_grow(pluie, 2.0 / 24.0, 10.0, false, 1, true)
+	near(float(pluie["eau"]), 1.0, 0.01, "deux heures de pluie détrempent la terre")
+	ok(not Garden.water(pluie, 1), "détrempée : inutile d'arroser")
+	var sec := Garden.new_state()
+	sec["eau"] = 0.0
+	ok(Garden.water(sec, 1) and float(sec["eau"]) == Garden.ARROSAGE and Garden.water(sec, 3) and float(sec["eau"]) == 1.0, "quatre gorgées pour une terre sèche")
+	# Le gel.
+	for p: String in ["tomate", "haricot"]:
+		var frileuse := Garden.new_state()
+		Garden.sow(frileuse, Garden.PLANTES[p]["semence"])
+		for i in 24:
+			Garden.step(frileuse, 600.0, {"temp": -2.0}, _rng(5))
+		ok(Garden.is_dead(frileuse), "%s : une nuit de gel (quatre heures) la tue" % p)
+	for p: String in ["chou", "carotte"]:
+		var rustique := Garden.new_state()
+		rustique["eau"] = 1.0
+		Garden.sow(rustique, Garden.PLANTES[p]["semence"])
+		for i in 60:
+			Garden.step(rustique, 600.0, {"temp": -2.0}, _rng(5))
+		ok(float(rustique["sante"]) > 0.85, "%s : dix heures de gel ne lui font presque rien" % p)
+	var patate := Garden.new_state()
+	patate["eau"] = 1.0
+	Garden.sow(patate, "pomme_de_terre")
+	for i in 60:
+		Garden.step(patate, 600.0, {"temp": -2.0}, _rng(5))
+	ok(float(patate["sante"]) < 0.8 and not Garden.is_dead(patate), "la pomme de terre supporte mal le gel, sans en mourir en une nuit")
+	# La maladie : elle vient plus souvent en terre détrempée, et ronge la plante.
+	var malades := [0, 0]
+	for i in 150:
+		for k in 2:
+			var e := Garden.new_state()
+			Garden.sow(e, "pomme_de_terre")
+			var r := _rng(1000 + i)
+			for pas in 6 * 24:
+				e["eau"] = 0.6 if k == 0 else 1.0
+				Garden.step(e, 3600.0, {"temp": 12.0}, r)
+			if e.get("malade", false):
+				malades[k] += 1
+	ok(malades[0] > 15 and malades[0] < 60, "en six jours, une parcelle sur cinq environ tombe malade (%d/150)" % malades[0])
+	ok(malades[1] > malades[0] * 2, "détrempée : bien plus souvent (%d contre %d)" % [malades[1], malades[0]])
+	var atteinte := Garden.new_state()
+	Garden.sow(atteinte, "graines_chou")
+	atteinte["malade"] = true
+	for heure in 24:
+		atteinte["eau"] = 0.6
+		Garden.step(atteinte, 3600.0, {"temp": 12.0}, _rng(1))
+	near(float(atteinte["sante"]), 1.0 - 24.0 * Garden.MALADIE_PAR_HEURE, 0.001, "malade : elle perd un dixième de sa santé par jour")
+	# Les mots.
+	for e: Dictionary in [Garden.new_state(), soif, pluie, atteinte, _healthy("chou", 7.2, 14.0), {"plante": "tomate", "pousse": 0.5, "sante": 0.0}, {}]:
+		ok(_mots_seuls(Garden.describe(e)), "la parcelle se décrit en mots (« %s »)" % Garden.describe(e))
+	ok(Garden.describe(atteinte).contains("tachées") and Garden.describe(_healthy("chou", 7.2, 14.0)).contains("bonnes à prendre"), "malade, ou bonne à prendre : ça se lit")
+	return true
+
+
+func test_garden_harvest() -> bool:
+	for p: String in Garden.PLANTES:
+		var info: Dictionary = Garden.PLANTES[p]
+		var mur := _healthy(p, float(info["jours"]) + 0.1, 14.0)
+		var tout: Array = Garden.harvest(mur, _rng(7))
+		ok(tout.size() >= int(info["recolte"][0]) and tout.size() <= int(info["recolte"][1]), "%s : la récolte annoncée (%d)" % [p, tout.size()])
+		ok(tout.count(Garden.LEGUMES[p]) == tout.size(), "%s : rien que le légume attendu" % p)
+		ok(Garden.stage(mur) == "nue" and not Garden.is_ripe(mur), "%s : après la récolte, la terre est nue" % p)
+		ok(Garden.sow(mur, info["semence"]), "%s : et l'on peut ressemer" % p)
+	ok(Garden.harvest(Garden.new_state(), _rng(1)).is_empty(), "terre nue : rien à récolter")
+	var vert := Garden.new_state()
+	Garden.sow(vert, "graines_carotte")
+	vert["pousse"] = 0.8
+	ok(Garden.harvest(vert.duplicate(), _rng(1)).is_empty(), "pas mûr : rien")
+	# Une plante en mauvais état donne moins.
+	var belle := 0
+	var faible := 0
+	for i in 40:
+		belle += Garden.harvest({"plante": "pomme_de_terre", "pousse": 1.0, "sante": 1.0, "eau": 0.5}, _rng(i)).size()
+		faible += Garden.harvest({"plante": "pomme_de_terre", "pousse": 1.0, "sante": 0.4, "eau": 0.5}, _rng(i)).size()
+	near(float(belle) / 40.0, 4.0, 0.4, "quatre pommes de terre par parcelle en moyenne")
+	ok(faible < belle / 2 + 10 and faible >= 40, "malade ou assoiffée : moitié moins, mais jamais rien (%d contre %d)" % [faible, belle])
+	# Montée en graine : moins de légumes, deux sachets.
+	var monte := {"plante": "carotte", "pousse": Garden.MONTE + 0.01, "sante": 1.0, "eau": 0.5}
+	ok(Garden.is_bolted(monte) and Garden.stage(monte) == "graine", "bien après maturité : montée en graine")
+	var graines: Array = Garden.harvest(monte, _rng(3))
+	ok(graines.count("graines_carotte") == 2 and graines.count("carotte") >= 1 and graines.count("carotte") <= 2, "elle donne deux sachets et peu de carottes (%s)" % str(graines))
+	var patates: Array = Garden.harvest({"plante": "pomme_de_terre", "pousse": 2.0, "sante": 1.0}, _rng(3))
+	ok(patates.count("pomme_de_terre") == patates.size() and patates.size() >= 3, "la pomme de terre ne monte pas : elle se replante telle quelle")
+	ok(Recipes.RECIPES["graines_tomate"]["consomme"].has("tomate") and (Recipes.RECIPES["graines_tomate"]["donne"] as Array).count("graines_tomate") == 2, "les graines de tomate se tirent du fruit")
+	# Où bêcher.
+	var chez := Layout.building(Layout.PLAYER_HOME)
+	var jardin: Vector3 = (chez["c"] as Vector3) - Vector3(0.0, 0.0, float(chez["dir"]) * (float(chez["d"]) / 2.0 + 3.0))
+	ok(Garden.can_dig(jardin), "derrière la maison : on peut bêcher")
+	ok(not Garden.can_dig(chez["c"]), "dans la maison : non")
+	ok(not Garden.can_dig(Vector3(3.0, 0.0, 0.0)) and not Garden.can_dig(Vector3(300.0, 0.0, 2.0)), "sur la chaussée : non")
+	ok(not Garden.can_dig(Vector3(250.0, 0.0, Forest.river_z(250.0))), "dans la rivière : non")
+	ok(Garden.can_dig(Vector3(250.0, 0.0, -30.0)), "en forêt : oui")
+	ok(not Garden.can_dig(jardin, [jardin + Vector3(1.0, 0.0, 0.0)]) and Garden.can_dig(jardin, [jardin + Vector3(2.0, 0.0, 0.0)]), "pas contre une autre parcelle")
+	ok(Items.TYPES["parcelle"].has("fixe") and Recipes.RECIPES["becher"]["pose"] == "parcelle" and Items.has_tool("pelle", "beche"), "la bêche fait la parcelle")
+	ok(Garden.VERS > 0.3 and Items.TYPES.has("vers"), "en bêchant, on trouve souvent des vers")
+	return true
+
+
+func test_provisions_fishing() -> bool:
+	ok(Provisions.fishing_hour(7.0, "couvert") > Provisions.fishing_hour(10.0, "couvert"), "à l'aube, ça mord mieux qu'en matinée")
+	ok(Provisions.fishing_hour(18.5, "couvert") == Provisions.fishing_hour(7.0, "couvert"), "au crépuscule comme à l'aube")
+	ok(Provisions.fishing_hour(13.0, "couvert") < Provisions.fishing_hour(10.0, "couvert"), "en plein midi, le poisson boude")
+	ok(Provisions.fishing_hour(2.0, "couvert") < Provisions.fishing_hour(10.0, "couvert"), "la nuit, moins qu'en journée")
+	ok(Provisions.fishing_hour(10.0, "pluie") > Provisions.fishing_hour(10.0, "clair"), "sous la pluie, un peu mieux")
+	near(Provisions.bite_chance(10.0, "couvert", true), 0.5, 0.001, "avec un ver, à une heure ordinaire : une fois sur deux")
+	near(Provisions.bite_chance(7.0, "couvert", true), 0.9, 0.001, "avec un ver, à l'aube : neuf fois sur dix")
+	near(Provisions.bite_chance(13.0, "clair", false), 0.05, 0.001, "hameçon nu en plein midi : presque jamais")
+	for h in 24:
+		for m: String in ["clair", "couvert", "pluie", "brouillard"]:
+			ok(Provisions.bite_chance(float(h), m, true) <= 0.95 and Provisions.bite_chance(float(h), m, false) > 0.0, "chances plausibles à %d h (%s)" % [h, m])
+			ok(Provisions.bite_chance(float(h), m, true) > Provisions.bite_chance(float(h), m, false) * 3.0, "l'appât change tout à %d h" % h)
+	var r := _rng(4)
+	for i in 100:
+		var attente := Provisions.fishing_wait(r)
+		ok(attente >= 20.0 and attente <= 45.0, "on attend de vingt à quarante-cinq secondes")
+	# Les prises sur cent lancers suivent la chance annoncée.
+	var prises := 0
+	for i in 400:
+		if r.randf() < Provisions.bite_chance(10.0, "couvert", true):
+			prises += 1
+	near(float(prises) / 400.0, 0.5, 0.07, "une prise sur deux, à la longue")
+	ok(Items.TYPES["poisson"]["mange"].get("cru", false) and float(Items.TYPES["poisson"]["frais"]) < 24.0, "le poisson cru rend malade, et tourne en moins d'un jour")
+	ok(Recipes.find(["baton", "hamecon", "fil"], "tourner", Items) == "canne" and Recipes.find(["clous", "marteau"], "frapper", Items) == "hamecon", "la canne : un bâton, du fil, un hameçon tordu dans un clou")
+	ok(Forest.near_water(Vector3(250.0, 0.0, Forest.river_z(250.0) - Forest.RIVER_HALF - 1.0), Provisions.PECHE_PORTEE), "de la berge, la ligne atteint l'eau")
+	ok(not Forest.near_water(Vector3(0.0, 0.0, 6.0), Provisions.PECHE_PORTEE), "devant chez soi, pas de rivière")
+	return true
+
+
+func test_provisions_snares() -> bool:
+	var h := Clock.HOUR
+	ok(Provisions.snare_result(0.0, 9.0 * h, 0.0, true) == "tot", "avant dix heures : rien n'a eu le temps de passer")
+	ok(Provisions.snare_result(0.0, 24.0 * h, 0.5, true) == "prise", "le lendemain, sous bois : une prise (tirage favorable)")
+	ok(Provisions.snare_result(0.0, 24.0 * h, 0.7, true) == "vide", "… ou rien (tirage défavorable)")
+	ok(Provisions.snare_result(0.0, 12.0 * h, 0.3, true) == "prise" and Provisions.snare_result(0.0, 12.0 * h, 0.4, true) == "vide", "relevé trop tôt : moitié moins de chances")
+	ok(Provisions.snare_result(0.0, 24.0 * h, 0.3, false) == "vide" and Provisions.snare_result(0.0, 24.0 * h, 0.2, false) == "prise", "en lisière, le gibier passe trois fois moins")
+	ok(Provisions.snare_result(0.0, 48.0 * h, 0.6, true) == "prise", "attendre plus d'un jour n'ajoute rien, mais ne retire rien")
+	ok(Provisions.snare_result(0.0, 61.0 * h, 0.1, true) == "ronge", "après deux jours et demi : un autre s'est servi")
+	ok(Provisions.snare_result(0.0, 61.0 * h, 0.9, true) == "vide", "… s'il y avait eu une prise")
+	ok(Provisions.snare_result(5.0 * h, 14.0 * h, 0.0, true) == "tot" and Provisions.snare_result(5.0 * h, 30.0 * h, 0.0, true) == "prise", "c'est le temps depuis la pose qui compte")
+	# Regarder deux fois ne change rien : le tirage est fait à la pose.
+	ok(Provisions.snare_result(0.0, 24.0 * h, 0.5, true) == Provisions.snare_result(0.0, 24.5 * h, 0.5, true), "même collet, même réponse")
+	var prises := 0
+	var r := _rng(9)
+	for i in 400:
+		if Provisions.snare_result(0.0, 24.0 * h, r.randf(), true) == "prise":
+			prises += 1
+	near(float(prises) / 400.0, Provisions.COLLET_CHANCE, 0.07, "deux collets sur trois prennent en une journée")
+	ok(Recipes.find(["fil_fer"], "tourner", Items) == "collet_fil" and Recipes.find(["corde"], "tourner", Items) == "collet_corde", "le collet : du fil de fer, à défaut de la corde")
+	ok(Recipes.find(["lapin", "couteau"], "tailler", Items) == "depecer" and (Recipes.RECIPES["depecer"]["donne"] as Array) == ["viande", "viande"], "dépecer au couteau : deux morceaux de viande")
+	ok(not Items.TYPES["lapin"].has("mange") and Items.TYPES["collet_pose"].has("fixe"), "le lapin se dépèce avant de se manger ; le collet tendu reste où il est")
+	ok(Forest.in_forest(Vector3(250.0, 0.0, -30.0)) and not Forest.in_forest(Vector3(0.0, 0.0, 12.0)), "il se tend en forêt, pas au lotissement")
+	return true
+
+
+## Ce qu'un objet nourrit en tout (toutes ses parts).
+func _nourrit(type: String) -> float:
+	return float(Items.TYPES[type]["mange"]["faim"]) * float(Items.TYPES[type].get("q", 1))
+
+
+func test_provisions_keeping() -> bool:
+	var frais := func(type: String) -> float:
+		return float(Items.TYPES[type].get("frais", INF))
+	# Conserver : salé, séché, fumé, en bocal.
+	ok(frais.call("viande_salee") == 240.0 and frais.call("viande_salee") >= 8.0 * frais.call("viande"), "la viande salée tient dix jours : huit fois plus que crue")
+	ok(frais.call("viande_sechee") == 480.0 and frais.call("viande_sechee") > frais.call("viande_salee"), "séchée : vingt jours")
+	ok(frais.call("poisson_fume") == 360.0 and frais.call("poisson_fume") >= 20.0 * frais.call("poisson"), "le poisson fumé tient quinze jours, le frais moins d'un")
+	ok(frais.call("bocal_legumes") == INF and frais.call("legumes") <= 24.0, "un bocal ne se gâte pas ; des légumes émincés, en un jour")
+	ok(Items.TYPES["bocal_legumes"]["vide"] == "bocal", "le bocal vide ressert")
+	for type: String in ["viande_salee", "viande_sechee", "poisson_fume", "poisson_cuit", "pdt_cuite", "soupe", "ragout", "bocal_legumes"]:
+		ok(not Items.TYPES[type]["mange"].get("cru", false), "%s : se mange sans risque" % type)
+	for type: String in ["pomme_de_terre", "haricots", "poisson", "viande"]:
+		ok(Items.TYPES[type]["mange"].get("cru", false), "%s : cru, ça rend malade" % type)
+	ok(float(Items.TYPES["viande_salee"]["mange"]["eau"]) < -5.0, "le sel donne soif")
+	ok(Recipes.find(["viande", "sel"], "frotter", Items) == "saler_viande" and int(Recipes.RECIPES["saler_viande"]["consomme"]["sel"]) == 2, "saler : la viande et deux poignées de sel")
+	ok(Recipes.find(["viande"], "frotter", Items) == "secher_viande" and Recipes.RECIPES["secher_viande"]["pres"] == "feu", "sécher : la viande seule, près du feu")
+	ok(Recipes.find(["viande"], "tourner", Items) == "cuire_viande", "… et la cuire reste un autre geste")
+	ok(Recipes.find(["poisson"], "frotter", Items) == "fumer_poisson" and Recipes.find(["poisson"], "tourner", Items) == "cuire_poisson", "le poisson : fumé ou grillé selon le geste")
+	ok(Recipes.find(["bocal", "legumes", "legumes", "casserole_eau"], "tourner", Items) == "bocal_legumes", "le bocal : deux parts de légumes, stérilisé dans la casserole")
+	ok((Recipes.RECIPES["bocal_legumes"]["garde"] as Array).has("casserole_eau") and Recipes.RECIPES["bocal_legumes"]["pres"] == "feu", "… dont l'eau reste, sur le feu")
+	# Cuisiner : un plat nourrit mieux que ce qu'on y met.
+	for legume: String in ["pomme_de_terre", "carotte", "chou", "tomate", "haricots"]:
+		var rid := Recipes.find([legume, "couteau"], "tailler", Items)
+		ok(rid.begins_with("emincer_") and (Recipes.RECIPES[rid]["donne"] as Array).has("legumes"), "%s : s'émince au couteau" % legume)
+		ok(Garden.LEGUMES.values().has(legume), "%s : vient du potager" % legume)
+	ok(Recipes.find(["legumes", "legumes", "casserole_eau"], "tourner", Items) == "soupe", "la soupe : deux parts de légumes et une casserole d'eau")
+	ok(Recipes.find(["legumes", "casserole_eau"], "tourner", Items) == "", "une seule part ne fait pas une soupe")
+	ok(Recipes.find(["legumes", "legumes", "viande", "casserole_eau"], "tourner", Items) == "ragout", "le ragoût : la viande en plus")
+	ok(int(Recipes.RECIPES["soupe"]["consomme"]["casserole_eau"]) == int(Items.TYPES["casserole_eau"]["q"]), "la soupe prend toute l'eau de la casserole")
+	ok(_nourrit("soupe") >= 3.0 * 2.0 * _nourrit("legumes"), "la soupe nourrit trois fois mieux que ses légumes mangés crus (%d contre %d)" % [int(_nourrit("soupe")), int(2.0 * _nourrit("legumes"))])
+	ok(_nourrit("ragout") > _nourrit("soupe") + _nourrit("viande_cuite"), "le ragoût nourrit mieux que la soupe et la viande cuite à part (%d contre %d)" % [int(_nourrit("ragout")), int(_nourrit("soupe") + _nourrit("viande_cuite"))])
+	ok(int(Items.TYPES["soupe"]["q"]) == 3 and int(Items.TYPES["ragout"]["q"]) == 4, "trois bols de soupe, quatre parts de ragoût")
+	ok(_nourrit("pdt_cuite") > 2.0 * _nourrit("pomme_de_terre") and _nourrit("poisson_cuit") > _nourrit("poisson"), "cuits, la pomme de terre et le poisson nourrissent mieux")
+	ok(float(Items.TYPES["soupe"]["mange"]["eau"]) > 10.0, "la soupe désaltère")
+	# Le froid garde aussi les légumes.
+	for type: String in ["carotte", "chou", "tomate"]:
+		ok(Containers.FRAIS.has(type), "%s : va au frigo" % type)
+	return true
+
+
+func test_provisions_water_wood() -> bool:
+	ok(Provisions.water_risk("riviere") > Provisions.water_risk("filtree") and Provisions.water_risk("filtree") > Provisions.water_risk("puits"), "rivière, filtrée, puits : de moins en moins risquée")
+	ok(Provisions.water_risk("puits") > Provisions.water_risk("pluie") and Provisions.water_risk("sure") == 0.0, "la pluie encore moins, l'eau bouillie plus du tout")
+	ok(Provisions.water_risk("riviere") >= 2.9 * Provisions.water_risk("filtree"), "filtrer divise le risque par trois")
+	ok(Recipes.find(["bouteille", "tissu", "charbon"], "tourner", Items) == "filtre", "le filtre : bouteille, tissu, charbon")
+	ok(Recipes.find(["casserole_eau", "filtre"], "tourner", Items) == "filtrer" and Recipes.find(["casserole_eau"], "tourner", Items) == "bouillir", "filtrer, puis bouillir")
+	ok(int(Items.TYPES["filtre"]["q"]) == Provisions.FILTRE_USAGES and Items.TYPES["filtre"]["vide"] == "bouteille", "un filtre sert six fois")
+	ok(Items.label("eau", {"q": 4, "eau": "filtree"}).ends_with("eau filtrée") and Items.label("eau", {"q": 4, "eau": "puits"}).ends_with("eau de puits"), "l'étiquette dit d'où vient l'eau")
+	ok(int(Items.TYPES["jerrican_eau"]["q"]) == 20 and Items.TYPES["jerrican_eau"]["vide"] == "jerrican" and Items.weight("jerrican_eau") > 20.0, "le jerrican : vingt gorgées, vingt kilos")
+	near(Items.weight("jerrican_eau", {"q": 10}), (21.0 + 1.2) / 2.0, 0.01, "à moitié vide, moitié moins lourd")
+	# Les pompes à main.
+	var pompes := Provisions.pump_spots()
+	ok(pompes.size() == 5, "une pompe au lotissement et une par ville (%d)" % pompes.size())
+	var zones := {}
+	for p: Vector3 in pompes:
+		ok(Layout.building_at(p).is_empty(), "pompe en (%d, %d) : dehors" % [int(p.x), int(p.z)])
+		ok(not Layout.zone_at(p).is_empty() and absf(p.z) > Towns.TROTTOIR, "… dans un lieu habité, hors de la route")
+		zones[Layout.zone_at(p).get("id", "")] = true
+	ok(zones.size() == 5 and not zones.has("station"), "chacune dans son lieu")
+	ok(Provisions.pump_spots() == pompes, "toujours aux mêmes endroits")
+	# Se laver.
+	var corps := Body.new_body()
+	ok(not Provisions.is_clean(corps, 0.0), "au départ, personne ne sort de la douche")
+	Provisions.wash(corps, 1000.0)
+	ok(Provisions.is_clean(corps, 1000.0 + 47.0 * Clock.HOUR) and not Provisions.is_clean(corps, 1000.0 + 49.0 * Clock.HOUR), "lavé : propre deux jours")
+	# Le bois et le poêle.
+	ok(Provisions.COMBUSTIBLE["buche"] == 180.0 and Provisions.COMBUSTIBLE["buche"] > Provisions.COMBUSTIBLE["planche"], "une bûche tient un feu trois heures, plus qu'une planche")
+	near(Provisions.COMBUSTIBLE["buche"] * Provisions.POELE_ECONOMIE, 360.0, 0.01, "dans un poêle, six heures")
+	ok(Provisions.COUPE_BRUIT["scie"] * 2.0 <= Provisions.COUPE_BRUIT["hache"] and Provisions.COUPE_SECONDES["scie"] > Provisions.COUPE_SECONDES["hache"], "la scie : plus lente, deux fois plus discrète")
+	var souche := Vector3.INF
+	for tr: Array in Forest.trees_near(250.0, -40.0, 60.0):
+		if int(tr[4]) == Forest.K_SOUCHE:
+			souche = Vector3(float(tr[0]), 0.0, float(tr[1]))
+			break
+	ok(souche != Vector3.INF, "il y a des souches en forêt")
+	if souche != Vector3.INF:
+		var pres := Provisions.stump_near(souche + Vector3(1.0, 0.0, 0.0))
+		ok(not pres.is_empty() and (pres["pos"] as Vector3).distance_to(souche) < 0.01 and str(pres["cle"]) != "", "contre une souche : on la trouve")
+		ok(Provisions.stump_near(souche + Vector3(1.0, 0.0, 0.0))["cle"] == pres["cle"], "elle garde son nom")
+		ok(Provisions.stump_near(Vector3(0.0, 0.0, 12.0)).is_empty(), "au lotissement : aucune souche")
+	var poeles := 0
+	for b: Dictionary in Layout.buildings():
+		if not Provisions.has_stove(b):
+			continue
+		poeles += 1
+		var p := Provisions.stove_spot(b)
+		ok(b["kind"] == "maison" and Layout.inside(b, p), "%s : le poêle est dans la maison" % _name_of(b))
+		ok(_furniture_at(b, p).is_empty(), "%s : il n'est pas dans un meuble" % _name_of(b))
+	ok(poeles >= 10 and not Provisions.has_stove(Layout.building(Layout.PLAYER_HOME)), "certaines maisons ont un poêle (%d), pas celle des joueurs" % poeles)
+	ok(Provisions.stove_word({"q": 0.0}) == "froid" and Provisions.stove_word({"q": 300.0}) != Provisions.stove_word({"q": 20.0}), "le poêle se dit en mots")
+	# L'essence des voitures.
+	var secs := 0
+	var total := 0
+	var auto := -1
+	for key: int in Layout.vehicles():
+		var f: Dictionary = Layout.vehicles()[key]
+		if f["type"] == "epave":
+			ok(Provisions.car_near(f["pos"]).get("cle", "") != str(key), "une épave n'a plus d'essence")
+			continue
+		auto = key
+		var n := Provisions.car_fuel(str(key), 12)
+		ok(n >= 0 and n <= 3 and Provisions.car_fuel(str(key), 12) == n, "voiture %d : un réservoir plausible, toujours le même" % key)
+		total += 1
+		secs += 1 if n == 0 else 0
+	ok(total > 20, "il y a des voitures garées (%d)" % total)
+	near(float(secs) / float(maxi(total, 1)), 1.0 / 3.0, 0.15, "une voiture sur trois est à sec (%d/%d)" % [secs, total])
+	if auto >= 0:
+		var f: Dictionary = Layout.vehicles()[auto]
+		var contre: Vector3 = (f["pos"] as Vector3) + Vector3(0.0, 0.0, float((f["size"] as Vector3).z) / 2.0 + 0.8)
+		ok(Provisions.car_near(Vector3(contre.x, 0.0, contre.z)).get("cle", "") == str(auto), "contre une voiture : on atteint son réservoir")
+		ok(Provisions.car_near(Vector3(contre.x, 0.0, contre.z + 6.0)).get("cle", "") != str(auto), "à six mètres : non")
+	# Les invites.
+	for cas: Array in [["parcelle", Garden.new_state()], ["parcelle", {"plante": "chou", "pousse": 1.1, "sante": 1.0}], ["groupe", Power.new_state()],
+			["groupe", {"q": 3.0, "marche": true}], ["collet_pose", {}], ["pompe_main", {}], ["poele", {"q": 100.0}]]:
+		ok(_mots_seuls(Provisions.prompt(cas[0], cas[1], 0.0).replace("[E]", "").replace("[F]", "")), "%s : une invite en mots" % cas[0])
+	ok(Provisions.prompt("pomme", {}, 0.0) == "", "le reste n'a pas d'invite particulière")
+	ok(Provisions.prompt("parcelle", {"plante": "chou", "pousse": 1.1, "sante": 1.0}, 0.0).contains("Récolter"), "mûr : on récolte")
+	return true
+
+
+## Les chiffres des nouveaux livres sont ceux des règles.
+func test_autonomie_books() -> bool:
+	var notice: String = (Recipes.LIVRES["groupe"]["texte"] as String).to_lower()
+	ok(Power.RESERVOIR == 6.0 and int(Items.TYPES["essence"]["q"]) == 2 and notice.contains("trois bidons"), "notice : le réservoir contient trois bidons")
+	ok(Power.HEURES_PAR_UNITE * 2.0 == 16.0 and notice.contains("seize heures") and notice.contains("deux jours"), "notice : seize heures par bidon, deux jours le plein")
+	ok(Power.PORTEE == 7.0 and notice.contains("sept mètres"), "notice : sept mètres au plus")
+	ok(Power.BRUIT > 40.0 and notice.contains("quarante mètres"), "notice : on l'entend à plus de quarante mètres")
+	ok(Power.CHAUFFE_HEURES == 10.0 and notice.contains("dix heures") and Power.CHAUFFE_DEDANS == 3.0 and notice.contains("trois fois plus vite"), "notice : dix heures d'affilée, trois fois plus vite enfermé")
+	for mot: String in ["jamais", "intérieur", "mal de tête", "la tête tourne", "nausée", "sortez", "ne se réveille pas", "vidange", "huile", "tuyau", "une voiture sur trois"]:
+		ok(notice.contains(mot), "notice : dit « %s »" % mot)
+	var potager: String = (Recipes.LIVRES["potager"]["texte"] as String).to_lower()
+	var jours := {"haricot": "quatre jours pour les haricots", "carotte": "cinq pour les carottes", "pomme_de_terre": "six pour les pommes de terre", "tomate": "tomates", "chou": "sept pour les choux"}
+	ok(int(Garden.PLANTES["haricot"]["jours"]) == 4 and int(Garden.PLANTES["carotte"]["jours"]) == 5 and int(Garden.PLANTES["pomme_de_terre"]["jours"]) == 6
+		and int(Garden.PLANTES["tomate"]["jours"]) == 6 and int(Garden.PLANTES["chou"]["jours"]) == 7, "les jours de pousse sont ceux du livre")
+	for p: String in jours:
+		ok(potager.contains(jours[p]), "potager : dit « %s »" % jours[p])
+	ok(Garden.SECHE_HEURES == 36.0 and potager.contains("un jour et demi"), "potager : la terre sèche en un jour et demi")
+	for mot: String in ["semer", "arroser", "gel", "vers", "montent en graine", "deux sachets", "pluie", "détrempée", "craquelée", "se replantent tels quels"]:
+		ok(potager.contains(mot), "potager : dit « %s »" % mot)
+	var chasse: String = (Recipes.LIVRES["armes"]["texte"] as String).to_lower()
+	ok(Provisions.PECHE_APPAT == 0.5 and chasse.contains("une fois sur deux") and chasse.contains("aube") and chasse.contains("crépuscule") and chasse.contains("midi"), "pêche : l'appât, les heures")
+	ok(Provisions.COLLET_PERDU == 60.0 * Clock.HOUR and chasse.contains("deux jours et demi") and chasse.contains("le lendemain") and chasse.contains("couvert des bois"), "collet : le lendemain, sous bois, pas trop tard")
+	ok(int(Recipes.RECIPES["collet_corde"]["effort"]) == 2 * int(Recipes.RECIPES["collet_fil"]["effort"]), "à la corde, c'est deux fois plus long")
+	var camp: String = (Recipes.LIVRES["scout"]["texte"] as String).to_lower()
+	for mot: String in ["pompes à main", "souche", "trois bûches", "trois heures", "six", "poêle", "savon", "filtre"]:
+		ok(camp.contains(mot), "campeur : dit « %s »" % mot)
+	ok(Provisions.COUPE_BUCHES == 3, "trois bûches par souche")
+	# Les livres se trouvent, et ce dont ils parlent aussi.
+	for id: String in ["potager", "groupe", "conserves"]:
+		ok(Recipes.LIVRES_COURANTS.has(id), "le livre « %s » se trouve dans les maisons" % Recipes.book_title(id))
+	var trouve := {}
+	for kind: String in Layout.BUTIN:
+		for e: Array in Layout.BUTIN[kind]:
+			trouve[e[0]] = true
+	for piece: String in Layout.BUTIN_PIECES:
+		for e: Array in Layout.BUTIN_PIECES[piece]:
+			trouve[e[0]] = true
+	for kind: String in Layout.BUTIN_SUR:
+		for type: String in Layout.BUTIN_SUR[kind]:
+			trouve[type] = true
+	for type: String in ["groupe", "bidon", "tuyau", "huile", "pelle", "graines_carotte", "graines_chou", "graines_tomate", "haricots", "pomme_de_terre",
+			"sel", "bocal", "fil_fer", "jerrican", "savon"]:
+		ok(trouve.has(type), "%s : se trouve dans la vallée" % type)
+	ok((Layout.BUTIN_SUR["quincaillerie"] as Array).has("groupe") and (Layout.BUTIN_SUR["caserne"] as Array).has("groupe"), "un groupe à la quincaillerie et à la caserne, à coup sûr")
+	var groupes := 0
+	for def: Dictionary in Layout.initial_loot(5)["vue"]:
+		if def["type"] == "groupe":
+			groupes += 1
+	ok(groupes >= 2 and groupes <= 8, "les groupes sont rares (%d dans toute la vallée)" % groupes)
+	return true
+
+
+# --- Les deux mains (items.gd, grid.gd) ---
+
+func test_hands_rules() -> bool:
+	for type: String in ["hache", "planche", "sac_sport", "sac_rando", "sac_militaire", "centrifugeuse"]:
+		ok(Items.two_handed(type), "%s : à deux mains" % type)
+	for type: String in ["batte", "couteau", "lampe", "seau", "conserve", "marteau", "sac_ecole", "casserole_eau", "torche", "lance"]:
+		ok(not Items.two_handed(type), "%s : d'une main" % type)
+	ok(not Items.two_handed("inconnu"), "un objet inconnu ne demande rien")
+	for type: String in Items.TYPES:
+		if Items.weight(type) >= Items.DEUX_MAINS_KG and not Items.TYPES[type].has("deux_mains"):
+			ok(Items.two_handed(type), "%s : trop lourd pour une main" % type)
+
+	# Mains libres.
+	var inv: Array = []
+	ok(Grid.free_hand(inv) == "main2" and Grid.free_hand(inv, "planche") == "main", "mains vides : la gauche d'abord ; une planche se prend à deux mains")
+	inv = [_inv_item(1, "batte", "main")]
+	ok(Grid.free_hand(inv) == "main2", "batte à droite : la gauche est libre")
+	ok(Grid.free_hand(inv, "planche") == "" and Grid.free_hand(inv, "hache") == "", "… mais pas pour une planche ni une hache")
+	ok(Grid.hand_error(inv, "planche", "main2") != "", "une planche dans la main gauche avec une batte à droite : refusé")
+	ok(Grid.hand_error(inv, "lampe", "main2") == "", "une lampe, oui")
+	ok(Grid.hand_error(inv, "lampe", "main") != "", "pas dans la main déjà prise")
+	ok(Grid.hand_error(inv, "batte", "main2", 1) == "", "passer sa batte d'une main à l'autre")
+	ok(Grid.hand_error(inv, "lampe", "poche") != "", "une poche n'est pas une main")
+	inv = [_inv_item(1, "planche", "main")]
+	ok(Grid.both_hands_taken(inv) and Grid.free_hand(inv) == "" and Grid.free_hand(inv, "planche") == "", "une planche en main : plus de main libre")
+	ok(Grid.hand_error(inv, "lampe", "main2").contains("deux mains"), "… et rien dans l'autre main : on dit pourquoi")
+	ok(Grid.hand_error(inv, "planche", "main2", 1) == "", "la planche elle-même peut changer de main")
+	inv = [_inv_item(1, "sac_sport", "main2")]
+	ok(Grid.both_hands_taken(inv) and Grid.hand_error(inv, "batte", "main") != "", "un sac de sport à bout de bras prend les deux mains")
+	inv = [_inv_item(1, "sac_sport", "porte")]
+	ok(not Grid.both_hands_taken(inv) and Grid.free_hand(inv, "hache") == "main", "sur le dos, il laisse les mains libres")
+	var planche := {"uid": 9, "type": "planche", "etat": {}}
+	ok(Grid.place_new([_inv_item(1, "batte", "main")], planche) == false, "ramasser une planche, une batte en main : nulle part où la mettre")
+	planche = {"uid": 9, "type": "planche", "etat": {}}
+	ok(Grid.place_new([], planche) and planche["slot"] == "main", "mains vides : elle va en main")
+
+	# Échanger.
+	inv = [_inv_item(1, "batte", "main"), _inv_item(2, "lampe", "main2")]
+	ok(Grid.swap_hands(inv) and Grid.held(inv, "main")["type"] == "lampe" and Grid.held(inv, "main2")["type"] == "batte", "échange : la batte passe à gauche")
+	inv = [_inv_item(1, "batte", "main2")]
+	ok(Grid.swap_hands(inv) and Grid.held(inv, "main")["type"] == "batte" and Grid.held(inv, "main2").is_empty(), "une seule main prise : l'objet change de main")
+	ok(not Grid.swap_hands([]), "rien à échanger les mains vides")
+
+	# Frapper.
+	ok(Grid.striking([]).is_empty() and Grid.can_strike([]), "mains vides : le poing")
+	inv = [_inv_item(1, "lampe", "main"), _inv_item(2, "batte", "main2")]
+	ok(Grid.striking(inv)["type"] == "batte", "lampe à droite, batte à gauche : on frappe de la batte")
+	inv = [_inv_item(1, "couteau", "main"), _inv_item(2, "batte", "main2")]
+	ok(Grid.striking(inv)["type"] == "couteau", "deux armes : celle de la main droite")
+	inv = [_inv_item(1, "seau", "main"), _inv_item(2, "conserve", "main2")]
+	ok(Grid.striking(inv).is_empty() and Grid.can_strike(inv), "un seau et une conserve : on cogne quand même, du poing")
+	inv = [_inv_item(1, "planche", "main")]
+	ok(not Grid.can_strike(inv), "une planche à deux mains : on ne frappe pas")
+	inv = [_inv_item(1, "hache", "main")]
+	ok(Grid.can_strike(inv) and Grid.striking(inv)["type"] == "hache", "la hache se tient à deux mains et frappe")
+	inv = [_inv_item(1, "batte", "poche", Grid.PANTALON)]
+	ok(Grid.striking(inv).is_empty(), "une arme rangée ne frappe pas")
+	return true
+
+
+func test_hands_look() -> bool:
+	var inv: Array = [_inv_item(1, "batte", "main"), _inv_item(2, "lampe", "main2"), _inv_item(3, "sac_ecole", "porte"), _inv_item(4, "veste", "porte")]
+	ok(Grid.held_light(inv)["type"] == "lampe", "la lampe se tient aussi de la main gauche")
+	var vu := Grid.appearance(inv, true)
+	ok(vu["main"] == "batte" and vu["main2"] == "lampe" and vu["sac"] == "sac_ecole" and vu["lampe"] == true, "ce qu'on voit : batte, lampe allumée, sac au dos")
+	ok(Grid.appearance(inv, false)["lampe"] == false, "lampe éteinte : pas de lumière")
+	inv = [_inv_item(1, "batte", "main")]
+	vu = Grid.appearance(inv, true)
+	ok(vu["lampe"] == false and vu["sac"] == "" and vu["main2"] == "", "sans lampe en main, rien ne brille ; pas de sac, pas de sac")
+	inv = [_inv_item(1, "lampe", "poche", Grid.PANTALON)]
+	ok(Grid.held_light(inv).is_empty() and Grid.appearance(inv, true)["lampe"] == false, "une lampe en poche n'éclaire pas")
+	inv = [_inv_item(1, "torche", "main")]
+	ok(Grid.held_light(inv)["type"] == "torche", "une torche est une lumière")
+	ok(Grid.appearance([_inv_item(1, "sac_sport", "main")])["sac"] == "", "un sac tenu à la main n'est pas sur le dos")
+	ok(Grid.appearance(inv) == Grid.appearance(inv.duplicate(true)), "même inventaire, même apparence")
+	return true
+
+
+# --- Barricades : ce qu'on vise, déclouer (sim/windows.gd) ---
+
+func test_boards_aim() -> bool:
+	var ici := Vector3(0, 0, 0)
+	var porte := Vector3(0, 0, -1.5)      # droit devant quand on regarde vers -z (yaw 0)
+	var fenetre := Vector3(1.5, 0, 0)     # à droite
+	ok(Windows.most_aimed(ici, 0.0, [porte, fenetre]) == 0, "face à la porte : la porte")
+	ok(Windows.most_aimed(ici, -PI / 2.0, [porte, fenetre]) == 1, "tourné vers la fenêtre : la fenêtre")
+	ok(Windows.most_aimed(ici, -PI / 2.0, [fenetre, porte]) == 0, "l'ordre de la liste ne compte pas")
+	ok(Windows.most_aimed(ici, 0.0, []) == -1, "rien à portée : rien")
+	ok(Windows.most_aimed(ici, PI, [porte]) == 0, "une seule chose à portée : c'est elle, même de dos")
+	ok(Windows.most_aimed(ici, 0.0, [Vector3(0.6, 0, -1.5), Vector3(-0.2, 0, -1.5)]) == 1, "deux fenêtres devant : celle qui est le plus en face")
+	ok(Windows.most_aimed(Vector3(0, 1.6, 0), 0.0, [porte, fenetre]) == 0, "la hauteur des yeux ne change rien")
+	# Déclouer : la planche revient toujours, les clous pas tous.
+	var rng := _rng(5)
+	var total := 0
+	var vus := {}
+	for i in 400:
+		var n := Windows.nails_back(rng)
+		ok(n >= 0 and n <= Windows.CLOUS_PAR_PLANCHE, "entre zéro et trois clous")
+		vus[n] = true
+		total += n
+	ok(vus.size() == Windows.CLOUS_PAR_PLANCHE + 1, "tous les cas arrivent, de zéro à trois")
+	near(float(total) / 400.0, Windows.CLOUS_PAR_PLANCHE * Windows.CLOU_REDRESSE, 0.2, "en moyenne, la moitié des clous resservent")
+	ok(Windows.BRUIT_DECLOUE < Windows.BRUIT_BRIS, "déclouer fait moins de bruit que briser une vitre")
+	return true
+
+
+# --- Le chemin des morts : porte fermée, porte ouverte, fenêtre brisée (sim/navgrid.gd) ---
+
+func _passe_par_est(chemin: PackedVector3Array) -> bool:
+	for p: Vector3 in chemin:
+		if p.z > 3.4:
+			return true
+	return false
+
+
+func test_navgrid_doors() -> bool:
+	near(NavGrid.door_cost(true, 60.0, 0), 1.0, 0.001, "porte ouverte : rien")
+	near(NavGrid.door_cost(false, 0.0, 2), 1.0, 0.001, "porte tombée : rien")
+	ok(NavGrid.door_cost(false, 60.0, 0) > NavGrid.WINDOW_COST * 3.0, "une porte solide fermée coûte bien plus qu'une fenêtre à enjamber")
+	ok(NavGrid.door_cost(false, 20.0, 0) < NavGrid.door_cost(false, 60.0, 0), "une porte entamée coûte moins")
+	ok(NavGrid.door_cost(false, 1.0, 0) > 1.0, "… mais jamais rien tant qu'elle tient")
+	ok(NavGrid.door_cost(false, 60.0, 3) > NavGrid.door_cost(false, 60.0, 1) and NavGrid.door_cost(false, 60.0, 1) > NavGrid.door_cost(false, 60.0, 0), "chaque planche coûte")
+
+	# Une maison : la porte au nord, tout près du mort ; une fenêtre au sud, de l'autre côté.
+	var rect := Rect2(-10.0, -10.0, 20.0, 20.0)
+	var murs := [
+		[Vector3(2.3, 3.0, 0.2), Vector3(-1.85, 1.5, -3.0)], [Vector3(2.3, 3.0, 0.2), Vector3(1.85, 1.5, -3.0)],
+		[Vector3(6.0, 3.0, 0.2), Vector3(0.0, 1.5, 3.0)],
+		[Vector3(0.2, 3.0, 6.0), Vector3(-3.0, 1.5, 0.0)], [Vector3(0.2, 3.0, 6.0), Vector3(3.0, 1.5, 0.0)]]
+	var nav := NavGrid.new()
+	nav.build(rect, murs, [Vector3(0.0, 0.0, -3.0)])
+	nav.add_door(7, Vector3(0.0, 0.0, -3.0), 1.2)
+	nav.add_window(9, Vector3(0.0, 0.0, 3.0), Vector3(0, 0, 1))
+	ok(nav.has_door(7) and not nav.has_door(8), "la porte est connue")
+	var dehors := Vector3(0.0, 0.0, -6.0)
+	var dedans := Vector3(0.0, 0.0, 0.0)
+	var direct := _path_length(dehors, nav.path(dehors, dedans, true))
+	near(direct, 6.0, 1.0, "porte sans état : tout droit")
+	var ferme := NavGrid.door_cost(false, 60.0, 0)
+	nav.set_door_cost(7, ferme)
+	ok(not _passe_par_est(nav.path(dehors, dedans, true)), "porte fermée, fenêtre intacte : il n'a que la porte à enfoncer")
+	near(_path_length(dehors, nav.path(dehors, dedans, true)), direct, 0.5, "… par le même chemin")
+	nav.set_window_open(9, true)
+	ok(_passe_par_est(nav.path(dehors, dedans, true)), "fenêtre brisée de l'autre côté : le mort fait le tour plutôt que d'enfoncer la porte")
+	ok(not _passe_par_est(nav.path(dehors, dedans)), "un vivant ouvre la porte : son chemin ne change pas")
+	near(_path_length(dehors, nav.path(dehors, dedans)), direct, 0.01, "… et reste le plus court")
+	ok(_passe_par_est(nav.path(dehors, dedans, true)), "le chemin des morts n'est pas troublé par celui d'un vivant demandé entre-temps")
+	nav.set_door_cost(7, NavGrid.door_cost(true, 60.0, 0))
+	ok(not _passe_par_est(nav.path(dehors, dedans, true)), "porte ouverte : il passe par la porte, c'est plus court")
+	nav.set_door_cost(7, NavGrid.door_cost(false, 60.0, 3))
+	ok(_passe_par_est(nav.path(dehors, dedans, true)), "porte refermée et clouée : de nouveau la fenêtre")
+	nav.set_door_cost(7, NavGrid.door_cost(false, 0.0, 0))
+	ok(not _passe_par_est(nav.path(dehors, dedans, true)), "porte défoncée : la porte")
+	nav.set_door_cost(7, ferme)
+	nav.set_window_open(9, false)
+	ok(not nav.path(dehors, dedans, true).is_empty() and not _passe_par_est(nav.path(dehors, dedans, true)), "fenêtre barricadée : il revient à la porte, et trouve toujours un chemin")
+	nav.set_door_cost(77, 50.0)
+	ok(not nav.has_door(77), "une porte inconnue ne change rien")
+	# Très loin de la fenêtre, le détour ne vaut plus la peine : il enfonce la porte.
+	ok(ferme * NavGrid.CELL * 3.0 < 100.0, "le détour accepté reste raisonnable (moins de cent mètres)")
+	return true
+
+
+# --- Ce qu'on fouille en plus : éviers, lits, voitures, corps (sim/containers.gd, layout.gd) ---
+
+func test_containers_late() -> bool:
+	for g: String in ["evier", "lit", "voiture", "epave", "ambulance", "corps"]:
+		ok(Containers.MEUBLES.has(g) and Containers.is_late(g), "%s : se fouille, rempli à part" % g)
+		ok(not Containers.pockets(g).is_empty() and Containers.prompt(g).begins_with("[E] Fouiller"), "%s : des cases et une invite" % g)
+	ok(not Containers.is_late("placard") and not Containers.is_late("frigo") and not Containers.is_late("rien"), "les anciens meubles ne le sont pas")
+	ok(Containers.genre({"type": "lit2"}) == "lit" or Containers.genre({"type": "lit", "var": "lit2"}) == "lit", "un grand lit est un lit")
+	ok(Containers.genre({"type": "evier"}) == "evier" and Containers.genre({"type": "table"}) == "", "l'évier s'ouvre, la table non")
+
+	# Le butin d'avant ne change pas : mêmes objets à vue, mêmes meubles, plus les nouveaux.
+	var butin := Layout.initial_loot(3)
+	var encore := Layout.initial_loot(3)
+	ok(butin["vue"].size() == encore["vue"].size() and (butin["meubles"] as Dictionary).keys() == (encore["meubles"] as Dictionary).keys(), "même graine, même butin")
+	var nouveaux := 0
+	var anciens := 0
+	var voitures := 0
+	var frigos_immeuble := 0
+	var chez_soi := 0
+	for key: int in butin["meubles"]:
+		var m := Layout.store_at(key)
+		ok(not m.is_empty(), "le rangement %d existe" % key)
+		if m.is_empty():
+			continue
+		ok(_store_sound(m["genre"], butin["meubles"][key]), "%s %d : chaque objet tient à sa place" % [m["genre"], key])
+		if key >= Layout.VEHICULES:
+			voitures += 1
+			ok(Containers.GENRES_VOITURE.has(m["genre"]) and (m["b"] as Dictionary).is_empty(), "un véhicule n'est dans aucun bâtiment")
+			continue
+		if int(m["b"]["id"]) == Layout.PLAYER_HOME and Containers.is_late(m["genre"]):
+			chez_soi += 1
+		if Containers.is_late(m["genre"]) or m["f"].get("apres", false):
+			nouveaux += 1
+			if m["genre"] == "frigo" and m["b"]["kind"] == "immeuble":
+				frigos_immeuble += 1
+		else:
+			anciens += 1
+	ok(anciens > 50 and nouveaux > 20, "des anciens meubles (%d) et des nouveaux (%d) sont garnis" % [anciens, nouveaux])
+	ok(voitures > 5, "des voitures ont quelque chose dans le coffre (%d)" % voitures)
+	ok(frigos_immeuble > 0, "des frigos d'immeuble sont garnis (%d)" % frigos_immeuble)
+	ok(chez_soi == 0, "chez soi, rien de caché sous le lit ni sous l'évier")
+
+	# Les immeubles ont leurs frigos, ajoutés en fin de plan : les numéros d'avant n'ont pas bougé.
+	var immeuble := {}
+	for b: Dictionary in Layout.buildings():
+		if b["kind"] == "immeuble":
+			immeuble = b
+			break
+	ok(not immeuble.is_empty(), "il y a des immeubles")
+	if not immeuble.is_empty():
+		var meubles := Layout.furniture(immeuble)
+		var frigos := 0
+		var premier := -1
+		for i in meubles.size():
+			if Containers.genre(meubles[i]) == "frigo":
+				frigos += 1
+				ok(meubles[i].get("apres", false), "le frigo d'immeuble est marqué comme ajouté après coup")
+				if premier < 0:
+					premier = i
+		ok(frigos == 4, "un frigo par logement (%d)" % frigos)
+		ok(premier == meubles.size() - 4, "… placés après tous les meubles d'avant")
+
+	# Les véhicules : deux épaves au lotissement, des voitures garées en ville.
+	var v := Layout.vehicles()
+	ok(v.has(Layout.VEHICULES) and v[Layout.VEHICULES]["type"] == "epave" and v.has(Layout.VEHICULES + 1), "les deux épaves du lotissement")
+	var garees := 0
+	for key: int in v:
+		ok(key >= Layout.VEHICULES and key < Layout.CORPS, "numéro de véhicule dans sa plage")
+		ok(Layout.vehicle_at(v[key]["pos"]) == key, "on retrouve un véhicule par sa place")
+		ok(Layout.store_at(key)["genre"] == v[key]["type"], "il se fouille comme ce qu'il est")
+		if v[key]["type"] == "voiture":
+			garees += 1
+	ok(garees > 10, "des voitures garées dans les villes (%d)" % garees)
+	ok(Layout.vehicle_at(Vector3(0, 50, 0)) == -1 and Layout.store_at(Layout.VEHICULES + 999999).is_empty(), "pas de véhicule là où il n'y en a pas")
+	return true
+
+
+func test_containers_cars_corpses() -> bool:
+	# Fermées à clé : plus d'une voiture sur deux, jamais une épave ni l'ambulance ; même réponse chez tous.
+	var fermees := 0
+	var total := 0
+	for key: int in Layout.vehicles():
+		var g: String = Layout.vehicles()[key]["type"]
+		if g != "voiture":
+			ok(not Containers.car_locked(g, key, 3), "%s : jamais fermée à clé" % g)
+			continue
+		total += 1
+		ok(Containers.car_locked(g, key, 3) == Containers.car_locked(g, key, 3), "même voiture, même réponse")
+		if Containers.car_locked(g, key, 3):
+			fermees += 1
+	ok(total > 0 and fermees > 0 and fermees < total, "certaines sont fermées, d'autres non (%d sur %d)" % [fermees, total])
+	near(float(fermees) / float(maxi(1, total)), Containers.VOITURE_FERMEE, 0.2, "à peu près la proportion voulue")
+	ok(not Containers.car_locked("placard", 5, 3), "un placard n'a pas de clé")
+
+	# Ce qu'était un mort.
+	ok(Containers.corpse_kind("hopital") == "soignant" and Containers.corpse_kind("maison") == "habitant", "d'après l'endroit d'où il venait")
+	ok(Containers.corpse_kind("") == "voyageur" and Containers.corpse_kind("inconnu") == "voyageur", "venu par la route : un voyageur")
+	ok(Containers.corpse_kind("hopital", true) == "joueur", "un joueur reste un joueur")
+	for quoi: String in Containers.CORPS:
+		for e: Array in Containers.CORPS[quoi][1]:
+			ok(Items.TYPES.has(e[0]) and int(e[1]) > 0, "%s : %s existe" % [quoi, e[0]])
+	for b: String in Containers.CORPS_DE:
+		ok(Containers.CORPS.has(Containers.CORPS_DE[b]), "%s : une table de corps" % b)
+	var rng := _rng(11)
+	var bandages := 0
+	var chez_habitant := 0
+	var vides := 0
+	for i in 200:
+		var soin := Containers.corpse_loot("soignant", rng)
+		ok(soin.size() >= 1 and soin.size() <= 3 and _store_sound("corps", soin), "un soignant : un à trois objets, qui tiennent dans ses poches")
+		for e: Dictionary in soin:
+			if e["type"] == "bandage":
+				bandages += 1
+		var hab := Containers.corpse_loot("habitant", rng)
+		ok(hab.size() <= 2, "un habitant : deux objets au plus")
+		if hab.is_empty():
+			vides += 1
+		for e: Dictionary in hab:
+			if e["type"] == "bandage":
+				chez_habitant += 1
+	ok(bandages > 50 and chez_habitant == 0, "les bandages sont sur les soignants, pas sur les habitants")
+	ok(vides > 20, "bien des morts n'ont rien sur eux (%d sur 200)" % vides)
+	ok(Containers.corpse_loot("joueur", rng).is_empty(), "un joueur mort : ses affaires sont tombées autour de lui")
+	ok(Containers.corpse_loot("inconnu", rng).size() <= 2, "un genre inconnu : comme un voyageur")
+	return true
+
+
+func test_containers_open() -> bool:
+	var size := Vector3(1.0, 2.0, 0.6)
+	var pos := Vector3(10.0, 1.0, 5.0)
+	ok(Containers.open_view("table", size, pos, pos + Vector3(0, 0, 2)).is_empty() and Containers.open_view("lit", size, pos, pos + Vector3(0, 0, 2)).is_empty(), "rien à montrer pour ce qui n'a ni porte ni tiroir")
+	for g: String in Containers.OUVERTURES:
+		ok(Containers.MEUBLES.has(g), "%s : ce qui s'ouvre est un meuble" % g)
+		var pieces := Containers.open_view(g, size, pos, pos + Vector3(0.2, 0, 2))
+		ok(pieces.size() >= 2, "%s : au moins un fond sombre et un battant ou un tiroir" % g)
+		for p: Dictionary in pieces:
+			var s: Vector3 = p["size"]
+			var o: Vector3 = (p["xf"] as Transform3D).origin
+			ok(s.x > 0.0 and s.y > 0.0 and s.z > 0.0 and p["couleur"] is Color, "%s : une pièce a une taille et une couleur" % g)
+			ok(o.distance_to(pos) < 2.5 and o.y > -0.1, "%s : la pièce reste près du meuble, au-dessus du sol" % g)
+	# Du côté de celui qui fouille.
+	var devant := Containers.open_view("placard", size, pos, pos + Vector3(0, 0, 2))
+	var derriere := Containers.open_view("placard", size, pos, pos + Vector3(0, 0, -2))
+	var cote := Containers.open_view("placard", size, pos, pos + Vector3(2, 0, 0))
+	ok(_centre_pieces(devant).z > pos.z and _centre_pieces(derriere).z < pos.z, "les portes s'ouvrent vers celui qui fouille")
+	ok(_centre_pieces(cote).x > pos.x, "… de quelque côté qu'il soit")
+	ok(Containers.open_view("placard", size, pos, pos + Vector3(0, 0, 2)).size() == devant.size(), "même meuble, même vue")
+	# Le coffre d'une voiture est à un bout, pas sur le flanc.
+	var auto := Vector3(4.2, 1.4, 1.8)
+	var coffre := Containers.open_view("voiture", auto, pos, pos + Vector3(-3, 0, 0.5))
+	ok(absf(_centre_pieces(coffre).x - pos.x) > 1.5 and _centre_pieces(coffre).x < pos.x, "le coffre s'ouvre au bout le plus proche")
+	return true
+
+
+func _centre_pieces(pieces: Array) -> Vector3:
+	var c := Vector3.ZERO
+	for p: Dictionary in pieces:
+		c += (p["xf"] as Transform3D).origin
+	return c / float(maxi(1, pieces.size()))
+
+
+# --- Lampadaires, fenêtres éclairées, lune (sim/lights.gd) ---
+
+func test_lights() -> bool:
+	ok(not Lights.is_evening(12.0) and not Lights.is_evening(18.0) and Lights.is_evening(19.0) and Lights.is_evening(2.0) and not Lights.is_evening(7.0), "le soir commence vers dix-huit heures trente, la nuit finit vers six heures trente")
+	ok(Lights.street_on(21.0, true) and Lights.street_on(3.0, true), "du courant, la nuit : les lampadaires éclairent")
+	ok(not Lights.street_on(12.0, true), "pas en plein jour")
+	ok(not Lights.street_on(21.0, false) and not Lights.street_on(3.0, false), "à la coupure, tout s'éteint")
+	var lampes := Lights.street_lamps()
+	ok(lampes.size() > 20, "les villes ont leurs lampadaires (%d)" % lampes.size())
+	for p: Vector3 in lampes:
+		ok(absf(p.x) > 100.0 and absf(p.y - Lights.TETE) < 0.01, "une lanterne en ville, en haut de son mât")
+	ok(Lights.street_lamps().size() == lampes.size(), "toujours les mêmes")
+
+	# Les fenêtres : seulement des logements, une partie, moins après le coucher, aucune sans courant.
+	var soir := Lights.lit_windows(20.0, true)
+	var nuit := Lights.lit_windows(2.0, true)
+	var logements := 0
+	for w: Dictionary in Windows.all():
+		var b := Layout.building(int(w["id"]) / Windows.PAR_BATIMENT)
+		if Layout.is_home(b) and int(b["id"]) != Layout.PLAYER_HOME:
+			logements += 1
+	ok(soir.size() > 10 and soir.size() < logements / 2, "le soir, une partie des fenêtres de logements est éclairée (%d sur %d)" % [soir.size(), logements])
+	ok(nuit.size() > 0 and nuit.size() < soir.size() / 2, "tard dans la nuit, quelques-unes veillent encore (%d)" % nuit.size())
+	for id: int in nuit:
+		ok(soir.has(id), "qui veille la nuit était déjà allumé le soir")
+	for id: int in soir:
+		var b := Layout.building(id / Windows.PAR_BATIMENT)
+		ok(Layout.is_home(b) and int(b["id"]) != Layout.PLAYER_HOME, "une fenêtre éclairée est celle d'un logement, pas celle des joueurs")
+	ok(Lights.lit_windows(20.0, false).is_empty() and Lights.lit_windows(12.0, true).is_empty(), "rien sans courant, rien en plein jour")
+	ok(Lights.lit_windows(20.0, true) == soir, "tous les joueurs voient les mêmes")
+	if not soir.is_empty():
+		var id: int = soir[0]
+		ok(Lights.window_lit(id, 20.0, true) and not Lights.window_lit(id, 20.0, false) and not Lights.window_lit(id, 20.0, true, true), "courant coupé ou bâtiment en ruine : éteinte")
+		var barricadee := {id: {"etat": "intacte", "planches": Windows.PLANCHES_MAX, "eclats": false, "rideau": false}}
+		ok(not Lights.lit_windows(20.0, true, barricadee).has(id), "barricadée, elle ne montre plus de lumière")
+		var rideau := {id: {"etat": "intacte", "planches": 0, "eclats": false, "rideau": true}}
+		ok(not Lights.lit_windows(20.0, true, rideau).has(id), "rideau tiré non plus")
+		var brisee := {id: {"etat": "brisee", "planches": 0, "eclats": true, "rideau": false}}
+		ok(Lights.lit_windows(20.0, true, brisee).has(id), "brisée, la lumière se voit toujours")
+		ok(not Lights.lit_windows(20.0, true, {}, {id / Windows.PAR_BATIMENT: true}).has(id), "un bâtiment détruit n'éclaire plus")
+
+	# La lune : plus claire par beau temps, sans jamais faire le jour.
+	ok(Lights.moonlight("clair") > Lights.moonlight("couvert") and Lights.moonlight("couvert") > Lights.moonlight("pluie"), "clair, couvert, pluie : de moins en moins de lune")
+	ok(Lights.moonlight("brouillard") <= Lights.moonlight("couvert") and Lights.moonlight("inconnu") == 1.0, "le brouillard la voile ; un temps inconnu ne change rien")
+	ok(Lights.moonlight("clair") <= 3.0, "la nuit claire reste une nuit")
+
+	# Les quelques vraies lumières vont aux lanternes les plus proches.
+	var points := PackedVector3Array([Vector3(0, 4, 0), Vector3(10, 4, 0), Vector3(20, 4, 0), Vector3(200, 4, 0)])
+	var pres := Lights.nearest(points, Vector3(9, 0, 0), 2, 50.0)
+	ok(pres.size() == 2 and pres[0] == Vector3(10, 4, 0) and pres[1] == Vector3(0, 4, 0), "les deux plus proches, la plus proche d'abord")
+	ok(Lights.nearest(points, Vector3(9, 0, 0), 6, 50.0).size() == 3, "pas au-delà du rayon")
+	ok(Lights.nearest(points, Vector3(9, 0, 500), 6, 50.0).is_empty(), "loin de tout : aucune")
 	return true

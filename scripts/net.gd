@@ -38,7 +38,7 @@ var my_profile: Dictionary = {}   # métier, traits, animal choisis au menu
 var save_file := "user://monde.sav"
 var options: Dictionary = {}      # options de lancement (voir main.gd)
 
-var players: Dictionary = {}      # id réseau -> {name, weapon, dead}
+var players: Dictionary = {}      # id réseau -> {name, weapon, dead, vu} ; vu : ce que les autres voient (server.look_of)
 var world_items: Dictionary = {}  # id d'objet -> {type, pos, etat} : objets posés dans le monde
 var inventory: Array = []         # mes objets : {uid, type, slot, dans, poche, x, y, rot, etat} (voir grid.gd)
 var store: Dictionary = {}        # le meuble que je fouille : {key, genre, items, reste}, {} si aucun (voir sim/containers.gd)
@@ -155,7 +155,7 @@ func send_state(pos: Vector3, yaw: float, pitch: float, speed: float, crouch := 
 ## joueur puis "args". Seules les demandes de la liste REQUESTS sont acceptées.
 const REQUESTS := ["pickup", "move_item", "use_item", "drop_item", "attack", "respawn", "sleep", "tap",
 	"toggle_door", "craft", "use_placed", "use_furniture", "talk", "pet_stay", "light", "care", "uncare", "toggle_window", "climb_window",
-	"open_store", "close_store", "store_take", "store_put", "store_move"]
+	"open_store", "close_store", "store_take", "store_put", "store_move", "read", "sip", "swap_hands", "unboard"]
 
 ## Rang d'un joueur parmi ceux qui sont là (0 pour le premier) : sert à ne pas faire
 ## apparaître deux joueurs au même endroit, les numéros du réseau étant tirés au hasard.
@@ -353,6 +353,7 @@ func _name_taken(pname: String) -> bool:
 func _add_player(id: int, pname: String, profil: Dictionary) -> Dictionary:
 	var pdata: Dictionary = server.player_data(pname, profil)
 	players[id] = {"name": pname, "weapon": server.weapon_of(pdata), "dead": float(pdata["hp"]) <= 0.0}
+	players[id]["vu"] = server.look_of(id, pdata)
 	if pdata.get("pos") != null:
 		states[id] = {"pos": pdata["pos"], "yaw": 0.0, "pitch": 0.0, "speed": 0.0, "crouch": false}
 	server._send_status.call_deferred(id)

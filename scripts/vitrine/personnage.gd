@@ -35,6 +35,9 @@ var mort := false
 ## avec suivre() ; le personnage en déduit sa vitesse, son pas et la pose de ses pieds.
 var pilote := false
 var batte_visible := true
+var avec_sac := true      # à régler avant d'entrer dans la scène : faux, le survivant n'a rien sur le dos
+var boiterie := 0.0       # de 0 à 1 : il boite, le corps plonge à chaque appui sur la jambe droite
+var penche := 0.0         # de 0 à 1 : penché en avant, les genoux fléchis (il fouille)
 
 # Démarches : deux par personnage, mélangées selon la vitesse.
 # pose_* : phase où le pied se pose ; vol_* : part du cycle passée en l'air ; biais_* : décalage
@@ -165,7 +168,7 @@ var _dbg: Dictionary = {}
 
 func _ready() -> void:
 	_fab = M.new()
-	_fab.construire(type, graine)
+	_fab.construire(type, graine, avec_sac)
 	_m = _fab.m
 	_sq = _fab.squelette
 	add_child(_sq)
@@ -347,6 +350,13 @@ func vitesse() -> float:
 
 func en_action() -> bool:
 	return _action != ""
+
+
+## Pose d'un os dans le monde ("poitrine", "main_g", "batte"…) : le jeu y accroche ce que porte
+## le personnage.
+func os_monde(nom: String) -> Transform3D:
+	var k := M.NOMS.find(nom)
+	return _os[k] if k >= 0 and k < _os.size() else global_transform
 
 
 ## Points du corps dans le monde, pour le banc d'essai et la mise en scène.
@@ -796,6 +806,16 @@ func _maj_corps(dt: float) -> void:
 	var a_tete := _piste("tete_rot")
 	var d_bassin := _piste("bassin_pos")   # (droite, haut, avant)
 	var choc := _piste("choc").x
+	if penche > 0.0:
+		a_poit.y += 0.55 * penche
+		a_tete.y += 0.2 * penche
+		d_bassin.y -= 0.14 * penche
+	if boiterie > 0.0 and _marche:
+		# La jambe droite ne porte pas : dès qu'elle est seule au sol, le corps s'affaisse dessus.
+		var appui := pd * (1.0 - pg) * boiterie
+		d_bassin.y -= 0.07 * appui
+		a_poit.z += 0.16 * appui
+		a_poit.y += 0.1 * appui
 
 	var bassin: Vector3
 	var b_bassin: Basis

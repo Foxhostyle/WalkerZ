@@ -544,7 +544,8 @@ static func best_part(body: Dictionary, soin: Dictionary) -> String:
 
 
 ## Soigne une partie du corps avec ce que permet un objet (voir care_of).
-## opts : soigneur (sa fiche), autre (vrai si l'on soigne quelqu'un d'autre), rng.
+## opts : soigneur (sa fiche), autre (vrai si l'on soigne quelqu'un d'autre), rng,
+##        adresse (ce que l'habitude de soigner ajoute : 1 pour un débutant).
 ## Renvoie {ok, msg, rend}. "rend" : ce qu'on retire au passage (un vieux pansement).
 ## Quand ok est faux, rien n'a changé et l'objet n'est pas entamé.
 static func treat(body: Dictionary, part: String, soin: Dictionary, opts: Dictionary = {}) -> Dictionary:
@@ -553,6 +554,9 @@ static func treat(body: Dictionary, part: String, soin: Dictionary, opts: Dictio
 	var rng: RandomNumberGenerator = opts.get("rng", null)
 	var main := Traits.factor(soigneur, "soin")
 	var propre := Traits.factor(soigneur, "desinfection")
+	# L'habitude de soigner (voir skills.gd) : 1 pour un débutant.
+	main *= float(opts.get("adresse", 1.0))
+	propre *= float(opts.get("adresse", 1.0))
 	if autre:
 		main *= AUTRE
 		propre *= AUTRE

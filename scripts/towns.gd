@@ -109,7 +109,11 @@ const PLANS := {
 			["table", 11.0, 3.2, 0, "chambre"], ["placard", 10.2, 9.58, 0, "cuisine"], ["table", 11.0, 6.8, 0, "cuisine"],
 			["etagere", 13.68, 6.4, 1, "salon"], ["lit", 0.57, 1.12, 0], ["evier", 2.2, 0.42, 0], ["armoire", 0.42, 3.9, 1],
 			["lit", 0.57, 8.88, 0], ["evier", 2.2, 9.58, 0], ["lit", 13.43, 1.12, 0], ["evier", 11.8, 0.42, 0],
-			["armoire", 13.58, 3.9, 1], ["lit", 13.43, 8.88, 0], ["evier", 11.8, 9.58, 0]],
+			["armoire", 13.58, 3.9, 1], ["lit", 13.43, 8.88, 0], ["evier", 11.8, 9.58, 0],
+			# Un frigo par logement, au bout du plan de travail. Ajoutés en fin de liste (le rang
+			# des autres meubles ne bouge pas) et remplis à part (sixième valeur : voir Layout.initial_loot).
+			["frigo", 5.3, 0.47, 0, "cuisine", 1], ["frigo", 5.3, 9.53, 0, "cuisine", 1],
+			["frigo", 8.7, 0.47, 0, "cuisine", 1], ["frigo", 8.7, 9.53, 0, "cuisine", 1]],
 		"tenir": [7.0, 5.2, 0.55], "sol": [[7.0, 8.8], [4.9, 2.4]]},
 	"epicerie": {"genre": "magasin", "w": 10.0, "d": 8.0, "porte": 5.0, "recul": 6.0, "toit": "pignon",
 		"murs": [],
@@ -363,6 +367,8 @@ static func meubles(b: Dictionary) -> Array:
 		var f := {"type": def[0], "var": m[0], "size": taille, "pos": monde(b, m[1], m[2], taille.y / 2.0), "rot": int(m[3])}
 		if m.size() > 4:
 			f["butin"] = m[4]
+		if m.size() > 5:
+			f["apres"] = true
 		out.append(f)
 	return out
 

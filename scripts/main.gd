@@ -59,7 +59,7 @@ func _setup_inputs() -> void:
 	# Touches physiques : ZQSD sur un clavier AZERTY, WASD sur un QWERTY.
 	var keys := {
 		"avancer": [KEY_W], "reculer": [KEY_S], "gauche": [KEY_A], "droite": [KEY_D],
-		"sauter": [KEY_SPACE], "courir": [KEY_SHIFT], "interagir": [KEY_E], "interagir2": [KEY_F], "accroupi": [KEY_CTRL],
+		"sauter": [KEY_SPACE], "courir": [KEY_SHIFT], "interagir": [KEY_E], "interagir2": [KEY_F], "accroupi": [KEY_CTRL], "echanger": [KEY_X],
 		"inventaire": [KEY_TAB, KEY_I],
 	}
 	for action in keys:

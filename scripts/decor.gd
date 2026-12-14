@@ -571,6 +571,10 @@ func _appliquer(lumiere: String, qualite: int) -> void:
 	# Le jeu demande d'y voir un peu plus clair que le tableau de la vitrine.
 	ambiance.env.ambient_light_energy *= 1.3
 	ambiance.env.tonemap_exposure *= 1.1
+	if lumiere == "nuit":
+		# Le clair de lune : faible, mais par temps clair on devine les troncs et le sentier.
+		ambiance.soleil.light_energy *= _lune
+		ambiance.env.ambient_light_energy *= lerpf(0.95, 1.45, clampf((_lune - 0.8) / 1.8, 0.0, 1.0))
 	var q: int = ambiance.qualite()
 	for l in _lampes:
 		l.shadow_enabled = q >= 2
@@ -583,6 +587,18 @@ func _appliquer(lumiere: String, qualite: int) -> void:
 func set_light(lumiere: String) -> void:
 	if Ambiance.LUMIERES.has(lumiere) and ambiance.lumiere != lumiere:
 		_appliquer(lumiere, ambiance.qualite())
+		set_power(_courant)
+
+
+## Ce que donne la lune cette nuit (voir sim/lights.gd, moonlight) : selon le temps qu'il fait.
+var _lune := 1.0
+
+func set_moon(facteur: float) -> void:
+	if is_equal_approx(facteur, _lune):
+		return
+	_lune = facteur
+	if ambiance.lumiere == "nuit":
+		_appliquer("nuit", ambiance.qualite())
 		set_power(_courant)
 
 

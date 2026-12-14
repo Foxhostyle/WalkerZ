@@ -11,8 +11,18 @@ const WINDOW_COST := 5.0   # enjamber une fenêtre coûte : à trajet égal, on 
 var rect := Rect2()
 var grid := AStarGrid2D.new()
 
+## Une porte fermée se paie aussi, pour les morts : il faudra l'enfoncer. À détour égal, un mort
+## prend la porte ouverte ou la fenêtre brisée ; il ne s'attaque à la porte solide que si le
+## détour est vraiment long (une trentaine de mètres pour une porte neuve, plus si elle est clouée).
+const DOOR_COST := 60.0        # poids des cases d'une porte fermée et intacte
+const PLANK_COST := 20.0       # … en plus, par planche clouée
+const DOOR_HP := 60.0          # solidité d'une porte neuve (voir server.gd)
+
 var _windows: Dictionary = {}   # id de fenêtre -> cases du mur qu'elle traverse
 var _open: Dictionary = {}      # id -> vrai : brisée ou ouverte, sans planche
+var _doors: Dictionary = {}     # id de porte -> cases de son passage
+var _door_cost: Dictionary = {} # id de porte -> poids de ces cases pour un mort (absent : 1)
+var _pour_morts := false        # vrai si les poids des portes sont posés sur la grille
 
 
 ## "solids" : [taille, centre] ; "doors" : positions au sol des portes, toujours franchissables.
@@ -80,6 +90,57 @@ func has_window(id: int) -> bool:
 	return _windows.has(id)
 
 
+## Ce que coûte à un mort le passage d'une porte, d'après son état réel : rien si elle est
+## ouverte ou tombée ; fermée, d'autant plus qu'elle est solide et clouée.
+static func door_cost(open: bool, hp: float, planches: int) -> float:
+	if open or hp <= 0.0:
+		return 1.0
+	return 1.0 + DOOR_COST * clampf(hp / DOOR_HP, 0.2, 1.0) + PLANK_COST * float(planches)
+
+
+## Déclare une porte (après build) : "pos" au sol, au milieu du passage. "large" : sa largeur.
+func add_door(id: int, pos: Vector3, large := 1.2) -> void:
+	var cells: Array[Vector2i] = []
+	var seuil := _cell(pos)
+	var demi := int(ceil(large / 2.0 / CELL))
+	for dy in range(-1, 2):
+		for dx in range(-demi, demi + 1):
+			var c := Vector2i(seuil.x + dx, seuil.y + dy)
+			if grid.is_in_boundsv(c) and not grid.is_point_solid(c) and absf(_center(c).x - pos.x) <= large / 2.0:
+				cells.append(c)
+	_doors[id] = cells
+
+
+func has_door(id: int) -> bool:
+	return _doors.has(id)
+
+
+## L'état d'une porte a changé : ce qu'elle coûte désormais à un mort (voir door_cost).
+func set_door_cost(id: int, cost: float) -> void:
+	if not _doors.has(id):
+		return
+	if cost <= 1.0:
+		_door_cost.erase(id)
+	else:
+		_door_cost[id] = cost
+	if _pour_morts:
+		for c: Vector2i in _doors[id]:
+			grid.set_point_weight_scale(c, maxf(cost, 1.0))
+
+
+var _sans_couper := false    # pendant le calcul du chemin d'un mort : ne pas couper par une porte fermée
+
+## Pose ou retire le poids des portes fermées. Les vivants ouvrent les portes : pour eux elles
+## ne coûtent rien. On ne touche à la grille que si le genre de marcheur change.
+func _weigh_doors(on: bool) -> void:
+	if on == _pour_morts:
+		return
+	_pour_morts = on
+	for id in _door_cost:
+		for c: Vector2i in _doors[id]:
+			grid.set_point_weight_scale(c, float(_door_cost[id]) if on else 1.0)
+
+
 func _carve_windows(on: bool) -> void:
 	for id in _open:
 		for c: Vector2i in _windows[id]:
@@ -123,11 +184,15 @@ func nearest_free(pos: Vector3) -> Vector3:
 ## Vide si aucun chemin n'existe. "par_fenetres" : le trajet peut enjamber les fenêtres
 ## franchissables (les morts le font ; les habitants passent par les portes).
 func path(from: Vector3, to: Vector3, par_fenetres := false) -> PackedVector3Array:
-	if not par_fenetres or _open.is_empty():
+	_weigh_doors(par_fenetres)
+	if not par_fenetres:
 		return _path(from, to)
+	# Le raccourci en ligne droite ne doit pas ramener le mort à la porte fermée qu'il contourne.
+	_sans_couper = not _door_cost.is_empty()
 	_carve_windows(true)
 	var out := _path(from, to)
 	_carve_windows(false)
+	_sans_couper = false
 	return out
 
 
@@ -169,6 +234,8 @@ func _clear(a: Vector2i, b: Vector2i) -> bool:
 		var t := float(k) / float(steps)
 		var q := Vector2i(roundi(lerpf(a.x, b.x, t)), roundi(lerpf(a.y, b.y, t)))
 		if not grid.is_in_boundsv(q) or grid.is_point_solid(q):
+			return false
+		if _sans_couper and grid.get_point_weight_scale(q) > WINDOW_COST:
 			return false
 	return true
 

@@ -136,6 +136,11 @@ demarrer_hote --host --name=Hote --save=user://test_fenetres.sav --sans-habitant
 jouer --join=127.0.0.1 --name=Ami --test=fenetres-suite
 arreter_hote
 
+echo "=== 22. Savoir-faire et moral : apprendre en faisant, lire, l'arme qui s'use moins, panique et réconfort ==="
+seul savoir --sans-habitants
+echo "=== 23. Hôte relancé : ce qu'on a appris et le moral sont restés ==="
+jouer --host --name=Hote --save=user://test_savoir.sav --test=savoir-suite --sans-habitants
+
 rm -f "${XDG_DATA_HOME:-$HOME/.local/share}/godot/app_userdata/Walker Z"/test*.sav
 rm -rf "$tmp"
 echo "=== Total des échecs : $total ==="

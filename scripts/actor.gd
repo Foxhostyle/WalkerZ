@@ -90,7 +90,7 @@ func _ready() -> void:
 	collision_layer = 8 if kind in ["zombie", "civil"] else 0   # bloque les joueurs
 	collision_mask = MASK                                        # bloqué par le décor et les vitres
 	if mode == "dead":
-		collision_layer = 0
+		_corpse()
 		_lie(true)
 	if _host:
 		_data["corps"] = true
@@ -461,7 +461,7 @@ func hurt(damage: float, from: Vector3, stagger: float, by_peer: int, zone := "t
 	var r: Dictionary = Net.server.pop.hit_zombie(actor_id, zone, damage)
 	if r["mort"]:
 		mode = "dead"
-		collision_layer = 0
+		_corpse()
 		_data["pos"] = Vector3(global_position.x, 0.0, global_position.z)
 		Net.broadcast_actor_event(actor_id, "meurt")
 		Net.server.zombie_killed(by_peer)
@@ -629,7 +629,7 @@ func play_event(what: String) -> void:
 			Net.world.sound("coup", global_position)
 		"meurt":
 			mode = "dead"
-			collision_layer = 0  # on peut enjamber le corps
+			_corpse()
 			if _perso != null and not _lying:
 				_lying = true
 				_perso.direction_coup = Vector3.ZERO
@@ -669,6 +669,13 @@ func _posture() -> void:
 		var bascule := Transform3D(Basis(Vector3.RIGHT, PI), Vector3(0.0, 0.24, 0.9))
 		var roulis := Basis(Vector3.FORWARD, sin(Time.get_ticks_msec() / 260.0 + float(actor_id)) * 0.1 * clampf(get_real_velocity().length() * 3.0, 0.0, 1.0))
 		_perso.trainer(Transform3D(Basis(Vector3.UP, rotation.y) * roulis, global_position) * bascule * Transform3D(Basis(Vector3.UP, _lie_yaw), _lie_pos).affine_inverse())
+
+
+## Un corps au sol : on l'enjambe, il n'arrête ni les pas ni les coups, mais le regard le
+## trouve (couche des objets) : on peut le fouiller.
+func _corpse() -> void:
+	collision_layer = 2
+	_low(true)
 
 
 ## À terre, il n'arrête plus personne à hauteur d'homme.

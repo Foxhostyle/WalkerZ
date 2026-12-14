@@ -33,6 +33,11 @@ extends Node
 ##                  des fenêtres est resté
 ##   vue-horde, vue-fenetre : captures d'un groupe de morts dans la rue, d'une fenêtre brisée et
 ##                  d'une fenêtre barricadée vues de l'intérieur
+##   savoir       : fabriquer plusieurs fois et faire moins de gestes ; lire un livre à la lumière,
+##                  dans le noir, près d'un feu ; frapper, et l'arme s'use moins quand on sait ; la
+##                  panique devant des morts, puis le réconfort d'un feu et d'un repas chaud
+##   savoir-suite : après "savoir" et relance de l'hôte, ce qu'on a appris et le moral sont restés
+##   vue-savoir   : capture de l'encart des savoir-faire et du moral
 ## Les scénarios qui s'appuient sur la logique de l'hôte (tous sauf objets et persistance)
 ## ne se lancent que chez l'hôte.
 
@@ -46,6 +51,9 @@ const Wounds := preload("res://scripts/sim/wounds.gd")
 const Containers := preload("res://scripts/sim/containers.gd")
 const Windows := preload("res://scripts/sim/windows.gd")
 const Horde := preload("res://scripts/sim/horde.gd")
+const Skills := preload("res://scripts/sim/skills.gd")
+const Mood := preload("res://scripts/sim/mood.gd")
+const Recipes := preload("res://scripts/recipes.gd")
 
 var scenario := ""
 var screenshot := ""
@@ -129,6 +137,12 @@ func _ready() -> void:
 			await _vue_horde()
 		"vue-fenetre":
 			await _vue_fenetre()
+		"savoir":
+			await _savoir()
+		"savoir-suite":
+			_savoir_suite()
+		"vue-savoir":
+			await _vue_savoir()
 		_:
 			_check("scenario connu", false)
 	print("TEST termine : %d echec(s)" % _failed)
@@ -1230,6 +1244,10 @@ func _vue_livre() -> void:
 	var ui: Control = Net.world.hud.inventory
 	ui.open()
 	ui._book = "secours"
+	if Net.server != null:
+		# Le livre se découvre page à page : pour l'image, il est lu jusqu'au bout.
+		Net.server._skills(Net.server.players[Net.my_name])["lu"]["secours"] = 99.0
+		Net.server._send_status(1)
 	ui.queue_redraw()
 	await _wait(0.5)
 	await _shot()
@@ -2490,4 +2508,334 @@ func _vue_fenetre() -> void:
 		z["yaw"] = atan2(n.x, n.z)
 	await _wait(1.2)
 	await _aim(milieu + Vector3(0, 1.45, 0))
+	await _shot()
+
+
+# --- Savoir-faire et moral ---
+
+## Frappe le mort "id" jusqu'à l'avoir touché "n" fois (ou jusqu'à "max_seconds"). Renvoie le
+## nombre de coups qui ont porté.
+func _frapper_n(id: int, n: int, max_seconds: float) -> int:
+	var me := _me()
+	var avant := _actor_events.count([id, "touche"])
+	var t := 0.0
+	while t < max_seconds and _actor_events.count([id, "touche"]) - avant < n:
+		await get_tree().physics_frame
+		t += get_physics_process_delta_time()
+		if not Net.actors.has(id) or Net.actors[id]["mode"] == "dead":
+			break
+		var to: Vector3 = (Net.actors[id]["pos"] as Vector3) - me.global_position
+		to.y = 0.0
+		me.rotation.y = atan2(-to.x, -to.z)
+		me._head.rotation.x = atan2(1.1 - 1.6, maxf(0.3, to.length()))
+		if to.length() > 1.9:
+			me.global_position += to.normalized() * 0.05
+		elif to.length() < 1.2:
+			me.global_position -= to.normalized() * 0.05
+		else:
+			me.stamina = 100.0
+			me._winded = false
+			me._try_attack()
+	return _actor_events.count([id, "touche"]) - avant
+
+
+## L'usure de ce que le joueur a en main droite (côté hôte).
+func _usure_main(moi: Dictionary) -> float:
+	for it: Dictionary in moi["items"]:
+		if it["slot"] == "main":
+			return float((it.get("etat", {}) as Dictionary).get("usure", 0.0))
+	return -1.0
+
+
+func _savoir() -> void:
+	if not _host_only():
+		return
+	var srv: Node = Net.server
+	var moi: Dictionary = srv.players[Net.my_name]
+	var savoir: Dictionary = srv._skills(moi)
+	var ui: Control = Net.world.hud.inventory
+	var me := _me()
+	_check("le savoir arrive avec la fiche", Net.status.has("savoir") and (Net.status["savoir"] as Dictionary).has("xp"))
+	_check("un employe sans trait part de zero partout", Skills.ORDRE.all(func(id: String) -> bool: return Skills.level(savoir, id) == 0.0))
+	_check("debutant : %d gestes pour ouvrir une conserve sur le beton, comme avant" % ui.needed("ouvrir_beton"), ui.needed("ouvrir_beton") == 24)
+	_check("le moral est calme au depart", float(moi["corps"]["panique"]) == 0.0 and float(moi["corps"]["peine"]) == 0.0)
+	_check("rien a en dire : %s" % str(Body.describe(moi["corps"], 100.0, false)), not "\n".join(Body.describe(moi["corps"], 100.0, false)).contains("peur"))
+
+	# Fabriquer plusieurs fois la meme chose : les mains apprennent, il faut moins de gestes.
+	srv._give(moi, "sac_ecole", {}, 1)
+	for i in 5:
+		srv._give(moi, "conserve", {}, 1)
+		srv._send_status(1)
+		await _wait(0.15)
+		Net.request("craft", [[int(_item("conserve")["uid"])], "frotter"])
+		await _wait(0.25)
+		# On vide la boite pour faire de la place.
+		var ouverte := _item("conserve_ouverte")
+		if not ouverte.is_empty():
+			moi["items"].erase(srv._find(moi["items"], int(ouverte["uid"])))
+	srv._send_status(1)
+	await _wait(0.3)
+	_check("cinq conserves ouvertes", _crafts.size() == 5 and _crafts.all(func(c: Array) -> bool: return c[0]))
+	_check("la cuisine a progresse (niveau %.3f)" % Skills.level(savoir, "cuisine"), Skills.level(savoir, "cuisine") > 0.1 and Skills.level(savoir, "cuisine") < 0.2)
+	_check("rien d'autre n'a bouge", Skills.level(savoir, "menuiserie") == 0.0 and Skills.level(savoir, "lame") == 0.0)
+	_check("moins de gestes qu'au debut : %d au lieu de 24" % ui.needed("ouvrir_beton"), ui.needed("ouvrir_beton") < 24)
+	_check("un mot discret a dit le progres", _noticed("sentir quand c'est cuit"))
+	_check("la fiche le dit en mots", Skills.describe(Net.status["savoir"]).has("Tu sais faire cuire un repas simple."))
+
+	# Lire : a la lumiere du jour les pages viennent avec le temps.
+	srv._give(moi, "livre", {"livre": "secours"}, 1)
+	srv._send_status(1)
+	await _wait(0.2)
+	var pages := Skills.pages_of(Recipes.LIVRES["secours"]["texte"])
+	ui.open()
+	ui._run("read", _item("livre"))
+	await _wait(0.3)
+	_check("livre ouvert, lecture demandee a l'hote", ui._book == "secours" and str(moi.get("lit", "")) == "secours")
+	_check("a l'ouverture, rien n'est encore lu", float(savoir["lu"].get("secours", 0.0)) == 0.0)
+	srv.time_factor = 15.0
+	await _wait(2.5)
+	srv.time_factor = 1.0
+	await _wait(0.3)
+	var lu := float(savoir["lu"].get("secours", 0.0))
+	_check("le temps passe, les pages se lisent (%.1f sur %d)" % [lu, pages], lu > 1.0 and lu < float(pages))
+	var vu := Skills.read_part(Recipes.LIVRES["secours"]["texte"], float(Net.status["savoir"]["lu"].get("secours", 0.0)))
+	_check("on ne voit que ce qu'on a lu (%d signes)" % vu.length(), vu.length() > 150 and vu.length() < (Recipes.LIVRES["secours"]["texte"] as String).length())
+	_check("ce qu'on a lu attend de servir", Skills.studied(savoir, "secours") and Skills.level(savoir, "secours") == 0.0)
+	# On ne lit pas en marchant.
+	Net.states[1]["speed"] = 1.4
+	var gene: String = Skills.reading_trouble(srv._reading_context(1, moi))
+	_check("en marchant, on ne lit pas (%s)" % gene, gene.contains("marchant"))
+	# Dans le noir : la nuit, courant coupe, sans lampe ni feu.
+	var jour: float = srv.time
+	var courant: bool = srv.flags["courant"]
+	srv.time = Clock.START + 16.5 * Clock.HOUR
+	srv.flags["courant"] = false
+	me.velocity = Vector3.ZERO
+	await _wait(0.3)
+	ui._close_book()
+	_notices.clear()
+	ui._run("read", _item("livre"))
+	await _wait(0.3)
+	_check("dans le noir, l'hote le dit", _noticed("trop sombre pour lire"))
+	lu = float(savoir["lu"].get("secours", 0.0))
+	srv.time_factor = 15.0
+	await _wait(1.5)
+	srv.time_factor = 1.0
+	_check("dans le noir, aucune page ne se lit", float(savoir["lu"].get("secours", 0.0)) == lu)
+	# Un feu a cote : on y voit de nouveau.
+	srv._add_world_item(srv.next_id, "feu", me.global_position + Vector3(1.6, 0.1, 0.0), Items.new_state("feu", srv.time))
+	srv.next_id += 1
+	srv.time_factor = 15.0
+	await _wait(1.5)
+	srv.time_factor = 1.0
+	await _wait(0.2)
+	_check("pres d'un feu, la lecture reprend (%.1f pages)" % float(savoir["lu"].get("secours", 0.0)), float(savoir["lu"].get("secours", 0.0)) > lu)
+	ui._close_book()
+	await _wait(0.2)
+	_check("livre referme : on ne lit plus", ui._book == "" and str(moi.get("lit", "")) == "")
+	ui.close()
+	srv.time = jour
+	srv.flags["courant"] = courant
+	# Ce qu'on a lu rend la pratique plus feconde : un pansement pose apprend le double.
+	var avant_soin := float(savoir["xp"]["secours"])
+	Wounds.add(moi["corps"], "jambe_g", "coupure", 0.4)
+	srv._give(moi, "bandage", {}, 1)
+	srv._send_status(1)
+	await _wait(0.2)
+	Net.request("care", [int(_item("bandage")["uid"]), "jambe_g", 1])
+	await _wait(0.3)
+	_check("un pansement pose apres lecture apprend le double (%.1f)" % (float(savoir["xp"]["secours"]) - avant_soin), is_equal_approx(float(savoir["xp"]["secours"]) - avant_soin, 2.0 * float(Skills.GAIN["soin"])))
+
+	# Frapper : chaque coup qui porte apprend, et l'arme s'use ; quand on sait, elle s'use moins.
+	moi["corps"] = Body.new_body()
+	srv._give(moi, "batte", {}, 1)
+	srv._send_status(1)
+	await _wait(0.3)
+	var batte := _item("batte")
+	if batte.get("slot", "") != "main":
+		Net.request_move(int(batte["uid"]), "main", 0, 0, false)
+		await _wait(0.3)
+	_check("batte en main", _item("batte").get("slot", "") == "main")
+	var dehors := Vector3(-20.0, 0.2, 0.0)   # au milieu de la rue
+	_goto(dehors)
+	await _wait(0.3)
+	var z: Dictionary = _mort_simple(dehors + Vector3(2.5, 0.0, 0.0), 100000.0)
+	await _wait(0.8)
+	var usure0 := _usure_main(moi)
+	var coups := await _frapper_n(int(z["id"]), 4, 14.0)
+	var par_coup := (_usure_main(moi) - usure0) / maxf(1.0, float(coups))
+	var tenue := float(Items.TYPES["batte"]["coups"])
+	_check("quatre coups portes (%d)" % coups, coups >= 4)
+	_check("debutant : chaque coup use la batte comme avant (1/%.0f)" % (1.0 / maxf(par_coup, 0.000001)), absf(par_coup * tenue - 1.0) < 0.02)
+	_check("chaque coup apprend un peu (%.2f)" % float(savoir["xp"]["contondant"]), is_equal_approx(float(savoir["xp"]["contondant"]), float(coups) * float(Skills.GAIN["coup"])))
+	# Des semaines de pratique plus tard.
+	savoir["xp"]["contondant"] = Skills.xp_for(0.8)
+	usure0 = _usure_main(moi)
+	coups = await _frapper_n(int(z["id"]), 4, 14.0)
+	var par_coup_expert := (_usure_main(moi) - usure0) / maxf(1.0, float(coups))
+	_check("quand on sait frapper, l'arme s'use moins (%.0f %% de l'usure d'un debutant)" % (par_coup_expert / par_coup * 100.0), coups >= 4 and absf(par_coup_expert * tenue * (1.0 + 0.6 * 0.8) - 1.0) < 0.02)
+	srv._send_status(1)
+	await _wait(0.2)
+	_check("et les coups essoufflent moins", float(Net.status["effets"].get("souffle_coup", 1.0)) < 0.8)
+	_check("la fiche le dit", Skills.describe(Net.status["savoir"]).has("Tu frappes juste, sans y penser."))
+	srv.pop.actors.erase(int(z["id"]))
+	await _wait(0.5)
+
+	# La panique : trois morts tout pres (sourds et aveugles, pour qu'ils restent ou ils sont).
+	moi["corps"] = Body.new_body()
+	moi["hp"] = 100.0
+	var ici := me.global_position
+	var morts := []
+	for i in 3:
+		var m: Dictionary = _mort_simple(ici + Vector3(7.0, 0.0, -3.0 + 3.0 * float(i)), 60.0)
+		m["vue"] = 0.0
+		m["ouie"] = 0.0
+		morts.append(int(m["id"]))
+	srv._send_status(1)
+	await _wait(0.3)
+	var gestes_calme: int = ui.needed("batte_cloutee")
+	var t := 0.0
+	while t < 14.0 and float(moi["corps"]["panique"]) < 52.0:
+		await _wait(0.5)
+		t += 0.5
+		_goto(ici)
+	srv._send_status(1)
+	await _wait(0.3)
+	var effets: Dictionary = Net.status["effets"]
+	_check("trois morts tout pres : la panique monte (%.0f en %.1f s)" % [float(moi["corps"]["panique"]), t], float(moi["corps"]["panique"]) >= 50.0)
+	_check("les mains tremblent (%.2f)" % float(effets.get("tremble", 0.0)), float(effets.get("tremble", 0.0)) > 0.3)
+	_check("la vue se resserre (%.2f)" % float(effets.get("tunnel", 0.0)), float(effets.get("tunnel", 0.0)) > 0.2)
+	_check("le souffle raccourcit (%.2f)" % float(effets.get("endurance", 1.0)), float(effets.get("endurance", 1.0)) < 0.9)
+	_check("les gestes s'en ressentent : %d au lieu de %d" % [ui.needed("batte_cloutee"), gestes_calme], ui.needed("batte_cloutee") > gestes_calme)
+	_check("l'ecran le dit en mots", (Net.world.hud._state.text as String).contains("peur"))
+	_check("le voile de la vue se ferme", Net.world.hud._tunnel.modulate.a > 0.05)
+	_check("on commence a peine a s'y faire", float(moi["corps"]["endurci"]) > 0.0 and float(moi["corps"]["endurci"]) < 0.01)
+
+	# Le reconfort : les morts partis, un feu, un repas chaud.
+	for id: int in morts:
+		srv.pop.actors.erase(id)
+	var panique := float(moi["corps"]["panique"])
+	moi["corps"]["peine"] = 40.0
+	srv._add_world_item(srv.next_id, "feu", me.global_position + Vector3(1.6, 0.1, 0.0), Items.new_state("feu", srv.time))
+	srv.next_id += 1
+	for type: String in ["riz", "casserole_eau"]:
+		srv._give(moi, type, {}, 1)
+	srv._send_status(1)
+	await _wait(0.3)
+	_crafts.clear()
+	Net.request("craft", [[int(_item("riz")["uid"]), int(_item("casserole_eau")["uid"])], "tourner"])
+	await _wait(0.4)
+	var plat := _item("riz_cuit")
+	_check("le riz est cuit, et chaud", not plat.is_empty() and plat["etat"].has("chaud"))
+	_notices.clear()
+	Net.request_use(int(plat["uid"]))
+	await _wait(0.4)
+	_check("un repas chaud : l'hote le dit", _noticed("repas chaud"))
+	_check("la peur recule d'un coup (%.0f -> %.0f)" % [panique, float(moi["corps"]["panique"])], float(moi["corps"]["panique"]) <= panique - 9.0)
+	_check("la peine aussi (%.0f)" % float(moi["corps"]["peine"]), float(moi["corps"]["peine"]) <= 32.5)
+	srv.time_factor = 15.0
+	await _wait(3.0)
+	srv.time_factor = 1.0
+	await _wait(0.3)
+	_check("pres du feu, la peur retombe (%.0f)" % float(moi["corps"]["panique"]), float(moi["corps"]["panique"]) < 15.0)
+	_check("et la peine continue de reculer (%.1f)" % float(moi["corps"]["peine"]), float(moi["corps"]["peine"]) < 31.0)
+	_check("plus de tremblement, la vue se rouvre", float(Net.status["effets"].get("tremble", 0.0)) == 0.0 and not (Net.status["effets"] as Dictionary).has("tunnel"))
+	# Froid et toujours pareil, c'est l'inverse.
+	moi["corps"]["menu"] = []
+	var peine := float(moi["corps"]["peine"])
+	_notices.clear()
+	for i in 3:
+		srv._give(moi, "barre", {}, 1) if Items.TYPES.has("barre") else srv._give(moi, "pomme", {}, 1)
+		srv._send_status(1)
+		await _wait(0.15)
+		var froid := _item("barre") if Items.TYPES.has("barre") else _item("pomme")
+		Net.request_use(int(froid["uid"]))
+		await _wait(0.2)
+	_check("trois fois la meme chose froide : ca pese (%.1f -> %.1f)" % [peine, float(moi["corps"]["peine"])], _noticed("la même chose") and float(moi["corps"]["peine"]) > peine + 4.0)
+
+	# Une rasade d'alcool : mieux tout de suite, et une note a payer.
+	srv._give(moi, "alcool", {}, 1)
+	srv._send_status(1)
+	await _wait(0.2)
+	peine = float(moi["corps"]["peine"])
+	ui._run("sip", _item("alcool"))
+	await _wait(0.3)
+	_check("une rasade : la peine recule, l'ivresse est la, la note viendra", float(moi["corps"]["peine"]) < peine - 10.0 and float(moi["corps"]["ivresse"]) > 0.0 and float(moi["corps"]["cuite_due"]) > 0.0)
+	_check("la bouteille a baisse", int(_item("alcool")["etat"]["q"]) == 2)
+
+	# L'encart : des mots, aucun chiffre.
+	ui.open()
+	ui.press_left(ui.savoir_tab_center())
+	await _wait(0.2)
+	_check("l'onglet SAVOIR s'ouvre a la place de l'etabli", ui._savoir and not ui.sante_open())
+	var lignes: Dictionary = ui.savoir_lines()
+	var toutes := []
+	for chapitre: String in lignes:
+		for ligne: Array in lignes[chapitre]:
+			toutes.append(ligne[0])
+	var chiffre := false
+	for ligne: String in toutes:
+		for c in ligne:
+			chiffre = chiffre or (c >= "0" and c <= "9")
+	_check("l'encart dit %d choses, sans un chiffre" % toutes.size(), toutes.size() >= Skills.ORDRE.size() + 2 and not chiffre)
+	_check("il nomme le livre commence", toutes.any(func(l: String) -> bool: return l.contains("Gestes de premiers secours")))
+	ui.press_left((ui._sante_tabs()[0] as Rect2).get_center())
+	_check("on revient a l'etabli", not ui._savoir)
+	ui.close()
+
+	# Sauvegarde : tout cela se retrouve dans le fichier.
+	srv.save()
+	var sauve: Variant = str_to_var(FileAccess.get_file_as_string(srv.save_file))
+	var fiche: Dictionary = sauve["players"][Net.my_name]
+	_check("le savoir est sauvegarde", fiche.has("savoir") and is_equal_approx(float(fiche["savoir"]["xp"]["contondant"]), float(savoir["xp"]["contondant"])) and float(fiche["savoir"]["lu"]["secours"]) > 1.0)
+	_check("le moral aussi", float(fiche["corps"]["ivresse"]) > 0.0 and fiche["corps"].has("endurci"))
+
+
+## Après "savoir" et relance de l'hôte.
+func _savoir_suite() -> void:
+	if not _host_only():
+		return
+	var moi: Dictionary = Net.server.players[Net.my_name]
+	var savoir: Dictionary = moi.get("savoir", {})
+	_check("le savoir est revenu", savoir.has("xp") and savoir.has("lu"))
+	if not savoir.has("xp"):
+		return
+	_check("on sait toujours frapper (niveau %.2f)" % Skills.level(savoir, "contondant"), Skills.level(savoir, "contondant") > 0.79)
+	_check("la cuisine apprise est restee (niveau %.3f)" % Skills.level(savoir, "cuisine"), Skills.level(savoir, "cuisine") > 0.1)
+	_check("ce qu'on a lu est reste lu (%.1f pages)" % float(savoir["lu"].get("secours", 0.0)), float(savoir["lu"].get("secours", 0.0)) > 1.0)
+	_check("personne ne lit plus", not moi.has("lit"))
+	_check("le moral est revenu avec le corps", float(moi["corps"].get("ivresse", 0.0)) > 0.0 and float(moi["corps"].get("endurci", 0.0)) > 0.0)
+	_check("la fiche recue le dit toujours", Net.status.has("savoir") and Skills.describe(Net.status["savoir"]).has("Tu frappes juste, sans y penser."))
+	# Un corps d'avant le moral et une fiche d'avant les savoir-faire se complètent au chargement.
+	var vieux := {"faim": 50.0, "soif": 50.0, "fatigue": 10.0, "temp": 37.0, "mouille": 0.0, "sang": 0.0, "infection": -1.0, "expo": [], "antibio": 0.0, "intox": 0.0, "rhume": 0.0, "toux": 100.0, "cause": ""}
+	Body.repair(vieux)
+	_check("un ancien corps recoit son moral", vieux.has("panique") and vieux.has("menu") and vieux.has("plaies"))
+	_check("une ancienne fiche recoit son savoir", Skills.level(Net.server._skills({"profil": {"traits": [], "metier": "infirmier"}}), "secours") > 0.3)
+
+
+## L'encart des savoir-faire et du moral, pour l'image.
+func _vue_savoir() -> void:
+	if Net.server == null:
+		return
+	var srv: Node = Net.server
+	var moi: Dictionary = srv.players[Net.my_name]
+	var savoir: Dictionary = srv._skills(moi)
+	for type: String in ["sac_ecole", "batte", "livre", "bandage", "conserve", "couteau", "allumettes", "alcool"]:
+		srv._give(moi, type, {"livre": "secours"} if type == "livre" else {}, 1)
+	var niveaux := {"contondant": 0.85, "lame": 0.4, "poings": 0.15, "menuiserie": 0.6, "cuisine": 0.2, "secours": 0.35,
+		"cueillette": 0.12, "discretion": 0.6, "endurance": 0.4, "force": 0.2, "fouille": 0.9}
+	for id: String in niveaux:
+		savoir["xp"][id] = Skills.xp_for(float(niveaux[id]))
+	savoir["lu"] = {"secours": 4.0, "foret": 99.0, "bricolage": 99.0}
+	savoir["etude"] = {"secours": 6.0}
+	moi["corps"]["panique"] = 34.0
+	moi["corps"]["peine"] = 58.0
+	moi["corps"]["ennui"] = 45.0
+	moi["corps"]["endurci"] = 0.4
+	srv._send_status(1)
+	await _wait(0.5)
+	var ui: Control = Net.world.hud.inventory
+	ui.open()
+	ui.show_savoir(true)
+	await _wait(0.5)
 	await _shot()

@@ -61,7 +61,10 @@ static func mesures(type: String, graine: int) -> Dictionary:
 	return out
 
 
-func construire(type: String, graine: int) -> void:
+## "sac" : le survivant porte son sac et sa couverture roulée (le jeu, lui, montre le vrai sac
+## du joueur, ou rien : voir player.gd).
+func construire(type: String, graine: int, sac := true) -> void:
+	_avec_sac = sac
 	_type = type
 	_rng.seed = hash([type, graine, 7])
 	m = mesures(type, graine)
@@ -158,7 +161,8 @@ func _corps_survivant() -> void:
 	_bras(1, veste, veste, Color(0.11, 0.105, 0.1), 1.08)
 	_tete(peau, peau.darkened(0.55), Color(0.12, 0.115, 0.11))
 	_capuche(veste.darkened(0.12))
-	_sac(toile)
+	if _avec_sac:
+		_sac(toile)
 	_batte()
 
 
@@ -380,6 +384,8 @@ func _capuche(couleur: Color) -> void:
 		anneaux.append(_anneau(Vector3(0, e[1], e[0] * s), Vector3(e[2] * s, 0, 0), Vector3(0, e[3] * s, 0), {TETE: 0.85, COU: 0.15}, e[4]))
 	_peau(anneaux, false, true)
 
+
+var _avec_sac := true
 
 func _sac(couleur: Color) -> void:
 	var vy: float = repos[VENTRE].origin.y

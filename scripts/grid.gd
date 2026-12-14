@@ -5,7 +5,8 @@ extends RefCounted
 ## Chaque poche est une petite grille (voir Items.CONTENANTS).
 ##
 ## Un objet de l'inventaire : {uid, type, slot, dans, poche, x, y, rot, etat}
-##   slot  : "main" (main droite : ce avec quoi on frappe ou éclaire), "main2" (main gauche),
+##   slot  : "main" (main droite, la main forte : on frappe d'abord avec elle), "main2" (main
+##           gauche ; on frappe et on éclaire avec l'une ou l'autre, voir striking),
 ##           "porte" (vêtement ou sac porté), "poche" (rangé)
 ##   dans  : pour "poche", l'uid du vêtement ou du sac qui le contient ; PANTALON pour le pantalon
 ##   poche : numéro du compartiment dans ce contenant
@@ -170,13 +171,102 @@ static func held(inv: Array, main := "main") -> Dictionary:
 	return {}
 
 
-## Une main libre : la gauche d'abord (la droite sert à frapper), "" si les deux sont prises.
-static func free_hand(inv: Array) -> String:
-	if held(inv, "main2").is_empty():
+## Une main libre pour cet objet : la gauche d'abord (la droite sert à frapper), "" s'il n'y en
+## a pas. Ce qui se tient à deux mains occupe les deux : il faut qu'elles soient vides, et tant
+## qu'on le tient, aucune main n'est libre.
+static func free_hand(inv: Array, type := "") -> String:
+	var droite := held(inv, "main")
+	var gauche := held(inv, "main2")
+	if both_hands_taken(inv):
+		return ""
+	if Items.two_handed(type):
+		return "main" if droite.is_empty() and gauche.is_empty() else ""
+	if gauche.is_empty():
 		return "main2"
-	if held(inv, "main").is_empty():
+	if droite.is_empty():
 		return "main"
 	return ""
+
+
+## Vrai si l'on tient quelque chose qui demande les deux mains.
+static func both_hands_taken(inv: Array) -> bool:
+	for main: String in MAINS:
+		var it := held(inv, main)
+		if not it.is_empty() and Items.two_handed(it["type"]):
+			return true
+	return false
+
+
+## Pourquoi cet objet ("uid" : le sien s'il est déjà sur soi) ne peut pas aller dans cette main
+## ("" s'il le peut). On ne compte pas l'objet lui-même s'il est déjà dans une main.
+static func hand_error(inv: Array, type: String, main: String, uid := AUCUN) -> String:
+	if not MAINS.has(main):
+		return "Ce n'est pas une main."
+	var autre: String = "main2" if main == "main" else "main"
+	var ici := held(inv, main)
+	var la := held(inv, autre)
+	if not ici.is_empty() and int(ici["uid"]) == uid:
+		return ""
+	if not la.is_empty() and int(la["uid"]) == uid:
+		la = {}
+	if not ici.is_empty():
+		return "Tu as déjà quelque chose dans cette main."
+	if not la.is_empty() and Items.two_handed(la["type"]):
+		return "Tes deux mains sont prises : %s ne se tient pas d'une seule." % Items.nom(la["type"]).to_lower()
+	if Items.two_handed(type) and not la.is_empty():
+		return "Il te faut les deux mains pour ça."
+	return ""
+
+
+## Échange ce que tiennent les deux mains. Renvoie faux s'il n'y a rien à échanger.
+static func swap_hands(inv: Array) -> bool:
+	var droite := held(inv, "main")
+	var gauche := held(inv, "main2")
+	if droite.is_empty() and gauche.is_empty():
+		return false
+	if not droite.is_empty():
+		droite["slot"] = "main2"
+	if not gauche.is_empty():
+		gauche["slot"] = "main"
+	return true
+
+
+## L'arme avec laquelle on frappe : celle de la main droite (la main forte) d'abord, sinon celle
+## de la main gauche. {} : on cogne du poing.
+static func striking(inv: Array) -> Dictionary:
+	for main: String in MAINS:
+		var it := held(inv, main)
+		if not it.is_empty() and Items.is_weapon(it["type"]):
+			return it
+	return {}
+
+
+## Vrai si l'on peut porter un coup : pas quand les deux mains portent une charge qui n'est pas
+## une arme (une planche, une caisse, un grand sac).
+static func can_strike(inv: Array) -> bool:
+	return not striking(inv).is_empty() or not both_hands_taken(inv)
+
+
+## La lumière qu'on tient (lampe, torche), dans une main ou dans l'autre, ou {}.
+static func held_light(inv: Array) -> Dictionary:
+	for main: String in MAINS:
+		var it := held(inv, main)
+		if not it.is_empty() and Items.TYPES[it["type"]].has("lumiere"):
+			return it
+	return {}
+
+
+## Ce que les autres voient de quelqu'un : ce qu'il tient dans chaque main, le sac qu'il a sur
+## le dos, la lumière allumée. {main, main2, sac, lampe}. "allumee" : l'hôte dit si elle l'est.
+static func appearance(inv: Array, allumee := false) -> Dictionary:
+	var vu := {"main": "", "main2": "", "sac": "", "lampe": false}
+	for it: Dictionary in inv:
+		if MAINS.has(it["slot"]):
+			vu[it["slot"]] = it["type"]
+		elif it["slot"] == "porte" and Items.is_bag(it["type"]) and Items.CONTENANTS[it["type"]]["place"] == "dos":
+			vu["sac"] = it["type"]
+	vu["lampe"] = allumee and not held_light(inv).is_empty()
+	return vu
 
 
 ## Décide où va un objet qu'on reçoit ou qu'on ramasse, et l'écrit dans "entry" (slot, dans,
@@ -187,7 +277,7 @@ static func free_hand(inv: Array) -> String:
 ## Une arme va dans la main droite si elle est vide ; un sac s'enfile si la place est libre.
 static func place_new(inv: Array, entry: Dictionary, plein := false, habille := false, mains := true) -> bool:
 	var type: String = entry["type"]
-	if Items.is_weapon(type) and held(inv, "main").is_empty():
+	if Items.is_weapon(type) and held(inv, "main").is_empty() and hand_error(inv, type, "main") == "":
 		entry["slot"] = "main"
 		return true
 	if (Items.is_bag(type) or (plein and Items.is_wearable(type)) or (habille and Items.is_clothing(type))) and wear_error(inv, entry) == "":
@@ -199,7 +289,7 @@ static func place_new(inv: Array, entry: Dictionary, plein := false, habille := 
 			entry["slot"] = "poche"
 			entry.merge(spot, true)
 			return true
-	var main := free_hand(inv) if mains else ""
+	var main := free_hand(inv, type) if mains else ""
 	if main != "":
 		entry["slot"] = main
 		return true
@@ -334,8 +424,8 @@ static func migrate(anciens: Array) -> Dictionary:
 		if not spot.is_empty():
 			it.merge(spot, true)
 			garde.append(it)
-		elif free_hand(garde) != "":
-			it["slot"] = free_hand(garde)
+		elif free_hand(garde, it["type"]) != "":
+			it["slot"] = free_hand(garde, it["type"])
 			garde.append(it)
 		else:
 			tombe.append(it)

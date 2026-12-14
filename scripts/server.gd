@@ -17,6 +17,9 @@ const Forest := preload("res://scripts/sim/forest.gd")
 const Windows := preload("res://scripts/sim/windows.gd")
 const Horde := preload("res://scripts/sim/horde.gd")
 const Containers := preload("res://scripts/sim/containers.gd")
+const Autonomie := preload("res://scripts/autonomie.gd")
+const Skills := preload("res://scripts/sim/skills.gd")
+const Mood := preload("res://scripts/sim/mood.gd")
 
 const SAVE_VERSION := 5
 const PICKUP_RANGE := 4.0
@@ -36,9 +39,11 @@ var next_id := 0
 var items: Dictionary = {}     # id d'objet -> {type, pos, etat} : objets posés dans le monde
 var stores: Dictionary = {}    # numéro de meuble (Layout.store_key) -> ce qu'il contient (voir sim/containers.gd)
 var fouilles: Dictionary = {}  # numéro de meuble -> vrai une fois fouillé de fond en comble
+var cars: Dictionary = {}      # numéro de voiture -> vrai : sa vitre a été brisée, on y entre
 var players: Dictionary = {}   # pseudo -> fiche (voir player_data)
 var pop := Population.new()
 var foret := Forest.new()      # la cueillette : ce qui a été pris, ce qui repousse
+var autonomie := Autonomie.new(self)   # courant par bâtiment, potager, pêche, collets… (scripts/autonomie.gd)
 var doors: Dictionary = {}     # id de porte -> {open, hp, planches}
 var windows: Dictionary = {}   # id de fenêtre -> {etat, planches, eclats, rideau} : seulement celles qui ont changé
 var ruins: Dictionary = {}     # id de bâtiment -> vrai s'il a été touché par une bombe
@@ -89,6 +94,7 @@ func _process(delta: float) -> void:
 		_update_bodies(BODY_STEP)
 		_update_placed(BODY_STEP)
 		_keep_cold(BODY_STEP)
+		autonomie.step(BODY_STEP)
 
 	var vivants := []
 	var maitres := {}
@@ -106,8 +112,10 @@ func _process(delta: float) -> void:
 		_slow = 0.0
 		_alarms()
 		_forage(vivants)
+		_forget_corpses()
 	_drain_events()
 	_search_stores(delta)
+	autonomie.tick(delta)
 	if phase == "bombardement":
 		_bombing(dt)
 
@@ -123,6 +131,9 @@ func _process(delta: float) -> void:
 		_status_sync = 0.0
 		for peer in Net.players:
 			_send_status(peer)
+			var vu_de := _data_of(peer)
+			if not vu_de.is_empty():
+				_show(peer, vu_de)    # la boiterie, la pile qui s'épuise : ça se voit aussi
 	_autosave += delta
 	if _autosave >= AUTOSAVE_SECONDS:
 		save()
@@ -137,6 +148,7 @@ func new_world() -> void:
 	items = {}
 	stores = {}
 	fouilles = {}
+	cars = {}
 	_sessions = {}
 	players = {}
 	doors = {}
@@ -156,6 +168,7 @@ func new_world() -> void:
 		items[next_id] = def
 		next_id += 1
 	_fill_stores(butin["meubles"])
+	autonomie.ensure_fixtures(true)
 	for d: Dictionary in Layout.doors():
 		doors[int(d["id"])] = {"open": int(d["building"]) == Layout.PLAYER_HOME, "hp": DOOR_HP, "planches": 0}
 	foret = Forest.new(time)
@@ -195,6 +208,7 @@ func load_world() -> bool:
 	items = data["items"]
 	stores = data["stores"]
 	fouilles = data["fouilles"]
+	cars = data.get("voitures", {})
 	_sessions = {}
 	players = data["players"]
 	doors = data["doors"]
@@ -216,9 +230,13 @@ func load_world() -> bool:
 	pop.after_load()
 	foret = Forest.new(Clock.START)
 	foret.load_data(data.get("foret", {}))
+	autonomie.load_data(data.get("autonomie", {}))
+	autonomie.ensure_fixtures()
 	for pname: String in players:
 		players[pname]["dort"] = false
 		Body.repair(players[pname]["corps"])
+		players[pname]["savoir"] = Skills.repair(players[pname].get("savoir", {}), players[pname]["profil"])
+		players[pname].erase("lit")
 	if Net.options.has("temps"):
 		time_factor = float(Net.options["temps"])
 	return true
@@ -261,6 +279,7 @@ func player_left(peer: int) -> void:
 	if pdata.is_empty():
 		return
 	pdata["dort"] = false
+	pdata.erase("lit")
 	if Net.states.has(peer) and float(pdata["hp"]) > 0.0:
 		pdata["pos"] = Net.states[peer]["pos"]
 	save()
@@ -277,10 +296,11 @@ func save() -> void:
 		push_error("Sauvegarde impossible : %s" % save_file)
 		return
 	f.store_string(var_to_str({
-		"version": SAVE_VERSION, "next_id": next_id, "items": items, "stores": stores, "fouilles": fouilles, "players": players,
+		"version": SAVE_VERSION, "next_id": next_id, "items": items, "stores": stores, "fouilles": fouilles, "voitures": cars, "players": players,
 		"doors": doors, "fenetres": windows, "ruins": ruins, "time": time, "phase": phase, "normal_hours": normal_hours,
 		"meteo": meteo, "flags": flags, "graine": graine,
 		"actors": pop.actors, "next_actor": pop.next_id, "foret": foret.save_data(),
+		"autonomie": autonomie.save_data(),
 	}))
 
 
@@ -345,13 +365,16 @@ func player_data(pname: String, profil: Dictionary = {}) -> Dictionary:
 		var p := Traits.sanitize(profil)
 		var metier: Dictionary = Traits.METIERS[p["metier"]]
 		var pdata := {"hp": float(MAX_HP), "items": [], "corps": Body.new_body(), "profil": p,
-			"argent": int(metier["argent"]), "dort": false, "vies": 0, "pos": null}
+			"argent": int(metier["argent"]), "dort": false, "vies": 0, "pos": null,
+			"savoir": Skills.new_skills(p)}
 		players[pname] = pdata
 		# La veste d'abord : ses poches servent à ranger le reste.
 		var a_donner: Array = ["veste"]
 		if Traits.has(p, "myopie"):
 			a_donner.append("lunettes")
 		a_donner.append_array(metier["objets"])
+		if (p["traits"] as Array).has("fumeur") and Items.TYPES.has("cigarettes"):
+			a_donner.append("cigarettes")
 		if p["animal"] != "aucun":
 			a_donner.append("croquettes")
 		_start_kit(pdata, a_donner, players.size() - 1)
@@ -413,13 +436,43 @@ func _give(pdata: Dictionary, type: String, etat := {}, peer := 0) -> void:
 	_add_world_item(int(entry["uid"]), type, pos, entry["etat"])
 
 
-## Type de l'arme ou de la lampe tenue dans la main droite, ou "". Ce qu'on porte seulement à
-## la main (un sac, une casserole) ne se montre pas et ne frappe pas : on cogne du poing.
+## Type de l'arme avec laquelle le joueur frappe (main droite d'abord, sinon main gauche : voir
+## Grid.striking) ; à défaut la lampe ou la torche qu'il tient ; sinon "". Ce qu'on porte
+## seulement à la main (un sac, une casserole) ne frappe pas : on cogne du poing.
 func weapon_of(pdata: Dictionary) -> String:
-	for it in pdata["items"]:
-		if it["slot"] == "main" and Items.is_holdable(it["type"]):
-			return it["type"]
-	return ""
+	var arme := Grid.striking(pdata["items"])
+	if arme.is_empty():
+		arme = Grid.held_light(pdata["items"])
+	return arme["type"] if not arme.is_empty() else ""
+
+
+## Ce que les autres voient de ce joueur : mains, sac, lampe (Grid.appearance), s'il boite, et le
+## meuble qu'il fouille (-1 : aucun).
+func look_of(peer: int, pdata: Dictionary) -> Dictionary:
+	var vu := Grid.appearance(pdata["items"], light_on(peer))
+	vu["boite"] = snappedf(float(Wounds.apply({}, pdata["corps"]).get("boite", 0.0)), 0.25) if float(pdata["hp"]) > 0.0 else 0.0
+	vu["fouille"] = int(_sessions[peer]["key"]) if _sessions.has(peer) else -1
+	return vu
+
+
+## Annonce à tous ce qu'on voit d'un joueur, s'il a changé.
+func _show(peer: int, pdata: Dictionary) -> void:
+	if not Net.players.has(peer):
+		return
+	var info: Dictionary = Net.players[peer]
+	var vu := look_of(peer, pdata)
+	if info.get("vu", {}) != vu:
+		info["vu"] = vu
+		Net.broadcast_players()
+
+
+## Échanger ce que tiennent les deux mains (une touche, ou glisser une main sur l'autre).
+func swap_hands(peer: int) -> void:
+	var pdata := _alive(peer)
+	if pdata.is_empty():
+		return
+	if Grid.swap_hands(pdata["items"]):
+		_changed(peer, pdata)
 
 
 func _data_of(peer: int) -> Dictionary:
@@ -455,9 +508,11 @@ func _changed(peer: int, pdata: Dictionary) -> void:
 	var info: Dictionary = Net.players[peer]
 	var weapon := weapon_of(pdata)
 	var dead := float(pdata["hp"]) <= 0.0
-	if info["weapon"] != weapon or info["dead"] != dead:
+	var vu := look_of(peer, pdata)
+	if info["weapon"] != weapon or info["dead"] != dead or info.get("vu", {}) != vu:
 		info["weapon"] = weapon
 		info["dead"] = dead
+		info["vu"] = vu
 		Net.broadcast_players()
 	_send_status(peer)
 
@@ -475,8 +530,10 @@ func _send_status(peer: int) -> void:
 		effets["peur"] = true
 	if Traits.has(pdata["profil"], "myopie") and not _wears(pdata, "lunettes"):
 		effets["myope"] = true
+	# Ce que la pratique a appris au corps : le souffle, l'économie du geste quand on frappe.
+	Skills.apply(effets, _skills(pdata), _weapon_skill(pdata))
 	# Ce qu'on porte pèse sur les jambes et sur le souffle.
-	Body.apply_burden(effets, Body.burden(Grid.felt_weight(pdata["items"]), pdata["profil"], float(effets.get("portage", 1.0))))
+	Body.apply_burden(effets, Body.burden(Grid.felt_weight(pdata["items"]), pdata["profil"], float(effets.get("portage", 1.0)) * Skills.factor(_skills(pdata), "force", "portage")))
 	effets["sac"] = Grid.has_backpack(pdata["items"])
 	Net.send_status(peer, pdata["items"], {
 		"hp": int(ceil(float(pdata["hp"]))), "corps": pdata["corps"], "argent": int(pdata["argent"]),
@@ -484,6 +541,7 @@ func _send_status(peer: int) -> void:
 		"effets": effets,
 		"precis": _precise(pdata), "isolation": _insulation(pdata),
 		"proches": _patients_near(peer),
+		"savoir": _skills(pdata), "lit": str(pdata.get("lit", "")),
 	})
 
 
@@ -523,10 +581,12 @@ func _update_bodies(dt: float) -> void:
 			continue
 		_burn_light(peer, pdata, dt)
 		_hazards(peer, pdata)
+		autonomie.breathe(peer, pdata, dt)   # les gaz d'un groupe électrogène qui tourne enfermé
 		var r: Dictionary = Body.update(pdata["corps"], float(pdata["hp"]), dt, _body_context(peer, pdata))
 		pdata["hp"] = r["hp"]
 		for ev: String in r["events"]:
 			_body_event(peer, pdata, ev)
+		_mind(peer, pdata, dt)
 		if float(pdata["hp"]) <= 0.0:
 			_kill(peer, pdata)
 
@@ -536,6 +596,7 @@ func light(peer: int, on: bool) -> void:
 	var pdata := _alive(peer)
 	if not pdata.is_empty():
 		pdata["lumiere"] = on
+		_show(peer, pdata)
 
 
 ## Vrai si ce joueur tient une lumière allumée : dans le noir, elle se voit de loin.
@@ -543,10 +604,8 @@ func light_on(peer: int) -> bool:
 	var pdata := _data_of(peer)
 	if pdata.is_empty() or not pdata.get("lumiere", false):
 		return false
-	for it: Dictionary in pdata["items"]:
-		if it["slot"] == "main" and Items.TYPES[it["type"]].has("lumiere"):
-			return float(it["etat"].get("pile", 1.0)) > 0.0
-	return false
+	var it := Grid.held_light(pdata["items"])
+	return not it.is_empty() and float(it["etat"].get("pile", 1.0)) > 0.0
 
 
 ## La pile se vide (huit heures de lumière), la torche se consume (une heure).
@@ -555,7 +614,7 @@ func _burn_light(peer: int, pdata: Dictionary, dt: float) -> void:
 		return
 	var inv: Array = pdata["items"]
 	for it: Dictionary in inv:
-		if it["slot"] != "main" or not Items.TYPES[it["type"]].has("lumiere"):
+		if not Grid.MAINS.has(it["slot"]) or not Items.TYPES[it["type"]].has("lumiere"):
 			continue
 		var etat: Dictionary = it["etat"]
 		if etat.has("pile"):
@@ -565,6 +624,7 @@ func _burn_light(peer: int, pdata: Dictionary, dt: float) -> void:
 			if float(etat["pile"]) <= 0.0:
 				Net.notify(peer, "La lampe faiblit, puis s'éteint : la pile est vide.")
 				_send_status(peer)
+				_show(peer, pdata)
 		elif etat.has("q"):
 			etat["q"] = int(etat["q"]) - int(round(dt / 60.0))
 			if int(etat["q"]) <= 0:
@@ -589,12 +649,12 @@ func _body_context(peer: int, pdata: Dictionary) -> Dictionary:
 	var dedans := not b.is_empty() and not ruins.has(int(b.get("id", -1)))
 	var air := Clock.air_temperature(time, meteo)
 	if dedans:
-		air = 19.0 if flags["courant"] else air + 4.0
+		air = autonomie.indoor_air(int(b["id"]), air)   # courant, poêle qui brûle, ou rien
 	else:
 		air += Forest.wind_shelter(pos)   # sous les arbres, moins de vent ; la pluie, elle, passe
 	var pluie := meteo == "pluie" and not dedans and rng.randf() > _rain_cover(pdata)
 	# Marcher chargé demande plus d'effort : on a plus vite faim, soif et chaud.
-	var charge := Body.burden(Grid.felt_weight(pdata["items"]), pdata["profil"], Wounds.apply({}, pdata["corps"])["portage"])
+	var charge := Body.burden(Grid.felt_weight(pdata["items"]), pdata["profil"], float(Wounds.apply({}, pdata["corps"])["portage"]) * Skills.factor(_skills(pdata), "force", "portage"))
 	return {
 		"air": air, "abri": dedans, "pluie": pluie, "feu": _near_fire(pos),
 		"isolation": _insulation(pdata), "effort": clampf(speed / 6.0 * (1.0 + charge), 0.0, 1.0),
@@ -626,7 +686,7 @@ func _near_fire(pos: Vector3) -> bool:
 		var def: Dictionary = items[id]
 		if def["type"] == "feu" and (def["pos"] as Vector3).distance_to(pos) < 3.5:
 			return true
-	return false
+	return autonomie.heat_near(pos)   # un poêle qui brûle, une cuisinière sous tension
 
 
 func _near_furniture(pos: Vector3, type: String) -> bool:
@@ -703,6 +763,8 @@ func pickup(peer: int, item_id: int) -> void:
 			Net.notify(peer, "Plus de place : ni poche, ni main libre.")
 		return
 	etat.erase("contenu")
+	if foret.poses.values().has(item_id):
+		_practice(peer, pdata, "cueillette", float(Skills.GAIN["cueillette"]))   # cueilli là où ça pousse
 	items.erase(item_id)
 	inv.append(entry)
 	Grid.unpack(inv, item_id, contenu)
@@ -725,8 +787,14 @@ func move_item(peer: int, uid: int, slot: String, x: int, y: int, rot: bool, dan
 		return
 	if Grid.MAINS.has(slot):
 		var tenu := Grid.held(inv, slot)
-		if not tenu.is_empty() and int(tenu["uid"]) != uid:
-			Net.notify(peer, "Tu as déjà quelque chose dans cette main.")
+		if not tenu.is_empty() and int(tenu["uid"]) != uid and Grid.MAINS.has(it["slot"]):
+			# Glisser ce qu'on tient d'une main sur l'autre : elles échangent.
+			Grid.swap_hands(inv)
+			_changed(peer, pdata)
+			return
+		var refus_main := Grid.hand_error(inv, it["type"], slot, uid)
+		if refus_main != "":
+			Net.notify(peer, refus_main)
 			return
 		it["slot"] = slot
 	elif slot == "porte":
@@ -760,6 +828,8 @@ func use_item(peer: int, uid: int) -> void:
 	var it := _find(inv, uid)
 	if it.is_empty():
 		return
+	if autonomie.use(peer, pdata, it):   # canne, collet, hache contre une souche, tuyau, savon…
+		return
 	var type: String = it["type"]
 	var info: Dictionary = Items.TYPES[type]
 	var etat: Dictionary = it["etat"]
@@ -773,6 +843,7 @@ func use_item(peer: int, uid: int) -> void:
 			evs = Body.poison(body, float(m["toxique"]))
 		if evs.has("intox"):
 			Net.notify(peer, "Ça avait un goût bizarre.")
+		_meal(peer, pdata, type, etat)
 		_consume(inv, it)
 	elif info.has("boit"):
 		var source: String = etat.get("eau", "sure")
@@ -827,6 +898,10 @@ func use_item(peer: int, uid: int) -> void:
 		else:
 			Net.notify(peer, "Les mains prises, tu le laisses glisser à terre.")
 			_to_ground(peer, pdata, it, Vector3(0.4, 0, 0).rotated(Vector3.UP, rng.randf() * TAU))
+	elif type == "cigarettes":
+		if not _smoke(peer, pdata):
+			return
+		_consume(inv, it)
 	elif type == "conserve":
 		Net.notify(peer, "Elle est fermée.")
 		return
@@ -936,7 +1011,8 @@ func tap(peer: int, uid: int) -> void:
 
 ## Remplit un récipient. Une eau douteuse mélangée à une eau sûre reste douteuse.
 func _fill(it: Dictionary, source: String) -> bool:
-	var pleins := {"bouteille": "eau", "casserole": "casserole_eau", "eau": "eau", "casserole_eau": "casserole_eau"}
+	var pleins := {"bouteille": "eau", "casserole": "casserole_eau", "eau": "eau", "casserole_eau": "casserole_eau",
+		"jerrican": "jerrican_eau", "jerrican_eau": "jerrican_eau"}
 	if not pleins.has(it["type"]):
 		return false
 	var plein: String = pleins[it["type"]]
@@ -1241,7 +1317,7 @@ func move_noise(peer: int) -> float:
 		r = 1.2 if accroupi else 3.5
 	var pdata := _data_of(peer)
 	if not pdata.is_empty():
-		r *= Traits.factor(pdata["profil"], "bruit")
+		r *= Traits.factor(pdata["profil"], "bruit") * Skills.factor(_skills(pdata), "discretion", "bruit")
 	if meteo == "pluie":
 		r *= 0.7
 	return r * Forest.noise_factor(state["pos"])
@@ -1273,8 +1349,15 @@ func attack(peer: int) -> void:
 	var pdata := _alive(peer)
 	if pdata.is_empty() or not Net.states.has(peer) or Net.world == null:
 		return
-	var weapon: Dictionary = Items.arme(Net.players[peer]["weapon"])
+	# On frappe avec l'arme qu'on tient, main droite d'abord ; les mains chargées, on ne frappe pas.
+	var tenue := Grid.striking(pdata["items"])
+	var weapon: Dictionary = Items.arme(tenue["type"] if not tenue.is_empty() else "")
 	var now := Time.get_ticks_msec() / 1000.0
+	if not Grid.can_strike(pdata["items"]):
+		if now - float(_last_attack.get(peer, -10.0)) > 1.5:
+			_last_attack[peer] = now
+			Net.notify(peer, "Tes deux mains sont prises : pose ça pour frapper.")
+		return
 	# Un bras blessé frappe moins fort et moins souvent.
 	var bras: Dictionary = Wounds.apply({}, pdata["corps"])
 	if now - float(_last_attack.get(peer, -10.0)) < float(weapon["delai"]) * 0.85 * float(bras["coup_lent"]):
@@ -1302,9 +1385,10 @@ func attack(peer: int) -> void:
 		var zone := Horde.hit_zone(hauteur, forward.x * vers.z - forward.z * vers.x, zombie.is_lying())
 		if zone == "rate":
 			continue
-		zombie.hurt(float(weapon["degats"]) * float(bras["coup"]) / Traits.factor(pdata["profil"], "combat"), feet, float(weapon["recul"]), peer, zone)
+		zombie.hurt(float(weapon["degats"]) * float(bras["coup"]) * Skills.factor(_skills(pdata), _weapon_skill(pdata), "coup") / Traits.factor(pdata["profil"], "combat"), feet, float(weapon["recul"]), peer, zone)
 		touche = true
 	if touche:
+		_practice(peer, pdata, _weapon_skill(pdata), float(Skills.GAIN["coup"]))
 		_wear_weapon(peer, pdata)
 		_fist_risk(peer, pdata)
 		return
@@ -1312,6 +1396,11 @@ func attack(peer: int) -> void:
 	var fenetre := _window_aimed(state, float(weapon["portee"]))
 	if not fenetre.is_empty():
 		_hit_window(peer, pdata, fenetre, weapon)
+		return
+	# Une voiture fermée à clé : la vitre.
+	var voiture := _car_aimed(state, float(weapon["portee"]))
+	if voiture >= 0:
+		_smash_car(peer, pdata, voiture)
 		return
 	# Personne debout devant : le coup peut achever un mort avant qu'il se relève.
 	for id in pop.actors:
@@ -1325,12 +1414,13 @@ func attack(peer: int) -> void:
 ## L'arme tenue s'use à chaque coup qui porte, et finit par casser.
 func _wear_weapon(peer: int, pdata: Dictionary) -> void:
 	var inv: Array = pdata["items"]
+	var tenue := Grid.striking(inv)
 	for it: Dictionary in inv:
-		if it["slot"] != "main" or not Items.is_weapon(it["type"]):
+		if tenue.is_empty() or int(it["uid"]) != int(tenue["uid"]):
 			continue
 		if not it.has("etat"):
 			it["etat"] = {}
-		if Items.wear(it["type"], it["etat"]):
+		if Items.wear(it["type"], it["etat"], Skills.factor(_skills(pdata), _weapon_skill(pdata), "usure")):
 			var reste: String = Items.TYPES[it["type"]].get("casse", "")
 			Net.notify(peer, "%s casse dans tes mains." % Items.nom(it["type"]))
 			inv.erase(it)
@@ -1421,8 +1511,10 @@ func _kill(peer: int, pdata: Dictionary) -> void:
 	if Net.states.has(peer) and (cause in ["zombie", "infection"] or Body.stage(pdata["corps"]) >= 0):
 		var corps := pop._new_actor("civil", Net.states[peer]["pos"])
 		corps["nom"] = nom
+		corps["joueur"] = true    # ce qu'il portait est tombé autour de lui : ses poches sont vides
 		pop._die(corps, rng.randf_range(600.0, 1800.0))
 	Net.send_death(peer, Body.death_text(cause))
+	_witnesses(Net.states[peer]["pos"] if Net.states.has(peer) else Vector3.INF, "mort_joueur", peer)
 	_changed(peer, pdata)
 	Net.notify_all("%s est mort." % nom)
 	save()
@@ -1435,12 +1527,17 @@ func respawn(peer: int) -> void:
 		return
 	pdata["hp"] = float(MAX_HP)
 	pdata["corps"] = Body.new_body()
+	pdata["savoir"] = Skills.new_skills(pdata["profil"])   # un autre survivant : il n'a pas appris ce que savait le premier
+	pdata.erase("lit")
 	pdata["vies"] = int(pdata["vies"]) + 1
 	_changed(peer, pdata)
 	Net.send_respawn(peer, Layout.newcomer_spawn(int(pdata["vies"]) + peer))
 
 
 func zombie_killed(_by_peer: int) -> void:
+	var tueur := _data_of(_by_peer)
+	if not tueur.is_empty():
+		Mood.witness(tueur["corps"], "tue", tueur["profil"])
 	save()
 
 
@@ -1453,6 +1550,8 @@ func _drain_events() -> void:
 	pop.events = []
 	for ev: Dictionary in evs:
 		var id := int(ev["id"])
+		if ev["type"] == "meurt" and pop.actors.has(id) and pop.actors[id]["kind"] == "civil":
+			_witnesses(pop.actors[id]["pos"], "mort_habitant", 0)
 		match ev["type"]:
 			"cri":
 				if pop.actors.has(id):
@@ -1487,6 +1586,9 @@ func _drain_events() -> void:
 				for peer in Net.players:
 					if Net.players[peer]["name"] == ev["maitre"]:
 						Net.notify(peer, "Ton animal, affamé, est parti.")
+						var maitre := _data_of(peer)
+						if not maitre.is_empty():
+							Mood.witness(maitre["corps"], "mort_animal", maitre["profil"])   # le perdre pèse autant
 
 
 ## Un habitant emporte un objet d'un bâtiment, pris à vue ou dans un meuble : ce qui est pris est perdu.
@@ -1621,18 +1723,21 @@ func craft(peer: int, uids: Array, geste: String) -> void:
 				Net.notify(peer, "Sous cette pluie, rien ne prend.")
 				return
 		"porte":
-			door_id = _closed_door_near(pos)
-			if door_id < 0 or int(doors[door_id]["planches"]) >= 3:
-				# Pas de porte à condamner : une fenêtre, alors.
-				door_id = -1
-				window_id = _window_to_board(pos)
-				if window_id < 0:
-					Net.notify(peer, "Il faut une porte fermée ou une fenêtre, juste là.")
-					return
+			# Une porte fermée et une fenêtre à portée : on barricade celle qu'on regarde.
+			var cible := _board_target(pos, float(Net.states[peer]["yaw"]))
+			door_id = int(cible["porte"])
+			window_id = int(cible["fenetre"])
+			if door_id < 0 and window_id < 0:
+				Net.notify(peer, "Il faut une porte fermée ou une fenêtre, juste là.")
+				return
 		"courant":
 			if not _generator_runs(pos):
 				Net.notify(peer, "La machine ne s'allume pas : pas de courant.")
 				return
+	var refus: String = autonomie.craft_refusal(peer, r, its)
+	if refus != "":
+		Net.notify(peer, refus)
+		return
 	# Assez de matière ?
 	var consomme: Dictionary = r["consomme"]
 	for type: String in consomme:
@@ -1684,16 +1789,18 @@ func craft(peer: int, uids: Array, geste: String) -> void:
 	for type: String in r.get("donne", []):
 		var etat := Items.new_state(type, time)
 		if type == "riz_cuit" or type == "viande_cuite":
-			etat["q"] = int(round(Items.quantity(type, etat) * Traits.factor(pdata["profil"], "cuisine")))
+			etat["q"] = int(round(Items.quantity(type, etat) * Traits.factor(pdata["profil"], "cuisine") * Skills.factor(_skills(pdata), "cuisine", "cuisine")))
 		if etat.has("usure"):
 			# Une arme faite main tient plus ou moins bien selon l'adresse de celui qui l'a faite.
-			etat["qualite"] = clampf(1.0 + Traits.bonus(pdata["profil"], "qualite") + rng.randf_range(-0.1, 0.1), 0.5, 1.5)
+			etat["qualite"] = clampf(1.0 + Traits.bonus(pdata["profil"], "qualite") + Skills.quality_bonus(_skills(pdata), Skills.recipe_skill(rid, r)) + rng.randf_range(-0.1, 0.1), 0.5, 1.5)
+		if r.get("pres", "") == "feu" and Items.TYPES[type].has("mange"):
+			etat["chaud"] = time   # sorti du feu : un repas chaud, tant qu'il l'est
 		_give(pdata, type, etat, peer)
 	if r.has("pose"):
 		var yaw: float = Net.states[peer]["yaw"]
 		_add_world_item(next_id, r["pose"], _ground_spot(peer, r["pose"], Vector3(-sin(yaw), 0, -cos(yaw)) * 1.1), Items.new_state(r["pose"], time))
 		next_id += 1
-	if r.has("risque") and rng.randf() < float(r["risque"]) * Traits.factor(pdata["profil"], "coupure"):
+	if r.has("risque") and rng.randf() < float(r["risque"]) * Traits.factor(pdata["profil"], "coupure") * Skills.factor(_skills(pdata), Skills.recipe_skill(rid, r), "coupure"):
 		# La lame ripe sur la main qui tient l'ouvrage ; un gant de travail l'arrête souvent.
 		if rng.randf() < float(Wounds.cover(inv, "main_g")["protege"]):
 			Wounds.scuff(inv, "main_g")
@@ -1701,12 +1808,15 @@ func craft(peer: int, uids: Array, geste: String) -> void:
 		else:
 			pdata["hp"] = Body.cut(pdata["corps"], float(pdata["hp"]), pdata["profil"])
 			Net.notify(peer, "La lame a ripé : tu t'es entaillé la main gauche.")
-	if r.get("pres", "") == "feu" and rng.randf() < 0.05 * Traits.factor(pdata["profil"], "coupure") * (1.0 - float(Wounds.cover(inv, "main_d")["protege"])):
+	if r.get("pres", "") == "feu" and rng.randf() < 0.05 * Traits.factor(pdata["profil"], "coupure") * Skills.factor(_skills(pdata), "cuisine", "coupure") * (1.0 - float(Wounds.cover(inv, "main_d")["protege"])):
 		Wounds.burn(pdata["corps"], "main_d", rng.randf_range(0.2, 0.5), pdata["profil"])
 		Net.notify(peer, "Tu t'es brûlé la main droite au feu.")
 	if r.has("bruit"):
 		noise(pos, float(r["bruit"]) * Traits.factor(pdata["profil"], "bruit"))
+	autonomie.crafted(peer, pdata, r, its)
 	Net.send_craft(peer, true, rid)
+	_practice(peer, pdata, Skills.recipe_skill(rid, r), Skills.craft_gain(r))
+	Mood.busy(pdata["corps"])
 	if float(pdata["hp"]) <= 0.0:
 		_kill(peer, pdata)
 	else:
@@ -1727,6 +1837,76 @@ func _closed_door_near(pos: Vector3) -> int:
 				and (d["pos"] as Vector3).distance_to(pos) < USE_RANGE:
 			return id
 	return -1
+
+
+## Ce qu'on barricade depuis "pos" en regardant vers "yaw" : {porte, fenetre}, un seul des deux
+## (l'autre vaut -1), ou les deux à -1 s'il n'y a rien à portée. Entre une porte fermée et des
+## fenêtres, c'est ce qui est le plus en face qui reçoit la planche.
+func _board_target(pos: Vector3, yaw: float) -> Dictionary:
+	var ids := []
+	var points := []
+	var door_id := _closed_door_near(pos)
+	if door_id >= 0 and int(doors[door_id]["planches"]) < 3:
+		ids.append(["porte", door_id])
+		points.append(_door_pos(door_id))
+	for w: Dictionary in Windows.near(pos, USE_RANGE):
+		if int(Windows.state(windows, int(w["id"]))["planches"]) < Windows.PLANCHES_MAX:
+			ids.append(["fenetre", int(w["id"])])
+			points.append(w["pos"])
+	var out := {"porte": -1, "fenetre": -1}
+	var k := Windows.most_aimed(pos, yaw, points)
+	if k >= 0:
+		out[ids[k][0]] = ids[k][1]
+	return out
+
+
+## Déclouer une planche d'une porte ("porte") ou d'une fenêtre ("fenetre") avec un marteau, sans
+## cogner dessus : on récupère la planche, et ceux des clous qui ne se sont pas tordus. Les
+## planches sont clouées du côté intérieur : une fenêtre ne se décloue que de là.
+func unboard(peer: int, quoi: String, id: int) -> void:
+	var pdata := _alive(peer)
+	if pdata.is_empty() or not Net.states.has(peer):
+		return
+	var pos: Vector3 = Net.states[peer]["pos"]
+	var inv: Array = pdata["items"]
+	var ou := Vector3.ZERO
+	if quoi == "porte":
+		if not doors.has(id) or int(doors[id]["planches"]) <= 0:
+			return
+		ou = _door_pos(id)
+	elif quoi == "fenetre":
+		var w := Windows.get_window(id)
+		if w.is_empty() or int(Windows.state(windows, id)["planches"]) <= 0:
+			return
+		ou = w["pos"]
+		if Windows.side(w, pos) > 0.0:
+			Net.notify(peer, "Les planches sont clouées de l'intérieur.")
+			return
+	else:
+		return
+	if Vector2(pos.x - ou.x, pos.z - ou.z).length() > USE_RANGE + 0.6:
+		return
+	if _find_type(inv, "marteau").is_empty():
+		Net.notify(peer, "Sans marteau, les clous ne viennent pas.")
+		return
+	if quoi == "porte":
+		doors[id]["planches"] = int(doors[id]["planches"]) - 1
+		Net.broadcast_door(id, doors[id])
+	else:
+		var s := _window_state(id)
+		s["planches"] = int(s["planches"]) - 1
+		_window_changed(id)
+	_give(pdata, "planche", {}, peer)
+	var clous := Windows.nails_back(rng)
+	if clous > 0:
+		var boite := _find_type(inv, "clous")
+		if boite.is_empty():
+			_give(pdata, "clous", {"q": clous}, peer)
+		else:
+			boite["etat"]["q"] = int(boite["etat"].get("q", 0)) + clous
+	Net.notify(peer, "La planche vient. " + ["Les clous sont tordus, bons à jeter.", "Un clou est encore droit.", "Deux clous sont encore droits.", "Les clous sont encore droits."][clampi(clous, 0, 3)])
+	noise(ou, Windows.BRUIT_DECLOUE * Traits.factor(pdata["profil"], "bruit"))
+	_changed(peer, pdata)
 
 
 ## La fenêtre la plus proche qu'on peut encore barricader, ou -1.
@@ -1754,6 +1934,7 @@ func _update_placed(dt: float) -> void:
 				if float(def["etat"]["q"]) <= 0.0:
 					items.erase(id)
 					Net.broadcast_item_removed(id)
+					autonomie.fire_out(def)
 			"collecteur":
 				if meteo == "pluie" and Layout.building_at(def["pos"]).is_empty():
 					def["etat"]["q"] = minf(8.0, float(def["etat"].get("q", 0)) + minutes * 0.05)
@@ -1788,13 +1969,15 @@ func use_placed(peer: int, item_id: int) -> void:
 	if (Net.states[peer]["pos"] as Vector3).distance_to(def["pos"]) > PICKUP_RANGE:
 		return
 	var inv: Array = pdata["items"]
+	if autonomie.use_placed(peer, pdata, item_id, def):   # groupe, parcelle, collet, pompe, poêle
+		return
 	match def["type"]:
 		"collecteur":
 			if float(def["etat"].get("q", 0)) < 1.0:
 				Net.notify(peer, "Le seau est à sec.")
 				return
 			for it: Dictionary in inv:
-				if it["type"] in ["bouteille", "casserole", "eau", "casserole_eau"] and _fill(it, "pluie"):
+				if it["type"] in ["bouteille", "casserole", "jerrican", "eau", "casserole_eau", "jerrican_eau"] and _fill(it, "pluie"):
 					def["etat"]["q"] = maxf(0.0, float(def["etat"]["q"]) - 4.0)
 					_changed(peer, pdata)
 					return
@@ -1944,23 +2127,94 @@ func _store_keys(building_id: int) -> Array:
 	return out
 
 
+## Le meuble, la voiture ou le corps qui porte ce numéro : {b, f, genre}, ou {} s'il n'y a rien
+## à ouvrir. Un corps se fouille tant qu'il gît : qu'il se relève, et c'est fini.
+func _meuble(key: int) -> Dictionary:
+	if key < Layout.CORPS:
+		return Layout.store_at(key)
+	var a: Dictionary = pop.actors.get(key - Layout.CORPS, {})
+	if a.is_empty() or a["mode"] != "dead" or not a["kind"] in ["zombie", "civil"]:
+		return {}
+	var pos: Vector3 = a["pos"]
+	return {"b": {}, "f": {"type": "corps", "size": Vector3(0.7, 0.3, 0.7), "pos": Vector3(pos.x, 0.15, pos.z)}, "genre": "corps"}
+
+
+## Ce qu'un mort a sur lui se décide la première fois qu'on le fouille, selon ce qu'il était :
+## l'endroit où il vivait ou travaillait, ou la route pour ceux qui sont arrivés de loin.
+func _fill_corpse(key: int) -> void:
+	var a: Dictionary = pop.actors.get(key - Layout.CORPS, {})
+	if a.is_empty():
+		return
+	var chez := Layout.building(int(a.get("home", -1)))
+	var quoi := Containers.corpse_kind(str(chez.get("kind", "")), a.get("joueur", false))
+	var contenu := {key: Containers.corpse_loot(quoi, rng)}
+	_fill_stores(contenu)
+
+
+## Les corps disparus (pourris, relevés puis partis) n'ont plus rien à garder.
+func _forget_corpses() -> void:
+	for key: int in stores.keys():
+		if key >= Layout.CORPS and not pop.actors.has(key - Layout.CORPS):
+			stores.erase(key)
+			fouilles.erase(key)
+
+
+## La voiture que vise un coup, si elle est fermée à clé et encore entière : son numéro, ou -1.
+func _car_aimed(state: Dictionary, portee: float) -> int:
+	var feet: Vector3 = state["pos"]
+	var yaw: float = state["yaw"]
+	var devant := Vector3(-sin(yaw), 0, -cos(yaw))
+	for key: int in Layout.vehicles():
+		var f: Dictionary = Layout.vehicles()[key]
+		if absf((f["pos"] as Vector3).x - feet.x) > 6.0 or cars.has(key) or not Containers.car_locked(f["type"], key, graine):
+			continue
+		# Le coup porte s'il atteint le volume de la voiture, droit devant.
+		if Containers.distance(f, feet + devant * minf(portee, 1.2)) < 0.25 and Containers.distance(f, feet) < portee:
+			return key
+	return -1
+
+
+## Briser la vitre d'une voiture fermée : ça s'entend aussi loin qu'une fenêtre, et à main nue
+## on s'y coupe.
+func _smash_car(peer: int, pdata: Dictionary, key: int) -> void:
+	cars[key] = true
+	var ou: Vector3 = Layout.vehicles()[key]["pos"]
+	noise(ou, Windows.BRUIT_BRIS)
+	Net.broadcast_world_event("vitre", ou, {"voiture": key})
+	if Grid.striking(pdata["items"]).is_empty() and rng.randf() < 0.5 * Traits.factor(pdata["profil"], "coupure"):
+		Net.notify(peer, "La vitre cède, et t'ouvre la main.")
+		_glass_cut(peer, pdata, "main_d")
+	else:
+		Net.notify(peer, "La vitre vole en éclats.")
+		_wear_weapon(peer, pdata)
+
+
 ## Ouvrir un meuble. Il faut être dans le bâtiment, tout près. Ça s'entend, et ce qu'il
 ## contient ne se découvre que peu à peu (voir _search_stores).
 func open_store(peer: int, key: int) -> void:
 	var pdata := _alive(peer)
-	var m := Layout.store_at(key)
+	var m := _meuble(key)
 	if pdata.is_empty() or m.is_empty() or not Net.states.has(peer) or pdata["dort"]:
 		return
 	var pos: Vector3 = Net.states[peer]["pos"]
-	if not Layout.inside(m["b"], pos) or Containers.distance(m["f"], pos) > Containers.PORTEE:
+	# Un meuble s'ouvre de l'intérieur du bâtiment ; une voiture, un corps : d'où l'on est.
+	if not (m["b"] as Dictionary).is_empty() and not Layout.inside(m["b"], pos):
+		return
+	if Containers.distance(m["f"], pos) > Containers.PORTEE:
+		return
+	if Containers.car_locked(m["genre"], key, graine) and not cars.has(key):
+		Net.notify(peer, "Elle est fermée à clé. Une vitre, ça se casse.")
 		return
 	if not stores.has(key):
 		stores[key] = []
+		if key >= Layout.CORPS:
+			_fill_corpse(key)
 	var vus := {}
 	if fouilles.has(key):
 		for e: Dictionary in stores[key]:
 			vus[int(e["uid"])] = true
 	_sessions[peer] = {"key": key, "t": -Containers.OUVERTURE, "vus": vus}
+	_show(peer, pdata)    # les autres le voient penché sur le meuble, porte ouverte
 	noise(pos, float(Containers.MEUBLES[m["genre"]]["bruit"]) * Traits.factor(pdata["profil"], "bruit"))
 	Net.broadcast_world_event("fouille", m["f"]["pos"], {"genre": m["genre"]})
 	_send_store(peer)
@@ -1969,6 +2223,9 @@ func open_store(peer: int, key: int) -> void:
 func close_store(peer: int) -> void:
 	if _sessions.erase(peer):
 		Net.send_store(peer, {})
+		var pdata := _data_of(peer)
+		if not pdata.is_empty():
+			_show(peer, pdata)
 
 
 ## Le meuble que ce joueur a ouvert : {key, genre, contenu, vus, pdata}, ou {} s'il n'en a pas
@@ -1979,7 +2236,7 @@ func _store_of(peer: int) -> Dictionary:
 	var s: Dictionary = _sessions[peer]
 	var key := int(s["key"])
 	var pdata := _alive(peer)
-	var m := Layout.store_at(key)
+	var m := _meuble(key)
 	if pdata.is_empty() or m.is_empty() or pdata["dort"] or not Net.states.has(peer) \
 			or Containers.distance(m["f"], Net.states[peer]["pos"]) > Containers.PORTEE_MAX:
 		close_store(peer)
@@ -2001,7 +2258,7 @@ func _send_store(peer: int) -> void:
 	var reste: bool = visibles.size() < (stores[key] as Array).size() or float(s["t"]) < 0.0
 	if not reste:
 		fouilles[key] = true
-	Net.send_store(peer, {"key": key, "genre": Layout.store_at(key)["genre"], "items": visibles, "reste": reste})
+	Net.send_store(peer, {"key": key, "genre": _meuble(key).get("genre", "corps"), "items": visibles, "reste": reste})
 
 
 ## Le contenu d'un meuble a changé : tous ceux qui l'ont ouvert le voient.
@@ -2039,8 +2296,10 @@ func _search_stores(delta: float) -> void:
 			if float(s["t"]) >= 0.0 and cache.is_empty():
 				_send_store(peer)
 			continue
-		if float(s["t"]) >= Containers.search_delay(_gropes(peer), Traits.factor(m["pdata"]["profil"], "fouille")):
+		if float(s["t"]) >= Containers.search_delay(_gropes(peer), Traits.factor(m["pdata"]["profil"], "fouille") * Skills.factor(_skills(m["pdata"]), "fouille", "fouille")):
 			s["t"] = 0.0
+			_practice(peer, m["pdata"], "fouille", float(Skills.GAIN["fouille"]))
+			Mood.busy(m["pdata"]["corps"])
 			s["vus"][int(cache["uid"])] = true
 			_send_store(peer)
 
@@ -2050,7 +2309,7 @@ func _search_stores(delta: float) -> void:
 func _gropes(peer: int) -> bool:
 	var pos: Vector3 = Net.states[peer]["pos"]
 	var b := Layout.building_at(pos)
-	var courant: bool = flags["courant"] and not b.is_empty() and not ruins.has(int(b["id"]))
+	var courant: bool = not b.is_empty() and autonomie.has_power(int(b["id"]))
 	var lampe := false
 	for autre in Net.players:
 		if light_on(autre) and Net.states.has(autre) and (Net.states[autre]["pos"] as Vector3).distance_to(pos) < 5.0:
@@ -2086,8 +2345,9 @@ func store_take(peer: int, uid: int, slot: String, x: int, y: int, rot: bool, da
 			return
 		entry.merge({"dans": dans, "poche": poche, "x": x, "y": y, "rot": rot}, true)
 	elif Grid.MAINS.has(slot):
-		if not Grid.held(inv, slot).is_empty():
-			Net.notify(peer, "Tu as déjà quelque chose dans cette main.")
+		var refus_main := Grid.hand_error(inv, type, slot)
+		if refus_main != "":
+			Net.notify(peer, refus_main)
 			return
 		entry["slot"] = slot
 	elif slot == "porte" and Grid.wear_error(inv, entry) == "":
@@ -2165,7 +2425,7 @@ func _keep_cold(dt: float) -> void:
 					_froids.append(Layout.store_key(int(b["id"]), i))
 	for key: int in _froids:
 		if stores.has(key) and not (stores[key] as Array).is_empty():
-			var courant: bool = flags["courant"] and not ruins.has(key / 100)
+			var courant: bool = autonomie.has_power(key / 100)   # le réseau, ou un groupe branché sur ce bâtiment
 			Containers.preserve(Layout.store_at(key)["genre"], stores[key], dt, courant)
 
 
@@ -2222,10 +2482,12 @@ func care(peer: int, uid: int, part: String, cible: int) -> void:
 	if soin.is_empty():
 		Net.notify(peer, "Ça ne soigne rien.")
 		return
-	var r: Dictionary = Wounds.treat(patient["corps"], part, soin, {"soigneur": pdata["profil"], "autre": autre, "rng": rng})
+	var r: Dictionary = Wounds.treat(patient["corps"], part, soin, {"soigneur": pdata["profil"], "autre": autre, "rng": rng, "adresse": _care_skill(pdata, soin)})
 	if not r["ok"]:
 		Net.notify(peer, r["msg"])
 		return
+	if soin.get("action", "") != "avaler":
+		_practice(peer, pdata, "couture" if soin.get("action", "") == "recoudre" else "secours", float(Skills.GAIN["soin_autre" if autre else "soin"]))
 	if r.get("antibio", false):
 		Body.antibiotics(patient["corps"])
 	_consume(inv, it)
@@ -2311,7 +2573,7 @@ func _hazards(peer: int, pdata: Dictionary) -> void:
 func _fist_risk(peer: int, pdata: Dictionary) -> void:
 	if Items.is_weapon(weapon_of(pdata)):
 		return
-	var tire := rng.randf()
+	var tire := rng.randf() / Skills.factor(_skills(pdata), "poings", "blessure")   # qui sait frapper s'abîme moins
 	if tire >= 0.08:
 		return
 	if rng.randf() < float(Wounds.cover(pdata["items"], "main_d")["protege"]):
@@ -2325,3 +2587,220 @@ func _fist_risk(peer: int, pdata: Dictionary) -> void:
 		Wounds.add(pdata["corps"], "main_d", "contusion", 0.35, pdata["profil"])
 		Net.notify(peer, "Tu t'es fait mal à la main en frappant.")
 	_changed(peer, pdata)
+
+
+# --- Savoir-faire et moral (les règles sont dans sim/skills.gd et sim/mood.gd) ---
+
+const MORTS_PRES := 12.0          # distance à laquelle un mort fait peur
+const CORPS_PRES := 8.0           # distance à laquelle un cadavre pèse
+const COMPAGNIE := 12.0           # distance à laquelle on n'est plus seul
+const TEMOIN := 10.0              # distance à laquelle on voit mourir quelqu'un
+const CHAUD_HEURES := 2.0         # un plat sorti du feu reste chaud ce temps-là
+
+
+## Le savoir d'un joueur (complété si la fiche vient d'avant les savoir-faire).
+func _skills(pdata: Dictionary) -> Dictionary:
+	if not pdata.has("savoir"):
+		pdata["savoir"] = Skills.new_skills(pdata.get("profil", {}))
+	return pdata["savoir"]
+
+
+## Le savoir-faire qu'exerce ce que le joueur a en main.
+func _weapon_skill(pdata: Dictionary) -> String:
+	var type := weapon_of(pdata)
+	return Skills.weapon_skill(type, Items.is_weapon(type), Items.has_tool(type, "coupe"))
+
+
+## Le joueur vient de pratiquer : il apprend, et le sent parfois.
+func _practice(peer: int, pdata: Dictionary, id: String, quantite: float) -> void:
+	var r: Dictionary = Skills.practice(_skills(pdata), id, quantite, pdata["profil"])
+	if r["progres"] != "":
+		Net.notify(peer, r["progres"])
+		_send_status(peer)
+
+
+## Ce que l'habitude ajoute à un soin : celle de soigner, et pour recoudre celle de l'aiguille.
+func _care_skill(pdata: Dictionary, soin: Dictionary) -> float:
+	var savoir := _skills(pdata)
+	if soin.get("action", "") == "recoudre":
+		return (Skills.factor(savoir, "secours", "soin") + Skills.factor(savoir, "couture", "soin")) / 2.0
+	return Skills.factor(savoir, "secours", "soin")
+
+
+## Combien de morts debout (ou rampants) se trouvent tout près.
+func _zombies_near(pos: Vector3, rayon: float) -> int:
+	var n := 0
+	for id in pop.actors:
+		var a: Dictionary = pop.actors[id]
+		if a["kind"] == "zombie" and a.get("mode", "") != "dead" and (a["pos"] as Vector3).distance_to(pos) < rayon:
+			n += 1
+	return n
+
+
+## Combien de cadavres gisent tout près (habitants morts, pas encore relevés).
+func _corpses_near(pos: Vector3, rayon: float) -> int:
+	var n := 0
+	for id in pop.actors:
+		var a: Dictionary = pop.actors[id]
+		if a["kind"] == "civil" and a.get("mode", "") == "dead" and (a["pos"] as Vector3).distance_to(pos) < rayon:
+			n += 1
+	return n
+
+
+## Ce qui entoure le joueur, pour son moral (voir Mood.update).
+func _mood_context(peer: int, pdata: Dictionary) -> Dictionary:
+	var pos: Vector3 = Net.states[peer]["pos"] if Net.states.has(peer) else Layout.player_spawn(Net.spawn_rank(peer))
+	var b := Layout.building_at(pos)
+	var dedans := not b.is_empty() and not ruins.has(int(b.get("id", -1)))
+	var compagnie := false
+	for autre in Net.players:
+		if autre != peer and Net.states.has(autre) and not Net.players[autre]["dead"] \
+				and (Net.states[autre]["pos"] as Vector3).distance_to(pos) < COMPAGNIE:
+			compagnie = true
+	var animal: Dictionary = pop.pet_of(Net.players[peer]["name"])
+	if not animal.is_empty() and (animal["pos"] as Vector3).distance_to(pos) < COMPAGNIE:
+		compagnie = true
+	var feu := _near_fire(pos)
+	var officielle: bool = phase in ["normal", "annonce", "bombardement"]   # ensuite, plus personne n'émet de musique
+	return {
+		"morts": _zombies_near(pos, MORTS_PRES), "corps": _corpses_near(pos, CORPS_PRES),
+		"noir": Net.states.has(peer) and _gropes(peer) and not pdata["dort"],
+		"sang": Body.bleeding(pdata["corps"]), "seul": not compagnie, "compagnie": compagnie,
+		"pluie": meteo == "pluie" and not dedans, "dedans": dedans, "feu": feu,
+		"musique": officielle and _hears_radio(peer), "lecture": str(pdata.get("lit", "")) != "",
+		"dort": pdata["dort"], "lit_sec": pdata["dort"] and dedans and float(pdata["corps"]["mouille"]) < 0.15 and _near_furniture(pos, "lit"),
+		"profile": pdata["profil"],
+	}
+
+
+## Chaque minute de jeu : le moral bouge, la lecture avance, le corps apprend ce qu'il fait
+## (courir, porter, se glisser), et ce qu'on ne pratique plus s'érode.
+func _mind(peer: int, pdata: Dictionary, dt: float) -> void:
+	var corps: Dictionary = pdata["corps"]
+	var savoir := _skills(pdata)
+	var ctx := _mood_context(peer, pdata)
+	var avant := Mood.words(corps, pdata["profil"])
+	Mood.update(corps, dt, ctx)
+	Skills.erode(savoir, dt, pdata["profil"])
+	_read_on(peer, pdata, dt)
+	if Net.states.has(peer) and not pdata["dort"]:
+		var etat: Dictionary = Net.states[peer]
+		var vitesse: float = etat["speed"]
+		var minutes := dt / 60.0
+		if vitesse > 4.5:
+			_practice(peer, pdata, "endurance", float(Skills.GAIN["endurance"]) * minutes)
+		if vitesse > 0.8:
+			var charge := Body.burden(Grid.felt_weight(pdata["items"]), pdata["profil"])
+			if charge >= 0.25:
+				_practice(peer, pdata, "force", float(Skills.GAIN["force"]) * minutes * minf(charge, 1.0))
+			if etat.get("crouch", false):
+				_practice(peer, pdata, "discretion", float(Skills.GAIN["discretion"]) * minutes * (3.0 if int(ctx["morts"]) > 0 or _zombies_near(etat["pos"], 25.0) > 0 else 1.0))
+	if Mood.words(corps, pdata["profil"]) != avant:
+		_send_status(peer)
+
+
+## Ceux qui voient mourir quelqu'un tout près en prennent un coup ("sauf" : celui qui meurt).
+func _witnesses(pos: Vector3, quoi: String, sauf: int) -> void:
+	for peer in Net.players:
+		if peer == sauf or not Net.states.has(peer):
+			continue
+		var pdata := _alive(peer)
+		if not pdata.is_empty() and (Net.states[peer]["pos"] as Vector3).distance_to(pos) < TEMOIN:
+			Mood.witness(pdata["corps"], quoi, pdata["profil"])
+
+
+## Un repas vient d'être pris : chaud, il réconforte ; toujours le même, froid, il pèse.
+func _meal(peer: int, pdata: Dictionary, type: String, etat: Dictionary) -> void:
+	var chaud := time - float(etat.get("chaud", -1.0e12)) < CHAUD_HEURES * Clock.HOUR
+	var mot: String = Mood.meal(pdata["corps"], type, chaud)
+	if mot != "":
+		Net.notify(peer, mot)
+
+
+## Allumer une cigarette : il faut du feu sur soi, ou un feu à côté.
+func _smoke(peer: int, pdata: Dictionary) -> bool:
+	var feu := Net.states.has(peer) and _near_fire(Net.states[peer]["pos"])
+	for it: Dictionary in pdata["items"]:
+		if Items.has_tool(it["type"], "feu"):
+			feu = true
+	if not feu:
+		Net.notify(peer, "Tu n'as rien pour l'allumer.")
+		return false
+	Net.notify(peer, Mood.smoke(pdata["corps"], pdata["profil"]))
+	if Net.states.has(peer):
+		noise(Net.states[peer]["pos"], 2.0)
+	return true
+
+
+## Boire une rasade d'alcool fort (la même bouteille désinfecte : chaque gorgée est perdue pour les plaies).
+func sip(peer: int, uid: int) -> void:
+	var pdata := _alive(peer)
+	if pdata.is_empty():
+		return
+	var it := _find(pdata["items"], uid)
+	if it.is_empty() or it["type"] != "alcool":
+		return
+	Net.notify(peer, Mood.drink(pdata["corps"]))
+	_consume(pdata["items"], it)
+	_changed(peer, pdata)
+
+
+## Ouvrir ou refermer un livre. Lire prend du temps : les pages se lisent à chaque minute de
+## jeu tant qu'on y voit, qu'on ne bouge pas et qu'on n'a pas trop mal (voir _read_on).
+func read(peer: int, uid: int, on: bool) -> void:
+	var pdata := _alive(peer)
+	if pdata.is_empty():
+		return
+	if not on:
+		if pdata.has("lit"):
+			pdata.erase("lit")
+			_send_status(peer)
+		return
+	var it := _find(pdata["items"], uid)
+	if it.is_empty() or not Items.TYPES[it["type"]].has("livre"):
+		return
+	var livre := "aubrac" if it["type"] == "notes" else str(it["etat"].get("livre", ""))
+	if not Recipes.LIVRES.has(livre):
+		return
+	pdata["lit"] = livre
+	pdata["lit_uid"] = uid
+	var gene := Skills.reading_trouble(_reading_context(peer, pdata))
+	if gene != "":
+		Net.notify(peer, gene)
+	_send_status(peer)
+
+
+func _reading_context(peer: int, pdata: Dictionary) -> Dictionary:
+	return {
+		"dort": pdata["dort"], "sombre": Net.states.has(peer) and _reads_in_dark(peer),
+		"vitesse": float(Net.states[peer]["speed"]) if Net.states.has(peer) else 0.0,
+		"douleur": Wounds.pain(pdata["corps"]),
+	}
+
+
+## Vrai s'il fait trop sombre pour lire : la nuit sans lampe ni feu, et sans courant là où l'on est.
+func _reads_in_dark(peer: int) -> bool:
+	return _gropes(peer)
+
+
+## La lecture avance d'une minute de jeu, si rien ne l'empêche.
+func _read_on(peer: int, pdata: Dictionary, dt: float) -> void:
+	var livre := str(pdata.get("lit", ""))
+	if livre == "":
+		return
+	if _find(pdata["items"], int(pdata.get("lit_uid", -1))).is_empty() or not Recipes.LIVRES.has(livre):
+		pdata.erase("lit")
+		_send_status(peer)
+		return
+	if Skills.reading_trouble(_reading_context(peer, pdata)) != "":
+		return
+	var savoir := _skills(pdata)
+	var pages := Skills.pages_of(Recipes.LIVRES[livre]["texte"])
+	var r: Dictionary = Skills.read(savoir, livre, pages, dt, Traits.factor(pdata["profil"], "lecture"))
+	if float(r["pages"]) > 0.0:
+		Mood.busy(pdata["corps"], 10.0)
+		if r["fini"]:
+			Net.notify(peer, "Tu as tout lu. Reste à s'y mettre.")
+		elif r["las"]:
+			Net.notify(peer, "Les lignes se brouillent : tu as assez lu pour l'instant.")
+		_send_status(peer)

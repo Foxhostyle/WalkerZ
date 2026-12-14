@@ -48,29 +48,34 @@ const BUTIN := {
 		["planche", 2], ["ruban", 1], ["corde", 1], ["alcool", 1], ["desinfectant", 1], ["fil", 1], ["radio", 1],
 		["montre", 1], ["seau", 1], ["bache", 1], ["thermometre", 1], ["viande", 1], ["croquettes", 1], ["impermeable", 1],
 		["sac_ecole", 2], ["sac_sport", 1], ["banane", 1], ["antidouleur", 2], ["gants", 1], ["jean_epais", 1], ["bottes", 1],
-		["blouson_cuir", 1]],
+		["blouson_cuir", 1], ["sel", 2], ["savon", 2], ["bocal", 2], ["pomme_de_terre", 2], ["carotte", 1], ["haricots", 2],
+		["graines_tomate", 1], ["pelle", 1], ["jerrican", 1]],
 	"magasin": [["conserve", 6], ["eau", 6], ["pain", 3], ["pomme", 3], ["barre", 4], ["riz", 3], ["soda", 4], ["allumettes", 2],
 		["briquet", 2], ["piles", 3], ["ruban", 2], ["corde", 1], ["alcool", 2], ["ouvre_boite", 2], ["croquettes", 2],
 		["bandage", 2], ["desinfectant", 1], ["couteau", 1], ["lampe", 1], ["bache", 1], ["seau", 1], ["viande", 2], ["livre", 1],
-		["sac_rando", 1], ["banane", 1]],
+		["sac_rando", 1], ["banane", 1], ["sel", 2], ["savon", 2], ["pomme_de_terre", 3], ["carotte", 2], ["chou", 1], ["tomate", 2],
+		["haricots", 2], ["bocal", 1], ["graines_carotte", 1], ["graines_chou", 1]],
 	"hopital": [["bandage", 6], ["desinfectant", 5], ["antibiotiques", 4], ["thermometre", 2], ["fil", 3], ["eau", 2], ["alcool", 1], ["livre", 1], ["antidouleur", 4], ["attelle", 1]],
-	"usine": [["marteau", 2], ["scie", 2], ["clous", 3], ["planche", 4], ["corde", 2], ["ruban", 3], ["bache", 2], ["seau", 2], ["hache", 1], ["alcool", 1], ["sac_sport", 1], ["gants", 2], ["bottes", 1], ["casque", 2]],
+	"usine": [["marteau", 2], ["scie", 2], ["clous", 3], ["planche", 4], ["corde", 2], ["ruban", 3], ["bache", 2], ["seau", 2], ["hache", 1], ["alcool", 1], ["sac_sport", 1], ["gants", 2], ["bottes", 1], ["casque", 2], ["fil_fer", 2], ["tuyau", 1], ["huile", 1], ["pelle", 1]],
 	"universite": [["livre", 8], ["eau", 2], ["barre", 2], ["piles", 1], ["lampe", 1], ["soda", 2], ["telephone", 1], ["sac_ecole", 3]],
-	"caserne": [["conserve", 5], ["eau", 4], ["bandage", 3], ["hache", 1], ["couteau", 2], ["essence", 2], ["radio", 1], ["piles", 2], ["corde", 2], ["lampe", 2], ["veste", 1], ["antibiotiques", 1], ["sac_militaire", 2], ["casque", 2], ["bottes", 2], ["gants", 1], ["antidouleur", 1]],
+	"caserne": [["conserve", 5], ["eau", 4], ["bandage", 3], ["hache", 1], ["couteau", 2], ["essence", 2], ["radio", 1], ["piles", 2], ["corde", 2], ["lampe", 2], ["veste", 1], ["antibiotiques", 1], ["sac_militaire", 2], ["casque", 2], ["bottes", 2], ["gants", 1], ["antidouleur", 1], ["jerrican", 2], ["huile", 1], ["sel", 1], ["pelle", 1]],
 	"station": [["planche", 2], ["ruban", 1], ["seau", 1], ["bouteille", 2]],
 	"immeuble": [["conserve", 4], ["eau", 4], ["pain", 2], ["barre", 3], ["riz", 2], ["soda", 3], ["livre", 4], ["piles", 2],
 		["briquet", 2], ["allumettes", 1], ["couteau", 2], ["ouvre_boite", 2], ["casserole", 2], ["pull", 2], ["bonnet", 1],
 		["telephone", 2], ["radio", 1], ["lampe", 1], ["bandage", 1], ["sac_ecole", 2], ["sac_sport", 1], ["tissu", 1]],
 	"superette": [["conserve", 8], ["eau", 7], ["pain", 4], ["pomme", 4], ["barre", 4], ["riz", 4], ["soda", 5], ["viande", 3],
 		["croquettes", 3], ["allumettes", 2], ["briquet", 2], ["piles", 3], ["ouvre_boite", 2], ["alcool", 3], ["casserole", 1],
-		["bouteille", 1], ["bandage", 1], ["desinfectant", 1], ["couteau", 1], ["sac_sport", 1], ["tissu", 1]],
+		["bouteille", 1], ["bandage", 1], ["desinfectant", 1], ["couteau", 1], ["sac_sport", 1], ["tissu", 1], ["sel", 2], ["savon", 2],
+		["pomme_de_terre", 3], ["carotte", 2], ["chou", 2], ["tomate", 2], ["haricots", 3], ["bocal", 2]],
 	"pharmacie": [["bandage", 7], ["desinfectant", 6], ["antibiotiques", 3], ["thermometre", 3], ["fil", 2], ["alcool", 2],
-		["eau", 2], ["barre", 1], ["lunettes", 1], ["livre", 1], ["antidouleur", 5]],
+		["eau", 2], ["barre", 1], ["lunettes", 1], ["livre", 1], ["antidouleur", 5], ["savon", 3]],
 	"quincaillerie": [["marteau", 3], ["scie", 3], ["clous", 5], ["planche", 4], ["corde", 3], ["ruban", 4], ["bache", 3],
-		["seau", 3], ["hache", 2], ["lampe", 2], ["piles", 3], ["allumettes", 1], ["briquet", 1], ["couteau", 1], ["fil", 1], ["gants", 3], ["bottes", 1], ["casque", 1]],
+		["seau", 3], ["hache", 2], ["lampe", 2], ["piles", 3], ["allumettes", 1], ["briquet", 1], ["couteau", 1], ["fil", 1], ["gants", 3], ["bottes", 1], ["casque", 1],
+		["pelle", 3], ["graines_carotte", 2], ["graines_chou", 2], ["graines_tomate", 2], ["haricots", 1], ["fil_fer", 3], ["tuyau", 2],
+		["huile", 2], ["bidon", 2], ["jerrican", 2], ["bocal", 2]],
 	"garage": [["essence", 3], ["ruban", 3], ["corde", 2], ["marteau", 1], ["lampe", 2], ["piles", 2], ["bache", 2], ["seau", 2],
 		["soda", 3], ["barre", 3], ["eau", 2], ["briquet", 2], ["tissu", 2], ["bouteille", 1], ["gants", 2], ["casque", 1],
-		["blouson_cuir", 1]],
+		["blouson_cuir", 1], ["huile", 3], ["tuyau", 3], ["bidon", 3], ["jerrican", 2], ["groupe", 1]],
 	"ecole": [["livre", 7], ["barre", 3], ["pomme", 3], ["eau", 3], ["sac_ecole", 4], ["bandage", 1], ["ruban", 1], ["tissu", 1],
 		["bonnet", 1], ["impermeable", 1], ["telephone", 1], ["desinfectant", 1]],
 	"bar": [["alcool", 6], ["soda", 5], ["eau", 4], ["conserve", 3], ["pain", 3], ["viande", 2], ["allumettes", 2], ["briquet", 2],
@@ -80,24 +85,27 @@ const BUTIN := {
 	"mairie": [["livre", 5], ["telephone", 2], ["piles", 2], ["lampe", 1], ["eau", 3], ["radio", 1], ["montre", 1], ["soda", 1],
 		["barre", 1], ["ruban", 1], ["bandage", 1], ["lunettes", 1]],
 	"entrepot": [["conserve", 7], ["eau", 6], ["riz", 5], ["croquettes", 3], ["soda", 3], ["planche", 4], ["clous", 2],
-		["bache", 3], ["corde", 3], ["ruban", 2], ["seau", 2], ["piles", 2], ["bouteille", 1], ["tissu", 2]],
+		["bache", 3], ["corde", 3], ["ruban", 2], ["seau", 2], ["piles", 2], ["bouteille", 1], ["tissu", 2], ["sel", 2], ["haricots", 3],
+		["pomme_de_terre", 3], ["jerrican", 2], ["bocal", 2]],
 }
 ## Dans les logements des villes, ce qu'on trouve dépend de la pièce : la table de butin d'un
 ## meuble (clé "butin") passe avant celle du bâtiment.
 const BUTIN_PIECES := {
 	"cuisine": [["conserve", 6], ["eau", 4], ["pain", 3], ["pomme", 3], ["riz", 3], ["soda", 2], ["barre", 2], ["viande", 1],
 		["croquettes", 1], ["couteau", 3], ["ouvre_boite", 3], ["casserole", 3], ["allumettes", 2], ["briquet", 1],
-		["bouteille", 1], ["alcool", 1]],
+		["bouteille", 1], ["alcool", 1], ["sel", 2], ["bocal", 2], ["pomme_de_terre", 2], ["haricots", 2], ["carotte", 1], ["chou", 1],
+		["tomate", 1]],
 	"salon": [["livre", 6], ["radio", 1], ["piles", 2], ["lampe", 1], ["telephone", 1], ["montre", 1], ["allumettes", 1],
 		["soda", 1], ["lunettes", 1], ["fil", 1], ["sac_ecole", 1], ["banane", 1]],
 	"chambre": [["pull", 3], ["bonnet", 2], ["tissu", 2], ["impermeable", 1], ["veste", 1], ["livre", 2], ["bandage", 2],
-		["desinfectant", 1], ["thermometre", 1], ["montre", 1], ["lampe", 1], ["piles", 1], ["sac_sport", 1], ["sac_ecole", 1], ["jean_epais", 2], ["blouson_cuir", 1], ["bottes", 1], ["antidouleur", 1]],
+		["desinfectant", 1], ["thermometre", 1], ["montre", 1], ["lampe", 1], ["piles", 1], ["sac_sport", 1], ["sac_ecole", 1], ["jean_epais", 2], ["blouson_cuir", 1], ["bottes", 1], ["antidouleur", 1], ["savon", 1]],
 	"atelier": [["marteau", 2], ["clous", 3], ["planche", 3], ["scie", 1], ["ruban", 2], ["corde", 2], ["bache", 2], ["seau", 2],
-		["hache", 1], ["lampe", 1], ["piles", 1], ["gants", 2], ["bottes", 1], ["casque", 1]],
+		["hache", 1], ["lampe", 1], ["piles", 1], ["gants", 2], ["bottes", 1], ["casque", 1], ["pelle", 2], ["fil_fer", 2], ["tuyau", 1],
+		["bidon", 1], ["huile", 1], ["graines_carotte", 1], ["graines_chou", 1], ["graines_tomate", 1], ["jerrican", 1]],
 }
 ## Ce qui s'y trouve à coup sûr.
-const BUTIN_SUR := {"hopital": ["echantillon"], "usine": ["reactif"], "universite": ["notes"], "caserne": ["centrifugeuse", "essence", "sac_militaire"],
-	"garage": ["essence"]}
+const BUTIN_SUR := {"hopital": ["echantillon"], "usine": ["reactif"], "universite": ["notes"], "caserne": ["centrifugeuse", "essence", "sac_militaire", "groupe"],
+	"garage": ["essence", "huile"], "quincaillerie": ["groupe", "pelle"]}
 
 static var _buildings: Array = []
 static var _doors: Array = []
@@ -473,8 +481,49 @@ static func store_key(building_id: int, index: int) -> int:
 	return building_id * 100 + index
 
 
-## Le meuble qui porte ce numéro, s'il s'ouvre : {b, f, genre}, ou {}.
+## Les voitures qu'on fouille portent un numéro à part, au-delà de ceux des meubles ; les corps
+## (numéro du personnage + CORPS) n'existent que chez l'hôte, qui sait où ils gisent.
+const VEHICULES := 1000000
+const CORPS := 2000000
+
+static var _vehicules: Dictionary = {}
+
+## Voitures garées, épaves et ambulance : numéro (à partir de VEHICULES) -> {type (genre : voir
+## sim/containers.gd), size, pos (centre du volume)}. Les deux épaves du lotissement d'abord,
+## puis celles des rues des villes, dans l'ordre du plan.
+static func vehicles() -> Dictionary:
+	if not _vehicules.is_empty():
+		return _vehicules
+	var taille: Vector3 = Towns.OBJETS["voiture"]
+	_vehicules[VEHICULES] = {"type": "epave", "size": taille, "pos": Vector3(-6, 0.7, 1.6)}
+	_vehicules[VEHICULES + 1] = {"type": "epave", "size": taille, "pos": Vector3(7, 0.7, -1.6)}
+	for zi in ZONES.size():
+		var objets: Array = street_plan(ZONES[zi]["id"])["objets"]
+		for oi in objets.size():
+			var o: Dictionary = objets[oi]
+			if o["t"] != "voiture":
+				continue
+			var s := Towns.volume(o)
+			var genre := "ambulance" if o.get("ambulance", false) else ("epave" if o.get("epave", false) else "voiture")
+			_vehicules[VEHICULES + (zi + 1) * 1000 + oi] = {"type": genre, "size": s, "pos": Vector3((o["pos"] as Vector3).x, s.y / 2.0, (o["pos"] as Vector3).z)}
+	return _vehicules
+
+
+## Le numéro de la voiture dont le volume est centré là, ou -1.
+static func vehicle_at(pos: Vector3) -> int:
+	for key: int in vehicles():
+		if (vehicles()[key]["pos"] as Vector3).distance_to(pos) < 0.05:
+			return key
+	return -1
+
+
+## Le meuble (ou la voiture) qui porte ce numéro, s'il s'ouvre : {b, f, genre}, ou {}. Une
+## voiture n'est dans aucun bâtiment : "b" est vide.
 static func store_at(key: int) -> Dictionary:
+	if key >= VEHICULES:
+		if not vehicles().has(key):
+			return {}
+		return {"b": {}, "f": vehicles()[key], "genre": vehicles()[key]["type"]}
 	var b := building(key / 100)
 	if b.is_empty() or key < 0:
 		return {}
@@ -528,8 +577,8 @@ static func initial_loot(graine := 0) -> Dictionary:
 				total += 1 if pose else 0
 			for i in meubles.size():
 				var genre := Containers.genre(meubles[i])
-				if genre == "":
-					continue
+				if genre == "" or Containers.is_late(genre) or meubles[i].get("apres", false):
+					continue    # dessous d'évier et de lit, frigos ajoutés : voir _late_loot
 				var base: Array = BUTIN_PIECES[meubles[i]["butin"]] if meubles[i].has("butin") else BUTIN[kind]
 				var contenu := Containers.fill(genre, base, rng, boutique)
 				total += contenu.size()
@@ -559,7 +608,32 @@ static func initial_loot(graine := 0) -> Dictionary:
 	var hopital := nearest_building("hopital", Vector3(-1040, 0, 0))
 	if not hopital.is_empty():
 		vue.append({"type": "livre", "livre": "aubrac", "pos": _resting("livre", standing_spot(hopital, 1))})
+	_late_loot(graine, rangement)
 	return {"vue": vue, "meubles": rangement}
+
+
+## Ce qui a été ajouté au jeu après coup se remplit par un tirage à part, pour que le reste du
+## butin ne change pas : le dessous des éviers et des lits, les frigos des immeubles, les voitures.
+static func _late_loot(graine: int, rangement: Dictionary) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = graine * 53 + 19
+	for b: Dictionary in buildings():
+		var id := int(b["id"])
+		if id == PLAYER_HOME:
+			continue    # chez soi, on sait ce qu'on a : rien de caché
+		var meubles := furniture(b)
+		for i in meubles.size():
+			var genre := Containers.genre(meubles[i])
+			if genre == "" or not (Containers.is_late(genre) or meubles[i].get("apres", false)):
+				continue
+			var base: Array = BUTIN_PIECES[meubles[i]["butin"]] if meubles[i].has("butin") else BUTIN[b["kind"]]
+			var contenu := Containers.fill(genre, base, rng, is_shop(b))
+			if not contenu.is_empty():
+				rangement[store_key(id, i)] = contenu
+	for key: int in vehicles():
+		var contenu := Containers.fill(vehicles()[key]["type"], [], rng, false)
+		if not contenu.is_empty():
+			rangement[key] = contenu
 
 
 ## Ce qui traîne à vue à la création du monde : [{type, pos}] (voir initial_loot).
