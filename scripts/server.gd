@@ -21,6 +21,7 @@ const Autonomie := preload("res://scripts/autonomie.gd")
 const Skills := preload("res://scripts/sim/skills.gd")
 const Mood := preload("res://scripts/sim/mood.gd")
 const Physique := preload("res://scripts/sim/physique.gd")
+const Hygiene := preload("res://scripts/sim/hygiene.gd")
 
 const SAVE_VERSION := 5
 const PICKUP_RANGE := 4.0
@@ -586,7 +587,9 @@ func _update_bodies(dt: float) -> void:
 		_burn_light(peer, pdata, dt)
 		_hazards(peer, pdata)
 		autonomie.breathe(peer, pdata, dt)   # les gaz d'un groupe électrogène qui tourne enfermé
-		var r: Dictionary = Body.update(pdata["corps"], float(pdata["hp"]), dt, _body_context(peer, pdata))
+		var ctx := _body_context(peer, pdata)
+		Hygiene.tick(pdata["corps"], pdata["items"], dt, float(ctx["effort"]), Body.bleeding(pdata["corps"]))   # la sueur, le sang qu'on perd
+		var r: Dictionary = Body.update(pdata["corps"], float(pdata["hp"]), dt, ctx)
 		pdata["hp"] = r["hp"]
 		for ev: String in r["events"]:
 			_body_event(peer, pdata, ev)
@@ -1057,10 +1060,50 @@ func tap(peer: int, uid: int) -> void:
 	_changed(peer, pdata)
 
 
+## Se laver là où l'on est : à l'évier tant que l'eau coule, à une pompe, à la rivière, à défaut
+## avec le fond d'une bouteille. Avec le savon qu'on a sur soi, sinon à l'eau seule.
+func wash(peer: int) -> void:
+	var pdata := _alive(peer)
+	if pdata.is_empty() or not Net.states.has(peer) or pdata["dort"]:
+		return
+	autonomie.wash(peer, pdata, _find_type(pdata["items"], "savon"))
+
+
+## Vrai si ce joueur est devant un robinet qui coule encore.
+func tap_runs(pos: Vector3) -> bool:
+	var b := Layout.building_at(pos)
+	return bool(flags["eau"]) and not b.is_empty() and not ruins.has(int(b["id"])) and _near_furniture(pos, "evier")
+
+
+## Un corps a fini de pourrir : ce qu'on y avait vu n'existe plus. Si c'était un joueur, ce
+## qu'il portait encore reste par terre, là où il était.
+func _corpse_gone(id: int, pos: Vector3, joueur: bool) -> void:
+	var cle := Layout.CORPS + id
+	if not stores.has(cle):
+		return
+	for peer: int in _sessions.keys():
+		if int(_sessions[peer]["key"]) == cle:
+			close_store(peer)
+	if joueur:
+		var n := 0
+		for e: Dictionary in stores[cle]:
+			var size: Vector3 = Items.TYPES[e["type"]]["taille"]
+			var ecart := Vector3(0.35, 0.0, 0.0).rotated(Vector3.UP, n * 1.3)
+			var ou: Vector3 = Net.world.place_on_ground(pos, ecart, size.y / 2.0) if Net.world != null else pos + ecart + Vector3(0, size.y / 2.0, 0)
+			_add_world_item(int(e["uid"]), e["type"], ou, e["etat"])
+			n += 1
+	stores.erase(cle)
+	fouilles.erase(cle)
+
+
 ## Remplit un récipient. Une eau douteuse mélangée à une eau sûre reste douteuse.
 func _fill(it: Dictionary, source: String) -> bool:
 	var pleins := {"bouteille": "eau", "casserole": "casserole_eau", "eau": "eau", "casserole_eau": "casserole_eau",
 		"jerrican": "jerrican_eau", "jerrican_eau": "jerrican_eau"}
+	# Un plat tourné au fond de sa casserole : on le jette, on rince, et elle se remplit.
+	if Items.TYPES[it["type"]].get("vide", "") == "casserole" and Items.TYPES[it["type"]].has("mange") and Items.is_spoiled(it["etat"], time):
+		it["type"] = "casserole"
+		it["etat"] = {}
 	if not pleins.has(it["type"]):
 		return false
 	var plein: String = pleins[it["type"]]
@@ -1468,6 +1511,7 @@ func attack(peer: int) -> void:
 		zombie.hurt(float(weapon["degats"]) * float(bras["coup"]) * Skills.factor(_skills(pdata), _weapon_skill(pdata), "coup") / Traits.factor(pdata["profil"], "combat"), feet, float(weapon["recul"]), peer, zone)
 		touche = true
 	if touche:
+		Hygiene.stain(pdata["corps"], pdata["items"], Hygiene.SANG_COUP)    # à bout de bras, on en prend sur soi
 		_practice(peer, pdata, _weapon_skill(pdata), float(Skills.GAIN["coup"]))
 		_wear_weapon(peer, pdata)
 		_fist_risk(peer, pdata)
@@ -1572,29 +1616,31 @@ func damage_player(peer: int, amount: float, cause := "zombie") -> void:
 		_changed(peer, pdata)
 
 
-## Le joueur meurt : ce qu'il portait tombe au sol, et son corps reste là. S'il a été tué par
-## les morts ou par la maladie, il se relèvera.
+## Le joueur meurt, de quoi que ce soit : son corps reste là et se fouille. Ce qu'il tenait lui
+## échappe des mains ; le reste (poches, vêtements, sac plein) reste sur lui (Containers.strip).
+## Il ne se relèvera que si le mal des morts l'avait pris (Body.turns).
 func _kill(peer: int, pdata: Dictionary) -> void:
 	pdata["hp"] = 0.0
 	pdata["dort"] = false
-	# Le sac tombe avec ce qu'il contient, la veste avec ce qu'elle a dans les poches ; ce qui
-	# était dans les mains et dans les poches du pantalon s'éparpille autour.
+	close_store(peer)
 	var inv: Array = pdata["items"]
-	var a_terre := inv.filter(func(it: Dictionary) -> bool:
-		return it["slot"] != "poche" or int(it.get("dans", Grid.PANTALON)) == Grid.PANTALON)
+	var reste: Dictionary = Containers.strip(inv)
+	var a_terre: Array = reste["tombe"]
 	for i in a_terre.size():
 		var angle := TAU * float(i) / float(a_terre.size())
 		_to_ground(peer, pdata, a_terre[i], Vector3(cos(angle), 0, sin(angle)) * 0.6)
 	pdata["items"] = []
 	var cause: String = pdata["corps"]["cause"]
 	var nom: String = Net.players[peer]["name"]
-	if Net.states.has(peer) and (cause in ["zombie", "infection"] or Body.stage(pdata["corps"]) >= 0):
-		var corps := pop._new_actor("civil", Net.states[peer]["pos"])
-		corps["nom"] = nom
-		corps["joueur"] = true    # ce qu'il portait est tombé autour de lui : ses poches sont vides
-		pop._die(corps, rng.randf_range(600.0, 1800.0))
+	var ou: Vector3 = Net.states[peer]["pos"] if Net.states.has(peer) else Layout.player_spawn(Net.spawn_rank(peer))
+	var corps := pop._new_actor("civil", Vector3(ou.x, 0.0, ou.z))
+	corps["nom"] = nom
+	corps["joueur"] = true    # ce qu'il portait est sur lui : rien ne se tire au sort à la fouille
+	var atteint := cause == "infection" or Body.turns(pdata["corps"], pdata["profil"], rng)
+	pop._die(corps, rng.randf_range(600.0, 1800.0) if atteint else 0.0)
+	stores[Layout.CORPS + int(corps["id"])] = reste["corps"]
 	Net.send_death(peer, Body.death_text(cause))
-	_witnesses(Net.states[peer]["pos"] if Net.states.has(peer) else Vector3.INF, "mort_joueur", peer)
+	_witnesses(ou, "mort_joueur", peer)
 	_changed(peer, pdata)
 	Net.notify_all("%s est mort." % nom)
 	save()
@@ -1618,6 +1664,7 @@ func zombie_killed(_by_peer: int) -> void:
 	var tueur := _data_of(_by_peer)
 	if not tueur.is_empty():
 		Mood.witness(tueur["corps"], "tue", tueur["profil"])
+		Hygiene.stain(tueur["corps"], tueur["items"], Hygiene.SANG_TUE)
 	save()
 
 
@@ -1643,7 +1690,10 @@ func _drain_events() -> void:
 				Net.broadcast_actor_event(id, "toux")
 			"pille":
 				_loot_building(int(ev["building"]))
-			"evacue", "disparait":
+			"disparait":
+				_corpse_gone(id, ev.get("pos", Vector3.ZERO), ev.get("joueur", false))
+				Net.broadcast_actor_event(id, "parti")
+			"evacue":
 				Net.broadcast_actor_event(id, "parti")
 			"meurt", "releve", "blesse", "acheve", "malade":
 				Net.broadcast_actor_event(id, ev["type"])
@@ -1819,10 +1869,14 @@ func craft(peer: int, uids: Array, geste: String) -> void:
 			return
 	# On consomme.
 	var restants := its.duplicate()
+	var pot := {}    # le récipient où le plat reste (Recipes.vessel) : il ne se vide pas, il change de contenu
 	for type: String in consomme:
 		if Items.TYPES[type].has("q"):
 			var it: Dictionary = restants[_index_type(restants, type)]
 			restants.erase(it)
+			if type == Recipes.vessel(r):
+				pot = it
+				continue
 			for n in int(consomme[type]):
 				_consume(inv, it)
 		else:
@@ -1844,8 +1898,7 @@ func craft(peer: int, uids: Array, geste: String) -> void:
 	# On obtient.
 	match r.get("special", ""):
 		"bouillir":
-			var pot: Dictionary = its[types.find("casserole_eau")]
-			pot["etat"]["eau"] = "sure"
+			its[types.find("casserole_eau")]["etat"]["eau"] = "sure"
 		"piles":
 			its[types.find("lampe")]["etat"]["pile"] = 1.0
 	for type: String in r.get("donne", []):
@@ -1857,7 +1910,13 @@ func craft(peer: int, uids: Array, geste: String) -> void:
 			etat["qualite"] = clampf(1.0 + Traits.bonus(pdata["profil"], "qualite") + Skills.quality_bonus(_skills(pdata), Skills.recipe_skill(rid, r)) + rng.randf_range(-0.1, 0.1), 0.5, 1.5)
 		if r.get("pres", "") == "feu" and Items.TYPES[type].has("mange"):
 			etat["chaud"] = time   # sorti du feu : un repas chaud, tant qu'il l'est
-		_give(pdata, type, etat, peer)
+		if not pot.is_empty():
+			# Le plat reste dans sa casserole : c'est elle, là où elle est, qui devient la soupe.
+			pot["type"] = type
+			pot["etat"] = etat
+			pot = {}
+		else:
+			_give(pdata, type, etat, peer)
 	if r.has("pose"):
 		var yaw: float = Net.states[peer]["yaw"]
 		_add_world_item(next_id, r["pose"], _ground_spot(peer, r["pose"], Vector3(-sin(yaw), 0, -cos(yaw)) * 1.1), Items.new_state(r["pose"], time))
@@ -2046,7 +2105,7 @@ func unboard(peer: int, quoi: String, id: int) -> void:
 	if outil.is_empty():
 		if now - int(_ouvrage.get(peer, -9000)) > 1000:
 			_ouvrage[peer] = now
-			Net.notify(peer, "Sans marteau en main, les clous ne viennent pas.")
+			Net.notify(peer, "Sans marteau en main, ni pied-de-biche, les clous ne viennent pas.")
 		return
 	if now - int(_ouvrage.get(peer, -9000)) < int(Windows.pry_delay(outil["type"], _nail_skill(pdata)) * 1000.0):
 		return
@@ -2124,7 +2183,7 @@ func use_placed(peer: int, item_id: int) -> void:
 				Net.notify(peer, "Le seau est à sec.")
 				return
 			for it: Dictionary in inv:
-				if it["type"] in ["bouteille", "casserole", "jerrican", "eau", "casserole_eau", "jerrican_eau"] and _fill(it, "pluie"):
+				if it["type"] in ["bouteille", "casserole", "jerrican", "eau", "casserole_eau", "jerrican_eau", "soupe", "ragout"] and _fill(it, "pluie"):
 					def["etat"]["q"] = maxf(0.0, float(def["etat"]["q"]) - 4.0)
 					_changed(peer, pdata)
 					return
@@ -2286,7 +2345,8 @@ func _meuble(key: int) -> Dictionary:
 	if a.is_empty() or a["mode"] != "dead" or not a["kind"] in ["zombie", "civil"]:
 		return {}
 	var pos: Vector3 = a["pos"]
-	return {"b": {}, "f": {"type": "corps", "size": Vector3(0.7, 0.3, 0.7), "pos": Vector3(pos.x, 0.15, pos.z)}, "genre": "corps"}
+	return {"b": {}, "f": {"type": "corps", "size": Vector3(0.7, 0.3, 0.7), "pos": Vector3(pos.x, 0.15, pos.z)},
+		"genre": "depouille" if a.get("joueur", false) else "corps"}
 
 
 ## Ce qu'un mort a sur lui se décide la première fois qu'on le fouille, selon ce qu'il était :
@@ -2339,6 +2399,43 @@ func _smash_car(peer: int, pdata: Dictionary, key: int) -> void:
 		_wear_weapon(peer, pdata)
 
 
+var _forces: Dictionary = {}    # numéro de voiture -> efforts déjà faits sur sa portière (rien n'en reste après une relance)
+
+
+## Forcer la portière d'une voiture fermée à clé, un levier en main (Containers.LEVIERS) : un
+## effort à la fois, à la cadence de l'hôte, chacun grince. Au dernier, elle s'ouvre : moins de
+## bruit qu'une vitre brisée, mais du temps passé le dos tourné à la rue.
+func force_car(peer: int, key: int) -> void:
+	var pdata := _alive(peer)
+	if pdata.is_empty() or pdata["dort"] or not Net.states.has(peer) or not Layout.vehicles().has(key):
+		return
+	var f: Dictionary = Layout.vehicles()[key]
+	var pos: Vector3 = Net.states[peer]["pos"]
+	if Containers.distance(f, pos) > Containers.PORTEE:
+		return
+	var outil := _held_where(pdata["items"], func(type: String) -> bool: return Containers.levers(type))
+	if outil.is_empty():
+		return
+	var now := Time.get_ticks_msec()
+	if now - int(_ouvrage.get(peer, -9000)) < int(Containers.lever_delay(outil["type"], _nail_skill(pdata)) * 1000.0):
+		return
+	_ouvrage[peer] = now
+	if cars.has(key) or not Containers.car_locked(f["type"], key, graine):
+		Net.notify(peer, "Elle n'est pas fermée.")
+		return
+	var r: Dictionary = Containers.force_car(int(_forces.get(key, 0)))
+	_forces[key] = int(r["efforts"])
+	noise(f["pos"], Containers.BRUIT_FORCE * Traits.factor(pdata["profil"], "bruit"))
+	Net.broadcast_world_event("force", f["pos"], {"voiture": key, "cede": r["cede"]})
+	Mood.busy(pdata["corps"])
+	if r["cede"]:
+		_forces.erase(key)
+		cars[key] = true
+		Net.notify(peer, "La serrure cède. La portière s'ouvre.")
+		_practice(peer, pdata, "force", float(Skills.GAIN.get("geste", 0.0)) * 4.0)
+		save()
+
+
 ## Ouvrir un meuble. Il faut être dans le bâtiment, tout près. Ça s'entend, et ce qu'il
 ## contient ne se découvre que peu à peu (voir _search_stores).
 func open_store(peer: int, key: int) -> void:
@@ -2353,7 +2450,7 @@ func open_store(peer: int, key: int) -> void:
 	if Containers.distance(m["f"], pos) > Containers.PORTEE:
 		return
 	if Containers.car_locked(m["genre"], key, graine) and not cars.has(key):
-		Net.notify(peer, "Elle est fermée à clé. Une vitre, ça se casse.")
+		Net.notify(peer, "Elle est fermée à clé.")
 		return
 	if not stores.has(key):
 		stores[key] = []
@@ -2363,6 +2460,8 @@ func open_store(peer: int, key: int) -> void:
 	if fouilles.has(key):
 		for e: Dictionary in stores[key]:
 			vus[int(e["uid"])] = true
+	if key >= Layout.CORPS:
+		Hygiene.stain(pdata["corps"], pdata["items"], Hygiene.SANG_FOUILLE)    # on ne retourne pas un cadavre sans s'en mettre sur les mains
 	_sessions[peer] = {"key": key, "t": -Containers.OUVERTURE, "vus": vus}
 	_show(peer, pdata)    # les autres le voient penché sur le meuble, porte ouverte
 	noise(pos, float(Containers.MEUBLES[m["genre"]]["bruit"]) * Traits.factor(pdata["profil"], "bruit"))
@@ -2816,6 +2915,7 @@ func _mood_context(peer: int, pdata: Dictionary) -> Dictionary:
 		"morts": _zombies_near(pos, MORTS_PRES), "corps": _corpses_near(pos, CORPS_PRES),
 		"noir": Net.states.has(peer) and _gropes(peer) and not pdata["dort"],
 		"sang": Body.bleeding(pdata["corps"]), "seul": not compagnie, "compagnie": compagnie,
+		"sale": Hygiene.gloom_level(pdata["corps"]),
 		"pluie": meteo == "pluie" and not dedans, "dedans": dedans, "feu": feu,
 		"musique": officielle and _hears_radio(peer), "lecture": str(pdata.get("lit", "")) != "",
 		"dort": pdata["dort"], "lit_sec": pdata["dort"] and dedans and float(pdata["corps"]["mouille"]) < 0.15 and _near_furniture(pos, "lit"),

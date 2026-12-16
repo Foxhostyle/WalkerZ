@@ -64,6 +64,9 @@ extends Node
 ##                  table poussée l'emporte ; cuisinière à gaz (marche sans courant, jusqu'à la
 ##                  bouteille vide) et électrique (seulement avec du courant) ; poêle et pompe
 ##                  qu'on ne traverse plus et que les chemins contournent
+##   cuisine-suite : après un vrai redémarrage de l'hôte : la bouteille de gaz vidée l'est restée ;
+##                  chez un joueur qui a rejoint : la cuisinière ne chauffe plus, il pose sur la table,
+##                  reprend, pose une planche contre la porte, la cloue et l'arrache
 ## Les scénarios qui s'appuient sur la logique de l'hôte (tous sauf objets et persistance)
 ## ne se lancent que chez l'hôte.
 
@@ -82,6 +85,7 @@ const Garden := preload("res://scripts/sim/garden.gd")
 const Provisions := preload("res://scripts/sim/provisions.gd")
 const Skills := preload("res://scripts/sim/skills.gd")
 const Mood := preload("res://scripts/sim/mood.gd")
+const Hygiene := preload("res://scripts/sim/hygiene.gd")
 const Recipes := preload("res://scripts/recipes.gd")
 const Physique := preload("res://scripts/sim/physique.gd")
 const Chute := preload("res://scripts/chute.gd")
@@ -206,6 +210,8 @@ func _ready() -> void:
 			await _foule()
 		"cuisine":
 			await _cuisine()
+		"cuisine-suite":
+			await _cuisine_suite()
 		"vue-chute":
 			await _vue_chute()
 		"vue-barrage":
@@ -435,12 +441,15 @@ func _combat() -> void:
 	_check("zombie tue a la batte", kill)
 	_check("son corps reste a terre", pop.actors.has(int(z["id"])) and z["mode"] == "dead")
 	_check("annonce de sa mort", _actor_events.has([int(z["id"]), "meurt"]))
+	var sur_soi: Dictionary = Net.server.players[Net.my_name]["corps"]
+	_check("on ne sort pas propre d'un combat a la batte (du sang sur soi)", float(sur_soi.get("souille", 0.0)) >= Hygiene.SANG_TUE)
 
 
 func _mort() -> void:
 	if not _host_only():
 		return
 	var pop = Net.server.pop
+	var server: Node = Net.server
 	_check("couteau ramasse", await _take("couteau"))
 	_check("eau ramassee", await _take("eau"))
 	_check("conserve ramassee", await _take("conserve"))
@@ -448,10 +457,17 @@ func _mort() -> void:
 	var sac := int(_item("sac_ecole")["uid"])
 	var eau := int(_item("eau")["uid"])
 	var conserve := int(_item("conserve")["uid"])
+	var couteau := int(_item("couteau")["uid"])
 	Net.request_move(eau, "poche", 0, 0, false, sac, 0)
 	await _wait(0.3)
 	_check("eau dans le sac", int(_item("eau")["dans"]) == sac)
+	Net.request_move(conserve, "poche", 0, 0, false, Grid.PANTALON, 1)
+	Net.request_move(couteau, "main", 0, 0, false)
+	await _wait(0.3)
+	_check("la conserve dans le pantalon, le couteau en main", _item("conserve")["slot"] == "poche" and int(_item("conserve")["dans"]) == Grid.PANTALON and _item("couteau")["slot"] == "main")
 	_goto(Vector3(0, 0.2, 0))
+	# Le mal des morts l'a déjà pris : ce corps-là se relèvera, quoi qu'il arrive pendant le combat.
+	server.players[Net.my_name]["corps"]["infection"] = 5.0
 	var z: Dictionary = pop.spawn_zombie(Vector3(6, 0, 0), 0.0)
 	var t := 0.0
 	while Net.health > 0 and t < 60.0:
@@ -460,33 +476,95 @@ func _mort() -> void:
 		if int(t * 5.0) % 25 == 5:
 			Net.server.noise(_me().global_position, 20.0)    # qu'il vienne, même s'il regardait ailleurs
 	_check("tue par le zombie", Net.health <= 0)
+	var la := _me().global_position
 	await _wait(0.5)
 	_check("annonce de la mort a tous", Net.players[Net.my_id()]["dead"] == true)
 	_check("une cause est donnee", _death_text != "")
 	_check("inventaire vide", Net.inventory.is_empty())
-	var au_sol := 0
-	for id in Net.world_items:
-		if (Net.world_items[id]["pos"] as Vector3).distance_to(_me().global_position) < 3.0:
-			au_sol += 1
-	_check("les objets sont tombes au sol (%d)" % au_sol, au_sol >= 3)
-	var dans_le_sac: Array = Net.world_items.get(sac, {}).get("etat", {}).get("contenu", [])
-	_check("le sac est tombe avec l'eau dedans", dans_le_sac.size() == 1 and int(dans_le_sac[0]["uid"]) == eau and not Net.world_items.has(eau))
-	_check("la conserve, qui etait dans le pantalon, est tombee a part", Net.world_items.has(conserve))
+	_check("le couteau lui a echappe des mains", Net.world_items.has(couteau) and (Net.world_items[couteau]["pos"] as Vector3).distance_to(la) < 3.0)
+	_check("ni le sac ni la conserve ne sont au sol", not Net.world_items.has(sac) and not Net.world_items.has(conserve) and not Net.world_items.has(eau))
 	var corps := {}
 	for id in pop.actors:
 		if pop.actors[id].get("nom", "") == Net.my_name:
 			corps = pop.actors[id]
 	_check("le corps du joueur reste la", not corps.is_empty() and corps["mode"] == "dead")
+	_check("atteint par le mal des morts, il se relevera", not corps.is_empty() and float(corps["leve"]) > 0.0)
 	pop.hurt_zombie(int(z["id"]), 1000.0)
 	Net.request_respawn()
 	await _wait(0.6)
 	_check("revenu en vie", Net.health == 100 and Net.players[Net.my_id()]["dead"] == false)
 	_check("arrive par le bout de la rue", absf(_me().global_position.x) > 45.0)
-	if not corps.is_empty():
-		corps["leve"] = 2.0
-		await _wait(1.5)
-		_check("l'ancien corps s'est releve", corps["kind"] == "zombie" and corps["mode"] != "dead")
-		_check("annonce : il se releve", _actor_events.has([int(corps["id"]), "releve"]))
+	if corps.is_empty():
+		return
+	# Le nouveau venu fouille l'ancien corps : tout ce qu'il portait est resté sur lui.
+	var cle := Layout.CORPS + int(corps["id"])
+	var gisant: Vector3 = corps["pos"]
+	var sur_lui := await _ouvrir_la(cle, Vector3(gisant.x - 0.9, 0.2, gisant.z))
+	_check("le corps d'un joueur se fouille", int(Net.store.get("key", -1)) == cle and Net.store.get("genre", "") == "depouille")
+	var e_sac := _stored("sac_ecole")
+	var dans_le_sac: Array = e_sac.get("etat", {}).get("contenu", [])
+	_check("il a encore son sac, l'eau dedans", dans_le_sac.size() == 1 and int(dans_le_sac[0]["uid"]) == eau)
+	_check("et la conserve dans sa poche (%d objets sur lui)" % sur_lui.size(), int(_stored("conserve").get("uid", -1)) == conserve and int(_stored("conserve").get("poche", -1)) == 1)
+	Net.request("store_take", [sac, "auto", 0, 0, false, Grid.PANTALON, 0])
+	await _wait(0.5)
+	_check("on reprend le sac avec ce qu'il contient", _item("sac_ecole").get("slot", "") == "porte" and int(_item("eau").get("dans", -1)) == sac)
+	await _fermer()
+	corps["leve"] = 2.0
+	await _wait(1.5)
+	_check("l'ancien corps s'est releve", corps["kind"] == "zombie" and corps["mode"] != "dead")
+	_check("annonce : il se releve", _actor_events.has([int(corps["id"]), "releve"]))
+	Net.request("open_store", [cle])
+	await _wait(0.4)
+	_check("debout, il ne se fouille plus", int(Net.store.get("key", -1)) != cle)
+	pop.hurt_zombie(int(corps["id"]), 1000.0)
+	await _wait(0.3)
+
+	# Seconde mort, sans morsure : vidé de son sang. Le corps reste, se fouille, et ne se relève pas.
+	_goto(Vector3(3.0, 0.2, 4.0))
+	await _wait(0.3)
+	var moi: Dictionary = server.players[Net.my_name]
+	Wounds.add(moi["corps"], "cou", "laceration", 1.0, moi["profil"])
+	moi["hp"] = 0.4
+	server.time_factor = 240.0
+	_death_text = ""
+	var mort := await _jusqua(func() -> bool: return Net.health <= 0, 20.0)
+	server.time_factor = 1.0
+	await _wait(0.5)
+	_check("mort d'hemorragie (« %s »)" % _death_text, mort and _death_text == Body.death_text("hemorragie"))
+	var second := {}
+	for id in pop.actors:
+		if pop.actors[id].get("nom", "") == Net.my_name and int(id) != int(corps["id"]):
+			second = pop.actors[id]
+	_check("il laisse un corps, lui aussi", not second.is_empty() and second["mode"] == "dead" and second.get("joueur", false))
+	_check("sans le mal des morts, ce corps ne se relevera pas", not second.is_empty() and float(second["leve"]) <= 0.0)
+	_check("l'annonce de sa mort est arrivee", _actor_events.has([int(second.get("id", -1)), "meurt"]))
+	Net.request_respawn()
+	await _wait(0.6)
+	if second.is_empty():
+		return
+	var cle2 := Layout.CORPS + int(second["id"])
+	var ou: Vector3 = second["pos"]
+	await _ouvrir_la(cle2, Vector3(ou.x - 0.9, 0.2, ou.z))
+	_check("le sac repris est sur le second corps, l'eau toujours dedans", int(_stored("sac_ecole").get("uid", -1)) == sac and (_stored("sac_ecole").get("etat", {}).get("contenu", []) as Array).size() == 1)
+	await _fermer()
+	server.time_factor = 240.0
+	await _wait(1.5)
+	server.time_factor = 1.0
+	_check("des heures plus tard, il git toujours", second["kind"] == "civil" and second["mode"] == "dead")
+	server.save()
+	_check("la sauvegarde garde ce que le corps porte", (server.stores.get(cle2, []) as Array).size() >= 1)
+
+	# Le premier corps, relevé puis abattu, finit par pourrir : ce qu'il portait encore reste par terre.
+	var premier := int(corps["id"])
+	_check("le premier corps, abattu, porte encore la conserve", (server.stores.get(cle, []) as Array).any(func(e: Dictionary) -> bool: return int(e["uid"]) == conserve))
+	corps["pourrit"] = 30.0
+	server.time_factor = 240.0
+	var parti := await _jusqua(func() -> bool: return not pop.actors.has(premier), 15.0)
+	server.time_factor = 1.0
+	await _wait(0.4)
+	_check("il a fini par disparaitre", parti)
+	_check("ce qu'il portait est reste par terre, la ou il gisait", Net.world_items.has(conserve) and (Net.world_items[conserve]["pos"] as Vector3).distance_to(corps["pos"]) < 2.0)
+	_check("et l'hote ne garde plus rien pour lui", not server.stores.has(cle))
 
 
 func _poursuite() -> void:
@@ -708,6 +786,82 @@ func _corps() -> void:
 	Net.request_use(int(_item("bandage")["uid"]))
 	await _wait(0.3)
 	_check("le bandage arrete ou ralentit le saignement", _item("bandage").is_empty())
+	await _toilette(evier)
+
+
+## Se laver : le sang et la crasse sur soi et sur le linge, dits en mots ; la bouteille, le
+## robinet tant qu'il coule, le savon.
+func _toilette(evier: Vector3) -> void:
+	var server: Node = Net.server
+	var moi: Dictionary = server.players[Net.my_name]
+	var corps: Dictionary = moi["corps"]
+	Net.world.hud.inventory.close()
+	_donner("pull")
+	await _wait(0.2)
+	Net.request_move(int(_item("pull")["uid"]), "porte", 0, 0, false)
+	await _wait(0.3)
+	_check("un pull sur le dos", _item("pull").get("slot", "") == "porte")
+	var propre := Hygiene.infection_factor(corps)
+	Hygiene.stain(corps, moi["items"], 0.9)
+	corps["crasse"] = 0.6
+	server._send_status(1)
+	await _wait(0.6)
+	var etat: String = Net.world.hud._state.text
+	_check("couvert de sang : l'ecran le dit, en mots", etat.contains("couvert de sang") and etat.contains("Tes vêtements"))
+	_check("le pull porte la tache (« %s »)" % Items.label("pull", _item("pull")["etat"]), Items.label("pull", _item("pull")["etat"]).contains("sang"))
+	_check("une plaie s'infecterait plus souvent (%.1f fois)" % (Hygiene.infection_factor(corps) / propre), Hygiene.infection_factor(corps) > propre * 2.0)
+	_check("et le moral en prend un coup", int(server._mood_context(1, moi)["sale"]) == 2)
+	# Loin de l'eau, avec la bouteille : on se rince, le linge reste taché.
+	var seuil := Layout.doorstep(Layout.building(Layout.PLAYER_HOME), -1.2)
+	_goto(Vector3(seuil.x, 0.2, seuil.z))
+	await _wait(0.3)
+	var gorgees := Items.quantity("eau", _item("eau")["etat"])
+	var linge := float(_item("pull")["etat"]["souille"])
+	_notices.clear()
+	Net.request("wash")
+	await _wait(0.3)
+	_check("a la bouteille : deux gorgees y passent, on se rince", Items.quantity("eau", _item("eau")["etat"]) == gorgees - Provisions.TOILETTE_GORGEES and float(corps["souille"]) < 0.5 and _noticed("Tu te rinces"))
+	_check("le pull, lui, reste tache", is_equal_approx(float(_item("pull")["etat"]["souille"]), linge))
+	# À l'évier : F remplit d'abord la bouteille ; plus rien à remplir, F lave, linge compris.
+	_goto(Vector3(evier.x + 0.3, 0.2, evier.z + 1.2))
+	await _wait(0.3)
+	var vise := await _aim(evier)
+	_check("l'ecran propose de s'y laver", (Net.world.hud._prompt.text as String).contains("se laver"))
+	Hygiene.stain(corps, moi["items"], 0.5)
+	_me()._interact(vise, true)
+	await _wait(0.3)
+	_check("F : la bouteille d'abord", Items.quantity("eau", _item("eau")["etat"]) == int(Items.TYPES["eau"]["q"]))
+	var avant := float(corps["souille"])
+	corps["mouille"] = 0.0
+	_me()._interact(vise, true)
+	await _wait(0.3)
+	_check("F encore : on se rince au robinet, le linge avec, et l'on en sort mouille", float(corps["souille"]) < avant * 0.6 and float(_item("pull")["etat"].get("souille", 0.0)) < linge and float(corps["mouille"]) >= Hygiene.TREMPE)
+	_check("la bouteille est restee pleine", Items.quantity("eau", _item("eau")["etat"]) == int(Items.TYPES["eau"]["q"]))
+	# Avec du savon : propre pour de bon.
+	_donner("savon")
+	await _wait(0.2)
+	corps["peine"] = 40.0
+	Hygiene.stain(corps, moi["items"], 0.6)
+	_notices.clear()
+	_me()._interact(vise, true)
+	await _wait(0.6)
+	_check("au savon : plus rien sur la peau ni sur le pull", float(corps["souille"]) < 0.02 and float(corps["crasse"]) < 0.02 and float(_item("pull")["etat"].get("souille", 0.0)) < 0.02 and _noticed("Tu te laves"))
+	_check("le savon s'use, et ca fait du bien", Items.quantity("savon", _item("savon")["etat"]) == int(Items.TYPES["savon"]["q"]) - 1 and float(corps["peine"]) < 40.0 - Mood.TOILETTE + 1.0)
+	_check("l'ecran ne parle plus de sang", not (Net.world.hud._state.text as String).contains("sang sur") and not (Net.world.hud._state.text as String).contains("couvert de sang"))
+	_check("le risque est revenu a ce qu'il etait", is_equal_approx(Hygiene.infection_factor(corps), 1.0) and int(server._mood_context(1, moi)["sale"]) == 0)
+	# L'eau coupée : le robinet ne lave plus ; reste la bouteille, puis plus rien.
+	server.flags["eau"] = false
+	Hygiene.stain(corps, moi["items"], 0.6)
+	Net.request("wash")
+	await _wait(0.3)
+	_check("eau coupee : c'est la bouteille qui y passe, et le pull reste tache", Items.quantity("eau", _item("eau")["etat"]) == int(Items.TYPES["eau"]["q"]) - Provisions.TOILETTE_GORGEES and float(_item("pull")["etat"].get("souille", 0.0)) > 0.3)
+	Net.request("wash")
+	await _wait(0.3)
+	_notices.clear()
+	Net.request("wash")
+	await _wait(0.3)
+	_check("plus d'eau du tout : on ne se lave pas", _noticed("Il te faut de l'eau."))
+	server.flags["eau"] = true
 
 
 func _animal() -> void:
@@ -3181,18 +3335,39 @@ func _autonomie() -> void:
 	await _wait(0.3)
 	_check("emincer une carotte et un chou : trois parts de legumes", _count("legumes") == 3)
 	var parts := Net.inventory.filter(func(it: Dictionary) -> bool: return it["type"] == "legumes")
+	var pot := int(_item("casserole_eau")["uid"])
 	Net.request("craft", [[int(parts[0]["uid"]), int(parts[1]["uid"]), int(_item("casserole_eau")["uid"])], "tourner"])
 	await _wait(0.4)
 	var soupe := _item("soupe")
 	_check("la soupe : deux parts et la casserole d'eau, pres du feu", not soupe.is_empty() and _crafts.back() == [true, "soupe"] and _count("legumes") == 1)
-	_check("la casserole est vide, et reste", _item("casserole_eau").is_empty() and not _item("casserole").is_empty())
+	_check("la soupe est dans la casserole meme : ni casserole d'eau, ni casserole vide a cote", _item("casserole_eau").is_empty() and _item("casserole").is_empty() and int(soupe.get("uid", -1)) == pot)
+	_check("elle s'appelle comme elle est (« %s »)" % Items.nom("soupe"), Items.nom("soupe").contains("Casserole"))
 	var bols := int(soupe["etat"]["q"])     # trois, plus ou moins selon le savoir-faire de qui cuisine
 	corps["faim"] = 20.0
 	corps["soif"] = 40.0
+	corps.erase("crasse")      # des jours ont passé au potager : la crasse et la peine ne sont pas le sujet ici
+	corps["peine"] = 0.0
 	Net.request_use(int(soupe["uid"]))
 	await _wait(0.3)
 	_check("un bol de soupe chaude remonte le moral", _noticed("Un repas chaud"))
 	_check("un bol nourrit et desaltere mieux que les legumes crus (%.0f, %.0f)" % [float(corps["faim"]), float(corps["soif"])], float(corps["faim"]) >= 38.0 and float(corps["soif"]) >= 52.0 and bols >= 2 and int(_item("soupe")["etat"]["q"]) == bols - 1)
+	# On finit la casserole, part après part : à la dernière, elle est vide et ressert.
+	for n in bols - 1:
+		corps["faim"] = 20.0
+		Net.request_use(pot)
+		await _wait(0.3)
+	var rendue := Grid.find(Net.inventory, pot)
+	_check("la derniere part mangee, il reste la casserole vide", _item("soupe").is_empty() and rendue.get("type", "") == "casserole" and _count("casserole") == 1)
+	# Une soupe oubliée tourne : on ne la mange pas pour ravoir la casserole, on la rince à la pompe.
+	rendue["type"] = "soupe"
+	rendue["etat"] = {"q": 2, "frais": server.time - Clock.HOUR}
+	_check("une soupe tournee, a la pompe : jetee, la casserole rincee et remplie", server._fill(rendue, "puits") and rendue["type"] == "casserole_eau" and str(rendue["etat"].get("eau", "")) == "puits")
+	rendue["type"] = "soupe"
+	rendue["etat"] = {"q": 2, "frais": server.time + Clock.HOUR}
+	_check("une bonne soupe, elle, ne se noie pas", not server._fill(rendue, "puits") and rendue["type"] == "soupe")
+	rendue["type"] = "casserole"
+	rendue["etat"] = {}
+	server._send_status(1)
 	_donner("viande")
 	_donner("sel")
 	await _wait(0.2)
@@ -3310,6 +3485,14 @@ func _autonomie() -> void:
 	Net.request("use_placed", [_find("pompe_main")])
 	await _wait(0.3)
 	_check("et remplit une bouteille d'eau de puits", _item("eau").get("etat", {}).get("eau", "") == "puits")
+	# On s'y lave, sans savon : l'eau seule rince, sans venir à bout de tout.
+	corps["souille"] = 0.9
+	corps["crasse"] = 0.5
+	_notices.clear()
+	_me()._interact({"kind": "item", "id": _find("pompe_main")}, true)    # F devant la pompe
+	await _wait(0.3)
+	_check("F a la pompe : on se rince, il faudrait du savon", float(corps["souille"]) < 0.5 and float(corps["souille"]) > 0.2 and _noticed("il faudrait du savon"))
+	_check("la bouteille n'y est pas passee", Items.quantity("eau", _item("eau")["etat"]) == int(Items.TYPES["eau"]["q"]))
 	# Le poêle d'une maison du lotissement.
 	var poele := {}
 	for id in Net.world_items:
@@ -3713,6 +3896,141 @@ func _cuisine() -> void:
 		_check("%s : il se vise toujours" % type, vise.get("kind", "") == "item")
 	_goto(Layout.standing_spot(home, 1) + Vector3(0, 0.2, 0))
 	await _wait(0.5)
+
+	# 4. Pour la suite (cuisine-suite) : dans la maison à la bouteille vide, de quoi cuire, poser
+	# et clouer, laissé par terre devant la cuisinière. Puis on sauvegarde.
+	var devant := _devant_meuble(gaz["b"], gaz["f"], 1.0)
+	var k := 0
+	for lot: Array in [["casserole_eau", {"eau": "riviere"}], ["conserve", {}], ["planche", {}], ["marteau", {}], ["clous", {}]]:
+		var etat: Dictionary = Items.new_state(lot[0], srv.time)
+		etat.merge(lot[1], true)
+		srv._add_world_item(srv.next_id, lot[0], Vector3(devant.x + 0.25 * (k - 2), 0.1, devant.z + 0.25 * (k % 2)), etat)
+		srv.next_id += 1
+		k += 1
+	srv.save()
+	var relu: Variant = str_to_var(FileAccess.get_file_as_string(srv.save_file))
+	_check("la sauvegarde ecrite retient la bouteille vide", int(((relu as Dictionary).get("autonomie", {}) as Dictionary).get("cuissons", {}).get(gid, -1)) == bouteille)
+
+
+## Après un vrai redémarrage de l'hôte (sauvegarde de « cuisine »). Chez l'hôte : la bouteille
+## de gaz vidée l'est restée. Chez un joueur qui a rejoint : la même cuisinière ne chauffe plus,
+## et il pose sur la table, pose une planche, la cloue et l'arrache, par ses seules demandes.
+func _cuisine_suite() -> void:
+	# La maison se retrouve par ce qu'on y a laissé : une casserole d'eau de rivière.
+	var marque := -1
+	for id in Net.world_items:
+		var def: Dictionary = Net.world_items[id]
+		if def["type"] == "casserole_eau" and def.get("etat", {}).get("eau", "") == "riviere" and not Layout.building_at(def["pos"]).is_empty():
+			marque = id
+	_check("ce qu'on avait laisse devant la cuisiniere y est toujours", marque >= 0)
+	if marque < 0:
+		return
+	var b := Layout.building_at(Net.world_items[marque]["pos"])
+	var bid := int(b["id"])
+	var four := {}
+	var table := {}
+	var cle := -1
+	var meubles := Layout.furniture(b)
+	for i in meubles.size():
+		if Containers.genre(meubles[i]) == "cuisiniere":
+			four = meubles[i]
+		elif cle < 0 and meubles[i]["type"] == "table" and Containers.has_top(meubles[i]):
+			cle = Layout.store_key(bid, i)
+			table = Net.furniture_now(cle)["f"]
+	_check("la maison a sa cuisiniere et une table", not four.is_empty() and cle >= 0)
+	if four.is_empty() or cle < 0:
+		return
+	if Net.server != null:
+		var srv: Node = Net.server
+		srv.time_factor = 0.0
+		srv.flags["courant"] = false
+		srv.flags["alimentes"] = []
+		var bouteille := Provisions.cooker_bottle(bid, srv.graine)
+		_check("c'est bien une cuisiniere a gaz", Provisions.cooker_kind(bid, srv.graine) == "gaz")
+		_check("hote relance : la bouteille videe l'est restee (%d cuissons sur %d)" % [int(srv.autonomie.cuissons.get(bid, 0)), bouteille], int(srv.autonomie.cuissons.get(bid, 0)) == bouteille)
+		_goto(_devant_meuble(b, four))
+		await _wait(0.5)
+		_notices.clear()
+		_check("l'eau n'y bout toujours pas", not await _bouillir())
+		_check("et on se dit pourquoi", _noticed("bouteille de gaz est vide"))
+		return
+
+	# Chez celui qui a rejoint : tout passe par des demandes à l'hôte.
+	_check("on n'est pas l'hote", Net.server == null)
+	var pos: Vector3 = Net.world_items[marque]["pos"]
+	_goto(Vector3(pos.x, 0.2, pos.z))
+	await _wait(0.5)
+	var ramasse := true
+	for type: String in ["casserole_eau", "conserve", "marteau", "clous"]:
+		var id := marque if type == "casserole_eau" else _find(type)
+		Net.request_pickup(id)
+		await _wait(0.4)
+		ramasse = ramasse and not _item(type).is_empty()
+	_check("le joueur qui a rejoint ramasse ce qui traine", ramasse)
+	# La cuisinière à gaz vidée par l'hôte avant son redémarrage : rien n'y cuit.
+	_goto(_devant_meuble(b, four))
+	await _wait(0.4)
+	_notices.clear()
+	Net.request("craft", [[int(_item("casserole_eau")["uid"])], "tourner"])
+	await _wait(0.8)
+	_check("la bouteille de gaz est restee vide : l'eau ne bout pas", _item("casserole_eau").get("etat", {}).get("eau", "") == "riviere")
+	_check("et l'hote dit pourquoi", _noticed("bouteille de gaz est vide"))
+	Net.request_drop(int(_item("casserole_eau")["uid"]))
+	await _wait(0.4)
+
+	# Poser sur la table, là où l'on regarde ; reprendre.
+	_goto(_devant_meuble(b, table))
+	await _wait(0.4)
+	await _ranger("marteau")     # ramassé, il est resté dans une main : c'est la boîte qu'on veut poser
+	await _en_main("conserve")
+	_check("la boite en main, le marteau en poche", _slot("conserve") == "main" and _slot("marteau") == "poche")
+	var boite := int(_item("conserve")["uid"])
+	var haut: float = (table["pos"] as Vector3).y + (table["size"] as Vector3).y / 2.0
+	var point := Vector3((table["pos"] as Vector3).x, haut, (table["pos"] as Vector3).z)
+	var vise: Dictionary = await _aim(point)
+	await _wait(0.2)
+	_check("la table s'offre a qui tient une boite (%s)" % (Net.world.hud._prompt as Label).text, vise.get("kind", "") == "furniture" and (Net.world.hud._prompt as Label).text.contains("[F] Poser dessus"))
+	_me()._interact(vise, true)
+	await _wait(0.6)
+	var posee: Dictionary = Net.world_items.get(boite, {})
+	_check("[F] : la boite est sur la table, chez lui comme chez l'hote", _item("conserve").is_empty() and not posee.is_empty() and Containers.on_top(table, posee["pos"]))
+	_check("elle a son corps sur le plateau", Net.world._item_nodes.has(boite) and absf((Net.world._item_nodes[boite] as Node3D).global_position.y - haut) < 0.3)
+	if not posee.is_empty():
+		Net.request_pickup(boite)
+		await _wait(0.6)
+		_check("il la reprend", not _item("conserve").is_empty() and not Net.world_items.has(boite))
+
+	# Poser une planche contre la porte, la clouer marteau en main, l'arracher.
+	await _ranger("conserve")
+	await _ranger("marteau")
+	if Net.doors[bid]["open"]:
+		_goto(Layout.doorstep(b, -1.2) + Vector3(0, 0.2, 0))
+		await _wait(0.3)
+		Net.request("toggle_door", [bid])
+		await _wait(0.5)
+	var planche := _find("planche")
+	var pp: Vector3 = Net.world_items[planche]["pos"] if planche >= 0 else Vector3.ZERO
+	_goto(Vector3(pp.x, 0.2, pp.z))
+	await _wait(0.3)
+	Net.request_pickup(planche)
+	await _wait(0.5)
+	_check("la planche se prend a deux mains", _slot("planche") == "main")
+	_goto(Layout.doorstep(b, -1.2) + Vector3(0, 0.2, 0))
+	await _wait(0.4)
+	Net.request("board", ["porte", bid])
+	await _wait(0.6)
+	_check("posee contre la porte fermee : elle quitte les mains", _item("planche").is_empty() and Windows.leaning(Net.doors[bid]) == 1 and int(Net.doors[bid]["planches"]) == 0)
+	_check("marteau en main", await _prendre_en_main("marteau"))
+	var clous := await _clouer("porte", bid)
+	_check("clouee par le joueur qui a rejoint (%d clous)" % clous, clous >= Windows.CLOUS_PAR_PLANCHE and int(Net.doors[bid]["planches"]) == 1 and Windows.leaning(Net.doors[bid]) == 0)
+	_notices.clear()
+	Net.request("toggle_door", [bid])
+	await _wait(0.5)
+	_check("la porte clouee ne s'ouvre plus", Net.doors[bid]["open"] == false and _noticed("barricadée"))
+	var duree := await _arracher("porte", bid, 14.0)
+	_check("il arrache les clous un a un, marteau en main (%.1f s)" % duree, duree > 0.0 and int(Net.doors[bid]["planches"]) == 0)
+	await _wait(0.4)
+	_check("la planche lui revient", _planches_la() >= 1)
 
 
 func _foule() -> void:
@@ -4185,6 +4503,35 @@ func _mains() -> void:
 	await _wait(0.3)
 	_check("plus rien a declouer : rien ne se passe", int(_fen_etat(w)["planches"]) == 0 and _planches_la() == planches + 1)
 
+	# Le pied-de-biche : une arme, et l'outil fait pour les clous. Même planche, bien plus vite.
+	var au_marteau := secondes
+	_donner("pied_de_biche")
+	await _wait(0.3)
+	Net.request_drop(int(_item("marteau")["uid"]))
+	await _wait(0.4)
+	_check("pied-de-biche en main : c'est avec lui qu'on frappe", await _prendre_en_main("pied_de_biche") and Net.players[Net.my_id()]["weapon"] == "pied_de_biche")
+	server._window_state(idw)["planches"] = 1
+	server._window_changed(idw)
+	await _aim((w["pos"] as Vector3) + Vector3(0, 1.5, 0))
+	await _wait(0.3)
+	_check("devant la planche clouee, l'ecran propose d'arracher", (Net.world.hud._prompt.text as String).contains("Arracher"))
+	await _wait(Windows.pry_delay("marteau", 1.6))
+	planches = _planches_la()
+	secondes = await _arracher("fenetre", idw)
+	_check("au pied-de-biche la planche vient bien plus vite (%.1f s contre %.1f)" % [secondes, au_marteau], secondes > 0.0 and secondes < au_marteau * 0.75 and int(_fen_etat(w)["planches"]) == 0 and _planches_la() == planches + 1)
+	# Lâché puis repris pendant qu'il glisse encore à sa place : l'habillage de la chute s'arrête net.
+	var levier := int(_item("pied_de_biche")["uid"])
+	Net.request_drop(levier)
+	var glisse := await _jusqua(func() -> bool: return Net.world.is_falling(levier) and Net.world._tombes[levier].has("fin"), 4.0)
+	Net.request_pickup(levier)
+	await _wait(0.5)
+	_check("repris en pleine glissade : il est dans les mains, plus rien ne tombe", glisse and not _item("pied_de_biche").is_empty() and not Net.world.is_falling(levier))
+	Net.request_drop(levier)
+	await _wait(0.1)
+	Net.request_pickup(levier)
+	await _wait(0.5)
+	_check("repris en pleine chute, aussi", not _item("pied_de_biche").is_empty() and not Net.world.is_falling(levier))
+
 	# Le chemin des morts : porte fermée, fenêtre du pignon brisée de l'autre côté.
 	var a := _fen("ouest")
 	var ida := int(a["id"])
@@ -4373,6 +4720,56 @@ func _finitions() -> void:
 		_notices.clear()
 		await _ouvrir_la(fermee, _contre(auto), false)
 		_check("fermee a cle : elle ne s'ouvre pas", int(Net.store.get("key", -1)) != fermee and _noticed("fermée à clé"))
+		# Une autre, fermée aussi, forcée au pied-de-biche : plus long, bien moins bruyant.
+		var autre := -1
+		for key: int in Layout.vehicles():
+			if key != fermee and Layout.vehicles()[key]["type"] == "voiture" and Containers.car_locked("voiture", key, server.graine):
+				autre = key
+				break
+		_check("une seconde voiture fermee", autre >= 0)
+		if autre >= 0:
+			var auto2: Dictionary = Layout.vehicles()[autre]
+			_goto(_contre(auto2))
+			await _wait(0.3)
+			Net.request("force_car", [autre])
+			await _wait(0.3)
+			_check("sans levier en main, on ne force rien", not server.cars.has(autre) and int(server._forces.get(autre, 0)) == 0)
+			_donner("pied_de_biche")
+			await _wait(0.3)
+			await _prendre_en_main("pied_de_biche")
+			await _aim((auto2["pos"] as Vector3) + Vector3(0, 0.3, 0))
+			await _wait(0.2)
+			_check("l'ecran propose de forcer la portiere", (Net.world.hud._prompt.text as String).contains("Forcer la portière"))
+			var temoin := _mort_simple((auto2["pos"] as Vector3) + Vector3(18.0, 0.0, 0.0), 100.0)
+			await _wait(0.8)
+			var n_temoin: Node = Net.world.actor_node(int(temoin["id"]))
+			_events.clear()
+			await _wait(Containers.lever_delay("pied_de_biche", 1.6))
+			Net.request("force_car", [autre])
+			Net.request("force_car", [autre])
+			await _wait(0.3)
+			_check("un effort a la fois : elle resiste encore", int(server._forces.get(autre, 0)) == 1 and not server.cars.has(autre) and _events.has("force"))
+			var t0 := Time.get_ticks_msec()
+			while not server.cars.has(autre) and Time.get_ticks_msec() - t0 < 14000:
+				_me()._lever_work(autre)    # la touche tenue : l'hôte donne la cadence
+				await _wait(0.2)
+			var duree := float(Time.get_ticks_msec() - t0) / 1000.0
+			_check("la serrure cede au bout de quelques efforts (%.1f s)" % duree, server.cars.has(autre) and duree >= Containers.lever_delay("pied_de_biche", 0.5) * 2.0 and _noticed("La serrure cède"))
+			_check("personne n'a entendu a dix-huit metres", n_temoin != null and n_temoin._alert < 1.0 and not _events.has("vitre"))
+			if n_temoin != null:
+				n_temoin.hurt(999.0, _me().global_position, 0.0, moi, "tete")
+			await _ouvrir_la(autre, _contre(auto2))
+			_check("portiere forcee : on fouille la voiture", int(Net.store.get("key", -1)) == autre and Net.store.get("genre", "") == "voiture")
+			await _fermer()
+			_notices.clear()
+			await _wait(Containers.lever_delay("pied_de_biche", 1.6))
+			Net.request("force_car", [autre])
+			await _wait(0.3)
+			_check("deja ouverte : il n'y a plus rien a forcer", _noticed("Elle n'est pas fermée."))
+			Net.request_drop(int(_item("pied_de_biche")["uid"]))
+			await _wait(0.4)
+			_goto(_contre(auto))
+			await _wait(0.3)
 		var loin := _mort_simple((auto["pos"] as Vector3) + Vector3(18.0, 0.0, 0.0), 100.0)
 		await _wait(0.8)
 		var n_loin: Node = Net.world.actor_node(int(loin["id"]))

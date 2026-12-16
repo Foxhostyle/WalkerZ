@@ -175,7 +175,7 @@ func send_state(pos: Vector3, yaw: float, pitch: float, speed: float, crouch := 
 const REQUESTS := ["pickup", "move_item", "use_item", "drop_item", "attack", "respawn", "sleep", "tap",
 	"toggle_door", "craft", "use_placed", "use_furniture", "talk", "pet_stay", "light", "care", "uncare", "toggle_window", "climb_window",
 	"open_store", "close_store", "store_take", "store_put", "store_move", "read", "sip", "swap_hands", "unboard", "board", "nail", "put_on",
-	"push_furniture", "throw_item"]
+	"push_furniture", "throw_item", "force_car", "wash"]
 
 ## Rang d'un joueur parmi ceux qui sont là (0 pour le premier) : sert à ne pas faire
 ## apparaître deux joueurs au même endroit, les numéros du réseau étant tirés au hasard.

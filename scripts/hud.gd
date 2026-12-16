@@ -198,9 +198,9 @@ func show_target(target: Dictionary, asleep: bool) -> void:
 				"lit":
 					text = "[E] Regarder sous le lit" if target.get("accroupi", false) else "[E] Dormir"
 				"evier":
-					text = "[E] Fouiller sous l'évier" if target.get("accroupi", false) else "[E] Boire au robinet    [F] Remplir un récipient"
+					text = "[E] Fouiller sous l'évier" if target.get("accroupi", false) else "[E] Boire au robinet    [F] Remplir un récipient, se laver"
 				"riviere":
-					text = "[E] Boire à la rivière    [F] Remplir un récipient"
+					text = "[E] Boire à la rivière    [F] Remplir un récipient, se laver"
 				"cuve":
 					text = "[E] La cuve du réseau d'eau"
 				"generateur":
@@ -210,6 +210,9 @@ func show_target(target: Dictionary, asleep: bool) -> void:
 					var meuble: Dictionary = Layout.store_at(cle)
 					if not meuble.is_empty():
 						text = Containers.prompt(meuble["genre"])
+						var forcer := Containers.lever_prompt(meuble["genre"], Net.inventory)
+						if forcer != "":
+							text += "    " + forcer
 					# Une table, un comptoir : ce qu'on tient s'y pose.
 					if int(target.get("meuble", -1)) >= 0:
 						var en_main := not Grid.held(Net.inventory, "main").is_empty() or not Grid.held(Net.inventory, "main2").is_empty()

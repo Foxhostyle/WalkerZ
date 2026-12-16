@@ -172,6 +172,12 @@ echo "=== 33. La foule : douze morts au même point s'écartent, huit s'entassen
 seul foule --sans-habitants
 echo "=== 34. La table où l'on pose, la cuisinière à gaz ou électrique, le poêle et la pompe qu'on ne traverse plus ==="
 seul cuisine --sans-habitants
+echo "=== 35. Hôte relancé : la bouteille de gaz vidée l'est restée ==="
+jouer --host --name=Hote --save=user://test_cuisine.sav --test=cuisine-suite --sans-habitants
+echo "=== 36. Hôte relancé + client : celui qui rejoint pose sur la table, pose une planche, la cloue, l'arrache ; le gaz reste vide ==="
+demarrer_hote --host --name=Hote --save=user://test_cuisine.sav --sans-habitants
+jouer --join=127.0.0.1 --name=Ami --test=cuisine-suite
+arreter_hote
 
 rm -f "${XDG_DATA_HOME:-$HOME/.local/share}/godot/app_userdata/Walker Z"/test*.sav
 rm -rf "$tmp"

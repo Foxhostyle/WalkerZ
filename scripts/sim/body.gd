@@ -22,6 +22,7 @@ extends RefCounted
 const Traits := preload("res://scripts/traits.gd")
 const Wounds := preload("res://scripts/sim/wounds.gd")
 const Mood := preload("res://scripts/sim/mood.gd")
+const Hygiene := preload("res://scripts/sim/hygiene.gd")
 
 const HOUR := 3600.0
 const MAX_HP := 100.0
@@ -76,7 +77,7 @@ static func update(body: Dictionary, hp: float, dt: float, ctx: Dictionary) -> D
 	var plaies: Dictionary = Wounds.update(body, dt, {
 		"dort": dort, "profile": profile, "rng": rng, "mouille": body["mouille"],
 		"affaibli": float(body["faim"]) < 20.0 or float(body["soif"]) < 20.0,
-		"antibio": float(body["antibio"]) > 0.0})
+		"antibio": float(body["antibio"]) > 0.0, "salete": Hygiene.infection_factor(body)})
 	events.append_array(plaies["events"])
 	body["antidouleur"] = maxf(0.0, float(body.get("antidouleur", 0.0)) - dt)
 	var fievre: bool = stade >= 1 or float(body["rhume"]) > 0.0 or plaies["fievre"]
@@ -218,6 +219,18 @@ static func stage(body: Dictionary) -> int:
 	if inf < 66.0:
 		return 1
 	return 2
+
+
+## Vrai si ce corps, une fois mort, se relèvera : le mal des morts l'avait pris, ou une morsure
+## encore fraîche allait le lui donner (le sort se tire ici, comme il se serait tiré plus tard).
+## Mort de faim, de froid ou vidé de son sang sans être atteint, on reste mort.
+static func turns(body: Dictionary, profile: Dictionary, rng: RandomNumberGenerator) -> bool:
+	if stage(body) >= 0:
+		return true
+	for e: Dictionary in body.get("expo", []):
+		if rng != null and rng.randf() < float(e["chance"]) * Traits.factor(profile, "infection"):
+			return true
+	return false
 
 
 # --- Ce qui arrive au corps ---
@@ -477,6 +490,7 @@ static func describe(body: Dictionary, hp: float, precis: bool, profile: Diction
 	if (body["expo"] as Array).any(func(e: Dictionary) -> bool: return e.get("genre", "") != "griffure"):
 		out.append("La morsure te lance.")
 	out.append_array(Wounds.summary(body))
+	out.append_array(Hygiene.words(body))
 	out.append_array(Mood.words(body, profile))
 	if stage(body) >= 2:
 		out.append("Ta vue se trouble. Quelque chose ne va vraiment pas.")

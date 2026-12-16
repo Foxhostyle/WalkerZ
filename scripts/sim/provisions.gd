@@ -273,7 +273,7 @@ static func prompt(type: String, etat: Dictionary, t: float) -> String:
 		"collet_pose":
 			return "[E] Relever le collet"
 		"pompe_main":
-			return "[E] Pomper : boire, remplir"
+			return "[E] Pomper : boire, remplir    [F] Se laver"
 		"poele":
 			return "[E] Poêle à bois : %s" % stove_word(etat)
 	return ""

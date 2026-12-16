@@ -167,6 +167,12 @@ Stop-TestHost $h
 Invoke-Solo 'foule' @('--sans-habitants')
 "=== 34. La table ou l'on pose, la cuisiniere a gaz ou electrique, le poele et la pompe qu'on ne traverse plus ==="
 Invoke-Solo 'cuisine' @('--sans-habitants')
+"=== 35. Hote relance : la bouteille de gaz videe l'est restee ==="
+Invoke-Game @('--host', '--name=Hote', '--save=user://test_cuisine.sav', '--test=cuisine-suite', '--sans-habitants')
+"=== 36. Hote relance + client : celui qui rejoint pose sur la table, pose une planche, la cloue, l'arrache ; le gaz reste vide ==="
+$h = Start-TestHost @('--host', '--name=Hote', '--save=user://test_cuisine.sav', '--sans-habitants')
+Invoke-Game @('--join=127.0.0.1', '--name=Ami', '--test=cuisine-suite')
+Stop-TestHost $h
 
 Remove-Item "$env:APPDATA\Godot\app_userdata\Walker Z\test*.sav" -ErrorAction SilentlyContinue
 "=== Total des echecs : $total ==="

@@ -93,6 +93,10 @@ const MEUBLES := {
 	# Un corps au sol : ce qu'il a sur lui se tire à la première fouille (voir corpse_loot).
 	"corps": {"nom": "Corps", "invite": "le corps", "bruit": 2.0, "objets": [0, 0], "apres": true,
 		"poches": [{"nom": "Poches", "cases": Vector2i(2, 2)}, {"nom": "Sur lui", "cases": Vector2i(3, 2)}]},
+	# Le corps d'un joueur : il garde ce qu'il avait sur lui (voir strip), poches du pantalon comprises.
+	"depouille": {"nom": "Corps", "invite": "le corps", "bruit": 2.0, "objets": [0, 0], "apres": true,
+		"poches": [{"nom": "Poche gauche", "cases": Vector2i(1, 2)}, {"nom": "Poche droite", "cases": Vector2i(1, 2)},
+			{"nom": "Sur lui", "cases": Vector2i(6, 5)}]},
 }
 
 ## Comment chaque genre de meuble se montre ouvert (voir open_view) ; absent : rien ne bouge.
@@ -105,6 +109,13 @@ const OUVERTURES := {"placard": "portes", "armoire": "portes", "frigo": "porte",
 const VOITURE_FERMEE := 0.55
 const GENRES_VOITURE := ["voiture", "epave", "ambulance"]
 
+## Forcer une portière fermée à clé, plutôt que briser la vitre : il faut de quoi faire levier.
+## Chaque outil : les secondes que prend un effort. La tôle grince à chaque fois, bien moins loin
+## qu'une vitre qui casse ; au dernier effort la serrure cède.
+const LEVIERS := {"pied_de_biche": 1.6}
+const FORCE_EFFORTS := 4
+const BRUIT_FORCE := 9.0
+
 ## Ce qu'un mort avait sur lui, selon ce qu'il était : [au moins, au plus] objets, puis la table.
 const CORPS := {
 	"habitant": [[0, 2], [["telephone", 4], ["montre", 3], ["briquet", 3], ["allumettes", 1], ["barre", 2], ["lunettes", 2], ["bonnet", 1], ["piles", 1], ["livre", 1]]],
@@ -116,7 +127,7 @@ const CORPS := {
 	"commercant": [[0, 2], [["montre", 2], ["telephone", 3], ["briquet", 2], ["ouvre_boite", 1], ["barre", 2], ["ruban", 1]]],
 	# Arrivé par la route : il a marché longtemps avec ce qu'il avait pu emporter.
 	"voyageur": [[0, 2], [["bouteille", 3], ["eau", 1], ["barre", 2], ["briquet", 2], ["allumettes", 1], ["couteau", 1], ["bandes_sales", 2], ["tissu", 2], ["conserve", 1], ["piles", 1]]],
-	# Un joueur : ce qu'il portait est tombé autour de lui en mourant.
+	# Un joueur : ce qu'il portait est resté sur lui (voir strip), rien ne se tire au sort.
 	"joueur": [[0, 0], []],
 }
 ## Ce qu'était quelqu'un d'après l'endroit où il vivait ou travaillait (genre du bâtiment).
@@ -290,11 +301,76 @@ static func car_locked(g: String, key: int, graine: int) -> bool:
 	return rng.randf() < VOITURE_FERMEE
 
 
+## Vrai si cet objet fait levier sur une portière.
+static func levers(type: String) -> bool:
+	return LEVIERS.has(type)
+
+
+## Secondes entre deux efforts sur la portière avec cet outil. "adresse" : moins de 1, on va plus vite.
+static func lever_delay(outil: String, adresse := 1.0) -> float:
+	return float(LEVIERS.get(outil, 2.5)) * clampf(adresse, 0.5, 1.6)
+
+
+## Un effort de plus sur une portière qui en a déjà subi "deja". Renvoie {efforts, cede}.
+static func force_car(deja: int) -> Dictionary:
+	var n := maxi(0, deja) + 1
+	return {"efforts": n, "cede": n >= FORCE_EFFORTS}
+
+
+## Ce qu'on lit en plus devant une voiture garée, un levier en main ("" sinon). Celui qui vise
+## ne sait pas si elle est fermée : il le saura en essayant. "inv" : on n'y regarde que les mains.
+static func lever_prompt(g: String, inv: Array) -> String:
+	if g != "voiture":
+		return ""
+	for it: Dictionary in inv:
+		if Grid.MAINS.has(it.get("slot", "")) and levers(it["type"]):
+			return "[F] Forcer la portière (tenir)"
+	return ""
+
+
 ## Ce qu'était un mort : "joueur", sinon d'après le bâtiment d'où il venait ("" : la route).
 static func corpse_kind(batiment: String, joueur := false) -> String:
 	if joueur:
 		return "joueur"
 	return CORPS_DE.get(batiment, "voyageur")
+
+
+## Ce que devient ce que portait un joueur qui meurt. Ce qu'il tenait lui échappe des mains ;
+## le reste demeure sur lui : le contenu des poches du pantalon à sa place, les vêtements et le
+## sac avec ce qu'ils contiennent (etat["contenu"]). Ce qui ne tient pas sur le corps tombe aussi.
+## Renvoie {"corps": contenu du meuble « depouille », "tombe": objets de l'inventaire à poser au
+## sol}. Retire de "inv" ce que le corps garde ; ce qui tombe y reste, avec son contenu.
+static func strip(inv: Array) -> Dictionary:
+	var corps := []
+	var tombe := []
+	for it: Dictionary in inv.duplicate():
+		if not inv.has(it):
+			continue    # déjà emporté dans un sac ou une veste
+		var uid := int(it["uid"])
+		var spot := {}
+		if Grid.MAINS.has(it["slot"]):
+			tombe.append(it)
+			continue
+		if it["slot"] == "poche":
+			if int(it.get("dans", Grid.PANTALON)) != Grid.PANTALON:
+				continue    # dans un sac ou une veste : il suivra son contenant
+			spot = {"poche": int(it.get("poche", 0)), "x": int(it["x"]), "y": int(it["y"]), "rot": bool(it["rot"])}
+			if not can_place("depouille", corps, it["type"], spot["poche"], spot["x"], spot["y"], spot["rot"]):
+				spot = find_spot("depouille", corps, it["type"])
+		else:
+			spot = find_spot("depouille", corps, it["type"], Grid.AUCUN, 2)
+		if spot.is_empty():
+			tombe.append(it)
+			continue
+		var etat: Dictionary = it.get("etat", {})
+		var dedans := Grid.pack(inv, uid)
+		if not dedans.is_empty():
+			etat["contenu"] = dedans
+		inv.erase(it)
+		var e := {"uid": uid, "type": it["type"], "etat": etat}
+		e.merge(spot)
+		corps.append(e)
+	return {"corps": corps, "tombe": tombe}
 
 
 ## Ce qu'un corps a sur lui, rangé dans ses poches : [{type, poche, x, y, rot}].

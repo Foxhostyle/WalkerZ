@@ -360,7 +360,12 @@ func _spawn_item(id: int) -> void:
 
 func _remove_item(id: int) -> void:
 	if _tombes.has(id):
-		(_tombes[id]["body"] as Node).queue_free()    # ramassé avant d'avoir touché le sol
+		# Ramassé avant d'avoir touché le sol, ou pendant qu'il glissait à sa place : la glissade
+		# s'arrête avec lui (sinon sa fin s'exécuterait sur un corps déjà libéré).
+		var c: Dictionary = _tombes[id]
+		if c.has("glisse") and (c["glisse"] as Tween).is_valid():
+			(c["glisse"] as Tween).kill()
+		(c["body"] as Node).queue_free()
 		_tombes.erase(id)
 	if _item_nodes.has(id):
 		_item_nodes[id].queue_free()
@@ -401,6 +406,8 @@ func _on_world_event(what: String, pos: Vector3, _data: Dictionary) -> void:
 			# Le coup qui abat : le corps tombera dans ce sens (scripts/chute.gd).
 			if _actors.has(int(_data["a"])):
 				_actors[int(_data["a"])].coup = {"de": _data["de"], "f": float(_data["f"]), "z": str(_data["z"]), "t": Time.get_ticks_msec()}
+		"force":
+			sound("porte_casse" if _data.get("cede", false) else "craft_taille", pos + Vector3(0, 0.9, 0), 4.0)    # la tôle qui grince, puis la serrure
 		"racle":
 			sound("craft_frotte", pos, 6.0)
 		"cogne_meuble":
@@ -1162,19 +1169,30 @@ func _drop_end(id: int) -> void:
 	c["fin"] = true
 	body.freeze = true
 	var node: StaticBody3D = _item_nodes[id]
-	var t := create_tween()
+	# La glissade appartient au corps qui tombe : libéré (objet ramassé entre-temps), elle meurt
+	# avec lui. Sa fin ne retient aucun nœud : elle les retrouve par le numéro de l'objet.
+	var t := body.create_tween()
+	c["glisse"] = t
 	t.tween_property(body, "global_transform", node.global_transform * (c["local"] as Transform3D) * (c["visual"] as Node3D).transform.affine_inverse(), 0.18)
-	t.tween_callback(func() -> void:
-		if not _tombes.has(id) or _tombes[id] != c:
-			return
-		_tombes.erase(id)
-		var visual: Node3D = c["visual"]
-		if is_instance_valid(visual) and _item_nodes.has(id):
-			body.remove_child(visual)
-			(_item_nodes[id] as Node3D).add_child(visual)
-			(_item_nodes[id] as Node3D).move_child(visual, 0)
-			visual.transform = c["local"]
-		body.queue_free())
+	t.tween_callback(_drop_settled.bind(id))
+
+
+## Fin de la glissade : l'objet reprend sa forme à sa vraie place, le corps qui tombait disparaît.
+func _drop_settled(id: int) -> void:
+	if not _tombes.has(id):
+		return
+	var c: Dictionary = _tombes[id]
+	_tombes.erase(id)
+	var body: Variant = c["body"]
+	var visual: Variant = c["visual"]
+	if not is_instance_valid(body):
+		return
+	if is_instance_valid(visual) and _item_nodes.has(id) and (visual as Node).get_parent() == body:
+		(body as Node).remove_child(visual)
+		(_item_nodes[id] as Node3D).add_child(visual)
+		(_item_nodes[id] as Node3D).move_child(visual, 0)
+		(visual as Node3D).transform = c["local"]
+	(body as Node).queue_free()
 
 
 ## Vrai tant que cet objet lâché tombe encore (pour les tests).

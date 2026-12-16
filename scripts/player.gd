@@ -427,6 +427,8 @@ func _physics_process(delta: float) -> void:
 			_barricade_work("porte", int(target["id"]), Net.doors.get(target["id"], {}), true)
 		elif _inside_window(int(target["id"])):
 			_barricade_work("fenetre", int(target["id"]), Windows.state(Net.windows, int(target["id"])), true)
+	elif libre and not _ui_open() and _ouvrage <= 0.0 and _ouvrage_geste == "forcer" and target.get("kind", "") == "furniture":
+		_lever_work(int(target.get("cle", -1)))
 	# Pousser ou tirer le meuble qu'on regarde, tant qu'on tient la touche : l'hôte le déplace.
 	_push -= delta
 	if libre and not _ui_open() and _push <= 0.0 and target.get("kind", "") == "furniture" and int(target.get("meuble", -1)) >= 0 \
@@ -591,6 +593,18 @@ func _barricade_work(quoi: String, id: int, etat: Dictionary, repete := false) -
 	return true
 
 
+## Forcer la portière de la voiture qu'on regarde, un levier en main : la demande part chez
+## l'hôte, qui donne la cadence. Renvoie faux s'il n'y a rien à forcer avec ce qu'on tient.
+func _lever_work(cle: int) -> bool:
+	var m: Dictionary = Layout.store_at(cle)
+	if m.is_empty() or Containers.lever_prompt(m["genre"], Net.inventory) == "":
+		return false
+	_ouvrage_geste = "forcer"
+	_ouvrage = 0.2
+	Net.request("force_car", [cle])
+	return true
+
+
 func _inside_window(id: int) -> bool:
 	var w := Windows.get_window(id)
 	return not w.is_empty() and Windows.side(w, global_position) < 0.0
@@ -603,7 +617,9 @@ func _interact(target: Dictionary, second: bool) -> void:
 			var id: int = target["id"]
 			if not Net.world_items.has(id):
 				return
-			if Items.TYPES[Net.world_items[id]["type"]].has("fixe"):
+			if second and Net.world_items[id]["type"] == "pompe_main":
+				Net.request("wash")    # à la pompe : F pour se laver
+			elif Items.TYPES[Net.world_items[id]["type"]].has("fixe"):
 				Net.request("use_placed", [id])
 			elif not second:
 				Net.request_pickup(id)
@@ -643,11 +659,14 @@ func _interact(target: Dictionary, second: bool) -> void:
 					var uid := -1
 					if second:
 						for it: Dictionary in Net.inventory:
-							if it["type"] in ["bouteille", "casserole", "jerrican"] or (it["type"] in ["eau", "casserole_eau", "jerrican_eau"] and Items.quantity(it["type"], it["etat"]) < int(Items.TYPES[it["type"]]["q"])):
+							if it["type"] in ["bouteille", "casserole", "jerrican"] or (it["type"] in ["eau", "casserole_eau", "jerrican_eau"] and Items.quantity(it["type"], it["etat"]) < int(Items.TYPES[it["type"]]["q"])) \
+									or (it["type"] in ["soupe", "ragout"] and Items.is_spoiled(it["etat"], Net.time)):    # un plat tourné : on rince la casserole
 								uid = int(it["uid"])
 								break
 						if uid < 0:
-							Net.notice.emit("Rien à remplir.")
+							Net.request("wash")    # rien à remplir : on se lave (l'hôte dit s'il y a de l'eau)
+							if Net.flags.get("eau", true) or target["type"] == "riviere":
+								Net.world.sound("robinet")
 							return
 					Net.request("tap", [uid])
 					if Net.flags.get("eau", true) or target["type"] == "riviere":
@@ -658,7 +677,9 @@ func _interact(target: Dictionary, second: bool) -> void:
 				_:
 					# Un meuble qui s'ouvre : l'hôte dit ce qu'on y découvre, peu à peu.
 					var cle := int(target.get("cle", Layout.store_key(int(target["building"]), int(target.get("meuble", -1)))))
-					if not second and not Layout.store_at(cle).is_empty():
+					if second and _lever_work(cle):
+						pass    # un levier en main devant une voiture : on force la portière
+					elif not second and not Layout.store_at(cle).is_empty():
 						Net.request("open_store", [cle])
 					elif second and int(target.get("meuble", -1)) >= 0 and _holds() and Containers.has_top(Net.furniture_now(cle).get("f", {})):
 						# Poser ce qu'on tient sur la table (ou le comptoir, le bureau…), là où l'on regarde.

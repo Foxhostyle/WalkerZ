@@ -49,7 +49,9 @@ const PEINE := {
 	"temps": -0.6, "pluie": 3.0, "seul": 0.8, "corps": 4.0, "ennui": 2.0, "noir": 1.0,
 	"feu": -5.0, "musique": -4.0, "compagnie": -3.0, "lecture": -5.0, "lit_sec": -4.0,
 	"mal_dormi": 1.0, "cuite": 3.0, "manque": 1.5,
+	"sale": 0.7, "souille": 2.5,      # crasseux ; couvert de sang (voir sim/hygiene.gd)
 }
+const TOILETTE := 6.0             # ce qu'ôte une vraie toilette au savon quand on en avait besoin
 ## … et l'ennui.
 const ENNUI := {"enferme": 5.0, "dehors": -10.0, "occupe": -10.0, "lecture": -20.0, "sommeil": -2.0}
 
@@ -98,7 +100,8 @@ static func panic_target(body: Dictionary, ctx: Dictionary) -> float:
 
 ## Fait avancer le moral de "dt" secondes de jeu.
 ## ctx : celui de panic_target, plus pluie (dehors sous la pluie), dedans, corps (cadavres tout
-##       près), musique (une radio qui émet), lecture (on lit), lit_sec (on dort au sec dans un lit).
+##       près), musique (une radio qui émet), lecture (on lit), lit_sec (on dort au sec dans un lit),
+##       sale (0 propre, 1 sale, 2 couvert de sang : Hygiene.gloom_level).
 static func update(body: Dictionary, dt: float, ctx: Dictionary) -> void:
 	var h := dt / HOUR
 	var profile: Dictionary = ctx.get("profile", {})
@@ -161,6 +164,11 @@ static func update(body: Dictionary, dt: float, ctx: Dictionary) -> void:
 		d += PEINE["noir"]
 	if cuite:
 		d += PEINE["cuite"]
+	match int(ctx.get("sale", 0)):
+		1:
+			d += PEINE["sale"]
+		2:
+			d += PEINE["souille"]
 	if _fumeur(profile) and float(body["manque"]) > MANQUE_APRES:
 		d += PEINE["manque"]
 	if ctx.get("feu", false):
@@ -278,6 +286,11 @@ static func apply(effets: Dictionary, body: Dictionary) -> Dictionary:
 	if float(body.get("tabac", 0.0)) > 0.0:
 		effets["endurance"] = float(effets.get("endurance", 1.0)) * 0.9
 	return effets
+
+
+## Une vraie toilette, quand on en avait besoin : la peine recule d'un coup.
+static func washed(body: Dictionary) -> void:
+	body["peine"] = maxf(0.0, float(body.get("peine", 0.0)) - TOILETTE)
 
 
 ## Ce qu'un repas nourrit encore quand on est abattu : l'appétit se coupe (1 = tout).

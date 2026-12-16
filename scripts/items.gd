@@ -9,7 +9,8 @@ extends RefCounted
 ##   vetement  : {isolation (°C), pluie (part de pluie arrêtée)} ; se porte. Pour ceux qui
 ##               protègent des dents et des griffes : couvre (parties du corps), protege (part
 ##               des coups arrêtés, de 0 à 1), tenue (nombre de coups avant d'être en lambeaux)
-##   outil     : ce qu'il sait faire, pour la fabrication ("coupe", "frappe", "scie", "feu", "lie", "ouvre")
+##   outil     : ce qu'il sait faire, pour la fabrication ("coupe", "frappe", "scie", "feu", "lie", "ouvre") ;
+##               "levier" : arrache les clous et force une portière (sim/windows.gd, sim/containers.gd)
 ##   q         : quantité de départ (gorgées, doses, allumettes, clous…) ; l'objet disparaît ou se vide à 0
 ##   vide      : ce que devient l'objet une fois vidé
 ##   frais     : heures avant de se gâter
@@ -33,7 +34,7 @@ const TYPES := {
 		"taille": Vector3(0.12, 0.03, 0.04), "cases": Vector2i(1, 1), "mange": {"faim": 13.0, "eau": -2.0}, "prix": 2},
 	"riz": {"nom": "Paquet de riz", "court": "Riz", "couleur": Color(0.92, 0.9, 0.8),
 		"taille": Vector3(0.14, 0.2, 0.07), "cases": Vector2i(1, 2), "prix": 3},
-	"riz_cuit": {"nom": "Riz cuit", "court": "Riz cuit", "couleur": Color(0.95, 0.95, 0.9),
+	"riz_cuit": {"nom": "Casserole de riz", "court": "Riz cuit", "couleur": Color(0.95, 0.95, 0.9),
 		"taille": Vector3(0.2, 0.1, 0.2), "cases": Vector2i(2, 2), "mange": {"faim": 22.0, "eau": 6.0}, "q": 3, "frais": 30.0, "vide": "casserole"},
 	"viande": {"nom": "Viande crue", "court": "Viande", "couleur": Color(0.7, 0.25, 0.25),
 		"taille": Vector3(0.18, 0.05, 0.14), "cases": Vector2i(1, 1), "mange": {"faim": 20.0, "eau": 2.0, "cru": true}, "frais": 30.0, "prix": 6},
@@ -91,6 +92,9 @@ const TYPES := {
 	"marteau": {"nom": "Marteau", "court": "Marteau", "couleur": Color(0.45, 0.35, 0.3),
 		"taille": Vector3(0.1, 0.04, 0.32), "cases": Vector2i(1, 2), "allonge": true, "outil": ["frappe"], "prix": 15,
 		"coups": 400, "arme": {"degats": 20, "portee": 1.6, "delai": 0.75, "recul": 0.25}},
+	"pied_de_biche": {"nom": "Pied-de-biche", "court": "Pied-b.", "couleur": Color(0.16, 0.2, 0.42),
+		"taille": Vector3(0.07, 0.04, 0.62), "cases": Vector2i(1, 3), "allonge": true, "outil": ["levier"], "prix": 22,
+		"coups": 600, "arme": {"degats": 30, "portee": 1.8, "delai": 0.95, "recul": 0.35}},
 	"scie": {"nom": "Scie", "court": "Scie", "couleur": Color(0.7, 0.7, 0.6),
 		"taille": Vector3(0.12, 0.02, 0.55), "cases": Vector2i(1, 3), "allonge": true, "outil": ["scie"], "prix": 18},
 	"hache": {"nom": "Hache", "court": "Hache", "couleur": Color(0.5, 0.3, 0.2),
@@ -240,10 +244,12 @@ const TYPES := {
 		"taille": Vector3(0.14, 0.05, 0.14), "cases": Vector2i(1, 1), "mange": {"faim": 8.0, "eau": 3.0}, "frais": 24.0},
 	"pdt_cuite": {"nom": "Pomme de terre cuite", "court": "P.t.cuite", "couleur": Color(0.75, 0.62, 0.35),
 		"taille": Vector3(0.1, 0.07, 0.08), "cases": Vector2i(1, 1), "mange": {"faim": 22.0, "eau": 1.0}, "frais": 48.0},
-	"soupe": {"nom": "Soupe de légumes", "court": "Soupe", "couleur": Color(0.7, 0.55, 0.2),
-		"taille": Vector3(0.2, 0.1, 0.2), "cases": Vector2i(2, 2), "mange": {"faim": 20.0, "eau": 14.0}, "q": 3, "vide": "", "frais": 36.0},
-	"ragout": {"nom": "Ragoût", "court": "Ragoût", "couleur": Color(0.5, 0.3, 0.15),
-		"taille": Vector3(0.2, 0.1, 0.2), "cases": Vector2i(2, 2), "mange": {"faim": 30.0, "eau": 8.0}, "q": 4, "vide": "", "frais": 36.0},
+	# La soupe et le ragoût restent dans la casserole où ils ont cuit : on y mange part après
+	# part, et la dernière rend la casserole (voir la clé "dans" des recettes).
+	"soupe": {"nom": "Casserole de soupe", "court": "Soupe", "couleur": Color(0.7, 0.55, 0.2),
+		"taille": Vector3(0.22, 0.12, 0.22), "cases": Vector2i(2, 2), "mange": {"faim": 20.0, "eau": 14.0}, "q": 3, "vide": "casserole", "frais": 36.0},
+	"ragout": {"nom": "Casserole de ragoût", "court": "Ragoût", "couleur": Color(0.5, 0.3, 0.15),
+		"taille": Vector3(0.22, 0.12, 0.22), "cases": Vector2i(2, 2), "mange": {"faim": 30.0, "eau": 8.0}, "q": 4, "vide": "casserole", "frais": 36.0},
 	"bocal": {"nom": "Bocal vide", "court": "Bocal", "couleur": Color(0.8, 0.88, 0.85),
 		"taille": Vector3(0.1, 0.16, 0.1), "cases": Vector2i(1, 2), "prix": 3},
 	"bocal_legumes": {"nom": "Bocal de légumes", "court": "Bocal l.", "couleur": Color(0.55, 0.6, 0.3),
@@ -334,10 +340,10 @@ const CONTENANTS := {
 ## Un type absent de la table pèse selon la place qu'il prend (voir weight).
 const POIDS := {
 	"conserve": 0.45, "conserve_ouverte": 0.42, "boite_vide": 0.05, "pain": 0.4, "pomme": 0.15, "barre": 0.05,
-	"riz": 1.0, "riz_cuit": 1.6, "viande": 0.4, "viande_cuite": 0.3, "croquettes": 2.0,
+	"riz": 1.0, "riz_cuit": 2.5, "viande": 0.4, "viande_cuite": 0.3, "croquettes": 2.0,
 	"eau": 1.05, "bouteille": 0.04, "soda": 0.35, "alcool": 1.1,
 	"bandage": 0.05, "bandes": 0.05, "desinfectant": 0.15, "antibiotiques": 0.03, "thermometre": 0.02,
-	"couteau": 0.2, "ouvre_boite": 0.1, "marteau": 0.6, "scie": 0.5, "hache": 1.8, "allumettes": 0.02, "briquet": 0.02, "cigarettes": 0.03,
+	"couteau": 0.2, "ouvre_boite": 0.1, "marteau": 0.6, "pied_de_biche": 1.6, "scie": 0.5, "hache": 1.8, "allumettes": 0.02, "briquet": 0.02, "cigarettes": 0.03,
 	"lampe": 0.3, "piles": 0.1, "radio": 0.5, "montre": 0.06, "telephone": 0.18, "corde": 0.8, "ruban": 0.15,
 	"clous": 0.5, "planche": 2.5, "baton": 0.6, "tissu": 0.2, "casserole": 0.9, "casserole_eau": 2.9, "bache": 1.2,
 	"seau": 0.6, "fil": 0.02, "essence": 4.5, "alarme": 0.4,
@@ -351,11 +357,16 @@ const POIDS := {
 	"groupe": 34.0, "bidon": 0.5, "tuyau": 0.4, "huile": 1.0, "pelle": 1.8,
 	"graines_carotte": 0.02, "graines_chou": 0.02, "graines_tomate": 0.02, "haricots": 0.2,
 	"pomme_de_terre": 0.2, "carotte": 0.1, "chou": 0.8, "tomate": 0.12, "legumes": 0.25, "pdt_cuite": 0.2,
-	"soupe": 1.2, "ragout": 1.6, "bocal": 0.3, "bocal_legumes": 0.9, "sel": 0.5,
+	"soupe": 2.7, "ragout": 3.1, "bocal": 0.3, "bocal_legumes": 0.9, "sel": 0.5,
 	"viande_salee": 0.35, "viande_sechee": 0.2, "poisson": 0.4, "poisson_cuit": 0.3, "poisson_fume": 0.25, "lapin": 1.6,
 	"canne": 0.4, "hamecon": 0.01, "vers": 0.03, "fil_fer": 0.3, "collet": 0.05, "charbon": 0.15, "filtre": 0.3,
 	"jerrican": 1.2, "jerrican_eau": 21.0, "savon": 0.1, "buche": 2.0,
 }
+
+## Sang séché sur un vêtement (etat["souille"], de 0 à 1) : à partir d'où il se voit, puis d'où
+## il ne se voit plus que ça. Les règles sont dans sim/hygiene.gd.
+const TACHE := 0.35
+const RAIDE := 0.7
 
 ## Ce que vaut un coup à mains nues.
 const POINGS := {"degats": 6, "portee": 1.6, "delai": 0.6, "recul": 0.0}
@@ -458,6 +469,8 @@ static func label(type: String, etat: Dictionary, t := 0.0, titre := "") -> Stri
 			texte += " (%s)" % ["vide", "presque vide", "à moitié", "presque pleine", "pleine"][clampi(int(ceil(q * 4.0 / float(info["q"]))), 0, 4)]
 		else:
 			texte += " (%d)" % q
+	if float(etat.get("souille", 0.0)) >= TACHE:
+		texte += ", raide de sang" if float(etat["souille"]) >= RAIDE else ", taché de sang"
 	if etat.get("eau", "sure") == "robinet":
 		texte += ", eau du robinet"
 	elif etat.get("eau", "sure") == "riviere":
@@ -580,7 +593,7 @@ static func make_mesh(type: String) -> MeshInstance3D:
 		box.size = Vector3(taille.x, taille.z, taille.y)   # debout : la longueur vers le haut
 		box.material = mat
 		visual.mesh = box
-	elif type in ["eau", "bouteille", "alcool", "soda", "conserve", "conserve_ouverte", "boite_vide", "desinfectant", "reactif", "remede", "seau", "casserole", "casserole_eau"]:
+	elif type in ["eau", "bouteille", "alcool", "soda", "conserve", "conserve_ouverte", "boite_vide", "desinfectant", "reactif", "remede", "seau", "casserole", "casserole_eau", "soupe", "ragout", "riz_cuit"]:
 		var cyl := CylinderMesh.new()
 		cyl.height = taille.y
 		cyl.top_radius = taille.x * (0.3 if type in ["eau", "bouteille", "alcool"] else 0.5)

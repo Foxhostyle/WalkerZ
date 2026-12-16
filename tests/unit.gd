@@ -29,6 +29,7 @@ const Skills := preload("res://scripts/sim/skills.gd")
 const Mood := preload("res://scripts/sim/mood.gd")
 const Lights := preload("res://scripts/sim/lights.gd")
 const Physique := preload("res://scripts/sim/physique.gd")
+const Hygiene := preload("res://scripts/sim/hygiene.gd")
 
 var _failed := 0
 var _checks := 0
@@ -74,7 +75,8 @@ func _initialize() -> void:
 ## Les modules ajoutés au fil du projet déclarent leurs tests dans tests/unit_*.gd.
 func _extra_tests() -> Array:
 	return ["test_power_generator", "test_power_buildings", "test_power_gas", "test_garden_growth", "test_garden_harvest",
-		"test_provisions_fishing", "test_provisions_snares", "test_provisions_keeping", "test_provisions_water_wood", "test_autonomie_books"]
+		"test_provisions_fishing", "test_provisions_snares", "test_provisions_keeping", "test_provisions_water_wood", "test_autonomie_books",
+		"test_death_corpse", "test_crowbar", "test_hygiene_dirt", "test_hygiene_wash"]
 
 
 func ok(condition: bool, label: String) -> void:
@@ -465,7 +467,7 @@ func test_gestes() -> bool:
 # --- Objets ---
 
 func test_items() -> bool:
-	var usages := ["coupe", "frappe", "scie", "feu", "lie", "ouvre", "savoir", "centrifuge", "beche", "filtre"]
+	var usages := ["coupe", "frappe", "scie", "feu", "lie", "ouvre", "savoir", "centrifuge", "beche", "filtre", "levier"]
 	var soins := ["bandage", "desinfectant", "antibio", "thermometre", "suture", "attelle", "antidouleur"]
 	ok(Items.TYPES.size() > 50, "le catalogue est là")
 	for type: String in Items.TYPES:
@@ -653,7 +655,7 @@ func test_recipes_data() -> bool:
 		ok(not r.has("bruit") or float(r["bruit"]) > 0.0, "%s : bruit positif" % id)
 		var inconnus: Array = []
 		for champ: String in r:
-			if not ["geste", "effort", "consomme", "garde", "outil", "pres", "donne", "pose", "special", "risque", "bruit"].has(champ):
+			if not ["geste", "effort", "consomme", "garde", "outil", "pres", "donne", "pose", "special", "risque", "bruit", "dans"].has(champ):
 				inconnus.append(champ)
 		ok(inconnus.is_empty(), "%s : aucun champ inconnu %s" % [id, str(inconnus)])
 		ok(_bench_for(id).size() <= 5, "%s : tient sur l'établi" % id)
@@ -810,6 +812,31 @@ func test_recipes_books() -> bool:
 	ok((Recipes.RECIPES["baton_scie"]["donne"] as Array).size() == 2 and (Recipes.RECIPES["baton_lame"]["donne"] as Array).size() == 1, "deux bâtons à la scie, un seul à la lame")
 	ok((Recipes.RECIPES["bandes"]["donne"] as Array).size() > (Recipes.RECIPES["bandes_main"]["donne"] as Array).size(), "à la main, on tire moins de bandes")
 	ok(int(Recipes.RECIPES["bandes_main"]["effort"]) > int(Recipes.RECIPES["bandes"]["effort"]), "et c'est plus long")
+	# Le pied-de-biche, poser sur une table : le livre du bricoleur les dit, avec les chiffres des règles.
+	for mot: String in ["pied-de-biche", "plus de deux fois plus vite", "portière fermée à clé", "pèse dessus", "trois fois moins loin", "quincaillier", "garage", "caserne",
+			"se pose sur une table", "chacun peut le reprendre", "un sac posé garde ce qu'il contient", "trop petit"]:
+		ok(bricolage.contains(mot), "le livre « bricolage » dit « %s »" % mot)
+	ok(float(Windows.ARRACHE["marteau"]) > 2.0 * float(Windows.ARRACHE["pied_de_biche"]), "au pied-de-biche, les clous viennent plus de deux fois plus vite")
+	ok(Windows.BRUIT_BRIS >= 3.0 * Containers.BRUIT_FORCE, "forcer s'entend trois fois moins loin que casser la vitre")
+	for kind: String in ["quincaillerie", "garage", "caserne"]:
+		ok((Layout.BUTIN[kind] as Array).any(func(e: Array) -> bool: return e[0] == "pied_de_biche"), "un pied-de-biche peut se trouver : %s" % kind)
+	# La cuisinière : gaz ou courant.
+	var cuisine: String = (Recipes.LIVRES["cuisine"]["texte"] as String).to_lower()
+	for mot: String in ["cuisinière", "sans courant", "gaz", "sa bouteille se vide", "le brûleur ne s'allume plus", "reste dedans"]:
+		ok(cuisine.contains(mot), "le livre « cuisine » dit « %s »" % mot)
+	ok(Provisions.cooker_works("gaz", false, 0, 3) and not Provisions.cooker_works("gaz", true, 3, 3) and not Provisions.cooker_works("electrique", false, 0, 3),
+		"le gaz chauffe sans courant tant que la bouteille n'est pas vide ; l'électrique, non")
+	# Se laver.
+	var toilette: String = (Recipes.LIVRES["scout"]["texte"] as String).to_lower()
+	for mot: String in ["se laver", "s'infecte bien plus souvent", "l'eau seule rince", "savon", "robinet", "pompe", "rivière", "linge", "trempé", "deux gorgées"]:
+		ok(toilette.contains(mot), "le manuel du campeur dit « %s »" % mot)
+	ok(Hygiene.INFECTION_MAX >= 2.0 and Hygiene.RINCE > 0.0, "sale, une plaie s'infecte bien plus souvent ; l'eau seule ne vient pas à bout de tout")
+	# La soupe dans sa casserole.
+	var menage: String = (Recipes.LIVRES["conserves"]["texte"] as String).to_lower()
+	for mot: String in ["reste dans sa casserole", "bol après bol", "une fois vidée", "un jour et demi", "se rince"]:
+		ok(menage.contains(mot), "le livre « conserves » dit « %s »" % mot)
+	ok(float(Items.TYPES["soupe"]["frais"]) == 36.0 and Items.TYPES["soupe"]["vide"] == "casserole" and Recipes.vessel(Recipes.RECIPES["soupe"]) == "casserole_eau",
+		"la soupe se garde un jour et demi, dans la casserole où elle a cuit")
 	# Le livre des objets du remède nomme les quatre lieux.
 	var aubrac: String = (Recipes.LIVRES["aubrac"]["texte"] as String).to_lower()
 	for mot: String in ["hôpital", "usine", "caserne", "université", "station des eaux", "cuve"]:
@@ -1842,6 +1869,7 @@ func test_population_fight() -> bool:
 	ok(pop.actors.has(id) and _count_events(pourrit, "releve") == 0, "presque deux jours : le corps est encore là, et ne se relève pas")
 	pourrit = _run_pop(pop, 0.0, 1200.0, 60.0, {}, "survie")
 	ok(not pop.actors.has(id) and _count_events(pourrit, "disparait") == 1, "deux jours : il a disparu")
+	ok((pourrit as Array).any(func(e: Dictionary) -> bool: return e["type"] == "disparait" and e.has("pos") and e.get("joueur", true) == false), "l'annonce dit où il gisait, et que ce n'était pas un joueur")
 
 	# Achever un mort avant qu'il se relève.
 	var b := _add_civil(pop, Vector3(5, 0, 0))
@@ -2860,6 +2888,7 @@ func test_containers_grids() -> bool:
 	for key: int in Layout.vehicles():
 		vus[Layout.vehicles()[key]["type"]] = true
 	vus["corps"] = true    # les corps ne sont pas au plan : c'est l'hôte qui sait où ils gisent
+	vus["depouille"] = true
 	ok(vus.size() == Containers.MEUBLES.size(), "chaque genre de meuble existe quelque part dans la vallée (%d sur %d)" % [vus.size(), Containers.MEUBLES.size()])
 	ok(Layout.store_at(-1).is_empty() and Layout.store_at(99999999).is_empty() and Layout.store_at(Layout.store_key(Layout.PLAYER_HOME, 99)).is_empty(), "un numéro qui ne désigne rien ne désigne rien")
 
@@ -5322,6 +5351,23 @@ func test_provisions_keeping() -> bool:
 	ok(int(Items.TYPES["soupe"]["q"]) == 3 and int(Items.TYPES["ragout"]["q"]) == 4, "trois bols de soupe, quatre parts de ragoût")
 	ok(_nourrit("pdt_cuite") > 2.0 * _nourrit("pomme_de_terre") and _nourrit("poisson_cuit") > _nourrit("poisson"), "cuits, la pomme de terre et le poisson nourrissent mieux")
 	ok(float(Items.TYPES["soupe"]["mange"]["eau"]) > 10.0, "la soupe désaltère")
+	# Le plat reste dans la casserole où il a cuit : pas d'objet à part, la dernière part la rend.
+	for rid: String in ["soupe", "ragout", "cuire_riz"]:
+		var rec: Dictionary = Recipes.RECIPES[rid]
+		var plat: String = rec["donne"][0]
+		ok(Recipes.vessel(rec) == "casserole_eau" and (rec["consomme"] as Dictionary).has("casserole_eau") and (rec["donne"] as Array).size() == 1, "%s : cuit et reste dans la casserole d'eau" % rid)
+		ok(Items.TYPES[plat]["vide"] == Items.TYPES["casserole_eau"]["vide"] and Items.TYPES[plat]["vide"] == "casserole", "%s : la dernière part rend la casserole" % plat)
+		ok(Items.TYPES[plat]["cases"] == Items.TYPES["casserole_eau"]["cases"] and Items.nom(plat).contains("Casserole"), "%s : c'est la casserole, à la même place, et son nom le dit" % plat)
+		ok(Items.weight(plat) > Items.weight("casserole") + 1.0 and is_equal_approx(Items.weight(plat, {"q": 0}), Items.weight("casserole")), "%s : pleine, elle pèse ; vide, c'est le poids de la casserole" % plat)
+		ok(Items.weight(plat, {"q": 1}) < Items.weight(plat), "%s : elle s'allège à chaque part" % plat)
+	for rid: String in Recipes.RECIPES:
+		var rec: Dictionary = Recipes.RECIPES[rid]
+		if Recipes.vessel(rec) != "":
+			ok((rec["consomme"] as Dictionary).has(Recipes.vessel(rec)) and Items.TYPES[Recipes.vessel(rec)].has("q") and not rec.has("pose"), "%s : le récipient est de ceux qu'on pose sur l'établi" % rid)
+		else:
+			for plat: String in rec.get("donne", []):
+				ok(not (Items.TYPES[plat].get("vide", "") == "casserole" and Items.TYPES[plat].has("mange")), "%s : aucun plat ne fait apparaître une casserole" % rid)
+	ok(Recipes.vessel(Recipes.RECIPES["bouillir"]) == "" and Recipes.vessel({}) == "", "bouillir de l'eau ne change pas la casserole de nature")
 	# Le froid garde aussi les légumes.
 	for type: String in ["carotte", "chou", "tomate"]:
 		ok(Containers.FRAIS.has(type), "%s : va au frigo" % type)
@@ -5975,7 +6021,7 @@ func test_navgrid_doors() -> bool:
 # --- Ce qu'on fouille en plus : éviers, lits, voitures, corps (sim/containers.gd, layout.gd) ---
 
 func test_containers_late() -> bool:
-	for g: String in ["evier", "lit", "voiture", "epave", "ambulance", "corps"]:
+	for g: String in ["evier", "lit", "voiture", "epave", "ambulance", "corps", "depouille"]:
 		ok(Containers.MEUBLES.has(g) and Containers.is_late(g), "%s : se fouille, rempli à part" % g)
 		ok(not Containers.pockets(g).is_empty() and Containers.prompt(g).begins_with("[E] Fouiller"), "%s : des cases et une invite" % g)
 	ok(not Containers.is_late("placard") and not Containers.is_late("frigo") and not Containers.is_late("rien"), "les anciens meubles ne le sont pas")
@@ -6094,7 +6140,7 @@ func test_containers_cars_corpses() -> bool:
 				chez_habitant += 1
 	ok(bandages > 50 and chez_habitant == 0, "les bandages sont sur les soignants, pas sur les habitants")
 	ok(vides > 20, "bien des morts n'ont rien sur eux (%d sur 200)" % vides)
-	ok(Containers.corpse_loot("joueur", rng).is_empty(), "un joueur mort : ses affaires sont tombées autour de lui")
+	ok(Containers.corpse_loot("joueur", rng).is_empty(), "un joueur mort : rien ne se tire au sort, il a sur lui ce qu'il portait")
 	ok(Containers.corpse_loot("inconnu", rng).size() <= 2, "un genre inconnu : comme un voyageur")
 	return true
 
@@ -6457,4 +6503,290 @@ func test_physique_plan() -> bool:
 	ok(table["size"].x > Layout.DOOR_W, "elle est plus large que la porte")
 	# Le numéro d'un meuble ne dépend pas de sa place : ce qu'il contient le suit.
 	ok(Layout.store_key(int(home["id"]), 5) == int(home["id"]) * 100 + 5, "le numéro d'un meuble : son bâtiment et son rang, pas sa position")
+	return true
+
+
+# --- La mort d'un joueur : le corps garde ce qu'il portait (sim/containers.gd, sim/body.gd) ---
+
+func test_death_corpse() -> bool:
+	# Un joueur équipé : couteau en main, sac de sport tenu de l'autre (une lampe dedans), sac
+	# d'écolier sur le dos (eau et conserve dedans), veste (briquet en poche), pantalon (montre, barre).
+	var inv := [
+		_inv_item(1, "couteau", "main"), _inv_item(2, "banane", "main2"), _inv_item(3, "lampe", "poche", 2, 0, 0, 0),
+		_inv_item(4, "sac_ecole", "porte"), _inv_item(5, "eau", "poche", 4, 0, 0, 0), _inv_item(6, "conserve", "poche", 4, 1, 0, 0),
+		_inv_item(7, "veste", "porte"), _inv_item(8, "briquet", "poche", 7, 2, 0, 0),
+		_inv_item(9, "montre", "poche", Grid.PANTALON, 0, 0, 0), _inv_item(10, "barre", "poche", Grid.PANTALON, 1, 0, 1),
+		_inv_item(11, "bottes", "porte"),
+	]
+	var r: Dictionary = Containers.strip(inv)
+	var corps: Array = r["corps"]
+	var tombe: Array = r["tombe"]
+	ok(tombe.size() == 2 and tombe.map(func(it: Dictionary) -> int: return int(it["uid"])) == [1, 2], "ce qu'il tenait lui échappe : le couteau et la sacoche")
+	ok(inv.size() == 3 and not Grid.find(inv, 3).is_empty(), "la sacoche tombera avec sa lampe : elle est restée dans l'inventaire")
+	ok(corps.size() == 5 and _store_sound("depouille", corps), "le reste est sur lui, chaque chose à une place qui tient (%d)" % corps.size())
+	var sac := Containers.find(corps, 4)
+	var veste := Containers.find(corps, 7)
+	ok(not sac.is_empty() and (sac["etat"]["contenu"] as Array).size() == 2 and int(sac["poche"]) == 2, "le sac, plein, sur lui")
+	ok(not veste.is_empty() and (veste["etat"]["contenu"] as Array).size() == 1 and int(veste["etat"]["contenu"][0]["uid"]) == 8, "la veste, le briquet dans sa poche")
+	var montre := Containers.find(corps, 9)
+	var barre := Containers.find(corps, 10)
+	ok(int(montre["poche"]) == 0 and int(montre["x"]) == 0 and int(montre["y"]) == 0, "la montre : poche gauche, là où elle était")
+	ok(int(barre["poche"]) == 1 and int(barre["y"]) == 1, "la barre : poche droite, à la même case")
+	ok(not Containers.find(corps, 11).is_empty(), "il a gardé ses bottes")
+	for it: Dictionary in inv:
+		ok(Containers.find(corps, int(it["uid"])).is_empty(), "rien n'est à la fois au sol et sur lui (%s)" % it["type"])
+	# Les poches du corps sont celles d'un pantalon : ce qui y tenait y tient.
+	var pant: Array = Grid.pockets("pantalon")
+	var dep := Containers.pockets("depouille")
+	ok(dep[0]["cases"] == pant[0]["cases"] and dep[1]["cases"] == pant[1]["cases"], "mêmes poches que le pantalon")
+	# Les mains vides, rien sur le dos : rien ne tombe, et un inventaire vide donne un corps vide.
+	var vide: Dictionary = Containers.strip([])
+	ok((vide["corps"] as Array).is_empty() and (vide["tombe"] as Array).is_empty(), "rien sur soi : rien sur le corps")
+	# Trop de choses pour un seul corps : ce qui ne tient plus tombe à côté, rien ne se perd.
+	var charge := []
+	for i in 9:
+		charge.append(_inv_item(20 + i, "sac_rando", "porte"))
+	var trop: Dictionary = Containers.strip(charge)
+	ok((trop["corps"] as Array).size() + (trop["tombe"] as Array).size() == 9 and (trop["tombe"] as Array).size() >= 1 and _store_sound("depouille", trop["corps"]), "ce qui ne tient pas sur lui tombe : rien ne disparaît")
+	# Un objet long sanglé au sac suit le sac.
+	var long := [_inv_item(1, "sac_rando", "porte"), _inv_item(2, "batte", "poche", 1, 5, 0, 0)]
+	var rl: Dictionary = Containers.strip(long)
+	ok((rl["corps"] as Array).size() == 1 and (rl["corps"][0]["etat"]["contenu"] as Array).size() == 1 and long.is_empty(), "la batte sous les sangles reste avec le sac")
+
+	# Se relève-t-il ? Seulement si le mal des morts l'avait pris, ou allait le prendre.
+	var rng := _rng(5)
+	var sain := Body.new_body()
+	ok(not Body.turns(sain, {}, rng), "mort sans avoir été mordu : il reste mort")
+	Wounds.add(sain, "cou", "laceration", 1.0)
+	sain["cause"] = "hemorragie"
+	ok(not Body.turns(sain, {}, rng), "vidé de son sang par une plaie ordinaire : il reste mort")
+	var atteint := Body.new_body()
+	atteint["infection"] = 0.0
+	ok(Body.turns(atteint, {}, rng), "en incubation, sans aucun signe : il se relèvera")
+	atteint["infection"] = 80.0
+	ok(Body.turns(atteint, {}, rng), "malade : il se relèvera")
+	var leves := 0
+	var griffes := 0
+	for i in 400:
+		var mordu := Body.new_body()
+		mordu["expo"].append({"reste": 1800.0, "chance": Body.BITE_CHANCE, "plaie": 0})
+		if Body.turns(mordu, {}, rng):
+			leves += 1
+		var griffe := Body.new_body()
+		griffe["expo"].append({"reste": 1800.0, "chance": Body.SCRATCH_CHANCE, "plaie": 0, "genre": "griffure"})
+		if Body.turns(griffe, {}, rng):
+			griffes += 1
+	near(float(leves) / 400.0, Body.BITE_CHANCE, 0.08, "mordu depuis peu : le sort se tire comme il se serait tiré")
+	ok(griffes < leves / 3 and griffes < 60, "griffé seulement : presque jamais (%d sur 400)" % griffes)
+	var soigne := Body.new_body()
+	soigne["expo"].append({"reste": 1800.0, "chance": 0.0, "plaie": 0})
+	ok(not Body.turns(soigne, {}, rng), "une morsure sans aucune chance de prendre ne relève personne")
+	return true
+
+
+# --- Le pied-de-biche : arme, arrache-clou, levier (items.gd, sim/windows.gd, sim/containers.gd) ---
+
+func test_crowbar() -> bool:
+	var info: Dictionary = Items.TYPES["pied_de_biche"]
+	ok(Items.is_weapon("pied_de_biche") and Items.has_tool("pied_de_biche", "levier") and not Items.has_tool("pied_de_biche", "frappe"), "une arme, un levier, pas un marteau : on ne cloue pas avec")
+	var arme: Dictionary = info["arme"]
+	ok(float(arme["degats"]) > float(Items.TYPES["marteau"]["arme"]["degats"]) and float(arme["degats"]) < float(Items.TYPES["hache"]["arme"]["degats"]), "il frappe plus fort que le marteau, moins que la hache")
+	ok(float(arme["delai"]) > float(Items.TYPES["marteau"]["arme"]["delai"]) and int(info["coups"]) > int(Items.TYPES["hache"]["coups"]), "plus lent que le marteau, et presque inusable")
+	ok(Skills.weapon_skill("pied_de_biche", true, false) == "contondant", "il se manie comme une batte")
+	ok(not Items.two_handed("pied_de_biche") and Grid.is_long("pied_de_biche") == false and Items.weight("pied_de_biche") > Items.weight("marteau"), "d'une main, plus lourd que le marteau")
+	ok(not Grid.find_spot_in([_inv_item(1, "sac_ecole", "porte")], "pied_de_biche", 1).is_empty() and Grid.find_spot_in([], "pied_de_biche", Grid.PANTALON).is_empty(), "il tient dans un sac, pas dans une poche de pantalon")
+	ok(Physique.METAL.has("pied_de_biche"), "lancé, il sonne comme du métal")
+	# Rare : seulement là où l'on en trouverait, et jamais en tête de table.
+	for lieu: String in Layout.BUTIN:
+		var poids := 0
+		var total := 0
+		for e: Array in Layout.BUTIN[lieu]:
+			total += int(e[1])
+			if e[0] == "pied_de_biche":
+				poids += int(e[1])
+		ok((poids > 0) == (lieu in ["quincaillerie", "garage", "caserne"]), "%s : %s" % [lieu, "on peut en trouver un" if poids > 0 else "pas de pied-de-biche"])
+		ok(poids * 25 <= total, "%s : il reste rare" % lieu)
+	for piece: String in Layout.BUTIN_PIECES:
+		ok(not (Layout.BUTIN_PIECES[piece] as Array).any(func(e: Array) -> bool: return e[0] == "pied_de_biche"), "pièce « %s » : aucun pied-de-biche dans une maison" % piece)
+
+	# Les clous : il les arrache plus de deux fois plus vite que le marteau.
+	ok(Windows.pries("pied_de_biche") and Windows.pries("marteau") and not Windows.pries("couteau"), "marteau et pied-de-biche arrachent les clous, pas un couteau")
+	ok(Windows.pry_delay("pied_de_biche") * 2.0 < Windows.pry_delay("marteau"), "plus de deux fois plus vite")
+	ok(Windows.pry_delay("pied_de_biche", 0.1) == Windows.pry_delay("pied_de_biche", 0.5) and Windows.pry_delay("pied_de_biche", 1.6) > Windows.pry_delay("pied_de_biche", 1.0), "l'adresse compte, dans des bornes")
+	var cloue := {"open": false, "hp": 60.0, "planches": 1}
+	var levier := [_inv_item(1, "pied_de_biche", "main")]
+	ok(Windows.work(cloue, levier) == "arracher" and Windows.work(cloue, [_inv_item(1, "pied_de_biche", "poche")]) == "", "en main, il propose d'arracher ; en poche, rien")
+	var posee := {"open": false, "hp": 60.0, "planches": 0, "posees": 1, "clous": 0}
+	ok(Windows.leaning(posee) == 1 and Windows.work(posee, levier) == "reprendre", "devant une planche seulement posée, il ne cloue pas : on la reprend")
+	var rng := _rng(3)
+	var s := {"planches": 2}
+	var tires := 0
+	while int(s["planches"]) > 0 and tires < 20:
+		Windows.pull_nail(s, rng)
+		tires += 1
+	ok(tires == 2 * Windows.CLOUS_PAR_PLANCHE, "autant de clous à tirer, quel que soit l'outil : c'est le temps qui change")
+
+	# Les portières : forcer plutôt que briser.
+	ok(Containers.levers("pied_de_biche") and not Containers.levers("marteau") and not Containers.levers("hache"), "seul le pied-de-biche fait levier")
+	ok(Containers.BRUIT_FORCE * 3.0 <= Windows.BRUIT_BRIS, "forcer s'entend au moins trois fois moins loin que briser la vitre")
+	var n := 0
+	var r := {"efforts": 0, "cede": false}
+	while not r["cede"] and n < 20:
+		r = Containers.force_car(int(r["efforts"]))
+		n += 1
+	ok(n == Containers.FORCE_EFFORTS and n >= 3, "la serrure cède au bout de quelques efforts (%d)" % n)
+	ok(Containers.force_car(-5)["efforts"] == 1 and not Containers.force_car(0)["cede"], "le premier effort ne suffit jamais")
+	ok(Containers.lever_delay("pied_de_biche") * float(Containers.FORCE_EFFORTS) >= 5.0, "en tout, plusieurs secondes le dos tourné à la rue")
+	ok(Containers.lever_delay("pied_de_biche", 0.6) < Containers.lever_delay("pied_de_biche") and Containers.lever_delay("inconnu") > Containers.lever_delay("pied_de_biche"), "une main sûre va plus vite")
+	ok(Containers.lever_prompt("voiture", levier).contains("Forcer") and _mots_seuls(Containers.lever_prompt("voiture", levier).replace("[F]", "")), "devant une voiture, levier en main : l'invite, en mots")
+	ok(Containers.lever_prompt("voiture", [_inv_item(1, "pied_de_biche", "poche")]) == "" and Containers.lever_prompt("voiture", [_inv_item(1, "marteau", "main")]) == "", "en poche, ou avec un marteau : rien")
+	ok(Containers.lever_prompt("epave", levier) == "" and Containers.lever_prompt("placard", levier) == "" and Containers.lever_prompt("ambulance", levier) == "", "une épave, une ambulance, un placard ne se forcent pas")
+	return true
+
+
+# --- La propreté : crasse, sang sur soi et sur le linge, se laver (sim/hygiene.gd) ---
+
+func test_hygiene_dirt() -> bool:
+	var corps := Body.new_body()
+	var nu: Array = []
+	ok(Hygiene.filth(corps) == 0.0 and Hygiene.gloom_level(corps) == 0 and Hygiene.infection_factor(corps) == 1.0, "au départ : propre, rien ne change")
+	ok(Hygiene.words(corps).is_empty() and Hygiene.filth({}) == 0.0 and Hygiene.words({}).is_empty(), "un corps propre, ou d'une ancienne sauvegarde : rien à en dire")
+	# La crasse des jours.
+	Hygiene.tick(corps, nu, 24.0 * Clock.HOUR)
+	ok(Hygiene.gloom_level(corps) == 0 and Hygiene.words(corps).is_empty(), "un jour sans se laver : ça ne se remarque pas")
+	Hygiene.tick(corps, nu, 24.0 * Clock.HOUR)
+	ok(Hygiene.gloom_level(corps) == 1 and Hygiene.words(corps).size() == 1 and Hygiene.words(corps)[0].contains("laver"), "deux jours : on aurait besoin de se laver")
+	Hygiene.tick(corps, nu, 30.0 * Clock.HOUR)
+	ok(float(corps["crasse"]) == 1.0 and Hygiene.gloom_level(corps) == 1 and Hygiene.words(corps)[0].contains("crasseux"), "trois jours et plus : crasseux, et ça ne monte pas plus haut ; la crasse seule ne pèse pas comme le sang")
+	var sportif := Body.new_body()
+	Hygiene.tick(sportif, nu, 12.0 * Clock.HOUR, 1.0)
+	var calme := Body.new_body()
+	Hygiene.tick(calme, nu, 12.0 * Clock.HOUR, 0.0)
+	near(float(sportif["crasse"]) / float(calme["crasse"]), 1.0 + Hygiene.CRASSE_EFFORT, 0.01, "à l'effort, on se salit trois fois plus vite")
+
+	# Le sang : sur la peau, et sur ce qu'on porte seulement.
+	var tueur := Body.new_body()
+	var inv := [_worn(1, "pull"), _worn(2, "jean_epais"), _inv_item(3, "veste", "poche"), _inv_item(4, "sac_ecole", "porte"), _inv_item(5, "couteau", "main")]
+	Hygiene.stain(tueur, inv, Hygiene.SANG_COUP)
+	ok(Hygiene.gloom_level(tueur) == 0 and Hygiene.words(tueur).is_empty(), "un coup : une éclaboussure, rien de plus")
+	ok(float(inv[0]["etat"]["souille"]) > 0.0 and float(inv[1]["etat"]["souille"]) > 0.0, "le pull et le jean qu'on porte en prennent")
+	ok(not inv[2]["etat"].has("souille") and not inv[3]["etat"].has("souille") and not inv[4]["etat"].has("souille"), "pas la veste rangée, ni le sac, ni le couteau")
+	for i in 3:
+		Hygiene.stain(tueur, inv, Hygiene.SANG_TUE)
+	ok(Hygiene.gloom_level(tueur) == 1 and Hygiene.words(tueur).any(func(m: String) -> bool: return m.contains("sang sur les mains")), "trois morts abattus : du sang sur les mains et les bras")
+	for i in 4:
+		Hygiene.stain(tueur, inv, Hygiene.SANG_TUE)
+	ok(Hygiene.gloom_level(tueur) == 2 and Hygiene.words(tueur).any(func(m: String) -> bool: return m.contains("couvert de sang")), "sept : couvert de sang")
+	ok(Hygiene.words(tueur).any(func(m: String) -> bool: return m.contains("vêtements")) and _sans_chiffre(Hygiene.words(tueur)), "les vêtements aussi, et tout se dit sans chiffre")
+	for i in 30:
+		Hygiene.stain(tueur, inv, Hygiene.SANG_TUE)
+	ok(float(tueur["souille"]) == 1.0 and float(inv[0]["etat"]["souille"]) == 1.0 and Hygiene.filth(tueur) == 1.0, "ça ne dépasse jamais le plein")
+	near(Hygiene.clothes(inv), 1.0, 0.001, "le linge : la moyenne de ce qu'on porte")
+	ok(Hygiene.clothes([_inv_item(1, "pull", "poche")]) == 0.0 and Hygiene.clothes([]) == 0.0, "rien sur le dos : pas de linge sale")
+	ok(Items.label("pull", inv[0]["etat"]).contains("raide de sang") and Items.label("pull", {"souille": 0.4}).contains("taché de sang") and not Items.label("pull", {"souille": 0.1}).contains("sang"), "le nom du vêtement le dit, à partir d'une vraie tache")
+	ok(Hygiene.cloth_word({"souille": 0.8}) == "raide de sang" and Hygiene.cloth_word({"souille": 0.4}) == "taché de sang" and Hygiene.cloth_word({}) == "", "les mots d'un vêtement")
+	# Saigner tache aussi.
+	var blesse := Body.new_body()
+	var habits := [_worn(1, "pull")]
+	Hygiene.tick(blesse, habits, 2.0 * Clock.HOUR, 0.0, 6.0)
+	ok(float(blesse["souille"]) > 0.2 and float(habits[0]["etat"]["souille"]) > 0.15 and float(blesse["linge"]) > 0.15, "deux heures à saigner : du sang sur soi et sur le pull")
+	# Un linge souillé sur une peau propre compte, un peu moins.
+	var change := Body.new_body()
+	Hygiene.stain(change, [_worn(1, "pull", 0.0)], 0.0)
+	change["linge"] = 1.0
+	ok(Hygiene.filth(change) == 0.8 and Hygiene.gloom_level(change) == 2, "des vêtements raides de sang sur une peau lavée : sale quand même")
+
+	# Les plaies : le risque monte avec la saleté, jamais en dessous de celui d'une peau propre.
+	var avant := 1.0
+	for pas in 11:
+		var c := Body.new_body()
+		c["souille"] = pas / 10.0
+		var f := Hygiene.infection_factor(c)
+		ok(f >= avant and f >= 1.0 and f <= Hygiene.INFECTION_MAX, "plus on est sale, plus le risque monte (%.1f : %.2f)" % [pas / 10.0, f])
+		avant = f
+	near(avant, Hygiene.INFECTION_MAX, 0.001, "couvert de sang : le risque au plus haut")
+	var infectes := {false: 0, true: 0}
+	for sale: bool in [false, true]:
+		var rng := _rng(21)
+		for i in 300:
+			var c := Body.new_body()
+			Wounds.add(c, "bras_g", "laceration", 0.5)
+			if sale:
+				c["souille"] = 1.0
+				c["crasse"] = 1.0
+			var evs: Array = []
+			for heure in 48:
+				evs.append_array(Body.update(c, 100.0, Clock.HOUR, {"rng": rng, "air": 20.0, "abri": true})["events"])
+				c["faim"] = 80.0
+				c["soif"] = 80.0
+			if evs.any(func(e: String) -> bool: return e.begins_with("plaie_infectee")):
+				infectes[sale] += 1
+	ok(infectes[true] > infectes[false] * 1.6 and infectes[false] > 0, "la même plaie, deux jours : bien plus souvent infectée quand on est couvert de sang (%d contre %d sur 300)" % [infectes[true], infectes[false]])
+	var pur := Wounds.update(Body.new_body(), 3600.0, {"rng": _rng(1)})
+	ok((pur["events"] as Array).is_empty(), "sans plaie, la saleté n'infecte rien")
+
+	# Le moral : sale, la peine monte ; couvert de sang, plus vite.
+	var peines := []
+	for niveau in 3:
+		var c := Body.new_body()
+		_mood_run(c, 24.0, {"sale": niveau, "compagnie": false})
+		peines.append(float(c["peine"]))
+	ok(peines[0] == 0.0 and peines[1] > 1.0 and peines[2] > peines[1] * 4.0, "un jour propre, sale, couvert de sang : %.0f, %.0f, %.0f de peine" % peines)
+	var mots := Body.describe(tueur, 100.0, false)
+	ok(mots.any(func(m: String) -> bool: return m.contains("couvert de sang")) and _sans_chiffre(mots), "l'état du corps le dit, en mots")
+	return true
+
+
+func test_hygiene_wash() -> bool:
+	var t := 5000.0
+	# L'eau seule rince : il en reste. Le fond d'une bouteille ne lave pas le linge.
+	var corps := Body.new_body()
+	var inv := [_worn(1, "pull"), _worn(2, "jean_epais"), _inv_item(3, "savon", "poche")]
+	Hygiene.stain(corps, inv, 1.0)
+	corps["crasse"] = 1.0
+	var r: Dictionary = Hygiene.wash(corps, inv, t, false, false)
+	near(float(corps["souille"]), Hygiene.RINCE, 0.001, "rincé à la bouteille : il reste près de la moitié du sang")
+	near(float(corps["crasse"]), Hygiene.RINCE, 0.001, "… et de la crasse")
+	ok(int(r["etait"]) == 2 and not r["propre"] and not r["linge"] and float(inv[0]["etat"]["souille"]) == 0.8, "le linge n'y est pas passé")
+	ok(float(corps["mouille"]) == 0.0 and not corps.has("lave"), "on ne s'est pas trempé, et ce n'est pas une vraie toilette")
+	ok(Hygiene.wash_words(r, false).contains("savon") and _mots_seuls(Hygiene.wash_words(r, false)), "le jeu dit qu'il faudrait du savon")
+	# L'eau qui coule, sans savon : le linge aussi, à moitié ; on en sort mouillé.
+	r = Hygiene.wash(corps, inv, t, false, true)
+	near(float(inv[0]["etat"]["souille"]), 0.8 * Hygiene.RINCE, 0.001, "à la rivière : le pull est rincé avec le reste")
+	ok(r["linge"] and float(corps["mouille"]) >= Hygiene.TREMPE, "on en sort mouillé")
+	# Rincer encore et encore finit par suffire, mais il en faut.
+	var fois := 2
+	while not r["propre"] and fois < 20:
+		r = Hygiene.wash(corps, inv, t, false, true)
+		fois += 1
+	ok(fois >= 3 and fois <= 6 and Hygiene.gloom_level(corps) == 0, "à l'eau seule il faut s'y reprendre (%d fois)" % fois)
+	ok(not corps.has("lave"), "sans savon, on n'est jamais « lavé »")
+	# Le savon : d'un coup, peau et linge (à l'eau qui coule).
+	var sale := Body.new_body()
+	var habits := [_worn(1, "pull"), _worn(2, "bottes")]
+	Hygiene.stain(sale, habits, 1.0)
+	sale["crasse"] = 0.9
+	r = Hygiene.wash(sale, habits, t, true, true)
+	ok(float(sale["souille"]) == 0.0 and float(sale["crasse"]) == 0.0 and r["propre"] and r["linge"] and int(r["etait"]) == 2, "au savon et à l'eau qui coule : propre d'un coup")
+	ok(not habits[0]["etat"].has("souille") and not habits[1]["etat"].has("souille") and float(sale["linge"]) == 0.0, "le linge est propre, il n'en reste aucune trace")
+	ok(Provisions.is_clean(sale, t + Clock.HOUR) and float(sale["lave"]) == t, "c'est une vraie toilette : on est propre pour deux jours")
+	ok(Hygiene.infection_factor(sale) == 1.0 and Hygiene.words(sale).is_empty(), "le risque d'infection et les mots reviennent à rien")
+	ok(Hygiene.wash_words(r, true).contains("rouge"), "l'eau part rouge")
+	# Au savon mais à la bouteille : la peau, pas le linge.
+	var pauvre := Body.new_body()
+	var ses := [_worn(1, "pull")]
+	Hygiene.stain(pauvre, ses, 1.0)
+	r = Hygiene.wash(pauvre, ses, t, true, false)
+	ok(float(pauvre["souille"]) == 0.0 and float(ses[0]["etat"]["souille"]) == 0.8 and not r["propre"] and Hygiene.gloom_level(pauvre) == 1, "savon et bouteille : la peau est propre, le pull reste raide de sang")
+	# Propre et sans tache : rien ne mouille, on le dit.
+	var net := Body.new_body()
+	r = Hygiene.wash(net, [_worn(1, "pull")], t, true, true)
+	ok(int(r["etait"]) == 0 and not r["linge"] and float(net["mouille"]) == 0.0 and Hygiene.wash_words(r, true).contains("besoin"), "déjà propre : on n'en avait pas grand besoin, et le linge reste sec")
+	# Une vraie toilette soulage.
+	var triste := Body.new_body()
+	triste["peine"] = 30.0
+	Mood.washed(triste)
+	near(float(triste["peine"]), 30.0 - Mood.TOILETTE, 0.001, "se laver quand on en avait besoin : la peine recule")
+	Mood.washed(Body.new_body())
+	ok(Provisions.prompt("pompe_main", {}, 0.0).contains("Se laver") and _mots_seuls(Provisions.prompt("pompe_main", {}, 0.0).replace("[E]", "").replace("[F]", "")), "la pompe propose de s'y laver")
 	return true

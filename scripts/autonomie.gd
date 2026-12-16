@@ -18,6 +18,8 @@ const Containers := preload("res://scripts/sim/containers.gd")
 const Power := preload("res://scripts/sim/power.gd")
 const Garden := preload("res://scripts/sim/garden.gd")
 const Provisions := preload("res://scripts/sim/provisions.gd")
+const Hygiene := preload("res://scripts/sim/hygiene.gd")
+const Mood := preload("res://scripts/sim/mood.gd")
 
 const EAUX := ["eau", "casserole_eau", "jerrican_eau"]   # ce qui contient de l'eau à verser
 const PRES := 14.0             # distance à laquelle on remarque ce que fait un groupe
@@ -349,11 +351,14 @@ func _bad_water(peer: int, pdata: Dictionary, risque: float) -> void:
 		Net.notify(peer, "Cette eau avait un goût de vase.")
 
 
-## Se laver : à la rivière, à une pompe, ou avec deux gorgées d'un récipient. Use le savon.
+## Se laver : à la rivière, à une pompe, à un robinet qui coule encore, à défaut avec deux
+## gorgées d'un récipient. "savon" : celui qu'on y use, ou {} pour se rincer à l'eau seule.
+## L'eau qui coule emporte aussi ce qui est sur les vêtements (sim/hygiene.gd).
 func wash(peer: int, pdata: Dictionary, savon: Dictionary) -> bool:
 	var pos: Vector3 = Net.states[peer]["pos"]
 	var inv: Array = pdata["items"]
-	if not Forest.near_water(pos, 3.0) and _near_type(pos, "pompe_main", 3.0) < 0:
+	var courante: bool = Forest.near_water(pos, 3.0) or _near_type(pos, "pompe_main", 3.0) >= 0 or srv.tap_runs(pos)
+	if not courante:
 		var eau := {}
 		for it: Dictionary in inv:
 			if EAUX.has(it["type"]) and Items.quantity(it["type"], it["etat"]) >= Provisions.TOILETTE_GORGEES:
@@ -364,9 +369,13 @@ func wash(peer: int, pdata: Dictionary, savon: Dictionary) -> bool:
 			return false
 		for n in Provisions.TOILETTE_GORGEES:
 			srv._consume(inv, eau)
-	Provisions.wash(pdata["corps"], srv.time)
-	srv._consume(inv, savon)
-	Net.notify(peer, "Tu te laves. Ça fait du bien.")
+	var r: Dictionary = Hygiene.wash(pdata["corps"], inv, srv.time, not savon.is_empty(), courante)
+	if not savon.is_empty():
+		srv._consume(inv, savon)
+		if int(r["etait"]) >= 1:
+			Mood.washed(pdata["corps"])
+	srv.noise(pos, 3.0)
+	Net.notify(peer, Hygiene.wash_words(r, not savon.is_empty()))
 	srv._changed(peer, pdata)
 	return true
 
@@ -439,7 +448,7 @@ func use_placed(peer: int, pdata: Dictionary, id: int, def: Dictionary) -> bool:
 		"pompe_main":
 			srv.noise(def["pos"], 6.0)
 			for it: Dictionary in inv:
-				if it["type"] in ["bouteille", "casserole", "jerrican", "eau", "casserole_eau", "jerrican_eau"] and srv._fill(it, "puits"):
+				if it["type"] in ["bouteille", "casserole", "jerrican", "eau", "casserole_eau", "jerrican_eau", "soupe", "ragout"] and srv._fill(it, "puits"):
 					srv._changed(peer, pdata)
 					return true
 			Body.drink(pdata["corps"], 30.0, "sure", 0.0, pdata["profil"], srv.rng)

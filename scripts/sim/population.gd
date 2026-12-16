@@ -522,7 +522,7 @@ func _step_zombie(a: Dictionary, dt: float, ctx: Dictionary) -> void:
 	if a["mode"] == "dead":
 		a["pourrit"] = float(a.get("pourrit", CORPSE_DAYS * Clock.DAY)) - dt
 		if float(a["pourrit"]) <= 0.0:
-			events.append({"type": "disparait", "id": a["id"]})
+			events.append({"type": "disparait", "id": a["id"], "pos": a["pos"], "joueur": a.get("joueur", false)})
 			actors.erase(a["id"])
 		return
 	a["age"] = float(a["age"]) + dt

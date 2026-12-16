@@ -206,7 +206,8 @@ static func bleeding(body: Dictionary) -> float:
 # --- Le temps passe ---
 
 ## Fait vivre les blessures "dt" secondes. ctx : celui de Body.update (dort, profile, rng), plus
-## ce que le corps sait déjà : "mouille", "affaibli" (faim ou soif au plus bas), "antibio".
+## ce que le corps sait déjà : "mouille", "affaibli" (faim ou soif au plus bas), "antibio",
+## "salete" (par combien la saleté de la peau et du linge multiplie le risque d'infection).
 ## Renvoie {sang (pv/h perdus), poison (pv/h perdus par une plaie qui empoisonne le sang),
 ## fievre, events}. Les événements : "plaie_infectee:PARTIE", "plaie_guerie:PARTIE",
 ## "pansement_sale:PARTIE".
@@ -256,7 +257,8 @@ static func update(body: Dictionary, dt: float, ctx: Dictionary) -> Dictionary:
 		var inf := float(w["inf"])
 		if inf < 0.0:
 			if ouverte and float(w["soin"]) < 0.6 and rng != null:
-				if rng.randf() < INFECTION_PAR_HEURE * dirt(w) * Traits.factor(profile, "infection") * h:
+				# "salete" : ce que la crasse et le sang sur soi y ajoutent (sim/hygiene.gd).
+				if rng.randf() < INFECTION_PAR_HEURE * dirt(w) * Traits.factor(profile, "infection") * float(ctx.get("salete", 1.0)) * h:
 					w["inf"] = 0.0
 					events.append("plaie_infectee:" + str(w["part"]))
 		else:

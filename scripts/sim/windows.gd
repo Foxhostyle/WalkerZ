@@ -140,7 +140,8 @@ const BRUIT_CLOU := 16.0       # chaque coup de marteau s'entend de la rue
 const CLOU_DELAI := 0.9        # secondes entre deux coups de marteau (un coup, un clou)
 const CLOU_TORDU := 0.15       # chance qu'un clou se torde sous le marteau d'un débutant : il est perdu
 ## Ce qui arrache un clou, et les secondes que prend chacun avec cet outil.
-const ARRACHE := {"marteau": 1.5}
+## Le pied-de-biche est fait pour ça : il va plus de deux fois plus vite que le dos du marteau.
+const ARRACHE := {"marteau": 1.5, "pied_de_biche": 0.65}
 
 
 ## Parmi des points au sol, le rang de celui qui est le plus en face de qui regarde vers "yaw"
