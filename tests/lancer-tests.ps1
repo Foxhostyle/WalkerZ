@@ -136,6 +136,24 @@ Invoke-Solo 'savoir' @('--sans-habitants')
 "=== 23. Hote relance : ce qu'on a appris et le moral sont restes ==="
 Invoke-Game @('--host', '--name=Hote', '--save=user://test_savoir.sav', '--test=savoir-suite', '--sans-habitants')
 
+"=== 24. Vivre en autonomie : groupe electrogene, potager, soupe, viande salee, peche, collet, buches, pompe, poele ==="
+Invoke-Solo 'autonomie' @('--sans-habitants', '--vie-normale=100000')
+"=== 25. Hote relance : la parcelle, le groupe en marche, le collet et le poele sont restes ==="
+Invoke-Game @('--host', '--name=Hote', '--save=user://test_autonomie.sav', '--test=autonomie-suite', '--sans-habitants', '--vie-normale=100000')
+"=== 26. Hote relance + client : celui qui rejoint les voit, arrose et coupe le groupe ==="
+$h = Start-TestHost @('--host', '--name=Hote', '--save=user://test_autonomie.sav', '--sans-habitants', '--vie-normale=100000')
+Invoke-Game @('--join=127.0.0.1', '--name=Ami', '--test=autonomie-suite')
+Stop-TestHost $h
+
+"=== 27. Les deux mains, la planche a ce qu'on regarde, declouer, le mort qui prefere la fenetre brisee ==="
+Invoke-Solo 'mains' @('--sans-habitants')
+"=== 28. Sous l'evier, sous le lit, voitures, corps, frigo d'immeuble ; lampadaires et fenetres eclairees ==="
+Invoke-Solo 'finitions' @('--sans-habitants', '--heure=20')
+"=== 29. Hote + client : sac, batte, lampe allumee, placard ouvert et boiterie vus par l'autre ==="
+$h = Start-TestHost @('--host', '--new', '--name=Hote', '--save=user://test_mp5.sav', '--test=montre', '--sans-habitants', '--heure=22')
+Invoke-Game @('--join=127.0.0.1', '--name=Ami', '--test=regarde')
+Wait-TestHost $h
+
 Remove-Item "$env:APPDATA\Godot\app_userdata\Walker Z\test*.sav" -ErrorAction SilentlyContinue
 "=== Total des echecs : $total ==="
 exit $total

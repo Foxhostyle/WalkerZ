@@ -397,6 +397,12 @@ static func two_handed(type: String) -> bool:
 	return is_bag(type) and CONTENANTS[type]["place"] == "dos" and cases.x * cases.y >= 6
 
 
+## Vrai si ces deux objets se portent ensemble à pleins bras : deux pareils, longs (deux
+## planches, en fagot). Ce qui est vraiment lourd, ou un grand sac, ne se double pas.
+static func bundles(a: String, b: String) -> bool:
+	return a == b and two_handed(a) and weight(a) < DEUX_MAINS_KG and not is_bag(a)
+
+
 static func is_clothing(type: String) -> bool:
 	return TYPES.has(type) and TYPES[type].has("vetement")
 

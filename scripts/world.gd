@@ -31,7 +31,7 @@ const LAYER_GLASS := 32       # vitres et planches des fenêtres : arrêtent les
 
 var hud: CanvasLayer
 var decor: Node3D             # l'habillage (absent sans écran)
-var eclairage: Node3D         # lampadaires et fenêtres éclairées (absent sans écran)
+var eclairage: Node3D         # lampadaires et fenêtres éclairées
 
 var _solid: Node3D
 var _players: Dictionary = {}     # id réseau -> noeud joueur
@@ -404,9 +404,11 @@ func _update_light() -> void:
 		var cam := get_viewport().get_camera_3d()
 		if cam != null:
 			_rain.global_position = cam.global_position + Vector3(0, 9, 0)
+	var h := Clock.hour(Net.time)
+	if eclairage != null:
+		eclairage.regler(h, Net.flags.get("courant", true), Net.windows, Net.ruins)
 	if decor == null:
 		return
-	var h := Clock.hour(Net.time)
 	var voulu := "nuit"
 	if h >= 6.5 and h < 18.5:
 		voulu = "jour"
@@ -414,8 +416,6 @@ func _update_light() -> void:
 		voulu = "crepuscule"
 	decor.set_fog({"clair": 0.22, "couvert": 0.35, "pluie": 0.6, "brouillard": 1.3}.get(Net.meteo, 0.35))
 	decor.set_moon(Lights.moonlight(Net.meteo))
-	if eclairage != null:
-		eclairage.regler(h, Net.flags.get("courant", true), Net.windows, Net.ruins)
 	if voulu != _light:
 		_light = voulu
 		decor.set_light(voulu)
@@ -427,15 +427,16 @@ func _update_light() -> void:
 ## scripts/decor.gd ; le reste de la vallée est habillé ici, plus simplement.
 ## Sans écran (tests, serveur), on s'en passe : la partie n'en dépend pas.
 func _build_environment() -> void:
+	# Les lumières des rues et des maisons existent même sans écran : les tests les interrogent.
+	eclairage = Eclairage.new()
+	eclairage.name = "Eclairage"
+	add_child(eclairage)
 	if DisplayServer.get_name() == "headless":
 		return
 	decor = Decor.new()
 	add_child(decor)
 	_build_valley()
 	_build_rain()
-	eclairage = Eclairage.new()
-	eclairage.name = "Eclairage"
-	add_child(eclairage)
 
 
 ## Les volumes qu'on ne traverse pas. Ils sont invisibles : l'habillage les recouvre.
@@ -452,7 +453,7 @@ func _build_collisions() -> void:
 	for s: Array in _loose_solids():
 		var volume := _box(s[0], s[1])
 		# Une voiture se fouille (coffre, boîte à gants) : on la vise comme un meuble.
-		if (s[0] as Vector3).y == 1.4 and maxf((s[0] as Vector3).x, (s[0] as Vector3).z) == 4.2:
+		if is_equal_approx((s[0] as Vector3).y, 1.4) and is_equal_approx(maxf((s[0] as Vector3).x, (s[0] as Vector3).z), 4.2):
 			var cle := Layout.vehicle_at(s[1])
 			if cle >= 0:
 				volume.set_meta("furniture", Layout.vehicles()[cle]["type"])

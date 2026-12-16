@@ -5173,7 +5173,7 @@ func test_garden_growth() -> bool:
 	# Les mots.
 	for e: Dictionary in [Garden.new_state(), soif, pluie, atteinte, _healthy("chou", 7.2, 14.0), {"plante": "tomate", "pousse": 0.5, "sante": 0.0}, {}]:
 		ok(_mots_seuls(Garden.describe(e)), "la parcelle se décrit en mots (« %s »)" % Garden.describe(e))
-	ok(Garden.describe(atteinte).contains("tachées") and Garden.describe(_healthy("chou", 7.2, 14.0)).contains("bonnes à prendre"), "malade, ou bonne à prendre : ça se lit")
+	ok(Garden.describe(atteinte).contains("tachées") and Garden.describe(_healthy("chou", 7.2, 14.0)).contains("bons à prendre"), "malade, ou bonne à prendre : ça se lit")
 	return true
 
 
@@ -5478,7 +5478,15 @@ func test_hands_rules() -> bool:
 	ok(Grid.hand_error(inv, "batte", "main2", 1) == "", "passer sa batte d'une main à l'autre")
 	ok(Grid.hand_error(inv, "lampe", "poche") != "", "une poche n'est pas une main")
 	inv = [_inv_item(1, "planche", "main")]
-	ok(Grid.both_hands_taken(inv) and Grid.free_hand(inv) == "" and Grid.free_hand(inv, "planche") == "", "une planche en main : plus de main libre")
+	ok(Grid.both_hands_taken(inv) and Grid.free_hand(inv) == "" and Grid.free_hand(inv, "hache") == "", "une planche en main : plus de main libre")
+	# Sauf pour une seconde planche : deux planches se portent en fagot, à pleins bras.
+	ok(Items.bundles("planche", "planche") and not Items.bundles("planche", "hache") and not Items.bundles("batte", "batte"), "deux planches font un fagot ; pas une planche et une hache, ni deux battes (elles tiennent chacune dans une main)")
+	ok(not Items.bundles("centrifugeuse", "centrifugeuse") and not Items.bundles("sac_sport", "sac_sport"), "ni deux charges lourdes, ni deux grands sacs")
+	ok(Grid.free_hand(inv, "planche") == "main2" and Grid.hand_error(inv, "planche", "main2") == "", "une seconde planche rejoint la première")
+	var fagot: Array = [_inv_item(1, "planche", "main"), _inv_item(2, "planche", "main2")]
+	ok(Grid.both_hands_taken(fagot) and not Grid.can_strike(fagot) and Grid.free_hand(fagot, "planche") == "" and Grid.free_hand(fagot) == "", "deux planches : les bras pleins, on ne frappe pas, on ne prend rien de plus")
+	var seconde := {"uid": 8, "type": "planche", "etat": {}}
+	ok(Grid.place_new(inv, seconde) and seconde["slot"] == "main2", "ramassée, la seconde planche va dans l'autre bras")
 	ok(Grid.hand_error(inv, "lampe", "main2").contains("deux mains"), "… et rien dans l'autre main : on dit pourquoi")
 	ok(Grid.hand_error(inv, "planche", "main2", 1) == "", "la planche elle-même peut changer de main")
 	inv = [_inv_item(1, "sac_sport", "main2")]

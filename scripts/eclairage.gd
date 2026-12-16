@@ -34,7 +34,7 @@ func _ready() -> void:
 	plaque.material = _lumineux(SODIUM, 6.0, false)
 	_lanternes = _repete(plaque, lampes.size())
 	var rond := QuadMesh.new()
-	rond.size = Vector2(1.5, 1.5)
+	rond.size = Vector2(1.1, 1.1)
 	rond.material = _lumineux(SODIUM, 1.6, true)
 	_halos = _repete(rond, lampes.size())
 	for i in lampes.size():
@@ -54,7 +54,7 @@ func _ready() -> void:
 ## À appeler quand l'heure, le courant, une fenêtre ou une ruine change.
 func regler(heure: float, courant: bool, etats: Dictionary, ruines: Dictionary) -> void:
 	var rue := Lights.street_on(heure, courant)
-	var cle := "%s|%d|%d|%d" % [rue, int(heure * 2.0), etats.size(), ruines.size()]
+	var cle := "%s|%d|%d|%d" % [rue, int(heure * 2.0), hash(etats), ruines.size()]
 	if cle == _etat:
 		return
 	_etat = cle

@@ -1788,7 +1788,7 @@ func craft(peer: int, uids: Array, geste: String) -> void:
 			its[types.find("lampe")]["etat"]["pile"] = 1.0
 	for type: String in r.get("donne", []):
 		var etat := Items.new_state(type, time)
-		if type == "riz_cuit" or type == "viande_cuite":
+		if type in ["riz_cuit", "viande_cuite", "soupe", "ragout"]:
 			etat["q"] = int(round(Items.quantity(type, etat) * Traits.factor(pdata["profil"], "cuisine") * Skills.factor(_skills(pdata), "cuisine", "cuisine")))
 		if etat.has("usure"):
 			# Une arme faite main tient plus ou moins bien selon l'adresse de celui qui l'a faite.

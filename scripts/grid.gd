@@ -177,6 +177,11 @@ static func held(inv: Array, main := "main") -> Dictionary:
 static func free_hand(inv: Array, type := "") -> String:
 	var droite := held(inv, "main")
 	var gauche := held(inv, "main2")
+	# Deux planches se portent en fagot, à pleins bras (Items.bundles) : la seconde rejoint la première.
+	if not droite.is_empty() and gauche.is_empty() and Items.bundles(droite["type"], type):
+		return "main2"
+	if not gauche.is_empty() and droite.is_empty() and Items.bundles(gauche["type"], type):
+		return "main"
 	if both_hands_taken(inv):
 		return ""
 	if Items.two_handed(type):
@@ -211,6 +216,8 @@ static func hand_error(inv: Array, type: String, main: String, uid := AUCUN) -> 
 		la = {}
 	if not ici.is_empty():
 		return "Tu as déjà quelque chose dans cette main."
+	if not la.is_empty() and Items.bundles(la["type"], type):
+		return ""
 	if not la.is_empty() and Items.two_handed(la["type"]):
 		return "Tes deux mains sont prises : %s ne se tient pas d'une seule." % Items.nom(la["type"]).to_lower()
 	if Items.two_handed(type) and not la.is_empty():

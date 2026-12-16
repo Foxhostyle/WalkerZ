@@ -141,6 +141,24 @@ seul savoir --sans-habitants
 echo "=== 23. Hôte relancé : ce qu'on a appris et le moral sont restés ==="
 jouer --host --name=Hote --save=user://test_savoir.sav --test=savoir-suite --sans-habitants
 
+echo "=== 24. Vivre en autonomie : groupe électrogène, potager, soupe, viande salée, pêche, collet, bûches, pompe, poêle ==="
+seul autonomie --sans-habitants --vie-normale=100000
+echo "=== 25. Hôte relancé : la parcelle, le groupe en marche, le collet et le poêle sont restés ==="
+jouer --host --name=Hote --save=user://test_autonomie.sav --test=autonomie-suite --sans-habitants --vie-normale=100000
+echo "=== 26. Hôte relancé + client : celui qui rejoint les voit, arrose et coupe le groupe ==="
+demarrer_hote --host --name=Hote --save=user://test_autonomie.sav --sans-habitants --vie-normale=100000
+jouer --join=127.0.0.1 --name=Ami --test=autonomie-suite
+arreter_hote
+
+echo "=== 27. Les deux mains, la planche à ce qu'on regarde, déclouer, le mort qui préfère la fenêtre brisée ==="
+seul mains --sans-habitants
+echo "=== 28. Sous l'évier, sous le lit, voitures, corps, frigo d'immeuble ; lampadaires et fenêtres éclairées ==="
+seul finitions --sans-habitants --heure=20
+echo "=== 29. Hôte + client : sac, batte, lampe allumée, placard ouvert et boiterie vus par l'autre ==="
+demarrer_hote --host --new --name=Hote --save=user://test_mp5.sav --test=montre --sans-habitants --heure=22
+jouer --join=127.0.0.1 --name=Ami --test=regarde
+attendre_hote
+
 rm -f "${XDG_DATA_HOME:-$HOME/.local/share}/godot/app_userdata/Walker Z"/test*.sav
 rm -rf "$tmp"
 echo "=== Total des échecs : $total ==="

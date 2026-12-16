@@ -177,18 +177,19 @@ static func describe(etat: Dictionary) -> String:
 	if plante == "" or not PLANTES.has(plante):
 		return "Terre retournée, %s" % terre
 	var nom: String = PLANTES[plante]["nom"]
+	var masc: bool = plante in ["chou", "haricot"]     # « des choux crevés », « des carottes crevées »
 	var texte := ""
 	match stage(etat):
 		"morte":
-			return "Des %s crevées, %s" % [nom, terre]
+			return "Des %s %s, %s" % [nom, "crevés" if masc else "crevées", terre]
 		"semis":
 			texte = "Rien ne sort encore" if float(etat.get("pousse", 0.0)) < 0.1 else "De petites pousses"
 		"pousse":
-			texte = "Des %s qui viennent bien" % nom if float(etat.get("pousse", 0.0)) < 0.7 else "Des %s presque bonnes" % nom
+			texte = "Des %s qui viennent bien" % nom if float(etat.get("pousse", 0.0)) < 0.7 else "Des %s presque %s" % [nom, "bons" if masc else "bonnes"]
 		"mur":
-			texte = "Des %s bonnes à prendre" % nom
+			texte = "Des %s %s à prendre" % [nom, "bons" if masc else "bonnes"]
 		"graine":
-			texte = "Des %s montées en graine" % nom
+			texte = "Des %s %s en graine" % [nom, "montés" if masc else "montées"]
 	if etat.get("malade", false):
 		texte += ", les feuilles tachées"
 	elif float(etat.get("sante", 1.0)) < 0.6:
