@@ -38,6 +38,20 @@ extends Node
 ##                  panique devant des morts, puis le réconfort d'un feu et d'un repas chaud
 ##   savoir-suite : après "savoir" et relance de l'hôte, ce qu'on a appris et le moral sont restés
 ##   vue-savoir   : capture de l'encart des savoir-faire et du moral
+##   autonomie    : poser et lancer un groupe électrogène, le frigo du bâtiment conserve, panne sèche, gaz ;
+##                  bêcher, semer, arroser, laisser passer des jours, récolter ; soupe, viande salée ; pêche,
+##                  collet, bûches, pompe à main, poêle (lancer avec --sans-habitants --vie-normale=100000)
+##   autonomie-suite : après "autonomie" et relance de l'hôte (ou chez un joueur qui rejoint), tout est resté
+##   vue-potager, vue-generateur : captures d'un potager qui pousse, d'une maison éclairée par un groupe
+##   mains        : frapper de la main gauche, échanger les mains (touche, glisser), ce qui demande
+##                  les deux mains ; la planche va à la porte ou à la fenêtre qu'on regarde ; déclouer
+##                  au marteau ; un mort préfère la fenêtre brisée à la porte fermée
+##   finitions    : sous l'évier, sous le lit, l'épave, la voiture fermée dont on brise la vitre, le
+##                  corps d'un mort, le frigo d'un immeuble ; lampadaires et fenêtres éclairées, la coupure
+##   montre, regarde : à deux. L'hôte (montre) porte un sac, une batte, une lampe allumée, fouille un
+##                  placard puis boite ; celui qui a rejoint (regarde) vérifie qu'il le voit
+##   vue-soir, vue-joueur (hôte) et vue-porteur (celui qui rejoint) : captures d'une rue le soir,
+##                  et d'un autre joueur avec son sac et sa lampe
 ## Les scénarios qui s'appuient sur la logique de l'hôte (tous sauf objets et persistance)
 ## ne se lancent que chez l'hôte.
 
@@ -51,6 +65,9 @@ const Wounds := preload("res://scripts/sim/wounds.gd")
 const Containers := preload("res://scripts/sim/containers.gd")
 const Windows := preload("res://scripts/sim/windows.gd")
 const Horde := preload("res://scripts/sim/horde.gd")
+const Power := preload("res://scripts/sim/power.gd")
+const Garden := preload("res://scripts/sim/garden.gd")
+const Provisions := preload("res://scripts/sim/provisions.gd")
 const Skills := preload("res://scripts/sim/skills.gd")
 const Mood := preload("res://scripts/sim/mood.gd")
 const Recipes := preload("res://scripts/recipes.gd")
@@ -143,6 +160,28 @@ func _ready() -> void:
 			_savoir_suite()
 		"vue-savoir":
 			await _vue_savoir()
+		"autonomie":
+			await _autonomie()
+		"autonomie-suite":
+			await _autonomie_suite()
+		"vue-potager":
+			await _vue_potager()
+		"vue-generateur":
+			await _vue_generateur()
+		"mains":
+			await _mains()
+		"finitions":
+			await _finitions()
+		"montre":
+			await _montre()
+		"regarde":
+			await _regarde()
+		"vue-soir":
+			await _vue_soir()
+		"vue-joueur":
+			await _vue_joueur()
+		"vue-porteur":
+			await _vue_porteur()
 		_:
 			_check("scenario connu", false)
 	print("TEST termine : %d echec(s)" % _failed)
@@ -2839,3 +2878,1084 @@ func _vue_savoir() -> void:
 	ui.show_savoir(true)
 	await _wait(0.5)
 	await _shot()
+
+
+# --- Vivre en autonomie : courant, potager, cuisine, pêche ---
+
+## L'hôte met un objet neuf dans les mains ou les poches du joueur.
+func _donner(type: String, plus := {}) -> void:
+	var server: Node = Net.server
+	var etat: Dictionary = Items.new_state(type, server.time)
+	etat.merge(plus, true)
+	server._give(server.players[Net.my_name], type, etat, 1)
+	server._send_status(1)
+
+
+## Tient un objet de ce type dans la main droite.
+func _en_main(type: String) -> void:
+	var it := _item(type)
+	if not it.is_empty():
+		Net.request_move(int(it["uid"]), "main", 0, 0, false)
+	await _wait(0.25)
+
+
+## Laisse passer des heures de jeu à grande vitesse. Le joueur est tenu en vie par le test (il
+## ne mange ni ne boit pendant ce temps). S'arrête plus tôt si "jusqu_a" renvoie vrai.
+func _passer(heures: float, facteur: float, jusqu_a := Callable()) -> void:
+	var server: Node = Net.server
+	var fin: float = server.time + heures * Clock.HOUR
+	server.time_factor = facteur
+	while server.time < fin and not (jusqu_a.is_valid() and jusqu_a.call()):
+		var pdata: Dictionary = server.players[Net.my_name]
+		for cle: String in ["faim", "soif", "fatigue", "temp", "mouille", "rhume", "intox"]:
+			pdata["corps"][cle] = Body.new_body()[cle]
+		pdata["hp"] = 100.0
+		await get_tree().process_frame
+	server.time_factor = 1.0
+
+
+## L'objet posé de ce type le plus proche du joueur : {id, def}, ou {}.
+func _pose(type: String) -> Dictionary:
+	var id := _find(type)
+	return {"id": id, "def": Net.world_items[id]} if id >= 0 else {}
+
+
+func _jardin() -> Vector3:
+	var chez := Layout.building(Layout.PLAYER_HOME)
+	return (chez["c"] as Vector3) - Vector3(0.0, 0.0, float(chez["dir"]) * (float(chez["d"]) / 2.0 + 4.0))
+
+
+func _autonomie() -> void:
+	if not _host_only():
+		return
+	var server: Node = Net.server
+	var pdata: Dictionary = server.players[Net.my_name]
+	var corps: Dictionary = pdata["corps"]
+	var chez := Layout.building(Layout.PLAYER_HOME)
+	server.meteo = "couvert"
+	server._meteo_dans = 1.0e12     # un temps égal pendant tout l'essai : ni pluie ni gel
+	# Ce que le monde contient au départ.
+	var pompes := 0
+	var poeles := 0
+	var groupes := []
+	for id in Net.world_items:
+		var def: Dictionary = Net.world_items[id]
+		pompes += 1 if def["type"] == "pompe_main" else 0
+		poeles += 1 if def["type"] == "poele" else 0
+		if def["type"] == "groupe":
+			groupes.append(Layout.building_at(def["pos"]).get("kind", ""))
+	_check("cinq pompes a main dans la vallee (%d)" % pompes, pompes == 5)
+	_check("des poeles dans certaines maisons (%d)" % poeles, poeles >= 10)
+	_check("des groupes electrogenes a trouver : quincaillerie, caserne %s" % str(groupes), groupes.has("quincaillerie") and groupes.has("caserne") and groupes.size() <= 8)
+	_check("un sac pour porter tout ca", await _take("sac_ecole"))
+
+	# --- Le courant chez soi ---
+	server.flags["courant"] = false     # comme après le bombardement
+	server.flags["eau"] = false
+	server._send_clock()
+	var frigo := _meuble(chez, "frigo")
+	var voisin := Layout.building(Layout.PLAYER_HOME - 1)
+	var frigo_voisin := _meuble(voisin, "frigo")
+	_check("un frigo chez soi et chez le voisin", frigo >= 0 and frigo_voisin >= 0)
+	for key: int in [frigo, frigo_voisin]:
+		server.stores[key] = [{"uid": server.next_id, "type": "viande", "poche": 0, "x": 0, "y": 0, "rot": false, "etat": Items.new_state("viande", server.time)}]
+		server.next_id += 1
+	var date: float = server.stores[frigo][0]["etat"]["frais"]
+	_donner("groupe")
+	await _wait(0.3)
+	var porte := _item("groupe")
+	_check("le groupe se porte a deux mains (%s)" % porte.get("slot", "?"), porte.get("slot", "") in ["main", "main2"] and Grid.both_hands_taken(Net.inventory))
+	_check("il pese : la charge se sent", float(Net.status["effets"].get("charge", 0.0)) > 0.5)
+	var dehors := Layout.doorstep(chez, 3.0)
+	_goto(dehors + Vector3(1.5, 0.2, 0.0))
+	_me().rotation.y = PI / 2.0
+	await _wait(0.4)
+	Net.request_drop(int(porte["uid"]))
+	await _wait(0.4)
+	var g := _pose("groupe")
+	_check("pose devant la maison", not g.is_empty() and Layout.building_at(g["def"]["pos"]).is_empty() and (g["def"]["pos"] as Vector3).distance_to(_me().global_position) < 3.0)
+	var vu: Dictionary = await _aim(g["def"]["pos"])
+	_check("on le vise (%s)" % [vu], vu.get("kind", "") == "item" and int(vu.get("id", -1)) == int(g["id"]))
+	Net.world.hud.show_target(vu, false)
+	_check("l'invite le dit en mots : %s" % Net.world.hud._prompt.text, (Net.world.hud._prompt.text as String).contains("à sec") and (Net.world.hud._prompt.text as String).contains("[F] Lancer"))
+	Net.request("use_placed", [int(g["id"])])
+	await _wait(0.3)
+	_check("reservoir vide : il ne part pas", _noticed("à sec") and not _pose("groupe")["def"]["etat"].get("marche", false))
+	_donner("essence")
+	await _en_main("essence")
+	Net.request("use_placed", [int(g["id"])])
+	await _wait(0.3)
+	Net.request("use_placed", [int(g["id"])])
+	await _wait(0.3)
+	g = _pose("groupe")
+	_check("deux unites versees, le bidon est vide", float(g["def"]["etat"]["q"]) == 2.0 and _item("essence").is_empty() and not _item("bidon").is_empty())
+	_check("pas encore de courant", not (Net.flags.get("alimentes", []) as Array).has(Layout.PLAYER_HOME) and not server.autonomie.has_power(Layout.PLAYER_HOME))
+	Net.request("use_placed", [int(g["id"])])
+	await _wait(0.4)
+	g = _pose("groupe")
+	_check("il tourne", g["def"]["etat"].get("marche", false) and _noticed("le moteur prend"))
+	_check("la maison a du courant, pas celle du voisin", (Net.flags.get("alimentes", []) as Array) == [Layout.PLAYER_HOME]
+		and server.autonomie.has_power(Layout.PLAYER_HOME) and not server.autonomie.has_power(int(voisin["id"])))
+	for f: Dictionary in Layout.furniture(chez):
+		if Containers.genre(f) == "cuisiniere":
+			_check("la cuisiniere de la maison chauffe : on peut y cuire", server._near_fire(f["pos"]))
+	# Un mort sans corps, à trente mètres, l'entend et vient.
+	var sourd: Dictionary = server.pop.spawn_zombie((g["def"]["pos"] as Vector3) + Vector3(30.0, 0.0, 0.0), 30.0 * Clock.HOUR, "traine")
+	sourd["corps"] = false
+	sourd["ouie"] = 1.0
+	sourd["mode"] = "wander"
+	server.autonomie._bruit = 0.0
+	await _wait(0.4)
+	_check("le bruit du groupe attire un mort a trente metres (%s)" % sourd["mode"], sourd["mode"] == "chase" and (sourd["but"] as Vector3).distance_to(g["def"]["pos"]) < 1.0)
+	server.pop.actors.erase(int(sourd["id"]))
+	# Six heures passent : le frigo branché garde, l'autre laisse tourner.
+	await _passer(6.0, 300.0)
+	var ici: float = server.stores[frigo][0]["etat"]["frais"]
+	var la: float = server.stores[frigo_voisin][0]["etat"]["frais"]
+	_check("le frigo de la maison conserve (date repoussee de %.1f h)" % ((ici - date) / Clock.HOUR), ici > date + 4.0 * Clock.HOUR)
+	_check("celui du voisin, sans courant, laisse tourner (%.1f h)" % ((la - date) / Clock.HOUR), la < date)
+	g = _pose("groupe")
+	_check("il a bu : %.2f unites en six heures" % (2.0 - float(g["def"]["etat"]["q"])), absf(float(g["def"]["etat"]["q"]) - (2.0 - 6.0 / Power.HEURES_PAR_UNITE)) < 0.1)
+	_check("il chauffe", float(g["def"]["etat"]["chaleur"]) > 0.5)
+	# La panne sèche.
+	g["def"]["etat"]["q"] = 0.1
+	_notices.clear()
+	await _passer(3.0, 300.0, func() -> bool: return not _pose("groupe")["def"]["etat"].get("marche", false))
+	await _wait(0.5)
+	g = _pose("groupe")
+	_check("panne seche : il s'arrete, on l'entend", not g["def"]["etat"].get("marche", false) and float(g["def"]["etat"]["q"]) == 0.0 and _noticed("s'arrête"))
+	_check("plus de courant dans la maison", (Net.flags.get("alimentes", []) as Array).is_empty() and not server.autonomie.has_power(Layout.PLAYER_HOME))
+	# Les gaz : le même groupe, lancé dans la maison.
+	server.items[int(g["id"])]["pos"] = Vector3((chez["c"] as Vector3).x, 0.25, (chez["c"] as Vector3).z)
+	g["def"]["etat"]["q"] = 3.0
+	g["def"]["etat"]["chaleur"] = 0.0
+	_goto((chez["c"] as Vector3) + Vector3(1.2, 0.2, 0.0))
+	await _wait(0.3)
+	Net.request("use_placed", [int(g["id"])])
+	await _wait(0.3)
+	_check("lance dans la maison : il tourne aussi", g["def"]["etat"].get("marche", false) and server.autonomie.gassed(_me().global_position))
+	_notices.clear()
+	await _passer(0.7, 40.0)
+	_check("au bout d'une demi-heure : mal a la tete, sans autre explication", _noticed("mal à la tête") and float(corps.get("gaz", 0.0)) > Power.GAZ_TETE)
+	Net.request("use_placed", [int(g["id"])])
+	await _wait(0.3)
+	_check("coupe", not g["def"]["etat"].get("marche", false) and not server.autonomie.gassed(_me().global_position))
+	corps.erase("gaz")
+	# On le ressort, et on le relance pour la suite : il restera en marche à la sauvegarde.
+	server.items[int(g["id"])]["pos"] = Vector3(dehors.x, 0.25, dehors.z)
+	_goto(dehors + Vector3(1.5, 0.2, 0.0))
+	await _wait(0.3)
+	Net.request("use_placed", [int(g["id"])])
+	await _wait(0.3)
+	_check("ressorti et relance", g["def"]["etat"].get("marche", false) and (Net.flags.get("alimentes", []) as Array) == [Layout.PLAYER_HOME])
+
+	# --- Le potager ---
+	var jardin := _jardin()
+	_goto(jardin + Vector3(0.0, 0.2, 1.1))
+	_me().rotation.y = 0.0      # on regarde vers -z : la parcelle sera en "jardin"
+	await _wait(0.4)
+	_donner("pelle")
+	await _wait(0.2)
+	Net.request("craft", [[int(_item("pelle")["uid"])], "frapper"])
+	await _wait(0.4)
+	var parcelle := _pose("parcelle")
+	_check("becher : une parcelle derriere la maison", not parcelle.is_empty() and (parcelle["def"]["pos"] as Vector3).distance_to(jardin) < 0.6 and _crafts.back() == [true, "becher"])
+	Net.request("craft", [[int(_item("pelle")["uid"])], "frapper"])
+	await _wait(0.4)
+	_check("pas deux parcelles au meme endroit", _noticed("la bêche ne mord pas"))
+	var pid := int(parcelle["id"])
+	vu = await _aim(parcelle["def"]["pos"])
+	Net.world.hud.show_target(vu, false)
+	_check("l'invite : %s" % Net.world.hud._prompt.text, (Net.world.hud._prompt.text as String).contains("Terre retournée"))
+	Net.request_drop(int(_item("pelle")["uid"]))
+	await _wait(0.2)
+	_donner("haricots")
+	_donner("jerrican_eau")
+	await _wait(0.2)
+	Net.request("use_placed", [pid])
+	await _wait(0.3)
+	var terre: Dictionary = Net.world_items[pid]["etat"]
+	_check("semer : les haricots sont en terre", terre.get("plante", "") == "haricot" and _item("haricots").is_empty())
+	var eau := float(terre["eau"])
+	Net.request("use_placed", [pid])
+	await _wait(0.3)
+	terre = Net.world_items[pid]["etat"]
+	_check("arroser : la terre boit, le jerrican se vide", float(terre["eau"]) > eau and int(_item("jerrican_eau")["etat"]["q"]) == 19)
+	# Les jours passent ; on arrose quand la terre sèche.
+	var jour0 := Clock.day(server.time)
+	var arrosages := [0]
+	await _passer(14.0 * 24.0, 3000.0, func() -> bool:
+		var e: Dictionary = server.items[pid]["etat"]
+		if float(e["eau"]) < 0.4 and not Garden.is_ripe(e):
+			Net.request("use_placed", [pid])
+			Net.request("use_placed", [pid])
+			arrosages[0] += 2
+		return Garden.is_ripe(e) or Garden.is_dead(e))
+	await _wait(0.3)
+	terre = Net.world_items[pid]["etat"]
+	var jours := Clock.day(server.time) - jour0
+	_check("au bout de %d jours et %d gorgees, les haricots sont bons a prendre (%s)" % [jours, arrosages[0], Garden.describe(terre)], Garden.is_ripe(terre) and jours >= 4 and jours <= 13)
+	Net.request("use_placed", [pid])
+	await _wait(0.3)
+	_check("recolter : des haricots (%d)" % _count("haricots"), _count("haricots") >= 1 and Net.world_items[pid]["etat"].get("plante", "") == "")
+	# On ressème de quoi tenir : la parcelle restera plantée à la sauvegarde.
+	Net.request("use_placed", [pid])
+	await _wait(0.3)
+	_check("ressemer avec sa propre recolte", Net.world_items[pid]["etat"].get("plante", "") == "haricot")
+	for it: Dictionary in Net.inventory.duplicate():
+		if it["type"] in ["haricots", "jerrican_eau", "bidon", "vers"]:
+			Net.request_drop(int(it["uid"]))
+	await _wait(0.3)
+
+	# --- Cuisiner, conserver ---
+	server.time = floorf(server.time / Clock.DAY) * Clock.DAY + 10.0 * Clock.HOUR
+	var foyer := jardin + Vector3(3.0, 0.0, 0.0)
+	_goto(foyer + Vector3(0.0, 0.2, 1.2))
+	server._add_world_item(server.next_id, "feu", foyer + Vector3(0.0, 0.12, 0.0), {"q": 240.0})
+	server.next_id += 1
+	for type: String in ["couteau", "carotte", "chou", "casserole_eau"]:
+		_donner(type)
+	await _wait(0.3)
+	Net.request("craft", [[int(_item("carotte")["uid"]), int(_item("couteau")["uid"])], "tailler"])
+	await _wait(0.3)
+	Net.request("craft", [[int(_item("chou")["uid"]), int(_item("couteau")["uid"])], "tailler"])
+	await _wait(0.3)
+	_check("emincer une carotte et un chou : trois parts de legumes", _count("legumes") == 3)
+	var parts := Net.inventory.filter(func(it: Dictionary) -> bool: return it["type"] == "legumes")
+	Net.request("craft", [[int(parts[0]["uid"]), int(parts[1]["uid"]), int(_item("casserole_eau")["uid"])], "tourner"])
+	await _wait(0.4)
+	var soupe := _item("soupe")
+	_check("la soupe : deux parts et la casserole d'eau, pres du feu", not soupe.is_empty() and _crafts.back() == [true, "soupe"] and _count("legumes") == 1)
+	_check("la casserole est vide, et reste", _item("casserole_eau").is_empty() and not _item("casserole").is_empty())
+	corps["faim"] = 20.0
+	corps["soif"] = 40.0
+	Net.request_use(int(soupe["uid"]))
+	await _wait(0.3)
+	_check("un bol nourrit et desaltere mieux que les legumes crus (%.0f, %.0f)" % [float(corps["faim"]), float(corps["soif"])], float(corps["faim"]) >= 38.0 and float(corps["soif"]) >= 52.0 and int(_item("soupe")["etat"]["q"]) == 2)
+	_donner("viande")
+	_donner("sel")
+	await _wait(0.2)
+	Net.request("craft", [[int(_item("viande")["uid"]), int(_item("sel")["uid"])], "frotter"])
+	await _wait(0.3)
+	var salee := _item("viande_salee")
+	_check("saler la viande : elle se gardera dix jours", not salee.is_empty() and float(salee["etat"]["frais"]) - server.time > 9.5 * Clock.DAY and int(_item("sel")["etat"]["q"]) == 4)
+	for it: Dictionary in Net.inventory.duplicate():
+		if it["type"] in ["soupe", "viande_salee", "sel", "legumes", "casserole", "couteau"]:
+			Net.request_drop(int(it["uid"]))
+	await _wait(0.3)
+
+	# --- La pêche ---
+	var rx := 40.0
+	var rz := Forest.river_z(rx)
+	_goto(Vector3(rx, 0.3, rz - Forest.RIVER_HALF - 1.4))
+	_donner("canne")
+	_donner("vers")
+	await _wait(0.8)
+	server.time = floorf(server.time / Clock.DAY) * Clock.DAY + 7.2 * Clock.HOUR    # l'aube : la bonne heure
+	_check("au bord de l'eau, canne en main", Forest.near_water(_me().global_position, Provisions.PECHE_PORTEE) and not _item("canne").is_empty())
+	var prises := 0
+	var lancers := 0
+	while prises == 0 and lancers < 4 and not _item("canne").is_empty():
+		lancers += 1
+		if _item("vers").is_empty():
+			_donner("vers")
+		_notices.clear()
+		Net.request_use(int(_item("canne")["uid"]))
+		await _wait(0.3)
+		if lancers == 1:
+			_check("la ligne est a l'eau, un ver au bout ; il faut attendre", server.autonomie.busy(1) and _noticed("un ver au bout") and int(_item("vers")["etat"]["q"]) == 2)
+			_check("l'attente est longue (%.0f s)" % float(server.autonomie._taches[1]["reste"]), float(server.autonomie._taches[1]["reste"]) >= 19.0)
+		server.autonomie._taches[1]["reste"] = 1.5     # l'essai n'attend pas les vingt à quarante-cinq secondes
+		await _wait(2.2)
+		prises = _count("poisson")
+	_check("ca mord (%d lancer(s)) : un poisson" % lancers, prises >= 1 and _noticed("Ça mord"))
+	if not _item("canne").is_empty():
+		Net.request_use(int(_item("canne")["uid"]))
+		await _wait(0.3)
+		_goto(Vector3(rx, 0.3, rz - Forest.RIVER_HALF - 6.0))
+		await _wait(0.6)
+		_check("s'eloigner, c'est tout perdre", not server.autonomie.busy(1) and _noticed("Tu as bougé"))
+	for it: Dictionary in Net.inventory.duplicate():
+		if it["type"] in ["canne", "vers", "baton"]:
+			Net.request_drop(int(it["uid"]))
+	await _wait(0.3)
+
+	# --- Collet, bûches, pompe, poêle ---
+	var bois := Vector3(40.0, 0.3, -48.0)
+	_goto(bois)
+	_donner("collet")
+	await _wait(0.6)
+	_check("en foret", Forest.in_forest(_me().global_position))
+	Net.request_use(int(_item("collet")["uid"]))
+	await _wait(0.3)
+	var collet := _pose("collet_pose")
+	_check("le collet est tendu", not collet.is_empty() and _item("collet").is_empty())
+	Net.request("use_placed", [int(collet["id"])])
+	await _wait(0.3)
+	_check("releve tout de suite : trop tot, il reste en place", _noticed("trop tôt") and not _pose("collet_pose").is_empty())
+	collet["def"]["etat"]["t0"] = server.time - 24.0 * Clock.HOUR
+	collet["def"]["etat"]["chance"] = 0.0
+	collet["def"]["etat"]["couvert"] = true
+	Net.request("use_placed", [int(collet["id"])])
+	await _wait(0.3)
+	_check("le lendemain : un lapin, et le collet revient", not _item("lapin").is_empty() and not _item("collet").is_empty() and not Net.world_items.has(int(collet["id"])))
+	_donner("couteau")
+	await _wait(0.2)
+	Net.request("craft", [[int(_item("lapin")["uid"]), int(_item("couteau")["uid"])], "tailler"])
+	await _wait(0.3)
+	_check("depecer : deux morceaux de viande", _count("viande") == 2)
+	# Un collet reste tendu pour la suite.
+	Net.request_use(int(_item("collet")["uid"]))
+	await _wait(0.3)
+	for it: Dictionary in Net.inventory.duplicate():
+		if it["type"] in ["viande", "couteau", "poisson"]:
+			Net.request_drop(int(it["uid"]))
+	await _wait(0.3)
+	var souche := Vector3.INF
+	for tr: Array in Forest.trees_near(40.0, -50.0, 70.0):
+		if int(tr[4]) == Forest.K_SOUCHE and (souche == Vector3.INF or Vector2(float(tr[0]) - 40.0, float(tr[1]) + 50.0).length() < Vector2(souche.x - 40.0, souche.z + 50.0).length()):
+			souche = Vector3(float(tr[0]), 0.0, float(tr[1]))
+	_check("une souche dans le bois", souche != Vector3.INF)
+	_donner("hache")
+	_goto(souche + Vector3(1.1, 0.3, 0.0))
+	await _wait(0.6)
+	Net.request_use(int(_item("hache")["uid"]))
+	await _wait(0.3)
+	_check("la hache attaque la souche", server.autonomie.busy(1))
+	server.autonomie._taches[1]["reste"] = 1.0
+	await _wait(1.6)
+	_check("trois buches (certaines aux pieds : les bras n'y suffisent pas)", _count("buche") >= 1 and _noticed("trois bûches"))
+	Net.request_use(int(_item("hache")["uid"]))
+	await _wait(0.3)
+	_check("la meme souche ne redonne rien", not server.autonomie.busy(1) and _noticed("plus rien à tirer"))
+	Net.request_drop(int(_item("hache")["uid"]))
+	await _wait(0.2)
+	# La pompe à main du lotissement.
+	var pompe := Vector3.INF
+	for id in Net.world_items:
+		if Net.world_items[id]["type"] == "pompe_main" and absf((Net.world_items[id]["pos"] as Vector3).x) < 60.0:
+			pompe = Net.world_items[id]["pos"]
+	_goto(Vector3(pompe.x + 1.0, 0.3, pompe.z))
+	await _wait(0.5)
+	corps["soif"] = 30.0
+	Net.request("use_placed", [_find("pompe_main")])
+	await _wait(0.3)
+	_check("la pompe du lotissement donne a boire sans courant", float(corps["soif"]) > 50.0)
+	_donner("bouteille")
+	await _wait(0.2)
+	Net.request("use_placed", [_find("pompe_main")])
+	await _wait(0.3)
+	_check("et remplit une bouteille d'eau de puits", _item("eau").get("etat", {}).get("eau", "") == "puits")
+	# Le poêle d'une maison du lotissement.
+	var poele := {}
+	for id in Net.world_items:
+		if Net.world_items[id]["type"] == "poele" and absf((Net.world_items[id]["pos"] as Vector3).x) < 60.0:
+			poele = {"id": id, "def": Net.world_items[id]}
+	_check("un poele dans une maison du lotissement", not poele.is_empty())
+	var maison := Layout.building_at(poele["def"]["pos"])
+	var devant: Vector3 = (poele["def"]["pos"] as Vector3).lerp(maison["c"], 0.35)
+	_goto(Vector3(devant.x, 0.2, devant.z))
+	await _wait(0.5)
+	var froid: float = server._body_context(1, pdata)["air"]
+	_donner("allumettes")
+	await _wait(0.2)
+	Net.request("use_placed", [int(poele["id"])])
+	await _wait(0.3)
+	_check("une buche, une allumette : le poele tire", float(Net.world_items[int(poele["id"])]["etat"]["q"]) >= 300.0 and int(_item("allumettes")["etat"]["q"]) == 7)
+	var chaud: float = server._body_context(1, pdata)["air"]
+	_check("la maison est tiede (%.0f degres au lieu de %.0f)" % [chaud, froid], chaud >= Provisions.POELE_AIR and chaud > froid + 3.0)
+	_check("on y cuisine comme sur un feu", server._near_fire(_me().global_position))
+	server.save()
+
+
+## Après "autonomie" : chez l'hôte relancé, ou chez un joueur qui rejoint. Tout ce qui était
+## installé l'est resté, dans le même état.
+func _autonomie_suite() -> void:
+	var chez := Layout.building(Layout.PLAYER_HOME)
+	var jardin := _jardin()
+	_goto(jardin + Vector3(0.0, 0.2, 1.3))
+	await _wait(1.0)
+	var parcelle := _pose("parcelle")
+	_check("la parcelle est toujours derriere la maison, semee", not parcelle.is_empty() and (parcelle["def"]["pos"] as Vector3).distance_to(jardin) < 0.6
+		and parcelle["def"]["etat"].get("plante", "") == "haricot")
+	var g := {}
+	for id in Net.world_items:
+		if Net.world_items[id]["type"] == "groupe" and Power.distance_to_building(chez, Net.world_items[id]["pos"]) < Power.PORTEE:
+			g = {"id": id, "def": Net.world_items[id]}
+	_check("le groupe est devant la maison, en marche, de l'essence dans le reservoir", not g.is_empty() and g["def"]["etat"].get("marche", false) and float(g["def"]["etat"].get("q", 0.0)) > 1.0)
+	_check("la maison a toujours du courant %s" % str(Net.flags.get("alimentes", [])), (Net.flags.get("alimentes", []) as Array).has(Layout.PLAYER_HOME) and not Net.flags.get("courant", true))
+	var collets := 0
+	var poeles := 0
+	var pompes := 0
+	for id in Net.world_items:
+		var def: Dictionary = Net.world_items[id]
+		collets += 1 if def["type"] == "collet_pose" else 0
+		pompes += 1 if def["type"] == "pompe_main" else 0
+		poeles += 1 if def["type"] == "poele" and float(def["etat"].get("q", 0.0)) > 0.0 else 0
+	_check("un collet tendu dans le bois", collets == 1)
+	_check("un poele qui brule encore", poeles == 1)
+	_check("toujours cinq pompes, pas une de plus", pompes == 5)
+	var vu: Dictionary = await _aim(parcelle["def"]["pos"])
+	Net.world.hud.show_target(vu, false)
+	_check("l'invite de la parcelle : %s" % Net.world.hud._prompt.text, vu.get("kind", "") == "item" and (Net.world.hud._prompt.text as String).contains("Semer, arroser"))
+	if Net.server != null:
+		var server: Node = Net.server
+		_check("chez l'hote : le courant est compte pour la maison", server.autonomie.has_power(Layout.PLAYER_HOME))
+		_check("les reservoirs des voitures et les souches sont retenus", server.autonomie.souches.size() == 1)
+		return
+	# Chez celui qui a rejoint : ses demandes passent par l'hôte, le résultat revient.
+	var haricots := _find("haricots")
+	_check("les haricots recoltes sont restes par terre", haricots >= 0)
+	var jerrican := _find("jerrican_eau")
+	_check("le jerrican aussi", jerrican >= 0)
+	if jerrican < 0:
+		return
+	var p: Vector3 = Net.world_items[jerrican]["pos"]
+	_goto(Vector3(p.x, 0.2, p.z + 0.8))
+	await _wait(0.5)
+	Net.request_pickup(jerrican)
+	await _wait(0.6)
+	_check("jerrican ramasse", not _item("jerrican_eau").is_empty())
+	_goto(jardin + Vector3(0.0, 0.2, 1.3))
+	await _wait(0.5)
+	var avant := float(parcelle["def"]["etat"].get("eau", 0.0))
+	var gorgees := int(_item("jerrican_eau")["etat"]["q"])
+	Net.request("use_placed", [int(parcelle["id"])])
+	await _wait(0.8)
+	parcelle = _pose("parcelle")
+	_check("arroser a distance : la terre a bu, ou elle etait detrempee", float(parcelle["def"]["etat"].get("eau", 0.0)) > avant or _noticed("détrempée"))
+	_check("le jerrican a perdu une gorgee, ou rien si la terre n'en voulait pas", int(_item("jerrican_eau")["etat"]["q"]) == gorgees - (0 if _noticed("détrempée") else 1))
+	_goto(Layout.doorstep(chez, 3.0) + Vector3(1.5, 0.2, 0.0))
+	await _wait(0.5)
+	Net.request("use_placed", [int(g["id"])])
+	await _wait(0.8)
+	_check("couper le groupe a distance : la maison n'a plus de courant", not Net.world_items[int(g["id"])]["etat"].get("marche", true)
+		and not (Net.flags.get("alimentes", []) as Array).has(Layout.PLAYER_HOME))
+	Net.request("use_placed", [int(g["id"])])
+	await _wait(0.8)
+	_check("et le relancer", Net.world_items[int(g["id"])]["etat"].get("marche", false) and (Net.flags.get("alimentes", []) as Array).has(Layout.PLAYER_HOME))
+
+
+## Un potager derrière la maison : des parcelles à tous les stades.
+func _vue_potager() -> void:
+	if Net.server == null:
+		return
+	var server: Node = Net.server
+	var jardin := _jardin() + Vector3(0.0, 0.0, -1.0)
+	var etats := [
+		{"plante": "", "eau": 0.2}, {"plante": "carotte", "pousse": 0.15, "eau": 0.7, "sante": 1.0}, {"plante": "pomme_de_terre", "pousse": 0.6, "eau": 0.6, "sante": 1.0},
+		{"plante": "chou", "pousse": 1.05, "eau": 0.5, "sante": 1.0}, {"plante": "tomate", "pousse": 1.1, "eau": 0.6, "sante": 1.0}, {"plante": "haricot", "pousse": 1.1, "eau": 0.3, "sante": 1.0},
+		{"plante": "carotte", "pousse": 1.5, "eau": 0.5, "sante": 1.0}, {"plante": "tomate", "pousse": 0.7, "eau": 0.02, "sante": 0.0}, {"plante": "chou", "pousse": 0.55, "eau": 0.95, "sante": 0.7, "malade": true},
+	]
+	for i in etats.size():
+		var p := jardin + Vector3(-1.7 + 1.7 * float(i % 3), 0.07, -1.7 * float(i / 3))
+		server._add_world_item(server.next_id, "parcelle", p, etats[i])
+		server.next_id += 1
+	server._add_world_item(server.next_id, "pelle", jardin + Vector3(2.9, 0.03, -1.0), {})
+	server.next_id += 1
+	server._add_world_item(server.next_id, "jerrican_eau", jardin + Vector3(-2.9, 0.21, -0.4), {"q": 20})
+	server.next_id += 1
+	_goto(jardin + Vector3(0.6, 0.2, 2.6))
+	await _wait(2.0)
+	await _aim(jardin + Vector3(0.0, 0.1, -1.6))
+	await _wait(20.0)
+	await _shot()
+
+
+## Le soir, plus de courant dans la vallée : un groupe tourne devant la maison, et elle est éclairée.
+func _vue_generateur() -> void:
+	if Net.server == null:
+		return
+	var server: Node = Net.server
+	var chez := Layout.building(Layout.PLAYER_HOME)
+	server.flags["courant"] = false
+	server.meteo = "clair"
+	server._meteo_dans = 1.0e12
+	var dehors := Layout.doorstep(chez, 2.2) + Vector3(3.2, 0.0, 0.0)
+	server._add_world_item(server.next_id, "groupe", Vector3(dehors.x, 0.25, dehors.z), {"q": 4.0, "marche": true, "usure": 0.1, "chaleur": 0.2, "panne": false})
+	server.next_id += 1
+	server._add_world_item(server.next_id, "essence", Vector3(dehors.x + 0.7, 0.15, dehors.z + 0.2), {"q": 2})
+	server.next_id += 1
+	server.set_door(Layout.PLAYER_HOME, true)
+	server.autonomie._survey()
+	server._send_clock()
+	var dir := float(chez["dir"])
+	var rue := Layout.doorstep(chez, 7.5) + Vector3(5.5, 0.0, 0.0)
+	_goto(Vector3(rue.x, 0.2, rue.z))
+	await _wait(2.0)
+	await _aim((chez["c"] as Vector3) + Vector3(1.2, 1.3, dir * float(chez["d"]) / 2.0))
+	await _wait(20.0)
+	await _shot()
+
+
+
+
+# --- Les mains, les barricades, le chemin des morts ---
+
+## Vrai si le chemin (parti de "depart") passe à moins de "rayon" mètres de "point".
+func _passe_pres(depart: Vector3, chemin: PackedVector3Array, point: Vector3, rayon: float) -> bool:
+	var a := depart
+	for b: Vector3 in chemin:
+		var n := maxi(1, int(a.distance_to(b) / 0.2))
+		for k in n + 1:
+			var q := a.lerp(b, float(k) / float(n))
+			if Vector2(q.x - point.x, q.z - point.z).length() < rayon:
+				return true
+		a = b
+	return false
+
+
+func _longueur(depart: Vector3, chemin: PackedVector3Array) -> float:
+	var total := 0.0
+	var a := depart
+	for b: Vector3 in chemin:
+		total += Vector2(b.x - a.x, b.z - a.z).length()
+		a = b
+	return total
+
+
+func _planches_la() -> int:
+	var n := _count("planche")
+	for id in Net.world_items:
+		if Net.world_items[id]["type"] == "planche" and (Net.world_items[id]["pos"] as Vector3).distance_to(_me().global_position) < 4.0:
+			n += 1
+	return n
+
+
+func _slot(type: String) -> String:
+	return str(_item(type).get("slot", ""))
+
+
+func _mains() -> void:
+	if not _host_only():
+		return
+	var server: Node = Net.server
+	var moi := Net.my_id()
+	var pdata: Dictionary = server.players[Net.my_name]
+	var home := Layout.building(Layout.PLAYER_HOME)
+	server._give(pdata, "sac_ecole", {}, moi)
+	server._changed(moi, pdata)
+	await _wait(0.3)
+	_check("le sac est sur le dos", _slot("sac_ecole") == "porte" and Net.players[moi]["vu"]["sac"] == "sac_ecole")
+
+	# Une batte dans la main gauche frappe comme dans la droite.
+	_check("batte ramassee, en main droite", await _take("batte") and _slot("batte") == "main")
+	Net.request_move(int(_item("batte")["uid"]), "main2", 0, 0, false)
+	await _wait(0.4)
+	_check("passee dans la main gauche", _slot("batte") == "main2")
+	_check("l'hote sait qu'on frappe avec", Net.players[moi]["weapon"] == "batte" and Net.players[moi]["vu"]["main2"] == "batte" and Net.players[moi]["vu"]["main"] == "")
+	var dehors := Layout.doorstep(home, 5.0)
+	_goto(dehors)
+	await _wait(0.3)
+	var usure := str(_item("batte")["etat"])
+	var z := _mort_simple(dehors + Vector3(4.0, 0.0, 0.0), 70.0)
+	await _wait(0.5)
+	var coups := await _frapper(int(z["id"]), 1.7, 30.0)
+	_check("le mort tombe sous la batte tenue a gauche (%d coups)" % coups, coups > 0 and coups <= 4)
+	server._send_status(moi)
+	await _wait(0.3)
+	_check("et c'est la batte qui s'use", str(_item("batte")["etat"]) != usure)
+
+	# Échanger : une touche, ou glisser une main sur l'autre.
+	Net.request("swap_hands")
+	await _wait(0.4)
+	_check("touche d'echange : la batte revient a droite", _slot("batte") == "main" and Net.players[moi]["vu"]["main"] == "batte")
+	server._give(pdata, "lampe", {}, moi)
+	server._changed(moi, pdata)
+	await _wait(0.3)
+	Net.request_move(int(_item("lampe")["uid"]), "main2", 0, 0, false)
+	await _wait(0.4)
+	_check("lampe dans la main gauche", _slot("lampe") == "main2")
+	Net.request("light", [true])
+	await _wait(0.4)
+	_check("allumee de la main gauche, elle eclaire", server.light_on(moi) and Net.players[moi]["vu"]["lampe"] == true)
+	Net.request_move(int(_item("batte")["uid"]), "main2", 0, 0, false)
+	await _wait(0.4)
+	_check("glisser la batte sur la main gauche : les mains echangent", _slot("batte") == "main2" and _slot("lampe") == "main")
+	_check("la lampe eclaire toujours, et l'on frappe toujours de la batte", server.light_on(moi) and Net.players[moi]["weapon"] == "batte")
+	Net.request("light", [false])
+
+	# Ce qui demande les deux mains.
+	_goto(Layout.standing_spot(home, 0))
+	await _wait(0.3)
+	server._give(pdata, "planche", {}, moi)
+	server._changed(moi, pdata)
+	await _wait(0.3)
+	_check("mains prises : la planche reste par terre", _item("planche").is_empty() and _find("planche") >= 0)
+	Net.request_pickup(_find("planche"))
+	await _wait(0.4)
+	_check("on ne la ramasse pas d'une main", _item("planche").is_empty() and _noticed("Plus de place"))
+	Net.request_drop(int(_item("batte")["uid"]))
+	await _wait(0.3)
+	var poche := Grid.find_spot(Net.inventory, "lampe")
+	_check("la lampe a une place dans le sac", not poche.is_empty())
+	if not poche.is_empty():
+		Net.request_move(int(_item("lampe")["uid"]), "poche", int(poche["x"]), int(poche["y"]), bool(poche["rot"]), int(poche["dans"]), int(poche["poche"]))
+	await _wait(0.4)
+	Net.request_pickup(_find("planche"))
+	await _wait(0.4)
+	_check("mains vides : la planche se prend", _slot("planche") == "main")
+	Net.request_move(int(_item("lampe")["uid"]), "main2", 0, 0, false)
+	await _wait(0.4)
+	_check("rien d'autre en main avec une planche", _slot("lampe") == "poche" and _noticed("deux mains"))
+	_notices.clear()
+	var avant := _attaques
+	Net.request_attack()
+	await _wait(0.4)
+	_check("on ne frappe pas les bras charges", _noticed("Tes deux mains sont prises") and _attaques == avant)
+
+	# La planche va à ce qu'on regarde : la fenêtre, puis la porte.
+	server._give(pdata, "marteau", {}, moi)
+	server._give(pdata, "clous", {}, moi)
+	server._changed(moi, pdata)
+	await _wait(0.3)
+	_check("marteau et clous dans les poches", _slot("marteau") == "poche" and _slot("clous") == "poche")
+	server.set_door(Layout.PLAYER_HOME, false)
+	var porte := Vector3.ZERO
+	for d: Dictionary in Layout.doors():
+		if int(d["id"]) == Layout.PLAYER_HOME:
+			porte = d["pos"]
+	var w := {}
+	for f: Dictionary in Windows.of_building(Layout.PLAYER_HOME):
+		if w.is_empty() or (f["pos"] as Vector3).distance_to(porte) < (w["pos"] as Vector3).distance_to(porte):
+			w = f
+	var idw := int(w["id"])
+	var entre := (porte + (w["pos"] as Vector3)) / 2.0
+	var ici := Vector3(entre.x, 0.2, entre.z - float(home["dir"]) * 1.1)
+	_goto(ici)
+	await _wait(0.3)
+	var dp := Vector2(ici.x - porte.x, ici.z - porte.z).length()
+	var dw := Vector2(ici.x - (w["pos"] as Vector3).x, ici.z - (w["pos"] as Vector3).z).length()
+	_check("une porte fermee et une fenetre a portee de main (%.1f m et %.1f m)" % [dp, dw], dp < server.USE_RANGE - 0.1 and dw < server.USE_RANGE - 0.1)
+	await _aim((w["pos"] as Vector3) + Vector3(0, 1.5, 0))
+	await _wait(0.3)
+	Net.request("craft", [[int(_item("planche")["uid"]), int(_item("clous")["uid"]), int(_item("marteau")["uid"])], "frapper"])
+	await _wait(0.6)
+	_check("tourne vers la fenetre : c'est elle qui recoit la planche", int(_fen_etat(w)["planches"]) == 1 and int(Net.doors[Layout.PLAYER_HOME]["planches"]) == 0)
+	server._give(pdata, "planche", {}, moi)
+	server._changed(moi, pdata)
+	await _wait(0.3)
+	await _aim(porte + Vector3(0, 1.2, 0))
+	await _wait(0.3)
+	if not _item("planche").is_empty():
+		Net.request("craft", [[int(_item("planche")["uid"]), int(_item("clous")["uid"]), int(_item("marteau")["uid"])], "frapper"])
+	await _wait(0.6)
+	_check("tourne vers la porte : c'est la porte", int(Net.doors[Layout.PLAYER_HOME]["planches"]) == 1 and int(_fen_etat(w)["planches"]) == 1)
+	_check("la planche est partie des mains", _item("planche").is_empty())
+
+	# Déclouer : au marteau, de l'intérieur ; la planche revient.
+	var marteau := int(_item("marteau")["uid"])
+	Net.request_drop(marteau)
+	await _wait(0.4)
+	_notices.clear()
+	Net.request("unboard", ["porte", Layout.PLAYER_HOME])
+	await _wait(0.4)
+	_check("sans marteau, les clous ne viennent pas", int(Net.doors[Layout.PLAYER_HOME]["planches"]) == 1 and _noticed("Sans marteau"))
+	Net.request_pickup(_find("marteau"))
+	await _wait(0.4)
+	_check("marteau repris", not _item("marteau").is_empty())
+	var planches := _planches_la()
+	var hp_porte := float(Net.doors[Layout.PLAYER_HOME]["hp"])
+	Net.request("unboard", ["porte", Layout.PLAYER_HOME])
+	await _wait(0.5)
+	_check("la planche de la porte est declouee, sans cogner dessus", int(Net.doors[Layout.PLAYER_HOME]["planches"]) == 0 and float(Net.doors[Layout.PLAYER_HOME]["hp"]) == hp_porte)
+	_check("on recupere la planche", _planches_la() == planches + 1 and _noticed("La planche vient."))
+	_pres(w, 1.0)
+	await _wait(0.5)
+	_notices.clear()
+	Net.request("unboard", ["fenetre", idw])
+	await _wait(0.4)
+	_check("du dehors, on ne decloue pas une fenetre", int(_fen_etat(w)["planches"]) == 1 and _noticed("de l'intérieur"))
+	_pres(w, -1.0)
+	await _wait(0.5)
+	if not _item("planche").is_empty():
+		Net.request_drop(int(_item("planche")["uid"]))    # les mains libres pour la suivante
+		await _wait(0.3)
+	planches = _planches_la()
+	Net.request("unboard", ["fenetre", idw])
+	await _wait(0.5)
+	_check("de l'interieur, oui : la fenetre est degagee", int(_fen_etat(w)["planches"]) == 0 and _planches_la() == planches + 1)
+	Net.request("unboard", ["fenetre", idw])
+	await _wait(0.3)
+	_check("plus rien a declouer : rien ne se passe", int(_fen_etat(w)["planches"]) == 0 and _planches_la() == planches + 1)
+
+	# Le chemin des morts : porte fermée, fenêtre du pignon brisée de l'autre côté.
+	var a := _fen("ouest")
+	var ida := int(a["id"])
+	var grille := _grille_de(home)
+	var rue := Layout.doorstep(home, 2.5)
+	var dedans := Layout.standing_spot(home, 0)
+	var direct: float = _longueur(rue, grille.path(rue, dedans))
+	_check("porte fermee, fenetres intactes : le mort vise la porte", not _passe_pres(rue, grille.path(rue, dedans, true), a["pos"], 0.9))
+	server._window_state(ida)["etat"] = "brisee"
+	server._window_changed(ida)
+	await _wait(0.3)
+	var par_fenetre: PackedVector3Array = grille.path(rue, dedans, true)
+	_check("fenetre brisee sur le cote : il fait le tour par la fenetre (%.0f m au lieu de %.0f)" % [_longueur(rue, par_fenetre), direct], _passe_pres(rue, par_fenetre, a["pos"], 0.9) and _longueur(rue, par_fenetre) > direct + 2.0)
+	_check("un vivant, lui, prend toujours la porte", not _passe_pres(rue, grille.path(rue, dedans), a["pos"], 0.9))
+	server.set_door(Layout.PLAYER_HOME, true)
+	await _wait(0.3)
+	_check("porte ouverte : le mort entre par la porte", not _passe_pres(rue, grille.path(rue, dedans, true), a["pos"], 0.9))
+	server.set_door(Layout.PLAYER_HOME, false)
+	await _wait(0.3)
+	_check("refermee : de nouveau la fenetre", _passe_pres(rue, grille.path(rue, dedans, true), a["pos"], 0.9))
+	# En vrai : un mort devant la porte, le joueur à l'intérieur.
+	_goto(dedans)
+	await _wait(0.3)
+	hp_porte = float(Net.doors[Layout.PLAYER_HOME]["hp"])
+	var z2 := _mort_simple(rue, 100.0)
+	z2["rapide"] = 1.6
+	await _wait(0.6)
+	var t := 0.0
+	while t < 45.0 and not Layout.inside(home, z2["pos"], 0.3):
+		if int(t * 5.0) % 10 == 0:
+			server.noise(_me().global_position, 30.0)
+		await _wait(0.2)
+		t += 0.2
+	_check("le mort entre dans la maison (%.0f s)" % t, Layout.inside(home, z2["pos"], 0.3))
+	_check("... sans avoir touche a la porte", float(Net.doors[Layout.PLAYER_HOME]["hp"]) == hp_porte and Net.doors[Layout.PLAYER_HOME]["open"] == false)
+	var nz: Node = Net.world.actor_node(int(z2["id"]))
+	if nz != null:
+		nz.hurt(999.0, _me().global_position, 0.0, moi, "tete")
+	await _wait(0.3)
+
+
+# --- Éviers, lits, voitures, corps ; lampadaires et fenêtres éclairées ---
+
+## Ouvre ce qui n'est pas un meuble de bâtiment (voiture, corps) en se tenant à "ou".
+func _ouvrir_la(key: int, ou: Vector3, tout := true) -> Array:
+	_goto(ou)
+	await _wait(0.3)
+	Net.request("open_store", [key])
+	var t := 0.0
+	while t < 12.0 and (int(Net.store.get("key", -1)) != key or (tout and Net.store.get("reste", true))):
+		await _wait(0.1)
+		t += 0.1
+	if int(Net.store.get("key", -1)) != key:
+		return []
+	return Net.store.get("items", [])
+
+
+func _fermer() -> void:
+	Net.world.hud.inventory.close()
+	Net.request("close_store")
+	await _wait(0.4)
+
+
+## Où se tenir contre un véhicule : sur son flanc, du côté de la chaussée.
+func _contre(f: Dictionary) -> Vector3:
+	var p: Vector3 = f["pos"]
+	var size: Vector3 = f["size"]
+	if size.x >= size.z:
+		return Vector3(p.x, 0.2, p.z + (-1.0 if p.z > 0.0 else 1.0) * (size.z / 2.0 + 0.7))
+	return Vector3(p.x + size.x / 2.0 + 0.7, 0.2, p.z)
+
+
+func _table_de(quoi: String) -> Array:
+	var out := []
+	for e: Array in Containers.CORPS[quoi][1]:
+		out.append(e[0])
+	return out
+
+
+func _finitions() -> void:
+	if not _host_only():
+		return
+	var server: Node = Net.server
+	var moi := Net.my_id()
+	var Lights: GDScript = load("res://scripts/sim/lights.gd")
+
+	# Sous l'évier et sous le lit d'un voisin : cela se fouille, et il y a parfois quelque chose.
+	var evier := -1
+	var lit := -1
+	var garnis := 0
+	for key: int in server.stores:
+		if key >= Layout.VEHICULES or (server.stores[key] as Array).is_empty():
+			continue
+		var m := Layout.store_at(key)
+		if m.is_empty() or absf((m["f"]["pos"] as Vector3).x) > 90.0:
+			continue
+		if m["genre"] == "evier":
+			garnis += 1
+			if evier < 0:
+				evier = key
+		elif m["genre"] == "lit":
+			garnis += 1
+			if lit < 0:
+				lit = key
+	_check("au lotissement, des dessous d'evier et de lit ne sont pas vides (%d)" % garnis, evier >= 0 and lit >= 0)
+	var chez_soi := Layout.building(Layout.PLAYER_HOME)
+	_check("chez soi, rien de cache sous l'evier", not server.stores.has(_meuble(chez_soi, "evier")) or (server.stores[_meuble(chez_soi, "evier")] as Array).is_empty())
+	if evier >= 0:
+		server.set_door(int(Layout.store_at(evier)["b"]["id"]), true)
+		var vus := await _open(evier)
+		_check("sous l'evier : ouvert, on y trouve quelque chose", Net.store.get("genre", "") == "evier" and vus.size() >= 1)
+		_check("les portes sous l'evier se voient ouvertes", Net.world.is_shown_open(evier) and Net.players[moi]["vu"]["fouille"] == evier)
+		var f: Dictionary = Layout.store_at(evier)["f"]
+		await _aim(f["pos"])
+		_me()._crouch = true
+		var vise: Dictionary = _me()._looked()
+		_check("accroupi devant l'evier, c'est son dessous qu'on vise", vise.get("kind", "") == "furniture" and vise.get("accroupi", false) == true and int(vise.get("cle", -1)) == evier)
+		_me()._crouch = false
+		if vus.size() >= 1:
+			var type: String = vus[0]["type"]
+			var n := _count(type)
+			Net.request("store_take", [int(vus[0]["uid"]), "auto", 0, 0, false, Grid.PANTALON, 0])
+			await _wait(0.5)
+			_check("on prend ce qu'il y a (%s)" % type, _count(type) == n + 1)
+		await _fermer()
+		_check("referme : les portes ne sont plus montrees ouvertes", not Net.world.is_shown_open(evier) and Net.players[moi]["vu"]["fouille"] == -1)
+	if lit >= 0:
+		server.set_door(int(Layout.store_at(lit)["b"]["id"]), true)
+		var sous := await _open(lit)
+		_check("sous le lit : ouvert", Net.store.get("genre", "") == "lit" and sous.size() >= 1)
+		await _fermer()
+
+	# L'épave du lotissement : elle n'est pas fermée.
+	var epave: Dictionary = Layout.vehicles()[Layout.VEHICULES]
+	await _ouvrir_la(Layout.VEHICULES, _contre(epave))
+	_check("l'epave se fouille telle quelle", int(Net.store.get("key", -1)) == Layout.VEHICULES and Net.store.get("genre", "") == "epave")
+	_check("son coffre se voit ouvert", Net.world.is_shown_open(Layout.VEHICULES))
+	var vise_epave := await _aim(epave["pos"])
+	_check("on la vise comme un meuble", vise_epave.get("kind", "") == "furniture" and int(vise_epave.get("cle", -1)) == Layout.VEHICULES)
+	await _fermer()
+
+	# En ville : une voiture fermée à clé, une autre non.
+	var fermee := -1
+	var libre := -1
+	for key: int in Layout.vehicles():
+		var v: Dictionary = Layout.vehicles()[key]
+		if v["type"] != "voiture":
+			continue
+		if Containers.car_locked("voiture", key, server.graine):
+			if fermee < 0:
+				fermee = key
+		elif libre < 0 and fermee >= 0 and absf((v["pos"] as Vector3).x - (Layout.vehicles()[fermee]["pos"] as Vector3).x) < 300.0:
+			libre = key
+	_check("il y a des voitures fermees et d'autres non", fermee >= 0 and libre >= 0)
+	if fermee >= 0:
+		var auto: Dictionary = Layout.vehicles()[fermee]
+		_notices.clear()
+		await _ouvrir_la(fermee, _contre(auto), false)
+		_check("fermee a cle : elle ne s'ouvre pas", int(Net.store.get("key", -1)) != fermee and _noticed("fermée à clé"))
+		var loin := _mort_simple((auto["pos"] as Vector3) + Vector3(18.0, 0.0, 0.0), 100.0)
+		await _wait(0.8)
+		var n_loin: Node = Net.world.actor_node(int(loin["id"]))
+		var calme: bool = n_loin != null and n_loin._alert < 1.0
+		await _aim((auto["pos"] as Vector3) + Vector3(0, 0.3, 0))
+		_events.clear()
+		_me()._try_attack()
+		await _wait(0.7)
+		_check("un coup dans la vitre : elle cede, et ca s'entend", server.cars.has(fermee) and _events.has("vitre") and (_noticed("La vitre vole en éclats.") or _noticed("La vitre cède")))
+		_check("le bruit attire un mort a dix-huit metres", calme and n_loin._alert >= 1.0)
+		if n_loin != null:
+			n_loin.hurt(999.0, _me().global_position, 0.0, moi, "tete")
+		await _ouvrir_la(fermee, _contre(auto))
+		_check("vitre brisee : on fouille la voiture", int(Net.store.get("key", -1)) == fermee and Net.store.get("genre", "") == "voiture")
+		await _fermer()
+		# Le corps du mort qu'on vient d'abattre : un soignant de l'hôpital.
+		var hopital := Layout.nearest_building("hopital", auto["pos"])
+		var mort := _mort_simple(_contre(auto) + Vector3(2.5, 0.0, 0.0), 30.0)
+		mort["home"] = int(hopital["id"])
+		await _wait(0.6)
+		var nm: Node = Net.world.actor_node(int(mort["id"]))
+		if nm != null:
+			nm.hurt(999.0, _me().global_position, 0.0, moi, "tete")
+		await _wait(0.8)
+		var cle := Layout.CORPS + int(mort["id"])
+		var gisant: Vector3 = mort["pos"]
+		var sur_lui := await _ouvrir_la(cle, Vector3(gisant.x - 0.9, 0.2, gisant.z))
+		var bon := sur_lui.size() >= 1 and sur_lui.size() <= 3
+		for e: Dictionary in sur_lui:
+			if not _table_de("soignant").has(e["type"]):
+				bon = false
+		_check("le corps d'un soignant se fouille : ce qu'il avait sur lui (%d objets)" % sur_lui.size(), Net.store.get("genre", "") == "corps" and bon)
+		if sur_lui.size() >= 1:
+			var pris: String = sur_lui[0]["type"]
+			var n2 := _count(pris)
+			Net.request("store_take", [int(sur_lui[0]["uid"]), "auto", 0, 0, false, Grid.PANTALON, 0])
+			await _wait(0.5)
+			_check("on lui prend quelque chose (%s)" % pris, _count(pris) == n2 + 1)
+		await _fermer()
+		var vise_corps := await _aim(Vector3(gisant.x, 0.25, gisant.z))
+		_check("on vise le corps a terre", vise_corps.get("kind", "") == "actor" and int(vise_corps.get("id", -1)) == int(mort["id"]))
+		var debout := _mort_simple(_contre(auto) + Vector3(-4.0, 0.0, 0.0), 100.0)
+		await _wait(0.5)
+		Net.request("open_store", [Layout.CORPS + int(debout["id"])])
+		await _wait(0.5)
+		_check("un mort debout ne se fouille pas", int(Net.store.get("key", -1)) != Layout.CORPS + int(debout["id"]))
+		var nd: Node = Net.world.actor_node(int(debout["id"]))
+		if nd != null:
+			nd.hurt(999.0, _me().global_position, 0.0, moi, "tete")
+		else:
+			server.pop.hurt_zombie(int(debout["id"]), 999.0)
+	if libre >= 0:
+		var autre: Dictionary = Layout.vehicles()[libre]
+		await _ouvrir_la(libre, _contre(autre))
+		_check("une voiture restee ouverte se fouille sans rien casser", int(Net.store.get("key", -1)) == libre and not server.cars.has(libre))
+		await _fermer()
+
+	# Le frigo d'un logement d'immeuble.
+	var ici := _me().global_position
+	var immeuble := Layout.nearest_building("immeuble", ici)
+	_check("un immeuble en ville", not immeuble.is_empty())
+	if not immeuble.is_empty():
+		var frigo := _meuble(immeuble, "frigo")
+		_check("il a un frigo", frigo >= 0)
+		server.set_door(int(immeuble["id"]), true)
+		await _open(frigo)
+		_check("le frigo de l'immeuble s'ouvre", int(Net.store.get("key", -1)) == frigo and Net.store.get("genre", "") == "frigo")
+		await _fermer()
+
+	# Les lumières : le soir, avec du courant ; plus rien à la coupure.
+	var lumieres: Node = Net.world.eclairage
+	_check("le scenario se joue le soir (--heure=20)", Lights.is_evening(Clock.hour(Net.time)))
+	var rue: Vector3 = Lights.street_lamps()[0]
+	_goto(Vector3(rue.x, 0.2, rue.z * 0.3))
+	await _wait(1.5)
+	_check("du courant, le soir : les lampadaires sont allumes", lumieres.lampadaires_allumes())
+	_check("des fenetres de logements sont eclairees (%d)" % lumieres.fenetres_allumees(), lumieres.fenetres_allumees() == Lights.lit_windows(Clock.hour(Net.time), true, Net.windows, Net.ruins).size() and lumieres.fenetres_allumees() > 5)
+	_check("pres de soi, quelques vraies lumieres (%d)" % lumieres.lumieres_actives(), lumieres.lumieres_actives() >= 1 and lumieres.lumieres_actives() <= 9)
+	server.flags["courant"] = false
+	server._send_clock()
+	await _wait(1.5)
+	_check("coupure : tout s'eteint", not lumieres.lampadaires_allumes() and lumieres.fenetres_allumees() == 0 and lumieres.lumieres_actives() == 0)
+	server.flags["courant"] = true
+	server._send_clock()
+	await _wait(1.5)
+	_check("le courant revient : tout se rallume", lumieres.lampadaires_allumes() and lumieres.fenetres_allumees() > 5)
+	_check("la lune suit le temps qu'il fait (%s)" % Net.meteo, absf(float(Net.world.decor._lune) - Lights.moonlight(Net.meteo)) < 0.01)
+
+
+# --- Ce que voient les autres joueurs ---
+
+## Attend qu'une condition devienne vraie (au plus "max" secondes).
+func _jusqua(condition: Callable, max_s: float) -> bool:
+	var t := 0.0
+	while t < max_s:
+		if condition.call():
+			return true
+		await _wait(0.25)
+		t += 0.25
+	return condition.call()
+
+
+## L'hôte s'équipe : sac sur le dos, batte à droite, lampe allumée à gauche.
+func _equiper() -> void:
+	var server: Node = Net.server
+	var moi := Net.my_id()
+	var pdata: Dictionary = server.players[Net.my_name]
+	server._give(pdata, "sac_ecole", {}, moi)
+	server._give(pdata, "batte", {}, moi)
+	server._give(pdata, "lampe", {}, moi)
+	server._changed(moi, pdata)
+	await _wait(0.4)
+	Net.request_move(int(_item("lampe")["uid"]), "main2", 0, 0, false)
+	await _wait(0.4)
+	Net.request("light", [true])
+	await _wait(0.4)
+
+
+func _montre() -> void:
+	if not _host_only():
+		return
+	var server: Node = Net.server
+	var moi := Net.my_id()
+	var pdata: Dictionary = server.players[Net.my_name]
+	var home := Layout.building(Layout.PLAYER_HOME)
+	_goto(Layout.standing_spot(home, 1))
+	await _equiper()
+	_check("l'hote porte sac, batte et lampe allumee", Net.players[moi]["vu"] == {"main": "batte", "main2": "lampe", "sac": "sac_ecole", "lampe": true, "boite": 0.0, "fouille": -1})
+	_check("un second joueur a rejoint", await _jusqua(func() -> bool: return Net.players.size() == 2, 60.0))
+	if Net.players.size() < 2:
+		return
+	var ami := 0
+	for id in Net.players:
+		if id != moi:
+			ami = id
+	# Ce que tient l'autre, l'hôte le voit aussi.
+	var chez_lui: Dictionary = server.players[Net.players[ami]["name"]]
+	server._give(chez_lui, "seau", {}, ami)
+	server._changed(ami, chez_lui)
+	var marionnette: Node3D = Net.world.player_node(ami)
+	_check("l'hote voit le seau que l'autre tient", marionnette != null and await _jusqua(func() -> bool: return marionnette.shows("main2") == "seau" or marionnette.shows("main") == "seau", 8.0))
+	_check("l'autre n'a ni sac ni lampe : rien de tel sur lui", marionnette != null and marionnette.shows("sac") == "" and marionnette.shows("lampe") == "")
+	await _wait(7.0)
+	# On fouille le placard, sous ses yeux.
+	var placard := _meuble(home, "placard")
+	await _open(placard, false)
+	_check("l'hote fouille son placard", Net.players[moi]["vu"]["fouille"] == placard)
+	await _wait(7.0)
+	await _fermer()
+	await _wait(4.0)
+	# Puis une jambe cassée : on boite.
+	Wounds.add(pdata["corps"], "jambe_g", "fracture", 0.8, pdata["profil"])
+	server._send_status(moi)
+	_check("jambe cassee : l'hote boite aux yeux de tous", await _jusqua(func() -> bool: return float(Net.players[moi]["vu"]["boite"]) > 0.0, 6.0))
+	Net.request("light", [false])
+	await _jusqua(func() -> bool: return Net.players.size() < 2, 40.0)
+
+
+func _regarde() -> void:
+	_check("on n'est pas l'hote", Net.server == null)
+	var hote: Node3D = Net.world.player_node(1)
+	_check("l'hote est la", hote != null)
+	if hote == null:
+		return
+	_check("on voit son sac sur son dos", await _jusqua(func() -> bool: return hote.shows("sac") == "sac_ecole", 12.0))
+	_check("sa batte dans la main droite", hote.shows("main") == "batte" and hote._model.batte_visible)
+	_check("sa lampe dans la main gauche", hote.shows("main2") == "lampe")
+	_check("et la lampe est allumee : un faisceau et un point de lumiere", hote.shows("lampe") == "oui" and hote._lampe.visible and hote._halo.visible)
+	_check("les objets suivent son corps", (hote._porte["sac"] as Node3D).global_position.distance_to(hote.global_position + Vector3(0, 1.2, 0)) < 0.8 and (hote._porte["main2"] as Node3D).global_position.distance_to(hote.global_position + Vector3(0, 1.0, 0)) < 1.0)
+	_check("il ne boite pas, il ne fouille rien", float(hote._model.boiterie) == 0.0 and float(hote._model.penche) == 0.0)
+	_check("on a recu un seau, tenu a la main", await _jusqua(func() -> bool: return Grid.MAINS.has(str(_item("seau").get("slot", ""))), 8.0))
+	var placard := _meuble(Layout.building(Layout.PLAYER_HOME), "placard")
+	_check("il ouvre son placard : on voit les portes ouvertes", await _jusqua(func() -> bool: return Net.world.is_shown_open(placard), 25.0))
+	_check("et lui penche dessus", float(hote._model.penche) == 1.0)
+	_check("il referme : les portes aussi", await _jusqua(func() -> bool: return not Net.world.is_shown_open(placard), 25.0) and float(hote._model.penche) == 0.0)
+	_check("puis il boite", await _jusqua(func() -> bool: return float(hote._model.boiterie) > 0.0, 25.0))
+	_check("lampe eteinte : plus de lumiere", await _jusqua(func() -> bool: return hote.shows("lampe") == "", 10.0) and hote.shows("main2") == "lampe")
+
+
+# --- Captures ---
+
+## Une rue de ville le soir, sous les lampadaires (à lancer avec --heure=21 et --cam).
+func _vue_soir() -> void:
+	await _wait(25.0)
+	await _shot()
+
+
+## À deux, pour une capture : l'hôte attend l'autre, qui vient se planter devant lui avec son sac
+## et sa lampe ; la capture est prise chez l'hôte.
+func _vue_joueur() -> void:
+	if not _host_only():
+		return
+	var home := Layout.building(Layout.PLAYER_HOME)
+	var p := Layout.doorstep(home, 3.0)
+	_goto(p)
+	_me().rotation.y = PI if float(home["dir"]) > 0.0 else 0.0
+	await _jusqua(func() -> bool: return Net.players.size() == 2, 600.0)
+	var server: Node = Net.server
+	var ami := 0
+	for id in Net.players:
+		if id != Net.my_id():
+			ami = id
+	var chez_lui: Dictionary = server.players[Net.players[ami]["name"]]
+	server._give(chez_lui, "sac_rando", {}, ami)
+	server._give(chez_lui, "batte", {}, ami)
+	server._give(chez_lui, "lampe", {}, ami)
+	server._changed(ami, chez_lui)
+	await _wait(40.0)
+	await _shot()
+
+
+func _vue_porteur() -> void:
+	var home := Layout.building(Layout.PLAYER_HOME)
+	var p := Layout.doorstep(home, 6.5)
+	_goto(Vector3(p.x + 0.8, 0.2, p.z))
+	_me().rotation.y = (0.0 if float(home["dir"]) > 0.0 else PI) + 0.5
+	await _jusqua(func() -> bool: return not _item("lampe").is_empty(), 60.0)
+	Net.request_move(int(_item("lampe")["uid"]), "main2", 0, 0, false)
+	await _wait(0.5)
+	Net.request("light", [true])
+	await _wait(900.0)

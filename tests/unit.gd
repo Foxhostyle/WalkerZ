@@ -490,7 +490,8 @@ func test_items() -> bool:
 				var inv := [{"uid": 1, "type": sac, "slot": "porte", "x": 0, "y": 0, "rot": false, "etat": {}}]
 				if sac != "pantalon" and sac != type and not Grid.find_spot_in(inv, type, 1).is_empty():
 					range_quelque_part = true
-			ok(range_quelque_part, "%s : se range dans au moins un sac" % type)
+			# Sauf ce qui ne se porte qu'à deux mains et ne tient dans aucun sac (le groupe électrogène).
+			ok(range_quelque_part or Items.two_handed(type), "%s : se range dans au moins un sac, ou se porte à deux mains" % type)
 			ok(Items.weight(type, Items.new_state(type)) > 0.0, "%s : pèse quelque chose" % type)
 		if info.has("q"):
 			ok(info["q"] is int and (int(info["q"]) > 0 or info.has("fixe")), "%s : quantité de départ positive" % type)
