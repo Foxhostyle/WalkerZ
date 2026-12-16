@@ -110,7 +110,7 @@ Dix étapes de plus depuis le 14 décembre : fouiller un placard et un frigo (r�
 
 Huit étapes de plus depuis le 16 décembre : savoir-faire et moral (moins de gestes avec la pratique, lecture avec et sans lumière, arme qui s'use moins, panique puis réconfort près d'un feu) et leur reprise après relance ; autonomie (groupe électrogène qui alimente une maison et pas la voisine, panne sèche, gaz, potager semé puis récolté, soupe, viande salée, pêche, collet, poêle), reprise après relance et vue par un joueur qui rejoint ; mains (frapper de la gauche, échanger, objets à deux mains) ; finitions (barricade visée, déclouer, voitures, corps, lampadaires) ; ce qu'un joueur voit de l'autre.
 
-La série entière du 14 décembre (tests unitaires et vingt-deux étapes) est passée sans échec, une fois. Celle du 16 décembre, à trente étapes, est en cours au moment où ces lignes sont écrites.
+La série entière du 14 décembre (tests unitaires et vingt-deux étapes) est passée sans échec, une fois. Celle du 16 décembre (166 226 vérifications unitaires et trente étapes) aussi, une fois. Les scénarios de combat et de durée se jouent en temps réel : pendant le travail, sur une machine chargée, « mort », « blessures » et « fouille » ont chacun échoué une fois puis repassé seuls.
 
 Avec écran, en rendu logiciel : des images fixes de la maison, des rues des quatre villes, d'intérieurs, de la forêt, de la rivière, de l'inventaire et de la fiche de personnage.
 

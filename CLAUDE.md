@@ -29,6 +29,9 @@ Simulation d'épidémie de zombies en coopération (jusqu'à 6 joueurs), à la p
 | `scripts/sim/wounds.gd` | Blessures localisées et soins (règles pures, branchées dans `body.gd`) |
 | `scripts/sim/containers.gd` | Meubles qui contiennent le butin : grilles, répartition, fouille, froid |
 | `scripts/sim/horde.gd`, `windows.gd` | Variétés de morts, coups, groupes et bruit ; fenêtres (places, états, passage) |
+| `scripts/sim/skills.gd`, `mood.gd` | Savoir-faire qui viennent en pratiquant, lecture des livres ; moral (panique, abattement, ennui) |
+| `scripts/sim/power.gd`, `garden.gd`, `provisions.gd`, `scripts/autonomie.gd`, `autonomie_view.gd` | Groupe électrogène par bâtiment, potager, pêche, collets, conserves, eau, bois ; leur état chez l'hôte et leur habillage |
+| `scripts/sim/lights.gd`, `scripts/eclairage.gd` | Lampadaires et fenêtres éclairées selon l'heure et le courant |
 | `scripts/towns.gd`, `decor_ville.gd` | Plan des quatre villes (rues, îlots, genres de bâtiments, mobilier de rue) ; leur habillage |
 | `scripts/sim/forest.gd`, `forest_view.gd` | Forêt, rivière, sentiers, cueillette (calcul pur, mêmes arbres chez tous) ; leur habillage |
 | `scripts/traits.gd` | Métiers, traits, défauts, animaux |
@@ -48,7 +51,7 @@ Simulation d'épidémie de zombies en coopération (jusqu'à 6 joueurs), à la p
 
 Les options du jeu se passent après `--` (liste en tête de `scripts/main.gd`) ; celles de la vitrine sont en tête de `scripts/vitrine/vitrine.gd`.
 
-**Tests** (tests unitaires puis vingt-deux étapes de scénarios, sans fenêtre, une vingtaine de minutes) :
+**Tests** (tests unitaires puis trente étapes de scénarios, sans fenêtre, une demi-heure) :
 
 - Windows : `powershell -ExecutionPolicy Bypass -File tests\lancer-tests.ps1`
 - Linux : `GODOT=/chemin/vers/godot tests/lancer-tests.sh` (ajouter `--tout` pour voir aussi les réussites)
