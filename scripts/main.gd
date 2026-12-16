@@ -60,7 +60,7 @@ func _setup_inputs() -> void:
 	var keys := {
 		"avancer": [KEY_W], "reculer": [KEY_S], "gauche": [KEY_A], "droite": [KEY_D],
 		"sauter": [KEY_SPACE], "courir": [KEY_SHIFT], "interagir": [KEY_E], "interagir2": [KEY_F], "accroupi": [KEY_CTRL], "echanger": [KEY_X],
-		"inventaire": [KEY_TAB, KEY_I],
+		"inventaire": [KEY_TAB, KEY_I], "pousser": [KEY_G], "tirer": [KEY_H], "lancer": [KEY_R],
 	}
 	for action in keys:
 		if InputMap.has_action(action):

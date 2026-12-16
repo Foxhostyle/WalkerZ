@@ -19,6 +19,8 @@ signal actor_event(actor_id: int, kind: String)
 signal world_event(kind: String, pos: Vector3, data: Dictionary)
 signal door_changed(door_id: int)
 signal window_changed(window_id: int)
+signal furniture_changed(key: int)
+signal item_moved(item_id: int)
 signal climbed(to: Vector3, seconds: float)
 signal ruins_changed
 signal clock_changed
@@ -26,6 +28,8 @@ signal died(text: String)
 signal respawned(pos: Vector3)
 signal crafted(ok: bool, recipe: String)
 signal store_changed
+
+const Layout := preload("res://scripts/layout.gd")
 
 const MAX_CLIENTS := 5  # 6 joueurs avec l'hôte
 const ACTOR_RANGE := 110.0   # un joueur ne reçoit que les personnages proches de lui
@@ -48,6 +52,7 @@ var states: Dictionary = {}       # id réseau -> {pos, yaw, pitch, speed, crouc
 var actors: Dictionary = {}       # id -> {kind, pos, yaw, mode} : habitants, zombies, animaux
 var doors: Dictionary = {}        # id de porte -> {open, hp, planches}
 var windows: Dictionary = {}      # id de fenêtre -> {etat, planches, eclats, rideau} ; seulement celles qui ont changé (sim/windows.gd)
+var meubles: Dictionary = {}      # numéro de meuble (Layout.store_key) -> {pos, tenue, casse} ; seulement ceux qu'on a déplacés (sim/physique.gd)
 var ruins: Dictionary = {}        # id de bâtiment -> vrai s'il est détruit
 var time := 0.0                   # heure du jeu, en secondes depuis le jour 1 à minuit
 var time_rate := 30.0             # secondes de jeu par seconde réelle
@@ -103,6 +108,7 @@ func host(new_world := false) -> String:
 	actors = server.pop.actors
 	doors = server.doors
 	windows = server.windows
+	meubles = server.meubles
 	ruins = server.ruins
 	flags = server.flags
 	time = server.time
@@ -141,7 +147,20 @@ func leave() -> void:
 	actors = {}
 	doors = {}
 	windows = {}
+	meubles = {}
 	ruins = {}
+
+
+## Un meuble du plan tel qu'il est maintenant : {b, f} avec, dans "f", sa place actuelle (il a
+## pu être poussé) et "casse" s'il a été brisé ; {} s'il n'existe pas.
+func furniture_now(key: int) -> Dictionary:
+	var m := Layout.furniture_at(key)
+	if m.is_empty() or not meubles.has(key):
+		return m
+	var f: Dictionary = (m["f"] as Dictionary).duplicate()
+	f["pos"] = meubles[key]["pos"]
+	f["casse"] = bool(meubles[key].get("casse", false))
+	return {"b": m["b"], "f": f}
 
 
 # --- Ce que chaque joueur envoie ---
@@ -155,7 +174,8 @@ func send_state(pos: Vector3, yaw: float, pitch: float, speed: float, crouch := 
 ## joueur puis "args". Seules les demandes de la liste REQUESTS sont acceptées.
 const REQUESTS := ["pickup", "move_item", "use_item", "drop_item", "attack", "respawn", "sleep", "tap",
 	"toggle_door", "craft", "use_placed", "use_furniture", "talk", "pet_stay", "light", "care", "uncare", "toggle_window", "climb_window",
-	"open_store", "close_store", "store_take", "store_put", "store_move", "read", "sip", "swap_hands", "unboard"]
+	"open_store", "close_store", "store_take", "store_put", "store_move", "read", "sip", "swap_hands", "unboard",
+	"push_furniture", "throw_item"]
 
 ## Rang d'un joueur parmi ceux qui sont là (0 pour le premier) : sert à ne pas faire
 ## apparaître deux joueurs au même endroit, les numéros du réseau étant tirés au hasard.
@@ -230,6 +250,11 @@ func broadcast_door(door_id: int, d: Dictionary) -> void:
 
 func broadcast_window(window_id: int, w: Dictionary) -> void:
 	_window.rpc(window_id, w)
+
+
+## Un meuble a bougé (ou cédé). "poses" : les objets posés dessus, qui le suivent (id -> position).
+func broadcast_furniture(key: int, m: Dictionary, poses: Dictionary = {}) -> void:
+	_furniture.rpc(key, m, poses)
 
 
 ## Dit à un joueur d'enjamber une fenêtre : il passe lentement de l'autre côté.
@@ -372,6 +397,7 @@ func _register(pname: String, profil: Dictionary) -> void:
 		pname += "'"
 	var pdata := _add_player(id, pname, profil)
 	var depart: Variant = pdata.get("pos")
+	_furniture_all.rpc_id(id, meubles)    # avant l'accueil : le monde se bâtit avec les meubles là où ils sont
 	_welcome.rpc_id(id, players, world_items, doors, windows, ruins, depart if depart != null else Vector3.INF)
 	_clock.rpc_id(id, server.time, server.phase, server.meteo, time_rate, flags)
 	broadcast_players()
@@ -503,6 +529,23 @@ func _window(window_id: int, w: Dictionary) -> void:
 	if server == null:
 		windows[window_id] = w
 	window_changed.emit(window_id)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _furniture_all(all: Dictionary) -> void:
+	meubles = all
+
+
+@rpc("authority", "call_local", "reliable")
+func _furniture(key: int, m: Dictionary, poses: Dictionary) -> void:
+	if server == null:
+		meubles[key] = m
+		for id in poses:
+			if world_items.has(id):
+				world_items[id]["pos"] = poses[id]
+	furniture_changed.emit(key)
+	for id in poses:
+		item_moved.emit(int(id))
 
 
 @rpc("authority", "call_remote", "reliable")

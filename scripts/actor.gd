@@ -11,6 +11,7 @@ const Forest := preload("res://scripts/sim/forest.gd")
 const Personnage := preload("res://scripts/vitrine/personnage.gd")
 const Horde := preload("res://scripts/sim/horde.gd")
 const Windows := preload("res://scripts/sim/windows.gd")
+const Chute := preload("res://scripts/chute.gd")
 
 const WANDER_SPEED := 0.9
 const SIGHT_DAY := 22.0
@@ -79,6 +80,9 @@ var _shape: CapsuleShape3D
 var _col: CollisionShape3D
 var _lie_pos := Vector3.ZERO  # où et dans quel sens il est tombé (pour traîner un rampant)
 var _lie_yaw := 0.0
+var coup: Dictionary = {}     # le dernier coup qui l'a abattu : {de, f, z, t (ms)} (annoncé par l'hôte)
+var _chute: Node3D            # sa chute en cours ou figée (scripts/chute.gd), s'il est tombé pour de bon
+var _ne := false              # vrai une fois en scène : un corps déjà mort au chargement ne retombe pas
 
 
 func _ready() -> void:
@@ -92,6 +96,7 @@ func _ready() -> void:
 	if mode == "dead":
 		_corpse()
 		_lie(true)
+	_ne = true
 	if _host:
 		_data["corps"] = true
 		_goal = global_position
@@ -332,17 +337,38 @@ func _chase(delta: float) -> Vector3:
 			Net.broadcast_actor_event(actor_id, "attaque")
 			Net.server.bash_door(door, Horde.door_damage(DOOR_DAMAGE, _pressing()))
 		return Vector3.ZERO
+	# Un meuble poussé en travers : il pèse dessus jusqu'à le repousser, ou le briser.
+	var meuble: int = Net.server.furniture_ahead(global_position, dir)
+	if meuble >= 0:
+		return _shove(meuble, dir, delta)
 	# Une fenêtre sur son chemin : ouverte ou brisée, il l'enjambe ; sinon il cogne.
 	var fenetre: int = Net.server.window_between(global_position, global_position + dir * 0.9)
 	if fenetre >= 0:
 		var w := Windows.get_window(fenetre)
 		if Windows.passable(Windows.state(Net.windows, fenetre)):
+			# Un meuble derrière la fenêtre : il ne peut pas prendre pied, il le repousse d'abord.
+			var cale: int = Net.server.furniture_on(Windows.landing(w, -Windows.side(w, global_position)))
+			if cale >= 0:
+				return _shove(cale, -(w["n"] as Vector3) * Windows.side(w, global_position), delta)
 			_start_climb(w)
 			return Vector3.ZERO
 		_window = fenetre
 		return Vector3.ZERO
 	_face(dir, delta)
 	return dir * Population.zombie_speed(_data)
+
+
+## Il pèse contre un meuble qui lui barre le passage. À plusieurs, ils le repoussent plus vite.
+func _shove(key: int, dir: Vector3, delta: float) -> Vector3:
+	_face(dir, delta)
+	_bash -= delta
+	if _bash <= 0.0:
+		_bash = 1.3
+		mode = "attack"
+		Net.broadcast_actor_event(actor_id, "attaque")
+		Net.server.shove_furniture(key, dir, _pressing())
+		_path_goal = Vector3.INF
+	return Vector3.ZERO
 
 
 ## Il cogne contre une fenêtre fermée ou barricadée, face à elle.
@@ -459,6 +485,9 @@ func hurt(damage: float, from: Vector3, stagger: float, by_peer: int, zone := "t
 	_persist = PERSIST
 	_alert = 1.0
 	var r: Dictionary = Net.server.pop.hit_zombie(actor_id, zone, damage)
+	if r["mort"] or float(r["tombe"]) > 0.0:
+		# Le coup qui l'abat : chacun verra le corps tomber dans ce sens.
+		Net.broadcast_world_event("coup", global_position, {"a": actor_id, "de": from, "f": damage, "z": zone})
 	if r["mort"]:
 		mode = "dead"
 		_corpse()
@@ -632,8 +661,7 @@ func play_event(what: String) -> void:
 			_corpse()
 			if _perso != null and not _lying:
 				_lying = true
-				_perso.direction_coup = Vector3.ZERO
-				_perso.jouer("chute")
+				_tomber()
 			Net.world.sound("chute", global_position)
 		"rale":
 			Net.world.sound("rale", global_position)
@@ -660,11 +688,20 @@ func _posture() -> void:
 			if a_terre:
 				_lie_pos = global_position
 				_lie_yaw = rotation.y
-				_perso.direction_coup = Vector3.ZERO
-				_perso.jouer("chute")
+				if rampe and mode != "down":
+					_perso.direction_coup = Vector3.ZERO
+					_perso.jouer("chute")    # un rampant se couche d'un bloc : on le traîne dans cette pose
+				else:
+					_tomber()
 			else:
+				_debout()
 				_perso.relever(global_position, rotation.y)
 	if _lying and rampe and mode != "dead" and mode != "down":
+		if _chute != null:
+			# Tombé pour de bon, il se met à ramper : on reprend la pose couchée qu'on sait traîner.
+			_debout()
+			_perso.relever(_lie_pos, _lie_yaw)
+			_perso.coucher()
 		# Le corps tombé à la renverse est retourné et traîné là où va le mort.
 		var bascule := Transform3D(Basis(Vector3.RIGHT, PI), Vector3(0.0, 0.24, 0.9))
 		var roulis := Basis(Vector3.FORWARD, sin(Time.get_ticks_msec() / 260.0 + float(actor_id)) * 0.1 * clampf(get_real_velocity().length() * 3.0, 0.0, 1.0))
@@ -691,9 +728,45 @@ func _lie(couche: bool) -> void:
 		return
 	_lying = couche
 	if couche:
-		_perso.coucher()
+		if mode == "dead" and _ne:
+			_tomber()    # il vient de mourir sous nos yeux
+		else:
+			_perso.coucher()
 	else:
+		_debout()
 		_perso.relever(global_position, rotation.y)
+
+
+## Le corps tombe pour de bon, dans le sens du coup qui l'a abattu (scripts/chute.gd). Si trop
+## de corps tombent déjà, ou s'il est loin, il se couche comme avant, d'un bloc.
+func _tomber() -> void:
+	var dir := global_transform.basis.z    # à la renverse
+	var degats := 10.0
+	var zone := "torse"
+	if not coup.is_empty() and Time.get_ticks_msec() - int(coup["t"]) < 1500:
+		var d := _flat(global_position - (coup["de"] as Vector3))
+		if d.length() > 0.05:
+			dir = d.normalized()
+		degats = float(coup["f"])
+		zone = str(coup["z"])
+	_chute = Chute.demarrer(_perso, Net.world, global_position, dir, degats, zone)
+	if _chute == null:
+		_perso.direction_coup = Vector3.ZERO
+		_perso.jouer("chute")
+
+
+## Avant de le relever : sa chute, s'il en a une, n'a plus lieu d'être.
+func _debout() -> void:
+	if _chute != null and is_instance_valid(_chute):
+		_chute.arreter()
+	_chute = null
+
+
+## Où gît son corps tel qu'on le voit (son bassin), pour les tests : près de là où l'hôte l'a dit.
+func corps_vu() -> Vector3:
+	if _chute != null and is_instance_valid(_chute):
+		return _chute.bassin()
+	return global_position
 
 
 func _build_body() -> void:

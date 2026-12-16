@@ -10,6 +10,7 @@ Simulation d'épidémie de zombies en coopération (jusqu'à 6 joueurs), à la p
 - **Le décor est identique chez tous les joueurs** (`layout.gd`), au centimètre : murs, portes, meubles et butin de départ servent à la partie. Ce qui est seulement visuel (lumière, qualité, lampe) reste propre à chaque joueur.
 - **Rien n'est chiffré à l'écran, rien n'est expliqué.** L'état du corps se lit en mots (`Body.describe`), les recettes ne s'affichent nulle part : ce sont les livres du jeu qui les décrivent. Ne pas ajouter de jauge, de tutoriel ni de liste de recettes.
 - **La logique pure vit dans `scripts/sim/` et quelques fichiers sans nœud** (`traits.gd`, `recipes.gd`, `gestes.gd`, `items.gd`, `layout.gd`) : elle se teste sans scène dans `tests/unit.gd`. Y mettre les règles, pas dans `server.gd`.
+- **Le moteur physique est Jolt.** Ce qui a une conséquence (place d'un meuble, d'un objet lancé, d'un corps) est simulé ou fixé par l'hôte ; la physique locale n'est qu'un habillage. La place d'un meuble se lit avec `Net.furniture_now(clé)`, jamais dans le cache de `layout.gd`.
 - Les commits de travail non vérifié le disent dans leur titre (« En cours : … — non vérifié »).
 - Ne pas committer les fichiers que Godot fabrique en ouvrant le projet (`*.uid` nouveaux, `*.import`) sans le décider avec l'utilisateur : ils existent peut-être déjà, non suivis, sur son PC.
 
@@ -29,6 +30,7 @@ Simulation d'épidémie de zombies en coopération (jusqu'à 6 joueurs), à la p
 | `scripts/sim/wounds.gd` | Blessures localisées et soins (règles pures, branchées dans `body.gd`) |
 | `scripts/sim/containers.gd` | Meubles qui contiennent le butin : grilles, répartition, fouille, froid |
 | `scripts/sim/horde.gd`, `windows.gd` | Variétés de morts, coups, groupes et bruit ; fenêtres (places, états, passage) |
+| `scripts/sim/physique.gd`, `scripts/chute.gd` | Poids et poussée des meubles, porte calée, effort des morts, lancer (règles pures) ; chute articulée d'un corps (habillage) |
 | `scripts/sim/skills.gd`, `mood.gd` | Savoir-faire qui viennent en pratiquant, lecture des livres ; moral (panique, abattement, ennui) |
 | `scripts/sim/power.gd`, `garden.gd`, `provisions.gd`, `scripts/autonomie.gd`, `autonomie_view.gd` | Groupe électrogène par bâtiment, potager, pêche, collets, conserves, eau, bois ; leur état chez l'hôte et leur habillage |
 | `scripts/sim/lights.gd`, `scripts/eclairage.gd` | Lampadaires et fenêtres éclairées selon l'heure et le courant |
@@ -51,7 +53,7 @@ Simulation d'épidémie de zombies en coopération (jusqu'à 6 joueurs), à la p
 
 Les options du jeu se passent après `--` (liste en tête de `scripts/main.gd`) ; celles de la vitrine sont en tête de `scripts/vitrine/vitrine.gd`.
 
-**Tests** (tests unitaires puis trente étapes de scénarios, sans fenêtre, une demi-heure) :
+**Tests** (tests unitaires puis trente-trois étapes de scénarios, sans fenêtre, une demi-heure) :
 
 - Windows : `powershell -ExecutionPolicy Bypass -File tests\lancer-tests.ps1`
 - Linux : `GODOT=/chemin/vers/godot tests/lancer-tests.sh` (ajouter `--tout` pour voir aussi les réussites)

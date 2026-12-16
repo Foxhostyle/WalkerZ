@@ -52,6 +52,11 @@ extends Node
 ##                  placard puis boite ; celui qui a rejoint (regarde) vérifie qu'il le voit
 ##   vue-soir, vue-joueur (hôte) et vue-porteur (celui qui rejoint) : captures d'une rue le soir,
 ##                  et d'un autre joueur avec son sac et sa lampe
+##   physique     : un mort abattu tombe pour de bon, près de la place fixée par l'hôte, et se fouille ;
+##                  la table poussée contre la porte, le frigo tiré à deux, le mort qui met plus longtemps
+##                  à entrer ; la bouteille lancée qui éclate et attire les morts, l'objet lâché qui tombe
+##   physique-suite : après relance (ou chez celui qui rejoint), les meubles sont restés déplacés
+##   vue-chute, vue-barrage : captures de morts effondrés contre un mur, d'une porte calée par une armoire
 ## Les scénarios qui s'appuient sur la logique de l'hôte (tous sauf objets et persistance)
 ## ne se lancent que chez l'hôte.
 
@@ -71,6 +76,9 @@ const Provisions := preload("res://scripts/sim/provisions.gd")
 const Skills := preload("res://scripts/sim/skills.gd")
 const Mood := preload("res://scripts/sim/mood.gd")
 const Recipes := preload("res://scripts/recipes.gd")
+const Physique := preload("res://scripts/sim/physique.gd")
+const Chute := preload("res://scripts/chute.gd")
+const M := preload("res://scripts/vitrine/perso_maillage.gd")
 
 var scenario := ""
 var screenshot := ""
@@ -182,6 +190,14 @@ func _ready() -> void:
 			await _vue_joueur()
 		"vue-porteur":
 			await _vue_porteur()
+		"physique":
+			await _physique()
+		"physique-suite":
+			await _physique_suite()
+		"vue-chute":
+			await _vue_chute()
+		"vue-barrage":
+			await _vue_barrage()
 		_:
 			_check("scenario connu", false)
 	print("TEST termine : %d echec(s)" % _failed)
@@ -4024,3 +4040,474 @@ func _vue_porteur() -> void:
 	await _wait(0.5)
 	Net.request("light", [true])
 	await _wait(900.0)
+
+
+# --- Physique : corps qui tombent, meubles qu'on pousse, objets qu'on lance ---
+
+## Abat un mort d'un coup venu de "de" et attend que sa chute soit figée. Renvoie son corps.
+func _abattre(z: Dictionary, de: Vector3, zone := "torse") -> Node:
+	var node: Node = Net.world.actor_node(int(z["id"]))
+	z["sonne"] = true      # sinon, trois fois sur dix, un coup au corps ne fait que le sonner
+	if node != null:
+		node.hurt(1000.0, de, 0.0, 1, zone)
+	return node
+
+
+## Pousse (ou tire) un meuble pendant "secondes", comme un joueur qui tient la touche : il se
+## tient à "recul" mètres de la face du meuble, regarde dans le sens "sens" et suit le meuble.
+## Renvoie le chemin fait par le meuble.
+func _pousser(key: int, sens: Vector3, secondes: float, tirer := false) -> float:
+	var me := _me()
+	var depart: Vector3 = Net.furniture_now(key)["f"]["pos"]
+	var t := 0.0
+	while t < secondes:
+		var f: Dictionary = Net.furniture_now(key)["f"]
+		var size: Vector3 = f["size"]
+		var p: Vector3 = f["pos"]
+		var demi := (size.x if absf(sens.x) > 0.5 else size.z) / 2.0
+		# En poussant on est derrière lui ; en tirant, devant, et l'on recule à mesure.
+		var ou := p - sens * (demi + 0.75) if not tirer else p + sens * (demi + 0.9)
+		_goto(Vector3(ou.x, 0.2, ou.z))
+		var regard := sens if not tirer else -sens
+		me.rotation.y = atan2(-regard.x, -regard.z)
+		await get_tree().physics_frame
+		await get_tree().physics_frame
+		Net.request("push_furniture", [key, tirer])
+		await _wait(0.1)
+		t += 0.1 + 2.0 * get_physics_process_delta_time()
+	return ((Net.furniture_now(key)["f"]["pos"] as Vector3) - depart).length()
+
+
+func _physique() -> void:
+	if not _host_only():
+		return
+	var server: Node = Net.server
+	var pop = server.pop
+	var me := _me()
+	server.meteo = "couvert"
+	var home := Layout.building(Layout.PLAYER_HOME)
+	var c: Vector3 = home["c"]
+	var dir: float = home["dir"]
+	_check("le moteur physique est Jolt (%s)" % get_viewport().get_world_3d().direct_space_state.get_class(), get_viewport().get_world_3d().direct_space_state.get_class().begins_with("Jolt"))
+
+	# --- 1. Un mort abattu tombe pour de bon, près de là où l'hôte le dit, et se fouille ---
+	_goto(Vector3(0, 0.2, 0))
+	var z: Dictionary = _mort_simple(Vector3(3, 0, 0), 30.0)
+	z["yaw"] = PI / 2.0
+	await _wait(1.0)
+	var p0: Vector3 = z["pos"]
+	var node: Node = _abattre(z, me.global_position)
+	_check("le mort a un corps", node != null)
+	if node == null:
+		return
+	await _wait(0.25)
+	_check("il est mort pour l'hote", z["mode"] == "dead")
+	_check("sa chute est jouee par le moteur physique", node._chute != null and Chute.actives == 1 and node._perso.desarticule)
+	var haut: float = (node._perso.os()[M.TETE] as Transform3D).origin.y
+	var elan: float = (node._chute._bassin as RigidBody3D).linear_velocity.x if node._chute != null and node._chute._bassin != null else 0.0
+	var parti: float = (node._perso.os()[M.TETE] as Transform3D).origin.x - p0.x
+	var t := 0.0
+	while t < 6.0 and node._chute != null and not node._chute.fige:
+		await _wait(0.1)
+		t += 0.1
+	_check("la chute se fige en quelques secondes (%.1f s)" % t, node._chute != null and node._chute.fige and t <= Physique.CHUTE_SECONDES + 0.5)
+	_check("plus rien ne se calcule ensuite", Chute.actives == 0 and node._chute.get_child_count() == 0)
+	var tete: Vector3 = (node._perso.os()[M.TETE] as Transform3D).origin
+	var bassin: Vector3 = node.corps_vu()
+	_check("il est au sol : la tete de %.2f m a %.2f m, le bassin a %.2f m" % [haut, tete.y, bassin.y], haut > 0.9 and tete.y < 0.55 and bassin.y < 0.45 and tete.y > -0.1)
+	var ecart := Vector2(bassin.x - (z["pos"] as Vector3).x, bassin.z - (z["pos"] as Vector3).z).length()
+	_check("pres de l'endroit decide par l'hote (%.2f m)" % ecart, ecart <= Physique.CHUTE_LAISSE + 0.05)
+	_check("pousse par le coup, il part du cote oppose au joueur (tete a %.2f m, bassin a %.2f m/s, un quart de seconde apres)" % [parti, elan], parti > 0.0 or elan > 0.0)
+	_check("l'hote n'a pas bouge son corps", (z["pos"] as Vector3).distance_to(p0) < 0.05)
+	_goto(Vector3(2.0, 0.2, 0.8))
+	await _wait(0.3)
+	var vise: Dictionary = await _aim((z["pos"] as Vector3) + Vector3(0, 0.3, 0))
+	_check("on le vise la ou l'hote l'a dit (%s)" % [vise], vise.get("kind", "") == "actor" and int(vise.get("id", -1)) == int(z["id"]))
+	Net.request("open_store", [Layout.CORPS + int(z["id"])])
+	await _wait(1.2)
+	_check("le corps se fouille", int(Net.store.get("key", -1)) == Layout.CORPS + int(z["id"]))
+	await _fermer()
+
+	# Contre un mur : le corps bute dessus, il ne le traverse pas.
+	var mur_z := c.z + dir * (float(home["d"]) / 2.0 + Layout.WALL / 2.0)      # face extérieure de la façade
+	var pres := Vector3(c.x + 2.5, 0, mur_z + dir * 0.55)
+	var z2: Dictionary = _mort_simple(pres, 30.0)
+	_goto(Vector3(pres.x, 0.2, pres.z + dir * 4.0))
+	await _wait(1.0)
+	var node2: Node = _abattre(z2, me.global_position, "tete")       # le coup le jette vers le mur
+	t = 0.0
+	while t < 6.0 and (node2 == null or node2._chute == null or not node2._chute.fige):
+		await _wait(0.1)
+		t += 0.1
+	var dans_le_mur := 0
+	if node2 != null:
+		for os: Transform3D in node2._perso.os().slice(0, M.BATTE):
+			if (os.origin.z - mur_z) * dir < -0.12:
+				dans_le_mur += 1
+		var b2: Vector3 = node2.corps_vu()
+		_check("jete contre un mur, le corps s'affale devant (%d os de l'autre cote, bassin a %.2f m du mur, a %.2f m de haut%s)" % [dans_le_mur, (b2.z - mur_z) * dir, b2.y, ", couche d'un bloc" if node2._chute != null and node2._chute.ratee else ""], dans_le_mur == 0 and b2.y < 0.7)
+
+	# Un mort sonné tombe aussi, puis se relève : la chute s'efface.
+	var z3: Dictionary = _mort_simple(Vector3(-4, 0, 0.5), 500.0)
+	_goto(Vector3(-9, 0.2, 0.5))
+	await _wait(1.0)
+	z3["mode"] = "down"
+	z3["terre"] = 2.5
+	await _wait(0.6)
+	var node3: Node = Net.world.actor_node(int(z3["id"]))
+	_check("sonne, il tombe pour de bon", node3 != null and node3._chute != null and node3._perso.desarticule)
+	await _wait(3.2)
+	_check("il se releve : sa chute est effacee, il remarche", node3 != null and z3["mode"] != "down" and node3._chute == null and not node3._perso.desarticule and Chute.actives == 0)
+	pop.hurt_zombie(int(z3["id"]), 100000.0)
+
+	# Pas plus d'une douzaine de chutes à la fois.
+	var groupe := []
+	for i in 15:
+		groupe.append(_mort_simple(Vector3(-14.0 + float(i % 5) * 1.2, 0, -1.5 + float(i / 5) * 1.5), 30.0))
+	_goto(Vector3(-20, 0.2, 0))
+	await _wait(1.2)
+	for g: Dictionary in groupe:
+		_abattre(g, me.global_position)
+	await _wait(0.3)
+	var couches := 0
+	for g: Dictionary in groupe:
+		var n: Node = Net.world.actor_node(int(g["id"]))
+		if n != null and n._lying:
+			couches += 1
+	_check("quinze morts abattus d'un coup : %d chutes calculees, les autres se couchent d'un bloc (%d a terre)" % [Chute.actives, couches], Chute.actives == Physique.CHUTES_MAX and couches == 15)
+	await _wait(Physique.CHUTE_SECONDES + 0.6)
+	_check("toutes figees ensuite", Chute.actives == 0)
+	for g: Dictionary in groupe:
+		pop.actors.erase(int(g["id"]))
+	for autre: Dictionary in [z, z2, z3]:
+		pop.actors.erase(int(autre["id"]))
+	await _wait(0.5)
+
+	# --- 2. Pousser la table contre la porte ---
+	var table := Layout.store_key(int(home["id"]), 0)
+	var frigo := _meuble(home, "frigo")
+	var porte: Vector3 = Layout.doors()[int(home["id"])]["pos"]
+	var t0: Vector3 = Layout.furniture(home)[0]["pos"]
+	_check("la table a son volume, qu'on vise", Net.world.furniture_node(table) != null and Physique.movable(Layout.furniture(home)[0]))
+	server.set_door(int(home["id"]), false)
+	var dessus := []
+	for id in Net.world_items:
+		var ip: Vector3 = Net.world_items[id]["pos"]
+		if absf(ip.x - t0.x) < 0.8 and absf(ip.z - t0.z) < 0.4 and ip.y > 0.75 and ip.y < 1.3:
+			dessus.append([id, ip - t0])
+	_events.clear()
+	var avant_ms := Time.get_ticks_msec()
+	var fait := await _pousser(table, Vector3(1, 0, 0), 2.0)
+	var duree := float(Time.get_ticks_msec() - avant_ms) / 1000.0
+	var v_table := Physique.push_speed(Physique.weight(Layout.furniture(home)[0]))
+	_check("la table avance quand on la pousse (%.2f m en %.1f s, soit %.2f m/s pour %.2f attendus)" % [fait, duree, fait / duree, v_table], fait > 0.5 and fait / duree < v_table * 1.15 and fait / duree > v_table * 0.45)
+	_check("l'hote retient ou elle est", server.meubles.has(table) and Net.meubles.has(table))
+	_check("son volume a suivi", (Net.world.furniture_node(table) as Node3D).position.distance_to(Net.meubles[table]["pos"]) < 0.02)
+	_check("ca racle : le bruit s'entend", _events.has("racle"))
+	var suivent := true
+	for d: Array in dessus:
+		suivent = suivent and Net.world_items.has(d[0]) and ((Net.world_items[d[0]]["pos"] as Vector3) - (Net.meubles[table]["pos"] as Vector3)).distance_to(d[1]) < 0.02
+	_check("ce qui etait pose dessus a suivi (%d objets)" % dessus.size(), suivent)
+	var vise_table: Dictionary = await _aim((Net.meubles[table]["pos"] as Vector3) + Vector3(-0.5, 0.35, 0))
+	_check("on la vise la ou elle est maintenant (%s)" % [vise_table.get("cle", -1)], int(vise_table.get("cle", -1)) == table)
+	# Jusqu'à la porte : d'abord dans l'axe, puis vers la façade.
+	var reste: float = c.x - (Net.meubles[table]["pos"] as Vector3).x
+	if absf(reste) > 0.05:
+		await _pousser(table, Vector3(signf(reste), 0, 0), absf(reste) / v_table + 0.3)
+	# Elle a pu dépasser un peu : on la recentre en la tirant.
+	reste = c.x - (Net.meubles[table]["pos"] as Vector3).x
+	if absf(reste) > 0.25:
+		await _pousser(table, Vector3(signf(reste), 0, 0), absf(reste) / v_table)
+	await _pousser(table, Vector3(0, 0, dir), 6.0 / v_table + 1.0)
+	var tp: Vector3 = Net.meubles[table]["pos"]
+	_check("poussee jusqu'a la facade, elle s'arrete contre le mur (a %.2f m de la porte, decalee de %.2f m)" % [absf(tp.z - porte.z), tp.x - porte.x], absf(absf(tp.z - porte.z) - 0.5) < 0.05)
+	_check("elle n'est pas sortie de la maison", Layout.inside(home, tp, -0.4))
+	_check("la porte est calee", server.door_blocked(int(home["id"])) > 0.0)
+	_notices.clear()
+	_goto(Vector3(tp.x - 1.6, 0.2, tp.z - dir * 0.3))
+	await _wait(0.3)
+	Net.request("toggle_door", [int(home["id"])])
+	await _wait(0.3)
+	_check("elle ne s'ouvre plus : « Un meuble la bloque. »", Net.doors[int(home["id"])]["open"] == false and _noticed("Un meuble la bloque"))
+	var grille := _grille_de(home)
+	var seuil := Layout.doorstep(home, 2.0)
+	var dedans := Vector3(c.x, 0, c.z)
+	_check("pour un vivant, plus de chemin par la porte", grille.path(seuil, dedans).is_empty())
+	_check("pour un mort, il en reste un : il faudra enfoncer la porte et repousser la table", not grille.path(seuil, dedans, true).is_empty())
+
+	# Le frigo : trop lourd seul ; à deux, il vient. Ce qu'il contient le suit.
+	_donner("montre")
+	var f0: Vector3 = Layout.furniture_at(frigo)["f"]["pos"]
+	var contenu_avant: Array = await _open(frigo)
+	Net.request("store_put", [int(_item("montre")["uid"]), -1, 0, 0, false])
+	await _settle()
+	_check("une montre rangee au frigo", not _stored("montre").is_empty())
+	var combien := (Net.store.get("items", []) as Array).size()
+	await _fermer()
+	_notices.clear()
+	var seul := await _pousser(frigo, Vector3(-1, 0, 0), 0.6, true)
+	_check("seul, le frigo ne vient pas : « C'est trop lourd pour toi seul. »", seul < 0.01 and not server.meubles.has(frigo) and _noticed("trop lourd"))
+	# Un second joueur qui tire en même temps (l'hôte tient le compte de ceux qui poussent).
+	var aide := func() -> void:
+		var qui: Dictionary = server._pousses.get(frigo, {})
+		qui[99] = {"t": Time.get_ticks_msec(), "dir": Vector3(-1, 0, 0)}
+		server._pousses[frigo] = qui
+	var ensemble := 0.0
+	for i in 12:
+		aide.call()
+		ensemble += await _pousser(frigo, Vector3(-1, 0, 0), 0.12, true)
+	_check("a deux, il vient (%.2f m)" % ensemble, ensemble > 0.25 and server.meubles.has(frigo))
+	var f1: Vector3 = Net.furniture_now(frigo)["f"]["pos"]
+	_check("tire, il est venu vers celui qui tire", f1.x < f0.x - 0.2 and absf(f1.z - f0.z) < 0.02)
+	_goto(Vector3(f1.x - 0.9, 0.2, f1.z))
+	await _wait(0.3)
+	Net.request("open_store", [frigo])
+	await _wait(1.0)
+	_check("il s'ouvre la ou il est, avec ce qu'il contenait (%d objets, %d avant la montre)" % [(Net.store.get("items", []) as Array).size(), contenu_avant.size()], int(Net.store.get("key", -1)) == frigo and (Net.store.get("items", []) as Array).size() == combien and not _stored("montre").is_empty())
+	await _fermer()
+
+	# --- 3. Un mort devant la porte calée : il met plus longtemps à entrer ---
+	_goto(Vector3(c.x, 0.2, c.z - dir * 2.8))     # dans l'axe de la porte, hors de vue des fenêtres
+	var z4: Dictionary = _mort_simple(Layout.doorstep(home, 5.0), 400.0)
+	await _wait(1.0)
+	t = 0.0
+	var debut := -1.0
+	var cede := -1.0
+	var entre := -1.0
+	var hp_porte := float(Net.doors[int(home["id"])]["hp"])
+	var table_avant: Vector3 = Net.meubles[table]["pos"]
+	while t < 75.0 and entre < 0.0:
+		await _wait(0.2)
+		t += 0.2
+		if int(t * 5.0) % 10 == 0:
+			server.noise(me.global_position, 30.0)
+		if debut < 0.0 and float(Net.doors[int(home["id"])]["hp"]) < hp_porte:
+			debut = t
+		if cede < 0.0 and float(Net.doors[int(home["id"])]["hp"]) <= 0.0:
+			cede = t
+		if cede >= 0.0 and Layout.inside(home, z4["pos"], -0.9):
+			entre = t
+		# Le joueur ne se laisse pas approcher.
+		if (z4["pos"] as Vector3).distance_to(me.global_position) < 2.5:
+			break
+	var nominal := ceilf(server.DOOR_HP / 12.0) * 1.3
+	_check("il cogne a la porte (%.1f s)" % debut, debut >= 0.0)
+	_check("calee, la porte tient plus longtemps : %.1f s contre %.1f s sans meuble" % [cede - debut, nominal], cede > 0.0 and cede - debut > nominal * 1.25)
+	var table_apres: Vector3 = Net.meubles[table]["pos"]
+	_check("la porte tombee, il repousse la table (%.2f m) ou la brise" % table_avant.distance_to(table_apres), table_avant.distance_to(table_apres) > 0.2 or Net.meubles[table].get("casse", false))
+	_check("repousser la table lui prend encore du temps : entre %.1f s apres la porte" % (entre - cede), entre > 0.0 and entre - cede >= 2.0)
+	_check("ca s'entend", _events.has("cogne_meuble"))
+	pop.hurt_zombie(int(z4["id"]), 100000.0)
+	pop.actors.erase(int(z4["id"]))
+	await _wait(0.5)
+
+	# --- 4. Lancer : une bouteille de verre éclate, les morts vont vers le bruit ---
+	_goto(Vector3(0, 0.2, 0))
+	var loin := [_mort_simple(Vector3(25, 0, 0), 60.0), _mort_simple(Vector3(27, 0, 1.5), 60.0)]
+	for l: Dictionary in loin:
+		l["yaw"] = -PI / 2.0     # ils regardent ailleurs
+	_donner("alcool")
+	await _en_main("alcool")
+	await _wait(1.0)
+	me.rotation.y = -PI / 2.0     # vers +x
+	me._head.rotation.x = 0.3
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	_events.clear()
+	var avant_lancer := []
+	for l: Dictionary in loin:
+		avant_lancer.append(l["pos"])
+	var impacts := []
+	var ecoute := func(what: String, pos: Vector3, _d: Dictionary) -> void:
+		if what == "impact":
+			impacts.append(pos)
+	Net.world_event.connect(ecoute)
+	var bouteille := int(_item("alcool")["uid"])
+	me.throw_held()
+	await _wait(0.3)
+	_check("la bouteille a quitte la main", _item("alcool").is_empty())
+	_check("elle vole : l'hote la fait tomber pour de bon", _events.has("lance") and server._vols.size() == 1)
+	t = 0.0
+	while t < 5.0 and impacts.is_empty():
+		await _wait(0.1)
+		t += 0.1
+	_check("elle touche le sol (%.1f s)" % t, not impacts.is_empty())
+	if not impacts.is_empty():
+		var imp: Vector3 = impacts[0]
+		var portee := Vector2(imp.x, imp.z).length()
+		var prevu := Physique.throw_range(Physique.throw_speed(Items.weight("alcool")), 0.42, 1.5)
+		_check("a une dizaine de metres, devant (%.1f m, %.1f prevus)" % [portee, prevu], imp.x > 5.0 and absf(imp.z) < 2.0 and absf(portee - prevu) < 3.5)
+		await _wait(0.4)
+		_check("le verre eclate : il n'en reste rien", _events.has("lance_fin") and _count("alcool") == 0 and not Net.world_items.has(bouteille) and server._vols.is_empty())
+		await _wait(5.0)
+		var approche := 0
+		for i in loin.size():
+			var d0: float = (avant_lancer[i] as Vector3).distance_to(imp)
+			var d1: float = (loin[i]["pos"] as Vector3).distance_to(imp)
+			if d1 < d0 - 1.5:
+				approche += 1
+		_check("les morts, a plus de quinze metres et le dos tourne, l'entendent et marchent vers le bruit (%d sur 2)" % approche, approche == 2)
+	for l: Dictionary in loin:
+		pop.hurt_zombie(int(l["id"]), 100000.0)
+		pop.actors.erase(int(l["id"]))
+
+	# Une boîte vide : elle tinte, roule, et reste là où l'hôte l'a vue s'arrêter.
+	_donner("boite_vide")
+	await _en_main("boite_vide")
+	var boite := int(_item("boite_vide")["uid"])
+	me.rotation.y = PI / 2.0      # vers -x
+	me._head.rotation.x = 0.2
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	impacts.clear()
+	_events.clear()
+	me.throw_held()
+	t = 0.0
+	while t < 8.0 and not Net.world_items.has(boite):
+		await _wait(0.1)
+		t += 0.1
+	_check("la boite lancee retombe et redevient un objet pose (%.1f s)" % t, Net.world_items.has(boite) and _events.has("impact") and _events.has("lance_fin"))
+	if Net.world_items.has(boite):
+		var bp: Vector3 = Net.world_items[boite]["pos"]
+		_check("loin devant, au sol (%.1f m, a %.2f m de haut)" % [absf(bp.x), bp.y], bp.x < -4.0 and bp.x > -30.0 and bp.y < 0.35 and bp.y > -0.1)
+		_check("on peut aller la reprendre", Net.world_items[boite]["type"] == "boite_vide")
+	Net.world_event.disconnect(ecoute)
+
+	# Un marteau lancé sur un mort le blesse un peu.
+	var cible: Dictionary = _mort_simple(Vector3(-4.0, 0, 0), 300.0)
+	cible["yaw"] = PI / 2.0
+	_donner("marteau")
+	await _en_main("marteau")
+	await _wait(0.9)
+	me.rotation.y = PI / 2.0
+	me._head.rotation.x = -0.12
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	var hp_cible := float(cible["hp"])
+	me.throw_held()
+	await _wait(1.2)
+	_check("un marteau lance sur un mort le blesse un peu (%.0f de moins)" % (hp_cible - float(cible["hp"])), float(cible["hp"]) < hp_cible and float(cible["hp"]) > hp_cible - 30.0)
+	pop.hurt_zombie(int(cible["id"]), 100000.0)
+	pop.actors.erase(int(cible["id"]))
+
+	# Lâcher un objet : on le voit tomber, mais il est déjà là où l'hôte l'a mis.
+	_goto(Vector3(4, 0.2, 2.5))
+	await _wait(0.3)
+	_donner("conserve")
+	await _wait(0.3)
+	var conserve := int(_item("conserve")["uid"])
+	Net.request_drop(conserve)
+	await _wait(0.15)
+	_check("lachee, la conserve tombe (habillage), et l'objet est deja a sa place", Net.world.is_falling(conserve) and Net.world_items.has(conserve) and (Net.world_items[conserve]["pos"] as Vector3).y < 0.3)
+	await _wait(3.0)
+	var noeud: Node3D = Net.world._item_nodes.get(conserve)
+	_check("puis elle se fige la ou l'hote l'a dit", not Net.world.is_falling(conserve) and noeud != null and noeud.get_child_count() == 2 and noeud.get_child(0) is MeshInstance3D)
+	Net.request_pickup(conserve)
+	await _wait(0.4)
+	_check("et se ramasse", not _item("conserve").is_empty())
+
+	server.save()
+	_check("sauvegarde", true)
+
+
+## Après relance de l'hôte, ou chez un joueur qui rejoint : les meubles sont restés déplacés.
+func _physique_suite() -> void:
+	var home := Layout.building(Layout.PLAYER_HOME)
+	var table := Layout.store_key(int(home["id"]), 0)
+	var frigo := _meuble(home, "frigo")
+	_check("la table est restee deplacee", Net.meubles.has(table))
+	_check("le frigo aussi", Net.meubles.has(frigo))
+	if not Net.meubles.has(table) or not Net.meubles.has(frigo):
+		return
+	var tp: Vector3 = Net.meubles[table]["pos"]
+	var t0: Vector3 = Layout.furniture(home)[0]["pos"]
+	_check("loin de sa place d'origine (%.1f m)" % tp.distance_to(t0), tp.distance_to(t0) > 1.5)
+	var volume: Node3D = Net.world.furniture_node(table)
+	_check("son volume est la ou elle est", volume != null and volume.position.distance_to(tp) < 0.05)
+	if not Net.meubles[table].get("casse", false):
+		var vise: Dictionary = await _aim(tp + Vector3(0, 0.3, 0))
+		_goto(Vector3(tp.x - 1.5, 0.2, tp.z - float(home["dir"]) * 1.2))
+		await _wait(0.3)
+		vise = await _aim(tp + Vector3(-0.4, 0.38, -float(home["dir"]) * 0.2))
+		_check("on la vise a sa nouvelle place (%s)" % [vise.get("cle", -1)], int(vise.get("cle", -1)) == table)
+		# On la pousse encore : vers le fond de la pièce.
+		var fait := await _pousser(table, Vector3(0, 0, -float(home["dir"])), 1.5)
+		_check("on peut encore la pousser (%.2f m)" % fait, fait > 0.3)
+		await _wait(0.3)
+		_check("son volume a suivi", volume.position.distance_to(Net.meubles[table]["pos"]) < 0.05)
+	if Net.server != null:
+		_check("la grille de chemins de l'hote la connait deplacee", _grille_de(home).furniture_moved(table))
+	# Le frigo, tiré, a gardé ce qu'on y avait rangé.
+	var fp: Vector3 = Net.meubles[frigo]["pos"]
+	_goto(Vector3(fp.x - 0.9, 0.2, fp.z))
+	await _wait(0.3)
+	Net.request("open_store", [frigo])
+	var t := 0.0
+	while t < 12.0 and (int(Net.store.get("key", -1)) != frigo or Net.store.get("reste", true)):
+		await _wait(0.1)
+		t += 0.1
+	_check("le frigo s'ouvre la ou il a ete tire, la montre y est toujours", int(Net.store.get("key", -1)) == frigo and not _stored("montre").is_empty())
+	await _fermer()
+
+
+## Capture : un mort abattu, effondré contre le mur d'une maison.
+func _vue_chute() -> void:
+	if Net.server == null:
+		return
+	var home := Layout.building(Layout.PLAYER_HOME)
+	var c: Vector3 = home["c"]
+	var dir: float = home["dir"]
+	Net.server.set_door(Layout.PLAYER_HOME, false)
+	var mur_z := c.z + dir * (float(home["d"]) / 2.0 + Layout.WALL / 2.0)
+	var places := [Vector3(c.x + 2.2, 0, mur_z + dir * 0.4), Vector3(c.x + 3.6, 0, mur_z + dir * 1.6)]
+	var morts := []
+	for p: Vector3 in places:
+		var z: Dictionary = _mort_simple(p, 30.0)
+		z["yaw"] = 0.0 if dir < 0.0 else PI
+		morts.append(z)
+	_goto(Vector3(c.x + 1.4, 0.2, mur_z + dir * 3.0))
+	await _wait(0.8)
+	# Le premier, frappé de face à la tête, part en arrière contre le mur ; l'autre est fauché de côté.
+	_abattre(morts[0], (morts[0]["pos"] as Vector3) + Vector3(0, 0, dir * 2.0), "tete")
+	_abattre(morts[1], (morts[1]["pos"] as Vector3) + Vector3(-2.0, 0, 0), "jambes")
+	await _wait(Physique.CHUTE_SECONDES + 1.0)
+	await _aim(Vector3(c.x + 2.6, 0.3, mur_z + dir * 0.7))
+	await _shot()
+
+
+## Capture : de l'intérieur, la porte de la maison calée par une armoire et une table.
+func _vue_barrage() -> void:
+	if Net.server == null:
+		return
+	var server: Node = Net.server
+	# Une maison de ville qui a une armoire.
+	var maison := {}
+	var armoire := -1
+	for b: Dictionary in Layout.buildings():
+		if not b.has("plan"):
+			continue
+		var meubles := Layout.furniture(b)
+		for i in meubles.size():
+			if Physique.genre(meubles[i]) == "armoire" and armoire < 0:
+				maison = b
+				armoire = Layout.store_key(int(b["id"]), i)
+	if armoire < 0:
+		return
+	var c: Vector3 = maison["c"]
+	var dir: float = maison["dir"]
+	var porte: Vector3 = Layout.doors()[int(maison["id"])]["pos"]
+	server.set_door(int(maison["id"]), false)
+	var f: Dictionary = Layout.furniture_at(armoire)["f"]
+	var size: Vector3 = f["size"]
+	# L'hôte pose l'armoire contre la porte (comme si on l'y avait poussée).
+	var but := Vector3(porte.x, (f["pos"] as Vector3).y, porte.z - dir * (Layout.WALL / 2.0 + size.z / 2.0 + 0.02))
+	server.meubles[armoire] = {"pos": but, "tenue": Physique.solidity(Physique.weight(f)), "casse": false}
+	Net.broadcast_furniture(armoire, server.meubles[armoire])
+	var ici := Vector3(porte.x - 1.3, 0.2, porte.z - dir * 3.3)
+	_goto(ici)
+	var z: Dictionary = _mort_simple(Layout.doorstep(maison, 1.0), 30.0)
+	z["yaw"] = 0.0 if dir > 0.0 else PI
+	await _wait(1.5)
+	print("TEST vue-barrage : porte calee par %.0f kg" % server.door_blocked(int(maison["id"])))
+	await _aim(Vector3(porte.x, 1.1, porte.z))
+	await _shot()

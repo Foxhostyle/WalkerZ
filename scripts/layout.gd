@@ -481,6 +481,21 @@ static func store_key(building_id: int, index: int) -> int:
 	return building_id * 100 + index
 
 
+## Le meuble qui porte ce numéro, qu'il s'ouvre ou non : {b, f}, ou {}. "f" est celui du plan,
+## à sa place d'origine : un meuble poussé se demande à Net.furniture_now.
+static func furniture_at(key: int) -> Dictionary:
+	if key < 0 or key >= VEHICULES:
+		return {}
+	var b := building(key / 100)
+	if b.is_empty():
+		return {}
+	var meubles := furniture(b)
+	var i := key % 100
+	if i >= meubles.size():
+		return {}
+	return {"b": b, "f": meubles[i]}
+
+
 ## Les voitures qu'on fouille portent un numéro à part, au-delà de ceux des meubles ; les corps
 ## (numéro du personnage + CORPS) n'existent que chez l'hôte, qui sait où ils gisent.
 const VEHICULES := 1000000

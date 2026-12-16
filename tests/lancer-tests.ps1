@@ -154,6 +154,15 @@ $h = Start-TestHost @('--host', '--new', '--name=Hote', '--save=user://test_mp5.
 Invoke-Game @('--join=127.0.0.1', '--name=Ami', '--test=regarde')
 Wait-TestHost $h
 
+"=== 30. La physique : corps qui tombent, table poussee contre la porte, frigo tire a deux, bouteille lancee ==="
+Invoke-Solo 'physique' @('--sans-habitants')
+"=== 31. Hote relance : les meubles sont restes deplaces, avec leur contenu ==="
+Invoke-Game @('--host', '--name=Hote', '--save=user://test_physique.sav', '--test=physique-suite', '--sans-habitants')
+"=== 32. Hote relance + client : celui qui rejoint voit les meubles deplaces et les pousse ==="
+$h = Start-TestHost @('--host', '--name=Hote', '--save=user://test_physique.sav', '--sans-habitants')
+Invoke-Game @('--join=127.0.0.1', '--name=Ami', '--test=physique-suite')
+Stop-TestHost $h
+
 Remove-Item "$env:APPDATA\Godot\app_userdata\Walker Z\test*.sav" -ErrorAction SilentlyContinue
 "=== Total des echecs : $total ==="
 exit $total

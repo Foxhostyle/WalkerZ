@@ -5,6 +5,7 @@ extends RefCounted
 ## Une ville = un seul maillage par matière (Geo.poser), plus les arbres et les enseignes.
 
 const Layout := preload("res://scripts/layout.gd")
+const Physique := preload("res://scripts/sim/physique.gd")
 const Towns := preload("res://scripts/towns.gd")
 const Windows := preload("res://scripts/sim/windows.gd")
 const Geo := preload("res://scripts/vitrine/geo.gd")
@@ -206,7 +207,8 @@ func _batiment(g: Geo, b: Dictionary) -> void:
 	_toit(g, b, plan, haut, teinte, rng)
 	_facade(g, b, plan, teinte, rng)
 	for f: Dictionary in Layout.furniture(b):
-		_meuble(g, f, b)
+		if not Physique.movable(f):    # ceux qui se poussent sont dessinés à part, avec leur volume (world.gd)
+			_meuble(g, f, b)
 
 
 ## Une fenêtre : vitre sombre et cadre dehors, vitre claire dedans. (u, v) : sur le mur.

@@ -20,6 +20,7 @@ const Containers := preload("res://scripts/sim/containers.gd")
 const Autonomie := preload("res://scripts/autonomie.gd")
 const Skills := preload("res://scripts/sim/skills.gd")
 const Mood := preload("res://scripts/sim/mood.gd")
+const Physique := preload("res://scripts/sim/physique.gd")
 
 const SAVE_VERSION := 5
 const PICKUP_RANGE := 4.0
@@ -46,6 +47,7 @@ var foret := Forest.new()      # la cueillette : ce qui a été pris, ce qui rep
 var autonomie := Autonomie.new(self)   # courant par bâtiment, potager, pêche, collets… (scripts/autonomie.gd)
 var doors: Dictionary = {}     # id de porte -> {open, hp, planches}
 var windows: Dictionary = {}   # id de fenêtre -> {etat, planches, eclats, rideau} : seulement celles qui ont changé
+var meubles: Dictionary = {}   # numéro de meuble -> {pos, tenue, casse} : seulement ceux qu'on a poussés (voir sim/physique.gd)
 var ruins: Dictionary = {}     # id de bâtiment -> vrai s'il a été touché par une bombe
 var time := Clock.START
 var phase := "normal"
@@ -153,6 +155,7 @@ func new_world() -> void:
 	players = {}
 	doors = {}
 	windows = {}
+	meubles = {}
 	ruins = {}
 	flags = {"eau": true, "courant": true}
 	meteo = "couvert"
@@ -213,6 +216,7 @@ func load_world() -> bool:
 	players = data["players"]
 	doors = data["doors"]
 	windows = data.get("fenetres", {})
+	meubles = data.get("meubles", {})    # absent des sauvegardes d'avant les meubles qu'on pousse : tout est à sa place
 	ruins = data["ruins"]
 	time = data["time"]
 	phase = data["phase"]
@@ -297,7 +301,7 @@ func save() -> void:
 		return
 	f.store_string(var_to_str({
 		"version": SAVE_VERSION, "next_id": next_id, "items": items, "stores": stores, "fouilles": fouilles, "voitures": cars, "players": players,
-		"doors": doors, "fenetres": windows, "ruins": ruins, "time": time, "phase": phase, "normal_hours": normal_hours,
+		"doors": doors, "fenetres": windows, "meubles": meubles, "ruins": ruins, "time": time, "phase": phase, "normal_hours": normal_hours,
 		"meteo": meteo, "flags": flags, "graine": graine,
 		"actors": pop.actors, "next_actor": pop.next_id, "foret": foret.save_data(),
 		"autonomie": autonomie.save_data(),
@@ -958,6 +962,9 @@ func _to_ground(peer: int, pdata: Dictionary, it: Dictionary, offset: Vector3) -
 		etat["contenu"] = contenu
 	inv.erase(it)
 	_add_world_item(int(it["uid"]), it["type"], _ground_spot(peer, it["type"], offset), etat)
+	# Il tombe de la main : chacun le voit choir et rouler jusqu'à l'endroit que l'hôte vient de fixer.
+	if Net.states.has(peer):
+		Net.broadcast_world_event("lache", (Net.states[peer]["pos"] as Vector3) + Vector3(0, 1.1, 0), {"id": int(it["uid"])})
 
 
 func _add_world_item(item_id: int, type: String, pos: Vector3, etat := {}) -> void:
@@ -1039,6 +1046,9 @@ func toggle_door(peer: int, door_id: int) -> void:
 	if int(d["planches"]) > 0 and not d["open"]:
 		Net.notify(peer, "Elle est barricadée.")
 		return
+	if not d["open"] and door_blocked(door_id) > 0.0:
+		Net.notify(peer, "Un meuble la bloque.")
+		return
 	set_door(door_id, not d["open"])
 	noise(pos, 4.0)
 
@@ -1046,6 +1056,8 @@ func toggle_door(peer: int, door_id: int) -> void:
 func set_door(door_id: int, open: bool) -> void:
 	if not doors.has(door_id) or doors[door_id]["open"] == open:
 		return
+	if open and door_blocked(door_id) > 0.0:
+		return    # calée par un meuble : il faut d'abord le tirer de là
 	doors[door_id]["open"] = open
 	Net.broadcast_door(door_id, doors[door_id])
 
@@ -1058,6 +1070,10 @@ func bash_door(door_id: int, damage: float) -> bool:
 	if d["open"] or float(d["hp"]) <= 0.0:
 		return true
 	noise(_door_pos(door_id), 14.0)
+	# Un meuble poussé contre elle la retient : elle encaisse d'autant mieux qu'il est lourd.
+	var cale := door_blocked(door_id)
+	if cale > 0.0:
+		damage *= Physique.door_hold(cale)
 	if int(d["planches"]) > 0:
 		d["planches"] = int(d["planches"]) - (1 if rng.randf() < damage / 60.0 else 0)
 		Net.broadcast_door(door_id, d)
@@ -2131,7 +2147,10 @@ func _store_keys(building_id: int) -> Array:
 ## à ouvrir. Un corps se fouille tant qu'il gît : qu'il se relève, et c'est fini.
 func _meuble(key: int) -> Dictionary:
 	if key < Layout.CORPS:
-		return Layout.store_at(key)
+		var m := Layout.store_at(key)
+		if not m.is_empty() and meubles.has(key):
+			m = {"b": m["b"], "f": Net.furniture_now(key)["f"], "genre": m["genre"]}    # il a été poussé : il s'ouvre là où il est
+		return m
 	var a: Dictionary = pop.actors.get(key - Layout.CORPS, {})
 	if a.is_empty() or a["mode"] != "dead" or not a["kind"] in ["zombie", "civil"]:
 		return {}
@@ -2804,3 +2823,255 @@ func _read_on(peer: int, pdata: Dictionary, dt: float) -> void:
 		elif r["las"]:
 			Net.notify(peer, "Les lignes se brouillent : tu as assez lu pour l'instant.")
 		_send_status(peer)
+
+
+# --- Meubles qu'on pousse (règles : sim/physique.gd) ---
+
+var _pousses: Dictionary = {}     # numéro de meuble -> {id réseau -> {t (ms), dir}} : qui le pousse en ce moment
+var _racle: Dictionary = {}       # numéro de meuble -> heure (ms) du dernier raclement entendu
+var _trop_lourd: Dictionary = {}  # id réseau -> heure (ms) du dernier « trop lourd »
+
+## La force d'un joueur : ses bras (blessés, ils poussent moins) et l'habitude de porter.
+func _force(pdata: Dictionary) -> float:
+	var bras: Dictionary = Wounds.apply({}, pdata["corps"])
+	return float(bras["coup"]) * (1.0 + 0.25 * Skills.level(_skills(pdata), "force")) / Traits.factor(pdata["profil"], "combat")
+
+
+## Pousser (ou tirer) le meuble qu'on regarde, tant qu'on tient la touche : la demande revient
+## plusieurs fois par seconde. L'hôte le déplace dans le sens du regard, à la vitesse que
+## permet son poids ; les plus lourds demandent d'être deux à pousser en même temps.
+func push_furniture(peer: int, key: int, tirer: bool) -> void:
+	var pdata := _alive(peer)
+	var m := Net.furniture_now(key)
+	if pdata.is_empty() or m.is_empty() or not Net.states.has(peer) or pdata["dort"]:
+		return
+	var f: Dictionary = m["f"]
+	var b: Dictionary = m["b"]
+	if not Physique.movable(f) or f.get("casse", false) or ruins.has(int(b["id"])):
+		return
+	var state: Dictionary = Net.states[peer]
+	var pos: Vector3 = state["pos"]
+	if not Layout.inside(b, pos) or Containers.distance(f, pos) > Physique.PORTEE:
+		return
+	if Grid.both_hands_taken(pdata["items"]):
+		Net.notify(peer, "Tes deux mains sont prises.")
+		return
+	var now := Time.get_ticks_msec()
+	var yaw: float = state["yaw"]
+	var dir := Vector3(-sin(yaw), 0, -cos(yaw)) * (-1.0 if tirer else 1.0)
+	var qui: Dictionary = _pousses.get(key, {})
+	var avant := int((qui.get(peer, {}) as Dictionary).get("t", 0))
+	qui[peer] = {"t": now, "dir": dir}
+	_pousses[key] = qui
+	for p in qui.keys():
+		if now - int(qui[p]["t"]) > 600:
+			qui.erase(p)
+	var n := qui.size()
+	var kg := Physique.weight(f)
+	var force := _force(pdata)
+	if n < Physique.pushers_needed(kg, force):
+		if now - int(_trop_lourd.get(peer, -9000)) > 4000:
+			_trop_lourd[peer] = now
+			Net.notify(peer, "C'est trop lourd pour toi seul.")
+		return
+	var dt := clampf(float(now - avant) / 1000.0, 0.02, 0.3) if avant > 0 and now - avant < 600 else 0.1
+	var fait := _move_furniture(key, dir * Physique.push_speed(kg, force, n) * dt / float(n))
+	if fait > 0.0 and now - int(_racle.get(key, -9000)) > 600:
+		_racle[key] = now
+		noise((meubles[key]["pos"] as Vector3), Physique.push_noise(kg) * Traits.factor(pdata["profil"], "bruit"))
+		Net.broadcast_world_event("racle", meubles[key]["pos"], {"kg": kg})
+		_practice(peer, pdata, "force", float(Skills.GAIN["force"]) * 0.2)
+
+
+## Déplace un meuble de "delta" en glissant contre les murs, les autres meubles et les gens,
+## sans sortir de son bâtiment. Ce qui est posé dessus le suit. Renvoie le chemin fait (m).
+func _move_furniture(key: int, delta: Vector3) -> float:
+	var m := Net.furniture_now(key)
+	if m.is_empty():
+		return 0.0
+	var b: Dictionary = m["b"]
+	var f: Dictionary = m["f"]
+	var size: Vector3 = f["size"]
+	var pos: Vector3 = f["pos"]
+	var obstacles := []
+	var boites := Layout.building_boxes(b)
+	var plan := Layout.furniture(b)
+	for i in boites.size() - plan.size():
+		obstacles.append(boites[i])
+	for i in plan.size():
+		var k := Layout.store_key(int(b["id"]), i)
+		if k == key:
+			continue
+		var autre: Dictionary = Net.furniture_now(k)["f"]
+		if not autre.get("casse", false):
+			obstacles.append([autre["size"], autre["pos"]])
+	for p in Net.states:
+		if Net.players.has(p) and not Net.players[p]["dead"]:
+			var pp: Vector3 = Net.states[p]["pos"]
+			obstacles.append([Vector3(0.6, 1.8, 0.6), Vector3(pp.x, pp.y + 0.9, pp.z)])
+	for id in pop.actors:
+		var a: Dictionary = pop.actors[id]
+		var ap: Vector3 = a["pos"]
+		if a["mode"] != "dead" and a["kind"] in ["zombie", "civil"] and absf(ap.x - pos.x) < 6.0 and absf(ap.z - pos.z) < 6.0:
+			obstacles.append([Vector3(0.6, 1.8, 0.6), Vector3(ap.x, 0.9, ap.z)])
+	var c: Vector3 = b["c"]
+	var npos := Physique.slide(size, pos, delta, obstacles, Physique.bounds(c, float(b["w"]), float(b["d"]), Layout.WALL, size))
+	var fait := (npos - pos).length()
+	if fait < 0.002:
+		return 0.0
+	var etat: Dictionary = meubles.get(key, {"tenue": Physique.solidity(Physique.weight(f)), "casse": false})
+	etat["pos"] = npos
+	meubles[key] = etat
+	# Ce qui était posé dessus fait le voyage.
+	var poses := {}
+	var haut := pos.y + size.y / 2.0
+	for id in items:
+		var ip: Vector3 = items[id]["pos"]
+		if absf(ip.x - pos.x) <= size.x / 2.0 and absf(ip.z - pos.z) <= size.z / 2.0 and ip.y >= haut - 0.03 and ip.y < haut + 0.6:
+			items[id]["pos"] = ip + (npos - pos)
+			poses[id] = items[id]["pos"]
+	Net.broadcast_furniture(key, etat, poses)
+	return fait
+
+
+## Le meuble déplacé (et encore entier) qui barre le pas d'un mort allant de "pos" vers "dir", ou -1.
+func furniture_ahead(pos: Vector3, dir: Vector3) -> int:
+	var q := pos + dir * 0.75
+	for key: int in meubles:
+		var e: Dictionary = meubles[key]
+		if e.get("casse", false):
+			continue
+		var ep: Vector3 = e["pos"]
+		if absf(ep.x - q.x) > 3.0 or absf(ep.z - q.z) > 3.0:
+			continue
+		var size: Vector3 = Layout.furniture_at(key)["f"]["size"]
+		if absf(q.x - ep.x) < size.x / 2.0 + 0.35 and absf(q.z - ep.z) < size.z / 2.0 + 0.35:
+			return key
+	return -1
+
+
+## Le meuble déplacé qui occupe l'endroit où l'on prend pied derrière une fenêtre, ou -1.
+func furniture_on(pied: Vector3) -> int:
+	for key: int in meubles:
+		var e: Dictionary = meubles[key]
+		if not e.get("casse", false) and Physique.blocks_landing(Layout.furniture_at(key)["f"]["size"], e["pos"], pied):
+			return key
+	return -1
+
+
+## Les morts poussent contre un meuble : il recule d'autant moins qu'il est lourd, d'autant
+## plus qu'ils sont nombreux. Coincé, il encaisse, et finit par céder. Renvoie vrai s'il cède.
+func shove_furniture(key: int, dir: Vector3, n: int) -> bool:
+	var m := Net.furniture_now(key)
+	if m.is_empty() or not meubles.has(key) or meubles[key].get("casse", false):
+		return true
+	var kg := Physique.weight(m["f"])
+	var voulu := Physique.shove(kg, n)
+	var fait := _move_furniture(key, Vector3(dir.x, 0.0, dir.z).normalized() * voulu)
+	var etat: Dictionary = meubles[key]
+	noise(etat["pos"], Physique.push_noise(kg) + 4.0)
+	Net.broadcast_world_event("cogne_meuble", etat["pos"], {"kg": kg})
+	if fait >= voulu * 0.3:
+		return false
+	etat["tenue"] = float(etat["tenue"]) - Physique.shove_damage(n)
+	if float(etat["tenue"]) > 0.0:
+		return false
+	etat["casse"] = true
+	for peer in _sessions.keys():
+		if int(_sessions[peer]["key"]) == key:
+			close_store(peer)
+	Net.broadcast_furniture(key, etat)
+	Net.broadcast_world_event("meuble_casse", etat["pos"], {"kg": kg})
+	return true
+
+
+## Le poids (kg) du meuble qui cale cette porte, ou 0 si rien ne la retient.
+func door_blocked(door_id: int) -> float:
+	if meubles.is_empty():
+		return 0.0
+	var porte := _door_pos(door_id)
+	var best := 0.0
+	for key: int in meubles:
+		if key / 100 != door_id or meubles[key].get("casse", false):
+			continue
+		var f: Dictionary = Layout.furniture_at(key)["f"]
+		if Physique.blocks_door(f["size"], meubles[key]["pos"], porte, Layout.DOOR_W):
+			best = maxf(best, Physique.weight(f))
+	return best
+
+
+# --- Objets qu'on lance ---
+
+var _lancers: Dictionary = {}   # id réseau -> heure (ms) du dernier lancer
+var _vols: Dictionary = {}      # numéro du lancer -> {uid, type, etat, peer, de, touche}
+var _vol_suivant := 0
+
+## Lancer ce qu'on tient en main, là où l'on regarde. L'hôte fait voler l'objet (moteur
+## physique) : là où il touche, il s'entend ; le verre éclate ; un objet lourd blesse un peu.
+func throw_item(peer: int, uid: int) -> void:
+	var pdata := _alive(peer)
+	if pdata.is_empty() or not Net.states.has(peer) or pdata["dort"]:
+		return
+	var inv: Array = pdata["items"]
+	var it := _find(inv, uid)
+	if it.is_empty() or not it["slot"] in Grid.MAINS:
+		return
+	var etat: Dictionary = it.get("etat", {})
+	var kg := Items.weight(it["type"], etat)
+	if not Physique.throwable(kg) or not Grid.contents(inv, uid).is_empty():
+		drop_item(peer, uid)    # trop lourd, ou un sac plein : on le lâche
+		return
+	var now := Time.get_ticks_msec()
+	if now - int(_lancers.get(peer, -9000)) < int(Physique.LANCER_DELAI * 1000.0):
+		return
+	_lancers[peer] = now
+	var state: Dictionary = Net.states[peer]
+	var yaw: float = state["yaw"]
+	var v := Physique.throw_velocity(yaw, float(state.get("pitch", 0.0)), Physique.throw_speed(kg, _force(pdata)))
+	var de: Vector3 = (state["pos"] as Vector3) + Vector3(0, 0.95 if state.get("crouch", false) else 1.5, 0) + Vector3(-sin(yaw), 0, -cos(yaw)) * 0.45
+	inv.erase(it)
+	_changed(peer, pdata)
+	Net.broadcast_player_event(peer, "lance")
+	_vol_suivant += 1
+	var n := _vol_suivant
+	_vols[n] = {"uid": uid, "type": it["type"], "etat": etat, "peer": peer, "de": state["pos"], "touche": false, "kg": kg}
+	if Net.world == null:
+		# Sans monde (tests des règles) : il retombe là où le calcul le dit.
+		var portee := Physique.throw_range(v.length(), asin(clampf(v.y / maxf(v.length(), 0.01), -1.0, 1.0)), de.y)
+		var sol := de + Vector3(v.x, 0, v.z).normalized() * portee
+		throw_hit(n, Vector3(sol.x, 0.0, sol.z), v.length(), null)
+		throw_landed(n, Vector3(sol.x, float((Items.TYPES[it["type"]]["taille"] as Vector3).y) / 2.0, sol.z))
+		return
+	Net.world.launch(n, it["type"], de, v, true)
+	Net.broadcast_world_event("lance", de, {"n": n, "type": it["type"], "v": v})
+
+
+## L'objet lancé touche quelque chose pour la première fois (annoncé par le monde de l'hôte).
+func throw_hit(n: int, pos: Vector3, vitesse: float, qui: Node) -> void:
+	if not _vols.has(n) or _vols[n]["touche"]:
+		return
+	var vol: Dictionary = _vols[n]
+	vol["touche"] = true
+	var type: String = vol["type"]
+	var kg := float(vol["kg"])
+	var casse := Physique.breaks(type, vitesse)
+	noise(pos, Physique.impact_noise(type, kg, vitesse))
+	Net.broadcast_world_event("impact", pos, {"type": type, "casse": casse, "metal": Physique.METAL.has(type)})
+	var degats := Physique.throw_damage(kg, vitesse)
+	if qui != null and degats > 0.0 and qui.has_method("hurt") and not qui.is_dead():
+		qui.hurt(degats, vol["de"], 0.3, int(vol["peer"]), "torse")
+	if casse:
+		_vols.erase(n)
+		Net.broadcast_world_event("lance_fin", pos, {"n": n})
+
+
+## L'objet lancé s'est immobilisé : il redevient un objet posé, là où il est.
+func throw_landed(n: int, pos: Vector3) -> void:
+	if not _vols.has(n):
+		return
+	var vol: Dictionary = _vols[n]
+	_vols.erase(n)
+	if not vol["touche"]:
+		noise(pos, Physique.impact_noise(vol["type"], float(vol["kg"]), 3.0))
+	Net.broadcast_world_event("lance_fin", pos, {"n": n})
+	_add_world_item(int(vol["uid"]), vol["type"], pos, vol["etat"])

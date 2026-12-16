@@ -28,6 +28,7 @@ const Provisions := preload("res://scripts/sim/provisions.gd")
 const Skills := preload("res://scripts/sim/skills.gd")
 const Mood := preload("res://scripts/sim/mood.gd")
 const Lights := preload("res://scripts/sim/lights.gd")
+const Physique := preload("res://scripts/sim/physique.gd")
 
 var _failed := 0
 var _checks := 0
@@ -55,6 +56,8 @@ func _initialize() -> void:
 		"test_mood_panic", "test_mood_gloom", "test_mood_comfort", "test_mood_effects"])
 	tests.append_array(["test_hands_rules", "test_hands_look", "test_boards_aim", "test_navgrid_doors",
 		"test_containers_late", "test_containers_cars_corpses", "test_containers_open", "test_lights"])
+	tests.append_array(["test_physique_poids", "test_physique_glisse", "test_physique_porte", "test_physique_morts",
+		"test_physique_lancer", "test_physique_chute", "test_navgrid_meubles", "test_physique_plan"])
 	for extra: String in _extra_tests():
 		tests.append(extra)
 	for t: String in tests:
@@ -5838,4 +5841,276 @@ func test_lights() -> bool:
 	ok(pres.size() == 2 and pres[0] == Vector3(10, 4, 0) and pres[1] == Vector3(0, 4, 0), "les deux plus proches, la plus proche d'abord")
 	ok(Lights.nearest(points, Vector3(9, 0, 0), 6, 50.0).size() == 3, "pas au-delà du rayon")
 	ok(Lights.nearest(points, Vector3(9, 0, 500), 6, 50.0).is_empty(), "loin de tout : aucune")
+	return true
+
+
+# --- Meubles qu'on pousse, objets qu'on lance, corps qui tombent (sim/physique.gd) ---
+
+func test_physique_poids() -> bool:
+	var table := {"type": "table", "size": Vector3(1.6, 0.8, 0.8), "pos": Vector3(0, 0.4, 0)}
+	var armoire := {"type": "armoire", "var": "armoire", "size": Vector3(1.2, 1.9, 0.6), "pos": Vector3(0, 0.95, 0)}
+	var frigo := {"type": "frigo", "var": "frigo", "size": Vector3(0.7, 1.8, 0.7), "pos": Vector3(0, 0.9, 0)}
+	ok(Physique.movable(table) and Physique.movable(armoire) and Physique.movable(frigo), "table, armoire et frigo se poussent")
+	for fixe: String in ["evier", "placard", "etagere", "comptoir", "lit", "cuve", "generateur", "rayon", "cuisiniere"]:
+		ok(not Physique.movable({"type": fixe}), "%s ne se pousse pas" % fixe)
+	ok(Physique.weight({"type": "chevet"}) < Physique.weight(table) and Physique.weight(table) < Physique.weight(armoire) and Physique.weight(armoire) < Physique.weight(frigo), "chevet, table, armoire, frigo : de plus en plus lourd")
+	ok(Physique.weight({"type": "meuble", "var": "caisse"}) == Physique.POIDS["caisse"], "le genre du meuble (var) passe avant son type")
+	ok(Physique.weight({"type": "evier"}) == 0.0, "un meuble fixe n'a pas de poids à pousser")
+	# À combien, et à quelle vitesse.
+	ok(Physique.pushers_needed(Physique.weight(table)) == 1 and Physique.pushers_needed(Physique.weight(armoire)) == 1, "une table, une armoire : seul")
+	ok(Physique.pushers_needed(Physique.weight(frigo)) == 2, "un frigo : à deux")
+	ok(Physique.pushers_needed(Physique.weight(frigo), 1.3) == 1, "… ou seul pour un costaud")
+	ok(Physique.push_speed(Physique.weight(frigo), 1.0, 1) == 0.0 and Physique.push_time(Physique.weight(frigo), 1.0, 1.0, 1) == INF, "seul, le frigo ne bouge pas")
+	ok(Physique.push_speed(Physique.weight(frigo), 1.0, 2) > 0.0, "à deux, il bouge")
+	var v_chevet := Physique.push_speed(9.0)
+	var v_table := Physique.push_speed(28.0)
+	var v_armoire := Physique.push_speed(85.0)
+	ok(v_chevet > v_table and v_table > v_armoire * 1.8, "plus c'est lourd, plus c'est lent (%.2f, %.2f, %.2f m/s)" % [v_chevet, v_table, v_armoire])
+	ok(v_chevet <= 1.2 and v_armoire >= 0.12, "jamais plus vite que le pas, jamais tout à fait bloqué")
+	near(Physique.push_time(28.0, 2.0), 2.0 / v_table, 0.001, "le temps est la distance sur la vitesse")
+	ok(Physique.push_time(85.0, 2.0) > 2.0 * Physique.push_time(28.0, 2.0), "deux mètres d'armoire prennent plus du double de deux mètres de table")
+	ok(Physique.push_speed(85.0, 1.0, 2) > v_armoire and Physique.push_speed(85.0, 1.0, 2) < 2.0 * v_armoire, "à deux on va plus vite, pas deux fois")
+	ok(Physique.push_speed(28.0, 0.6) < v_table and Physique.push_speed(28.0, 1.3) > v_table, "un bras blessé pousse moins, un costaud davantage")
+	ok(Physique.push_speed(0.0) == 0.0, "rien à pousser")
+	# Le bruit.
+	ok(Physique.push_noise(9.0) < Physique.push_noise(85.0), "une armoire qui racle s'entend de plus loin qu'un chevet")
+	ok(Physique.push_noise(9.0) >= 4.0 and Physique.push_noise(500.0) <= 16.0, "entre quatre et seize mètres")
+	return true
+
+
+func test_physique_glisse() -> bool:
+	var size := Vector3(1.6, 0.8, 0.8)
+	var pos := Vector3(0, 0.4, 0)
+	var mur := [Vector3(0.2, 3.0, 8.0), Vector3(3.0, 1.5, 0)]    # un mur à l'est, face intérieure en x = 2,9
+	var p := Physique.slide(size, pos, Vector3(1.0, 0, 0), [mur])
+	near(p.x, 1.0, 0.001, "rien ne gêne : il avance d'autant")
+	p = Physique.slide(size, pos, Vector3(5.0, 0, 0), [mur])
+	near(p.x, 2.9 - 0.8, 0.001, "il s'arrête contre le mur")
+	ok(Physique.slide(size, p, Vector3(1.0, 0, 0), [mur]).is_equal_approx(p), "contre le mur, il ne va pas plus loin")
+	var q := Physique.slide(size, p, Vector3(1.0, 0, 0.5), [mur])
+	near(q.x, p.x, 0.001, "poussé de biais contre le mur…")
+	near(q.z, 0.5, 0.001, "… il glisse le long")
+	near(Physique.slide(size, p, Vector3(-1.0, 0, 0), [mur]).x, p.x - 1.0, 0.001, "on peut l'en écarter")
+	# Un autre meuble, un plafond, quelqu'un.
+	var autre := [Vector3(0.5, 0.5, 0.5), Vector3(0, 0.25, 2.0)]
+	near(Physique.slide(size, pos, Vector3(0, 0, 3.0), [autre]).z, 2.0 - 0.25 - 0.4, 0.001, "il bute sur un autre meuble")
+	var plafond := [Vector3(10, 0.2, 10), Vector3(0, 3.1, 0)]
+	near(Physique.slide(size, pos, Vector3(0, 0, 3.0), [plafond]).z, 3.0, 0.001, "le toit ne l'arrête pas")
+	var a_cote := [Vector3(0.5, 0.5, 0.5), Vector3(3.0, 0.25, 2.0)]
+	near(Physique.slide(size, pos, Vector3(0, 0, 3.0), [a_cote]).z, 3.0, 0.001, "ni ce qui est à côté de sa route")
+	var quelquun := [Vector3(0.6, 1.8, 0.6), Vector3(-1.5, 0.9, 0)]
+	near(Physique.slide(size, pos, Vector3(-2.0, 0, 0), [quelquun]).x, -1.5 + 0.3 + 0.8, 0.001, "il ne passe pas à travers quelqu'un")
+	ok(Physique.slide(size, pos, Vector3.ZERO, [mur]).is_equal_approx(pos), "sans poussée, il reste là")
+	# Déjà l'un dans l'autre (ça n'arrive pas, mais on ne s'y coince pas).
+	var dedans := [Vector3(1.0, 1.0, 1.0), Vector3(0.2, 0.5, 0)]
+	near(Physique.slide(size, pos, Vector3(-1.0, 0, 0), [dedans]).x, -1.0, 0.001, "pris dans un autre volume, il peut encore en sortir")
+	# Les bornes du bâtiment : il n'en sort pas, même par la porte.
+	var bornes := Physique.bounds(Vector3(10, 0, -12), 8.0, 8.0, 0.2, size)
+	near(bornes.position.x, 10.0 - 3.9 + 0.8, 0.001, "bornes : le mur ouest, moins la demi-largeur")
+	near(bornes.end.y, -12.0 + 3.9 - 0.4, 0.001, "bornes : la façade, moins la demi-profondeur")
+	var sorti := Physique.slide(size, Vector3(10, 0.4, -9.0), Vector3(0, 0, 5.0), [], bornes)
+	near(sorti.z, -12.0 + 3.5, 0.001, "poussé vers la porte, il s'arrête contre la façade")
+	ok(Physique.bounds(Vector3.ZERO, 1.0, 1.0, 0.2, Vector3(3, 1, 3)).size == Vector2.ZERO, "un meuble plus grand que la pièce : pas de place")
+	return true
+
+
+func test_physique_porte() -> bool:
+	var porte := Vector3(10, 0, -8)       # dans un mur le long de x, large de 1,2 m
+	var table := Vector3(1.6, 0.8, 0.8)
+	ok(Physique.blocks_door(table, Vector3(10, 0.4, -8.5), porte, 1.2), "une table contre la porte la cale")
+	ok(not Physique.blocks_door(table, Vector3(10, 0.4, -10.0), porte, 1.2), "à un mètre de la porte, elle ne cale rien")
+	ok(not Physique.blocks_door(table, Vector3(11.0, 0.4, -8.5), porte, 1.2), "décalée d'un mètre, elle laisse passer")
+	ok(Physique.blocks_door(table, Vector3(10.3, 0.4, -8.5), porte, 1.2), "un peu décalée, elle cale encore")
+	ok(not Physique.blocks_door(Vector3(0.5, 0.5, 0.4), Vector3(10, 0.25, -8.3), porte, 1.2), "un chevet est trop bas et trop étroit")
+	ok(Physique.blocks_door(Vector3(0.7, 1.8, 0.7), Vector3(10, 0.9, -8.45), porte, 1.2), "un frigo au milieu de la porte : il ne reste pas de quoi se glisser")
+	ok(not Physique.blocks_door(Vector3(0.7, 1.8, 0.7), Vector3(10.35, 0.9, -8.45), porte, 1.2), "… poussé d'un côté, si")
+	ok(Physique.blocks_door(Vector3(1.2, 1.9, 0.6), Vector3(10, 0.95, -8.4), porte, 1.2), "une armoire devant la porte la cale")
+	ok(Physique.blocks_door(table, Vector3(10, 0.4, -7.5), porte, 1.2), "de l'autre côté du mur aussi")
+	# Ce que la porte y gagne.
+	ok(Physique.door_hold(28.0) < 1.0 and Physique.door_hold(85.0) < Physique.door_hold(28.0), "calée, la porte encaisse mieux ; plus le meuble est lourd, mieux elle tient")
+	near(Physique.door_hold(60.0), 0.5, 0.001, "soixante kilos : elle tient deux fois plus longtemps")
+	ok(60.0 / (12.0 * Physique.door_hold(85.0)) > 2.0 * 60.0 / 12.0, "une armoire fait plus que doubler le nombre de coups")
+	# Derrière une fenêtre.
+	ok(Physique.blocks_landing(table, Vector3(0, 0.4, 0), Vector3(0.5, 0, 0.3)), "un meuble là où l'on prend pied derrière la fenêtre")
+	ok(not Physique.blocks_landing(table, Vector3(0, 0.4, 0), Vector3(2.0, 0, 0)), "pas s'il est plus loin")
+	return true
+
+
+func test_physique_morts() -> bool:
+	ok(Physique.crowd(1) == 1.0 and Physique.crowd(3) > Physique.crowd(2) and Physique.crowd(9) == Physique.crowd(5), "à plusieurs ils pèsent plus, jusqu'à cinq")
+	ok(Physique.shove(28.0) > Physique.shove(85.0) * 2.0, "une table recule bien plus qu'une armoire à chaque poussée")
+	ok(Physique.shove(85.0, 4) > Physique.shove(85.0, 1) * 2.0, "un groupe la repousse plus vite")
+	ok(Physique.shove(9.0, 5) <= 0.6 and Physique.shove(2000.0) >= 0.04, "entre quatre et soixante centimètres")
+	ok(Physique.shoves_needed(28.0, 1.0) >= 3, "il faut plusieurs poussées pour dégager une table d'un mètre (%d)" % Physique.shoves_needed(28.0, 1.0))
+	ok(Physique.shoves_needed(85.0, 1.0) > Physique.shoves_needed(28.0, 1.0) * 2, "et plus du double pour une armoire (%d)" % Physique.shoves_needed(85.0, 1.0))
+	ok(Physique.shoves_needed(85.0, 1.0, 4) < Physique.shoves_needed(85.0, 1.0, 1), "à quatre, moins de poussées")
+	ok(Physique.solidity(85.0) > Physique.solidity(28.0), "une armoire coincée tient plus longtemps qu'une table")
+	ok(Physique.shove_damage(3) > Physique.shove_damage(1), "un groupe la brise plus vite")
+	ok(ceil(Physique.solidity(28.0) / Physique.shove_damage(1)) >= 3.0, "même une table coincée ne cède pas au premier coup")
+	ok(Physique.path_cost(85.0) > Physique.path_cost(28.0) and Physique.path_cost(9.0) > NavGrid.WINDOW_COST, "pour un mort, un meuble coûte plus qu'une fenêtre, d'autant plus qu'il est lourd")
+	ok(Physique.path_cost(85.0) < NavGrid.DOOR_COST + 1.0, "… et moins qu'une porte neuve")
+	return true
+
+
+func test_physique_lancer() -> bool:
+	ok(Physique.throwable(0.05) and Physique.throwable(1.1) and not Physique.throwable(25.0) and not Physique.throwable(0.0), "on lance une boîte, une bouteille ; pas un groupe électrogène")
+	var v_boite := Physique.throw_speed(Items.weight("boite_vide"))
+	var v_alcool := Physique.throw_speed(Items.weight("alcool"))
+	var v_hache := Physique.throw_speed(Items.weight("hache"))
+	ok(v_boite > v_alcool and v_alcool > v_hache, "plus c'est lourd, moins ça part vite (%.1f, %.1f, %.1f m/s)" % [v_boite, v_alcool, v_hache])
+	ok(Physique.throw_speed(1.0, 1.3) > Physique.throw_speed(1.0) and Physique.throw_speed(1.0, 0.5) < Physique.throw_speed(1.0), "selon la force du bras")
+	ok(Physique.throw_speed(0.0001) <= 16.0 and Physique.throw_speed(100.0) >= 3.0, "bornée")
+	# La portée.
+	var p_alcool := Physique.throw_range(v_alcool, 0.4)
+	var p_hache := Physique.throw_range(v_hache, 0.4)
+	ok(p_alcool > 8.0 and p_alcool < 16.0, "une bouteille pleine se lance à une dizaine de mètres (%.1f m)" % p_alcool)
+	ok(p_hache < p_alcool, "une hache moins loin (%.1f m)" % p_hache)
+	ok(Physique.throw_range(v_alcool, 0.0) < p_alcool and Physique.throw_range(v_alcool, 0.0) > 3.0, "à l'horizontale, moins loin, mais pas rien")
+	ok(Physique.throw_range(v_alcool, 0.4, 0.0) < p_alcool, "lancé du sol, moins loin que de hauteur d'épaule")
+	near(Physique.throw_range(10.0, PI / 4.0, 0.0), 100.0 / Physique.GRAVITE, 0.01, "à 45°, du sol : v²/g")
+	var v := Physique.throw_velocity(0.0, 0.0, 10.0)
+	ok(v.z < -9.0 and v.y > 0.5 and absf(v.x) < 0.001, "regard droit devant : il part vers -z, un peu vers le haut")
+	near(v.length(), 10.0, 0.001, "à la vitesse dite")
+	ok(Physique.throw_velocity(PI / 2.0, 0.0, 10.0).x < -9.0, "le lacet oriente le lancer")
+	ok(Physique.throw_velocity(0.0, 1.0, 10.0).y > Physique.throw_velocity(0.0, 0.2, 10.0).y, "regard levé : il part plus haut")
+	# La casse et le bruit.
+	ok(Physique.breaks("alcool", 8.0) and Physique.breaks("bocal", 8.0), "le verre casse")
+	ok(not Physique.breaks("alcool", 1.0), "pas s'il est juste posé")
+	ok(not Physique.breaks("boite_vide", 12.0) and not Physique.breaks("bouteille", 12.0) and not Physique.breaks("eau", 12.0), "ni le fer-blanc ni le plastique ne cassent")
+	var b_verre := Physique.impact_noise("alcool", 1.1, 9.0)
+	var b_boite := Physique.impact_noise("boite_vide", 0.05, 12.0)
+	var b_plastique := Physique.impact_noise("bouteille", 0.04, 12.0)
+	ok(b_verre > b_boite and b_boite > b_plastique, "verre brisé, boîte de fer, bouteille de plastique : de moins en moins de bruit (%.0f, %.0f, %.0f m)" % [b_verre, b_boite, b_plastique])
+	ok(b_verre >= 20.0, "une bouteille qui éclate s'entend à plus de vingt mètres")
+	ok(b_verre > 10.0, "… plus loin qu'un coup de batte (10 m)")
+	ok(Physique.impact_noise("boite_vide", 0.05, 2.0) < b_boite, "lancée mollement, elle fait moins de bruit")
+	ok(Physique.impact_noise("hache", 1.8, 7.0) > Physique.impact_noise("pomme", 0.15, 7.0), "un outil lourd s'entend plus qu'une pomme")
+	# Les dégâts.
+	ok(Physique.throw_damage(0.05, 14.0) == 0.0 and Physique.throw_damage(0.3, 14.0) == 0.0, "une boîte vide ne blesse pas")
+	var d_marteau := Physique.throw_damage(Items.weight("marteau"), Physique.throw_speed(Items.weight("marteau")))
+	var d_hache := Physique.throw_damage(Items.weight("hache"), v_hache)
+	ok(d_marteau > 0.0 and d_hache > d_marteau, "un marteau blesse un peu, une hache davantage (%.0f, %.0f)" % [d_marteau, d_hache])
+	ok(d_hache <= 25.0 and Physique.throw_damage(6.0, 16.0) <= 25.0, "jamais plus qu'un bon coup de batte")
+	ok(Physique.throw_damage(2.0, 1.0) == 0.0, "lâché, pas lancé : rien")
+	return true
+
+
+func test_physique_chute() -> bool:
+	var torse: Dictionary = Physique.fall_push(20.0, "torse")
+	var tete: Dictionary = Physique.fall_push(20.0, "tete")
+	ok(float(tete["vitesse"]) > float(torse["vitesse"]), "un coup à la tête renverse davantage")
+	ok(float(Physique.fall_push(60.0, "torse")["vitesse"]) > float(torse["vitesse"]), "un coup plus fort aussi")
+	ok(float(Physique.fall_push(0.0, "torse")["vitesse"]) >= 1.2 and float(Physique.fall_push(1000.0, "tete")["vitesse"]) <= 4.5 * 1.3 + 0.001, "l'élan est borné")
+	ok(tete["zone"] == "tete" and Physique.fall_push(5.0, "jambes")["zone"] == "jambes" and Physique.fall_push(5.0, "bras")["zone"] == "torse", "là où porte le coup")
+	ok(Physique.fall_allowed(0, 10.0) and Physique.fall_allowed(Physique.CHUTES_MAX - 1, 10.0), "jusqu'à douze chutes à la fois")
+	ok(not Physique.fall_allowed(Physique.CHUTES_MAX, 10.0), "pas une treizième")
+	ok(not Physique.fall_allowed(0, Physique.CHUTE_VUE + 1.0), "ni pour un corps trop loin pour qu'on le voie tomber")
+	ok(Physique.CHUTES_MAX <= 12, "pas plus d'une douzaine")
+	# La laisse.
+	var ancre := Vector3(5, 0, 5)
+	ok(Physique.leash(Vector3(5.3, 0.2, 5.1), ancre) == Vector3(5.3, 0.2, 5.1), "près de l'ancre : il reste où il est tombé")
+	var loin := Physique.leash(Vector3(9, 0.2, 5), ancre)
+	near(Vector2(loin.x - ancre.x, loin.z - ancre.z).length(), Physique.CHUTE_LAISSE, 0.001, "trop loin : ramené au bout de la laisse")
+	ok(loin.x > ancre.x and is_equal_approx(loin.y, 0.2), "du même côté, à la même hauteur")
+	ok(Physique.CHUTE_LAISSE <= Containers.PORTEE, "le corps reste à portée de main de là où on le fouille")
+	return true
+
+
+func test_navgrid_meubles() -> bool:
+	# Une pièce de 8 x 8 m avec une porte au sud ; une table mobile au milieu.
+	var solides := [
+		[Vector3(8.2, 3, 0.2), Vector3(0, 1.5, -4)], [Vector3(0.2, 3, 8), Vector3(-4, 1.5, 0)], [Vector3(0.2, 3, 8), Vector3(4, 1.5, 0)],
+		[Vector3(3.4, 3, 0.2), Vector3(-2.3, 1.5, 4)], [Vector3(3.4, 3, 0.2), Vector3(2.3, 1.5, 4)],
+	]
+	var taille := Vector3(1.6, 0.8, 0.8)
+	var grille := NavGrid.new()
+	grille.build(Rect2(-10, -10, 20, 20), solides, [Vector3(0, 0, 4)], [[7, taille, Vector3(0, 0.4, 0)]])
+	grille.add_door(1, Vector3(0, 0, 4))
+	ok(grille.has_furniture(7) and not grille.has_furniture(8), "la grille connaît le meuble mobile")
+	ok(not grille.furniture_moved(7), "il n'a pas bougé")
+	ok(not grille.is_free(Vector3(0, 0, 0)), "à sa place, c'est un obstacle comme un autre")
+	var dehors := Vector3(0, 0, 7)
+	var dedans := Vector3(0, 0, -2.5)
+	var avant := grille.path(dehors, dedans)
+	ok(not avant.is_empty(), "on entre par la porte et on contourne la table")
+	var temoin := NavGrid.new()
+	var avec: Array = solides.duplicate()
+	avec.append([taille, Vector3(0, 0.4, 0)])
+	temoin.build(Rect2(-10, -10, 20, 20), avec, [Vector3(0, 0, 4)])
+	var pareil := true
+	for x in range(-9, 10):
+		for z in range(-9, 10):
+			var p := Vector3(float(x) * 0.5, 0, float(z) * 0.5)
+			pareil = pareil and grille.is_free(p) == temoin.is_free(p)
+	ok(pareil, "déclaré mobile ou donné comme un mur : la même grille tant qu'il ne bouge pas")
+	# On le pousse contre la porte.
+	grille.move_furniture(7, taille, Vector3(0, 0.4, 3.5), Physique.path_cost(28.0))
+	ok(grille.furniture_moved(7), "il a bougé")
+	ok(grille.is_free(Vector3(0, 0, 0)), "son ancienne place est libre")
+	ok(not grille.is_free(Vector3(0, 0, 3.5)), "la nouvelle ne l'est plus")
+	ok(not grille.is_free(Vector3(0, 0, 4.0)), "le pas de la porte est pris")
+	ok(not grille.is_free(Vector3(-3.0, 0, 4.0)), "le mur est resté un mur")
+	ok(grille.path(dehors, dedans).is_empty(), "un vivant ne passe plus : la porte est bouchée")
+	var mort := grille.path(dehors, dedans, true)
+	ok(not mort.is_empty(), "un mort, lui, compte passer en le repoussant")
+	ok(grille.path(dehors, dedans).is_empty() and not grille.is_free(Vector3(0, 0, 3.5)), "le calcul pour un mort ne laisse pas la porte ouverte aux vivants")
+	# La porte fermée s'ajoute au meuble.
+	grille.set_door_cost(1, NavGrid.door_cost(false, 60.0, 0))
+	ok(not grille.path(dehors, dedans, true).is_empty(), "porte fermée et meuble : le mort y va quand même, faute de mieux")
+	ok(grille.path(dehors, dedans).is_empty(), "toujours rien pour un vivant")
+	grille.set_door_cost(1, 1.0)
+	# On le retire de là.
+	grille.move_furniture(7, taille, Vector3(-2.5, 0.4, -2.5), Physique.path_cost(28.0))
+	ok(grille.is_free(Vector3(0, 0, 3.5)) and grille.is_free(Vector3(0, 0, 4.0)), "retiré : le passage est rendu")
+	ok(not grille.path(dehors, dedans).is_empty(), "on entre de nouveau")
+	ok(not grille.is_free(Vector3(-4.0, 0, -2.5)), "poussé contre un mur, le mur n'a pas disparu avec lui")
+	grille.move_furniture(7, taille, Vector3(0, 0.4, 0), Physique.path_cost(28.0))
+	ok(not grille.is_free(Vector3(-4.0, 0, -2.5)) and grille.is_free(Vector3(-2.5, 0, -2.5)), "reparti : le mur reste, sa place se libère")
+	# Deux meubles l'un contre l'autre.
+	var deux := NavGrid.new()
+	deux.build(Rect2(-10, -10, 20, 20), solides, [Vector3(0, 0, 4)], [[1, taille, Vector3(0, 0.4, 0)], [2, taille, Vector3(0, 0.4, 0.9)]])
+	deux.move_furniture(1, taille, Vector3(-2.5, 0.4, -2.5), 15.0)
+	ok(not deux.is_free(Vector3(0, 0, 0.9)), "le second est toujours là")
+	ok(not deux.is_free(Vector3(0, 0, 0.45)), "… avec tout ce qu'il occupe, même ce qu'ils occupaient à deux")
+	ok(deux.is_free(Vector3(0, 0, -0.6)), "ce que seul le premier occupait est libre")
+	# Brisé : il n'arrête plus personne.
+	grille.move_furniture(7, taille, Vector3(0, 0.4, 3.5), Physique.path_cost(28.0))
+	grille.remove_furniture(7)
+	ok(grille.is_free(Vector3(0, 0, 3.5)) and not grille.furniture_moved(7), "brisé, il n'est plus sur la grille")
+	ok(not grille.path(dehors, dedans).is_empty(), "et tout le monde passe")
+	grille.move_furniture(99, taille, Vector3.ZERO, 5.0)
+	grille.remove_furniture(99)
+	ok(true, "un numéro inconnu ne casse rien")
+	return true
+
+
+## Le plan : ce qui se pousse dans la vallée, et les numéros des meubles.
+func test_physique_plan() -> bool:
+	var mobiles := 0
+	var genres := {}
+	for b: Dictionary in Layout.buildings():
+		var meubles := Layout.furniture(b)
+		for i in meubles.size():
+			var f: Dictionary = meubles[i]
+			var key := Layout.store_key(int(b["id"]), i)
+			var m := Layout.furniture_at(key)
+			ok(not m.is_empty() and m["f"] == f and int(m["b"]["id"]) == int(b["id"]), "chaque meuble se retrouve par son numéro")
+			if Physique.movable(f):
+				mobiles += 1
+				genres[Physique.genre(f)] = true
+				var size: Vector3 = f["size"]
+				var bornes := Physique.bounds(b["c"], float(b["w"]), float(b["d"]), Layout.WALL, size)
+				var p: Vector3 = f["pos"]
+				ok(p.x >= bornes.position.x - 0.06 and p.x <= bornes.end.x + 0.06 and p.z >= bornes.position.y - 0.06 and p.z <= bornes.end.y + 0.06, "un meuble mobile est dans son bâtiment au départ (bâtiment %d, %s)" % [int(b["id"]), Physique.genre(f)])
+				ok(not Physique.blocks_door(size, p, Layout.doors()[int(b["id"])]["pos"], Layout.DOOR_W), "aucun ne cale une porte au départ (bâtiment %d, %s)" % [int(b["id"]), Physique.genre(f)])
+	ok(mobiles > 100, "la vallée a de quoi barricader (%d meubles qui se poussent)" % mobiles)
+	ok(genres.has("table") and genres.has("armoire") and genres.has("chevet") and genres.has("frigo"), "tables, armoires, chevets, frigos (%s)" % [genres.keys()])
+	ok(Layout.furniture_at(-1).is_empty() and Layout.furniture_at(Layout.VEHICULES).is_empty() and Layout.furniture_at(99999999).is_empty() and Layout.furniture_at(499).is_empty(), "un numéro qui n'est pas celui d'un meuble : rien")
+	# La maison des joueurs : une table qu'on pousse seul, un frigo à deux.
+	var home := Layout.building(Layout.PLAYER_HOME)
+	var table: Dictionary = Layout.furniture(home)[0]
+	ok(table["type"] == "table" and Physique.pushers_needed(Physique.weight(table)) == 1, "chez soi, une table à pousser contre la porte")
+	ok(table["size"].x > Layout.DOOR_W, "elle est plus large que la porte")
+	# Le numéro d'un meuble ne dépend pas de sa place : ce qu'il contient le suit.
+	ok(Layout.store_key(int(home["id"]), 5) == int(home["id"]) * 100 + 5, "le numéro d'un meuble : son bâtiment et son rang, pas sa position")
 	return true

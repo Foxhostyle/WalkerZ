@@ -20,6 +20,8 @@ const Containers := preload("res://scripts/sim/containers.gd")
 const AutonomieView := preload("res://scripts/autonomie_view.gd")
 const Eclairage := preload("res://scripts/eclairage.gd")
 const Lights := preload("res://scripts/sim/lights.gd")
+const Physique := preload("res://scripts/sim/physique.gd")
+const MaisonJeu := preload("res://scripts/decor_maison.gd")
 
 const EMBODY_RANGE := 70.0    # hôte : un personnage prend corps à cette distance d'un joueur
 const DISEMBODY_RANGE := 85.0 # … et le perd au-delà
@@ -39,6 +41,7 @@ var _actors: Dictionary = {}      # id de personnage -> noeud
 var _item_nodes: Dictionary = {}  # id d'objet -> noeud
 var _door_nodes: Dictionary = {}  # id de porte -> {pivot, leaf, shape, planks}
 var _window_nodes: Dictionary = {} # id de fenêtre -> {body, vue (ce qui se voit, fait à la demande), etat}
+var _furniture_nodes: Dictionary = {} # numéro de meuble -> son volume, pour ceux qui se poussent (sim/physique.gd)
 var _ruin_nodes: Dictionary = {}
 var _grids: Array = []            # hôte : [{rect, grid}] par zone
 var _sounds: Node
@@ -75,6 +78,8 @@ func _ready() -> void:
 	Net.world_event.connect(_on_world_event)
 	Net.door_changed.connect(_refresh_door)
 	Net.window_changed.connect(_refresh_window)
+	Net.furniture_changed.connect(_refresh_furniture)
+	Net.item_moved.connect(_move_item)
 	Net.ruins_changed.connect(_refresh_ruins)
 	Net.clock_changed.connect(_on_clock)
 	_sync_players()
@@ -217,6 +222,8 @@ func _sync_open() -> void:
 		if m.is_empty():
 			continue
 		var f: Dictionary = m["f"]
+		if Net.meubles.has(key):
+			f = Net.furniture_now(key)["f"]    # poussé : il s'ouvre là où il est
 		var qui: Vector3 = voulus[key]
 		var vue := Containers.open_view(m["genre"], f["size"], f["pos"], qui if qui != Vector3.INF else (f["pos"] as Vector3) + Vector3(0, 0, 1))
 		var node := Node3D.new()
@@ -245,6 +252,10 @@ func _on_player_event(peer: int, what: String) -> void:
 	match what:
 		"attaque":
 			# Le joueur local a déjà joué son geste au moment du clic.
+			if peer != Net.my_id():
+				p.play_attack()
+			sound("frappe_air", p.global_position)
+		"lance":
 			if peer != Net.my_id():
 				p.play_attack()
 			sound("frappe_air", p.global_position)
@@ -346,6 +357,9 @@ func _spawn_item(id: int) -> void:
 
 
 func _remove_item(id: int) -> void:
+	if _tombes.has(id):
+		(_tombes[id]["body"] as Node).queue_free()    # ramassé avant d'avoir touché le sol
+		_tombes.erase(id)
 	if _item_nodes.has(id):
 		_item_nodes[id].queue_free()
 		_item_nodes.erase(id)
@@ -371,11 +385,33 @@ func _on_world_event(what: String, pos: Vector3, _data: Dictionary) -> void:
 			sound("tinte", pos, 4.0)
 		"vitre":
 			sound("vitre", pos, 8.0)
+			_shards(pos, Vector3.ZERO, 12)
 		"cogne_vitre":
 			sound("vitre_cogne", pos, 4.0)
 		"fouille":
 			# Une porte de placard, un tiroir : ça s'entend dans la pièce.
 			sound("porte", pos, -9.0)
+		"coup":
+			# Le coup qui abat : le corps tombera dans ce sens (scripts/chute.gd).
+			if _actors.has(int(_data["a"])):
+				_actors[int(_data["a"])].coup = {"de": _data["de"], "f": float(_data["f"]), "z": str(_data["z"]), "t": Time.get_ticks_msec()}
+		"racle":
+			sound("craft_frotte", pos, 6.0)
+		"cogne_meuble":
+			sound("porte_cogne", pos, 4.0)
+		"meuble_casse":
+			sound("porte_casse", pos, 6.0)
+		"lache":
+			_drop_fall(int(_data["id"]), pos)
+		"lance":
+			if Net.server == null:
+				launch(int(_data["n"]), str(_data["type"]), pos, _data["v"], false)
+		"lance_fin":
+			_end_throw(int(_data["n"]))
+		"impact":
+			sound("vitre" if _data.get("casse", false) else ("tinte" if _data.get("metal", false) else "chute"), pos, 6.0 if _data.get("casse", false) else 0.0)
+			if _data.get("casse", false):
+				_shards(pos, Vector3.UP * 1.5, 8)
 		"fin":
 			hud.show_ending()
 
@@ -476,6 +512,14 @@ func _build_collisions() -> void:
 			body.set_meta("furniture", f["type"])
 			body.set_meta("building", int(b["id"]))
 			body.set_meta("meuble", i)    # son rang : c'est lui qu'on ouvre (Layout.store_key)
+			if Physique.movable(f):
+				# Il se pousse : son dessin est le sien, et suit son volume.
+				var key := Layout.store_key(int(b["id"]), i)
+				_furniture_nodes[key] = body
+				if decor != null:
+					_furniture_dress(key, b, f, body)
+				if Net.meubles.has(key):
+					_refresh_furniture(key, true)
 
 
 ## Voitures, poteaux et troncs du lotissement.
@@ -515,11 +559,21 @@ func _build_grids() -> void:
 		for s: Array in _loose_solids():
 			if rect.has_point(Vector2((s[1] as Vector3).x, (s[1] as Vector3).z)):
 				solides.append(s)
+		# Les meubles qui se poussent sont déclarés à part : la grille saura les déplacer.
+		var mobiles := []
 		for b: Dictionary in Layout.buildings():
-			if b["zone"] == z["id"]:
-				solides.append_array(Layout.building_boxes(b))
+			if b["zone"] != z["id"]:
+				continue
+			var boites := Layout.building_boxes(b)
+			var meubles := Layout.furniture(b)
+			var premier := boites.size() - meubles.size()
+			for i in boites.size():
+				if i >= premier and Physique.movable(meubles[i - premier]):
+					mobiles.append([Layout.store_key(int(b["id"]), i - premier), boites[i][0], boites[i][1]])
+				else:
+					solides.append(boites[i])
 		var grid := NavGrid.new()
-		grid.build(rect, solides, portes.filter(func(p: Vector3) -> bool: return rect.has_point(Vector2(p.x, p.z))))
+		grid.build(rect, solides, portes.filter(func(p: Vector3) -> bool: return rect.has_point(Vector2(p.x, p.z))), mobiles)
 		# Les portes : fermées, elles coûtent aux morts d'autant plus qu'elles sont solides.
 		for d: Dictionary in Layout.doors():
 			var dp: Vector3 = d["pos"]
@@ -535,6 +589,9 @@ func _build_grids() -> void:
 				grid.add_window(int(w["id"]), wp, w["n"])
 				grid.set_window_open(int(w["id"]), Windows.passable(Windows.state(Net.windows, int(w["id"]))))
 		_grids.append({"rect": rect, "grid": grid})
+	# Les meubles déjà poussés (partie reprise) : la grille les prend là où ils sont.
+	for key: int in Net.meubles:
+		_refresh_furniture(key, true)
 
 
 # --- Portes ---
@@ -805,6 +862,8 @@ func _build_valley() -> void:
 			# Dans les six maisons du lotissement, la table et l'étagère sont déjà dessinées.
 			if id < 6 and f["type"] in ["table", "etagere"]:
 				continue
+			if Physique.movable(f):
+				continue    # dessiné à part, avec son volume (_furniture_dress)
 			_furniture_visual(g, f)
 	g.poser(self, "Vallee")
 	DecorVille.new().construire(self, decor)
@@ -932,3 +991,233 @@ func _flat_mat(color: Color, emission: float) -> StandardMaterial3D:
 		m.emission = color
 		m.emission_energy_multiplier = emission
 	return m
+
+
+# --- Meubles qu'on pousse ---
+
+var _ville: RefCounted    # pour dessiner un meuble de ville à part (scripts/decor_ville.gd)
+
+## Le dessin d'un meuble qui se pousse, accroché à son volume : le même que s'il était fixe.
+func _furniture_dress(key: int, b: Dictionary, f: Dictionary, body: StaticBody3D) -> void:
+	var pos: Vector3 = f["pos"]
+	var g := Geo.new(4000 + key)
+	var ici: Dictionary = f.duplicate()
+	ici["pos"] = Vector3(0.0, pos.y, 0.0)
+	if b.has("plan"):
+		if _ville == null:
+			_ville = DecorVille.new()
+		var autour: Dictionary = b.duplicate()
+		autour["c"] = (b["c"] as Vector3) - Vector3(pos.x, 0.0, pos.z)
+		_ville._meuble(g, ici, autour)
+	elif int(b["id"]) < 6 and f["type"] == "table":
+		MaisonJeu.new().table_seule(g)
+	else:
+		_furniture_visual(g, ici)
+	var vue := g.poser(body, "Vue")
+	vue.position.y = -pos.y
+	for mi in vue.get_children():
+		(mi as GeometryInstance3D).visibility_range_end = 90.0
+
+
+## Un meuble a été poussé, repoussé ou brisé : son volume suit, et la grille de chemins aussi.
+func _refresh_furniture(key: int, silent := false) -> void:
+	if not _furniture_nodes.has(key) or not Net.meubles.has(key):
+		return
+	var body: StaticBody3D = _furniture_nodes[key]
+	var f: Dictionary = Net.furniture_now(key)["f"]
+	var pos: Vector3 = f["pos"]
+	var casse: bool = f.get("casse", false)
+	if silent or Net.server != null:
+		body.position = pos    # chez l'hôte, tout de suite : les corps et les objets lancés butent dessus
+	else:
+		create_tween().tween_property(body, "position", pos, 0.12)
+	# Brisé, il n'arrête plus personne : il reste un tas qu'on fouille.
+	body.collision_layer = LAYER_OBJECTS if casse else LAYER_DECOR
+	var vue := body.get_node_or_null("Vue") as Node3D
+	if vue != null and casse and vue.scale.y > 0.9:
+		vue.scale = Vector3(1.08, 0.32, 1.08)
+		vue.rotation.z = 0.12
+	for z: Dictionary in _grids:
+		if z["grid"].has_furniture(key):
+			if casse:
+				z["grid"].remove_furniture(key)
+			else:
+				z["grid"].move_furniture(key, f["size"], pos, Physique.path_cost(Physique.weight(f)))
+
+
+## Le volume d'un meuble qui se pousse (pour les tests), ou null.
+func furniture_node(key: int) -> Node3D:
+	return _furniture_nodes.get(key)
+
+
+func _move_item(id: int) -> void:
+	if _item_nodes.has(id) and Net.world_items.has(id):
+		(_item_nodes[id] as Node3D).position = Net.world_items[id]["pos"]
+
+
+# --- Objets qui tombent, objets qu'on lance ---
+
+var _tombes: Dictionary = {}   # id d'objet -> {body, t, local, visual} : objets lâchés qui tombent encore (habillage)
+var _vols: Dictionary = {}     # numéro du lancer -> {body, t, calme, v, hote, type}
+
+func _physics_process(delta: float) -> void:
+	for id: int in _tombes.keys():
+		var c: Dictionary = _tombes[id]
+		var body: RigidBody3D = c["body"]
+		c["t"] = float(c["t"]) + delta
+		if c.has("fin"):
+			continue
+		if float(c["t"]) > 2.2 or (float(c["t"]) > 0.35 and body.linear_velocity.length() < 0.12):
+			_drop_end(id)
+	for n: int in _vols.keys():
+		var c: Dictionary = _vols[n]
+		var body: RigidBody3D = c["body"]
+		c["t"] = float(c["t"]) + delta
+		var v := body.linear_velocity.length()
+		if not c["hote"]:
+			if float(c["t"]) > 9.0:
+				_end_throw(n)
+			continue
+		c["calme"] = float(c["calme"]) + delta if v < 0.2 else 0.0
+		if float(c["calme"]) > 0.3 or float(c["t"]) > 6.0 or body.global_position.y < -8.0:
+			var p := body.global_position
+			var taille: Vector3 = Items.TYPES[c["type"]]["taille"]
+			Net.server.throw_landed(n, place_on_ground(Vector3(p.x, maxf(p.y, 0.0) - 0.9, p.z), Vector3.ZERO, taille.y / 2.0))
+		else:
+			c["v"] = v
+
+
+## Un objet lâché tombe de la main jusqu'à l'endroit que l'hôte a fixé : ce qu'on voit choir et
+## rouler n'est que l'habillage ; l'objet qu'on vise et qu'on ramasse est déjà à sa place.
+func _drop_fall(id: int, from: Vector3) -> void:
+	if not _item_nodes.has(id) or _tombes.has(id) or _tombes.size() >= 16:
+		return
+	var node: StaticBody3D = _item_nodes[id]
+	var type: String = Net.world_items[id]["type"]
+	var fin := node.global_position
+	if Items.TYPES[type].has("fixe") or AutonomieView.has(type) or from.distance_to(fin) > 4.0 or node.get_child_count() == 0:
+		return
+	var visual := node.get_child(0) as Node3D
+	var body := _loose_body(Items.TYPES[type]["taille"], maxf(0.05, Items.weight(type)), LAYER_DECOR)
+	body.position = from
+	var plat := Vector3(fin.x - from.x, 0.0, fin.z - from.z)
+	body.linear_velocity = plat / 0.47 + Vector3(0, 0.4, 0)
+	body.angular_velocity = Vector3(2.0, 1.0, 3.0)
+	add_child(body)
+	var local := visual.transform
+	node.remove_child(visual)
+	body.add_child(visual)
+	_tombes[id] = {"body": body, "t": 0.0, "local": local, "visual": visual}
+
+
+## L'objet s'est immobilisé (ou a trop traîné) : il glisse jusqu'à sa vraie place.
+func _drop_end(id: int) -> void:
+	var c: Dictionary = _tombes[id]
+	var body: RigidBody3D = c["body"]
+	if not _item_nodes.has(id):
+		body.queue_free()
+		_tombes.erase(id)
+		return
+	c["fin"] = true
+	body.freeze = true
+	var node: StaticBody3D = _item_nodes[id]
+	var t := create_tween()
+	t.tween_property(body, "global_transform", node.global_transform * (c["local"] as Transform3D) * (c["visual"] as Node3D).transform.affine_inverse(), 0.18)
+	t.tween_callback(func() -> void:
+		if not _tombes.has(id) or _tombes[id] != c:
+			return
+		_tombes.erase(id)
+		var visual: Node3D = c["visual"]
+		if is_instance_valid(visual) and _item_nodes.has(id):
+			body.remove_child(visual)
+			(_item_nodes[id] as Node3D).add_child(visual)
+			(_item_nodes[id] as Node3D).move_child(visual, 0)
+			visual.transform = c["local"]
+		body.queue_free())
+
+
+## Vrai tant que cet objet lâché tombe encore (pour les tests).
+func is_falling(id: int) -> bool:
+	return _tombes.has(id)
+
+
+func _loose_body(taille: Vector3, masse: float, masque: int) -> RigidBody3D:
+	var body := RigidBody3D.new()
+	body.collision_layer = 0
+	body.collision_mask = masque
+	body.mass = masse
+	body.angular_damp = 1.5
+	var matiere := PhysicsMaterial.new()
+	matiere.friction = 0.8
+	matiere.bounce = 0.25
+	body.physics_material_override = matiere
+	var shape := BoxShape3D.new()
+	shape.size = taille
+	var col := CollisionShape3D.new()
+	col.shape = shape
+	body.add_child(col)
+	return body
+
+
+## Fait voler un objet lancé. Chez l'hôte ("hote"), c'est le vrai : là où il touche et là où il
+## s'arrête décident du bruit, de la casse et de l'endroit où l'objet restera (server.throw_hit,
+## throw_landed). Chez les autres, la même course, pour l'œil, jusqu'à ce que l'hôte dise la fin.
+func launch(n: int, type: String, from: Vector3, v: Vector3, hote: bool) -> void:
+	if _vols.has(n) or not Items.TYPES.has(type):
+		return
+	var info: Dictionary = Items.TYPES[type]
+	var body := _loose_body(info["taille"], maxf(0.05, Items.weight(type)), LAYER_DECOR | LAYER_GLASS | (8 if hote else 0))
+	body.continuous_cd = true
+	var visual: MeshInstance3D = Items.make_mesh(type)
+	if info.has("allonge"):
+		visual.rotation.x = PI / 2.0
+	body.add_child(visual)
+	body.position = from
+	body.linear_velocity = v
+	body.angular_velocity = Vector3(5.0, 1.0, 2.5)
+	if hote:
+		body.contact_monitor = true
+		body.max_contacts_reported = 4
+		body.body_entered.connect(_throw_contact.bind(n))
+	add_child(body)
+	_vols[n] = {"body": body, "t": 0.0, "calme": 0.0, "v": v.length(), "hote": hote, "type": type}
+
+
+func _throw_contact(qui: Node, n: int) -> void:
+	if not _vols.has(n) or Net.server == null:
+		return
+	var c: Dictionary = _vols[n]
+	Net.server.throw_hit(n, (c["body"] as Node3D).global_position, float(c["v"]), qui)
+
+
+func _end_throw(n: int) -> void:
+	if _vols.has(n):
+		(_vols[n]["body"] as Node).queue_free()
+		_vols.erase(n)
+
+
+## Où en est un objet lancé (pour les tests) : sa position, ou Vector3.INF s'il ne vole plus.
+func throw_pos(n: int) -> Vector3:
+	return (_vols[n]["body"] as Node3D).global_position if _vols.has(n) else Vector3.INF
+
+
+## Des éclats de verre qui volent et retombent : pour l'œil seulement.
+func _shards(pos: Vector3, elan: Vector3, combien: int) -> void:
+	if decor == null:
+		return
+	var rng := RandomNumberGenerator.new()
+	rng.seed = int(pos.x * 31.0 + pos.z * 17.0) + Time.get_ticks_msec()
+	for i in combien:
+		var taille := Vector3(rng.randf_range(0.03, 0.09), 0.006, rng.randf_range(0.03, 0.08))
+		var body := _loose_body(taille, 0.02, LAYER_DECOR)
+		var box := BoxMesh.new()
+		box.size = taille
+		box.material = _glass_mat()
+		var mi := MeshInstance3D.new()
+		mi.mesh = box
+		body.add_child(mi)
+		body.position = pos + Vector3(rng.randf_range(-0.3, 0.3), rng.randf_range(-0.3, 0.3), rng.randf_range(-0.3, 0.3))
+		body.linear_velocity = elan + Vector3(rng.randf_range(-1.5, 1.5), rng.randf_range(0.0, 1.5), rng.randf_range(-1.5, 1.5))
+		body.angular_velocity = Vector3(rng.randf_range(-8, 8), rng.randf_range(-8, 8), rng.randf_range(-8, 8))
+		add_child(body)
+		get_tree().create_timer(6.0).timeout.connect(body.queue_free)

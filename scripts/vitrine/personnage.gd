@@ -38,6 +38,9 @@ var batte_visible := true
 var avec_sac := true      # à régler avant d'entrer dans la scène : faux, le survivant n'a rien sur le dos
 var boiterie := 0.0       # de 0 à 1 : il boite, le corps plonge à chaque appui sur la jambe droite
 var penche := 0.0         # de 0 à 1 : penché en avant, les genoux fléchis (il fouille)
+## Vrai : le corps tombe pour de bon (scripts/chute.gd), sa pose vient du moteur physique et
+## le personnage ne calcule plus rien, jusqu'à relever().
+var desarticule := false
 
 # Démarches : deux par personnage, mélangées selon la vitesse.
 # pose_* : phase où le pied se pose ; vol_* : part du cycle passée en l'air ; biais_* : décalage
@@ -302,7 +305,7 @@ func suivre(ou: Vector3, cap_impose: float) -> void:
 
 ## Couché tout de suite, sans jouer la chute (corps déjà mort au chargement).
 func coucher() -> void:
-	if mort or _chute:
+	if mort or _chute or desarticule:
 		return
 	direction_coup = Vector3.ZERO
 	jouer("chute")
@@ -313,6 +316,7 @@ func coucher() -> void:
 
 ## Remet debout un personnage tombé (réapparition).
 func relever(ou: Vector3, cap_impose: float) -> void:
+	desarticule = false
 	mort = false
 	_chute = false
 	_action = ""
@@ -334,6 +338,16 @@ func relever(ou: Vector3, cap_impose: float) -> void:
 func trainer(m: Transform3D) -> void:
 	var ici := Transform3D(Basis(Vector3.UP, _cap), _pos)
 	_sq.transform = ici.affine_inverse() * m * ici
+
+
+## Les poses de tous les os dans le monde (dans l'ordre de perso_maillage.NOMS) : la chute les
+## lit pour bâtir le pantin, puis les écrit à chaque image et appelle rafraichir().
+func os() -> Array[Transform3D]:
+	return _os
+
+
+func rafraichir() -> void:
+	_ecrire()
 
 
 func position_sol() -> Vector3:
@@ -368,7 +382,7 @@ func points() -> Dictionary:
 
 func _process(delta: float) -> void:
 	var dt := minf(delta, 0.05)
-	if dt <= 0.0:
+	if dt <= 0.0 or desarticule:
 		return
 	_calculer(dt)
 

@@ -48,6 +48,13 @@ La vallée fait un peu plus de deux kilomètres de long et 240 mètres de large,
 - **Les groupes.** Un mort qui s'excite entraîne ses voisins. Sans proie, ils se resserrent et dérivent le long de la route. Un grand bruit (explosion, générateur, vitre, cri, chien) les déplace de loin, même là où aucun joueur ne regarde. Un mort qui a perdu sa proie va là où il l'a vue en dernier, puis cherche. À plusieurs, ils enfoncent une porte plus vite.
 - **Les portes.** On les ferme, les morts les enfoncent, des planches clouées les font tenir plus longtemps. La planche va à la porte ou à la fenêtre qu'on regarde ; un marteau la décloue (on récupère la planche, pas toujours les clous). Un mort préfère une porte ouverte ou une fenêtre brisée à une porte solide.
 - **Les fenêtres.** 539 vraies fenêtres, les mêmes chez tous. On voit à travers, les morts aussi. On les ouvre de l'intérieur, on les brise (ça s'entend à trente mètres), on les enjambe lentement ; passer sans dégager le verre entaille le plus souvent. Les morts cognent à la vitre derrière laquelle ils ont vu quelqu'un, la brisent et passent. On les barricade comme une porte, jusqu'à trois planches, qui bouchent aussi la vue. Un rideau se tire.
+- **Pousser les meubles.** Chaque meuble pèse son poids, du chevet (9 kg) au frigo (95 kg). On le pousse ou on le tire en le regardant, d'autant plus lentement qu'il est lourd, et ça racle : les morts l'entendent. Les plus lourds demandent d'être deux. Il garde ce qu'il contient. Devant une porte, il l'empêche de s'ouvrir et la fait tenir plus longtemps ; les morts finissent par le repousser ou le briser. Sa place est la même chez tous et reste après une relance.
+- **Lancer.** Ce qu'on tient se lance, plus ou moins loin selon son poids et sa force. Une bouteille éclate et s'entend de loin : les morts vont vers le bruit. Un objet lourd blesse un peu. Le reste retombe et se ramasse.
+- **Les corps tombent.** Un mort abattu ou sonné s'effondre selon le coup reçu (onze parties articulées, moteur physique Jolt), puis se fige. La chute n'est qu'un habillage propre à chaque joueur : la place du corps, celle qu'on vise et qu'on fouille, est décidée par l'hôte.
+
+![Deux morts effondrés devant une façade](simulation/chute.jpg)
+![Une armoire poussée devant la porte](simulation/barrage.jpg)
+
 - **Les meubles.** Le butin est rangé là où il serait : nourriture au placard et au frigo, linge dans l'armoire, petits objets dans le chevet, outils à l'atelier ; un peu reste à vue. Fouiller prend du temps (le contenu se découvre objet par objet, plus lentement dans le noir) et fait du bruit. On peut y ranger ses affaires. Il faut rester devant : en s'éloignant, le meuble se referme. Les pillards se servent aussi dans les meubles, et une bombe détruit l'essentiel de ce qu'ils contiennent. Pendant la fouille, la porte ou le tiroir se voit ouvert chez tous. Le dessous de l'évier et du lit, les voitures (une sur deux est fermée à clé : il faut briser la vitre, et ça s'entend) et les corps au sol se fouillent aussi ; un mort porte ce que portait la personne. En magasin, avant l'annonce, ce qui est en rayon se paie.
 - **Le froid.** Tant qu'il y a du courant, le frigo garde la nourriture six fois plus longtemps et le congélateur quarante fois. Sans courant, porte fermée, elle s'y gâte un peu plus vite qu'à l'air.
 - **Le courant chez soi.** Un groupe électrogène (rare : quincaillerie, caserne ; trop lourd pour un sac, il se porte à deux mains) posé près d'un bâtiment lui rend le courant : frigo, congélateur, lumières. Il boit de l'essence, qu'on tire aussi des voitures avec un tuyau et un bidon, s'entend de loin et attire, cale s'il tourne trop longtemps, casse sans vidange. Enfermé dans une pièce, ses gaz tuent : le jeu dit seulement « Tu as mal à la tête ».
@@ -93,6 +100,8 @@ Le jeu ne dit jamais quelle recette existe ni quel geste faire. Tout est faisabl
 | E | Agir : ramasser, ouvrir, fouiller un meuble, ouvrir une fenêtre ou en dégager le verre, dormir, boire au robinet, parler, fouiller une voiture ou un corps, bêcher/semer/récolter une parcelle ; accroupi : sous le lit ou l'évier |
 | F | L'autre action : remplir une bouteille, dire à son animal de rester, enjamber une fenêtre ouverte ou brisée, tirer le rideau, lancer ou couper un groupe électrogène (essence ou huile en main : faire le plein, la vidange), déclouer une planche avec un marteau |
 | X | Échanger ce qu'on tient d'une main à l'autre |
+| G, H | Pousser, tirer le meuble qu'on regarde (tenir la touche) |
+| R | Lancer ce qu'on tient (la main droite d'abord) |
 | Tab | Poches, sacs, établi, onglets Savoir et Santé (glisser d'une poche à l'autre ou un soin sur une partie du corps, R : pivoter, clic droit : actions, dont « Lire », « Boire une rasade », « Fumer ») |
 | F4 | Lampe (il faut l'avoir en main, avec une pile) |
 | F2, F3 | Lumière forcée, qualité d'image |
@@ -112,6 +121,8 @@ Huit étapes de plus depuis le 16 décembre : savoir-faire et moral (moins de ge
 
 La série entière du 14 décembre (tests unitaires et vingt-deux étapes) est passée sans échec, une fois. Celle du 16 décembre (166 226 vérifications unitaires et trente étapes) aussi, une fois. Les scénarios de combat et de durée se jouent en temps réel : pendant le travail, sur une machine chargée, « mort », « blessures » et « fouille » ont chacun échoué une fois puis repassé seuls.
 
+Trois étapes de plus pour la physique (16 décembre, au soir) : le moteur est bien Jolt, un mort abattu finit au sol près de la place décidée par l'hôte et se fouille, quinze morts abattus d'un coup, une table poussée à la vitesse prévue, un frigo qui ne vient qu'à deux (le second pousseur est simulé), une porte calée qui ne s'ouvre plus et tient plus longtemps, une bouteille lancée qui éclate et attire deux morts, un marteau lancé qui blesse ; puis le meuble resté à sa place après relance de l'hôte et vu au même endroit par un joueur qui rejoint. SERIE_PHYSIQUE
+
 Avec écran, en rendu logiciel : des images fixes de la maison, des rues des quatre villes, d'intérieurs, de la forêt, de la rivière, de l'inventaire et de la fiche de personnage.
 
 ## Ce qui n'a pas été vérifié
@@ -126,11 +137,13 @@ Avec écran, en rendu logiciel : des images fixes de la maison, des rues des qua
 - **La fouille, le panneau de santé, la boiterie, le coup à la tête à la souris, le verre des fenêtres** : vérifiés par scénarios et images fixes, jamais ressentis en jouant. La fiche de personnage avec le trait Fouineur n'a pas été recapturée.
 - **Une horde qui enfonce une porte en direct**, et la dérive d'un groupe sur plusieurs jours : seules les règles sont testées.
 - **Du 16 décembre** : la lumière des lampadaires, des pièces alimentées et de la lune à l'écran (réglée à l'aveugle pour la forêt), le meuble montré ouvert, le son du groupe électrogène ; siphon, filtre, bocaux, vidange, surchauffe, gel et maladie du potager n'ont que des tests unitaires ; lire, boire une rasade et fumer n'ont pas été essayés par un joueur qui a rejoint ; toutes les vitesses (savoir-faire, moral, pousse, consommation) sont réglées au jugé.
+- **La physique** : la fluidité et l'allure des chutes, des objets qui roulent et des éclats de verre (deux images fixes seulement) ; la chute vue par un autre joueur, celle d'un joueur mort ou d'un habitant tué ; pousser à deux vrais joueurs ; un groupe de morts contre un meuble ; un meuble sous une fenêtre ; les sons de raclement et d'impact.
 - **Le lanceur de tests Windows** (`tests\lancer-tests.ps1`) a été réécrit sans pouvoir être lancé.
 
 ## Défauts connus
 
 - Les sauvegardes d'avant le 14 décembre 2026 ne sont plus compatibles (les bâtiments des villes ont changé de numéro).
+- Les meubles glissent mais ne tournent pas et ne basculent pas. Un mort jeté contre une fenêtre peut basculer dans l'ouverture : il est alors recouché d'un bloc à sa place. Un corps tombé trop loin de sa place y revient d'un petit saut. Les portes ne battent pas sous les coups.
 - La table ne contient rien. Pendant la fouille, l'établi n'est pas disponible. La vitre brisée d'une voiture ne se voit pas.
 - La silhouette du panneau de santé est faite de formes simples ; l'objet qu'on glisse masque en partie la partie visée.
 - Planche en main et marteau en main ensemble sont refusés : pour clouer, le marteau doit être en poche. N'importe qui décloue n'importe quelles planches. Pas de volets.

@@ -3,6 +3,7 @@ extends CharacterBody3D
 ## les autres sont des "marionnettes" déplacées d'après le réseau.
 
 const Items := preload("res://scripts/items.gd")
+const Chute := preload("res://scripts/chute.gd")
 const Traits := preload("res://scripts/traits.gd")
 const Layout := preload("res://scripts/layout.gd")
 const Forest := preload("res://scripts/sim/forest.gd")
@@ -39,6 +40,7 @@ var _hand: Node3D   # ce que le joueur tient
 var _hand_rest := Vector3.ZERO
 var _weapon := "?"  # valeur impossible : force le premier affichage
 var _dead := false
+var _chute: Node3D        # la chute du corps d'un autre joueur qui vient de mourir
 var _crouch := false
 var _winded := false          # à bout de souffle : il faut récupérer avant de recourir
 var _next_attack := 0.0
@@ -240,9 +242,15 @@ func set_dead(dead: bool) -> void:
 		fall.tween_property(_head, "rotation:z", 1.1 if dead else 0.0, 0.4)
 	else:
 		if dead:
-			_model.direction_coup = Vector3.ZERO
-			_model.jouer("chute")
+			# Il tombe pour de bon, à la renverse (scripts/chute.gd) ; sinon, d'un bloc.
+			_chute = Chute.demarrer(_model, Net.world, global_position, global_transform.basis.z, 12.0, "torse")
+			if _chute == null:
+				_model.direction_coup = Vector3.ZERO
+				_model.jouer("chute")
 		else:
+			if _chute != null and is_instance_valid(_chute):
+				_chute.arreter()
+			_chute = null
 			_model.relever(global_position, rotation.y)
 		_label.visible = not dead
 
@@ -309,6 +317,18 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif _dead and event is InputEventKey and event.pressed and not event.echo \
 			and (event.keycode == KEY_ENTER or event.keycode == KEY_KP_ENTER):
 		Net.request_respawn()
+
+
+var _push := 0.0
+
+## Lance ce qu'on tient : la main droite d'abord.
+func throw_held() -> void:
+	for main: String in ["main", "main2"]:
+		for it: Dictionary in Net.inventory:
+			if it["slot"] == main:
+				play_attack()
+				Net.request("throw_item", [int(it["uid"])])
+				return
 
 
 func _try_attack() -> void:
@@ -393,6 +413,15 @@ func _physics_process(delta: float) -> void:
 			_interact(target, false)
 		elif Input.is_action_just_pressed("interagir2"):
 			_interact(target, true)
+	# Pousser ou tirer le meuble qu'on regarde, tant qu'on tient la touche : l'hôte le déplace.
+	_push -= delta
+	if libre and not _ui_open() and _push <= 0.0 and target.get("kind", "") == "furniture" and int(target.get("meuble", -1)) >= 0 \
+			and (Input.is_action_pressed("pousser") or Input.is_action_pressed("tirer")):
+		_push = 0.1
+		Net.request("push_furniture", [int(target["cle"]), not Input.is_action_pressed("pousser")])
+	# Lancer ce qu'on tient, là où l'on regarde.
+	if libre and not _ui_open() and Input.is_action_just_pressed("lancer"):
+		throw_held()
 
 
 ## La lumière tenue en main : il faut une pile qui marche, et l'hôte sait si elle est allumée.

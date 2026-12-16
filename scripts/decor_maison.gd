@@ -34,7 +34,6 @@ func construire(g: Geo, centre: Vector3, graine: int) -> void:
 	_crepi = Color(k * _rng.randf_range(0.94, 1.06), k, k * _rng.randf_range(0.88, 1.04))
 	var teintes := [Color(0.8, 1.0, 1.0), Color(1.25, 0.75, 0.6), Color(0.75, 0.85, 1.25), Color(1.1, 1.05, 0.8)]
 	_volets = teintes[graine % teintes.size()]
-	var table := _o.affine_inverse() * Layout.table_pos(centre)
 	var etagere := _o.affine_inverse() * Layout.shelf_pos(centre)
 	_fenetres = Windows.of_building(int(Layout.building_at(centre).get("id", -1)))
 	_murs()
@@ -42,7 +41,7 @@ func construire(g: Geo, centre: Vector3, graine: int) -> void:
 	_cheminee(-signf(etagere.x) * 2.3)
 	_gouttiere(graine % 3 == 1)
 	_sol_et_plafond()
-	_table(Vector3(table.x, 0, table.z))
+	# La table se pousse : elle est dessinée à part, avec son volume (world.gd, table_seule).
 	_etagere(Vector3(etagere.x, 0, etagere.z))
 	_lanterne()
 
@@ -336,6 +335,13 @@ func _sol_et_plafond() -> void:
 	for sz: float in [-1.0, 1.0]:
 		_box(Vector3(li, 0.1, 0.018), Vector3(0, 0.08, sz * (pi / 2.0 - 0.009)), "bois_meuble", Color.WHITE, Basis.IDENTITY, 0.004)
 		_box(Vector3(0.018, 0.1, pi), Vector3(sz * (li / 2.0 - 0.009), 0.08, 0), "bois_meuble", Color.WHITE, Basis.IDENTITY, 0.004)
+
+
+## La même table, seule, centrée sur l'origine : pour un meuble qui se déplace.
+func table_seule(g: Geo) -> void:
+	_g = g
+	_o = Transform3D.IDENTITY
+	_table(Vector3.ZERO)
 
 
 ## Table de ferme, dans le volume exact de la table du jeu (1,6 x 0,8 x 0,8 m).

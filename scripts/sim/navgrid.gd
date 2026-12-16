@@ -24,9 +24,17 @@ var _doors: Dictionary = {}     # id de porte -> cases de son passage
 var _door_cost: Dictionary = {} # id de porte -> poids de ces cases pour un mort (absent : 1)
 var _pour_morts := false        # vrai si les poids des portes sont posés sur la grille
 
+## Les meubles qui se poussent (sim/physique.gd). À sa place d'origine, un meuble est un mur
+## comme un autre. Une fois déplacé, il reste un mur pour les vivants ; les morts, eux, peuvent
+## le repousser : pour eux ses cases se paient, d'autant plus qu'il est lourd.
+var _meubles: Dictionary = {}   # numéro du meuble -> {cells, cout, bouge}
+var _compte: Dictionary = {}    # case -> nombre de meubles mobiles qui l'occupent
+var _sauve: Dictionary = {}     # pendant le calcul du chemin d'un mort : poids d'origine des cases ouvertes
+
 
 ## "solids" : [taille, centre] ; "doors" : positions au sol des portes, toujours franchissables.
-func build(zone_rect: Rect2, solids: Array, doors: Array) -> void:
+## "mobiles" : les meubles qui se poussent, [numéro, taille, centre] (ils ne sont pas dans "solids").
+func build(zone_rect: Rect2, solids: Array, doors: Array, mobiles: Array = []) -> void:
 	rect = zone_rect
 	grid.region = Rect2i(0, 0, int(ceil(rect.size.x / CELL)), int(ceil(rect.size.y / CELL)))
 	grid.cell_size = Vector2(CELL, CELL)
@@ -48,6 +56,18 @@ func build(zone_rect: Rect2, solids: Array, doors: Array) -> void:
 				var centre := _center(Vector2i(x, y))
 				if absf(centre.x - pos.x) <= size.x / 2.0 + RADIUS and absf(centre.y - pos.z) <= size.z / 2.0 + RADIUS:
 					grid.set_point_solid(Vector2i(x, y), true)
+	# Les meubles mobiles : on retient les cases que chacun occupe en plus des murs.
+	var libres := {}
+	for m: Array in mobiles:
+		var cells: Array[Vector2i] = []
+		for c: Vector2i in _footprint(m[1], m[2]):
+			if libres.has(c) or not grid.is_point_solid(c):
+				libres[c] = true
+				cells.append(c)
+				_compte[c] = int(_compte.get(c, 0)) + 1
+		_meubles[int(m[0])] = {"cells": cells, "cout": 1.0, "bouge": false}
+	for c: Vector2i in libres:
+		grid.set_point_solid(c, true)
 	# Une porte est un passage : on rouvre les cases de part et d'autre du mur.
 	for d: Vector3 in doors:
 		# On compte en cases à partir de celle de la porte : ajouter des mètres puis arrondir
@@ -57,6 +77,92 @@ func build(zone_rect: Rect2, solids: Array, doors: Array) -> void:
 			var c := Vector2i(seuil.x, seuil.y + k)
 			if grid.is_in_boundsv(c):
 				grid.set_point_solid(c, false)
+
+
+## Les cases qu'un volume occupe (élargi de la demi-largeur d'un personnage), ou aucune s'il
+## est au-dessus des têtes.
+func _footprint(size: Vector3, pos: Vector3) -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	if pos.y - size.y / 2.0 > 1.7 or pos.y + size.y / 2.0 < 0.05:
+		return out
+	var a := _cell(Vector3(pos.x - size.x / 2.0 - RADIUS, 0, pos.z - size.z / 2.0 - RADIUS))
+	var b := _cell(Vector3(pos.x + size.x / 2.0 + RADIUS, 0, pos.z + size.z / 2.0 + RADIUS))
+	for y in range(maxi(a.y, 0), mini(b.y, grid.region.size.y - 1) + 1):
+		for x in range(maxi(a.x, 0), mini(b.x, grid.region.size.x - 1) + 1):
+			var centre := _center(Vector2i(x, y))
+			if absf(centre.x - pos.x) <= size.x / 2.0 + RADIUS and absf(centre.y - pos.z) <= size.z / 2.0 + RADIUS:
+				out.append(Vector2i(x, y))
+	return out
+
+
+func has_furniture(key: int) -> bool:
+	return _meubles.has(key)
+
+
+## Vrai si ce meuble a quitté sa place (les morts peuvent alors le repousser).
+func furniture_moved(key: int) -> bool:
+	return _meubles.has(key) and _meubles[key]["bouge"]
+
+
+## Un meuble mobile a changé de place : ses anciennes cases se libèrent (sauf mur ou autre
+## meuble), les nouvelles se ferment. "cout" : ce qu'il coûte aux morts (Physique.path_cost).
+func move_furniture(key: int, size: Vector3, pos: Vector3, cout: float) -> void:
+	if not _meubles.has(key):
+		return
+	_release(key)
+	var cells: Array[Vector2i] = []
+	for c: Vector2i in _footprint(size, pos):
+		var n := int(_compte.get(c, 0))
+		if n == 0 and grid.is_point_solid(c):
+			continue    # un mur, un meuble fixe
+		_compte[c] = n + 1
+		cells.append(c)
+		grid.set_point_solid(c, true)
+	_meubles[key] = {"cells": cells, "cout": maxf(cout, 1.0), "bouge": true}
+
+
+## Un meuble mobile n'arrête plus personne (brisé par les morts).
+func remove_furniture(key: int) -> void:
+	if not _meubles.has(key):
+		return
+	_release(key)
+	_meubles[key] = {"cells": [] as Array[Vector2i], "cout": 1.0, "bouge": false}
+
+
+func _release(key: int) -> void:
+	for c: Vector2i in _meubles[key]["cells"]:
+		var n := int(_compte.get(c, 0)) - 1
+		if n <= 0:
+			_compte.erase(c)
+			grid.set_point_solid(c, false)
+		else:
+			_compte[c] = n
+
+
+## Pour le chemin d'un mort : les meubles déplacés ne sont plus des murs mais des cases chères.
+func _carve_furniture(on: bool) -> void:
+	if on:
+		for key in _meubles:
+			var m: Dictionary = _meubles[key]
+			if not m["bouge"]:
+				continue
+			for c: Vector2i in m["cells"]:
+				if not _sauve.has(c):
+					_sauve[c] = grid.get_point_weight_scale(c)
+				grid.set_point_solid(c, false)
+				grid.set_point_weight_scale(c, float(_sauve[c]) + float(m["cout"]))
+	else:
+		for c: Vector2i in _sauve:
+			grid.set_point_solid(c, true)
+			grid.set_point_weight_scale(c, float(_sauve[c]))
+		_sauve.clear()
+
+
+func _any_moved() -> bool:
+	for key in _meubles:
+		if _meubles[key]["bouge"]:
+			return true
+	return false
 
 
 ## Déclare une fenêtre (après build) : "pos" au sol dans l'axe du mur, "n" vers le dehors.
@@ -188,9 +294,14 @@ func path(from: Vector3, to: Vector3, par_fenetres := false) -> PackedVector3Arr
 	if not par_fenetres:
 		return _path(from, to)
 	# Le raccourci en ligne droite ne doit pas ramener le mort à la porte fermée qu'il contourne.
-	_sans_couper = not _door_cost.is_empty()
+	var meubles := _any_moved()
+	_sans_couper = not _door_cost.is_empty() or meubles
 	_carve_windows(true)
+	if meubles:
+		_carve_furniture(true)
 	var out := _path(from, to)
+	if meubles:
+		_carve_furniture(false)
 	_carve_windows(false)
 	_sans_couper = false
 	return out

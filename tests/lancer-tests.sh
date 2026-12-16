@@ -159,6 +159,15 @@ demarrer_hote --host --new --name=Hote --save=user://test_mp5.sav --test=montre 
 jouer --join=127.0.0.1 --name=Ami --test=regarde
 attendre_hote
 
+echo "=== 30. La physique : corps qui tombent, table poussée contre la porte, frigo tiré à deux, bouteille lancée ==="
+seul physique --sans-habitants
+echo "=== 31. Hôte relancé : les meubles sont restés déplacés, avec leur contenu ==="
+jouer --host --name=Hote --save=user://test_physique.sav --test=physique-suite --sans-habitants
+echo "=== 32. Hôte relancé + client : celui qui rejoint voit les meubles déplacés et les pousse ==="
+demarrer_hote --host --name=Hote --save=user://test_physique.sav --sans-habitants
+jouer --join=127.0.0.1 --name=Ami --test=physique-suite
+arreter_hote
+
 rm -f "${XDG_DATA_HOME:-$HOME/.local/share}/godot/app_userdata/Walker Z"/test*.sav
 rm -rf "$tmp"
 echo "=== Total des échecs : $total ==="
