@@ -78,7 +78,7 @@ const BUTIN := {
 		["blouson_cuir", 1], ["huile", 3], ["tuyau", 3], ["bidon", 3], ["jerrican", 2], ["groupe", 1]],
 	"ecole": [["livre", 7], ["barre", 3], ["pomme", 3], ["eau", 3], ["sac_ecole", 4], ["bandage", 1], ["ruban", 1], ["tissu", 1],
 		["bonnet", 1], ["impermeable", 1], ["telephone", 1], ["desinfectant", 1]],
-	"bar": [["alcool", 6], ["soda", 5], ["eau", 4], ["conserve", 3], ["pain", 3], ["viande", 2], ["allumettes", 2], ["briquet", 2],
+	"bar": [["alcool", 6], ["soda", 5], ["eau", 4], ["conserve", 3], ["pain", 3], ["viande", 2], ["allumettes", 2], ["briquet", 2], ["cigarettes", 3],
 		["couteau", 2], ["casserole", 2], ["ouvre_boite", 2], ["bouteille", 2], ["riz", 1], ["radio", 1]],
 	"police": [["lampe", 3], ["piles", 3], ["radio", 2], ["bandage", 3], ["telephone", 2], ["corde", 2], ["impermeable", 2],
 		["veste", 1], ["eau", 3], ["conserve", 2], ["barre", 2], ["couteau", 1], ["desinfectant", 1], ["montre", 1], ["sac_sport", 1]],

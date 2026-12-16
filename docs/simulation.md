@@ -1,6 +1,6 @@
 # Walker Z — la simulation d'épidémie
 
-*État du jeu au 14 décembre 2026. Ce document dit ce que le jeu simule, comment on y joue, ce qui a été vérifié et ce qui ne l'a pas été. La dernière partie contient les recettes : ne pas la lire si tu veux les découvrir en jouant.*
+*État du jeu au 16 décembre 2026. Ce document dit ce que le jeu simule, comment on y joue, ce qui a été vérifié et ce qui ne l'a pas été. La dernière partie contient les recettes : ne pas la lire si tu veux les découvrir en jouant.*
 
 | | |
 |---|---|
@@ -11,6 +11,9 @@
 | ![Le sous-bois](simulation/foret-sous-bois.jpg) | ![La rivière](simulation/foret-riviere.jpg) |
 | ![Un placard ouvert](simulation/fouille.jpg) | ![Le panneau de santé](simulation/sante.jpg) |
 | ![Un groupe de morts](simulation/horde.jpg) | ![Une fenêtre brisée, une autre barricadée](simulation/fenetre.jpg) |
+| ![Ce qu'on sait faire, et le moral](simulation/savoir.jpg) | ![Un potager](simulation/potager.jpg) |
+| ![Un groupe électrogène devant une maison éclairée](simulation/generateur.jpg) | ![Une rue le soir](simulation/soir.jpg) |
+| ![Un autre joueur, son sac et sa lampe](simulation/joueur.jpg) | |
 
 *Images calculées sans carte graphique, en rendu logiciel.*
 
@@ -43,14 +46,21 @@ La vallée fait un peu plus de deux kilomètres de long et 240 mètres de large,
 - **Le bruit et la vue.** Courir, frapper, scier, clouer, tousser, un chien qui aboie : tout s'entend de plus ou moins loin. La nuit et dans le brouillard les morts voient moins loin, mais une lampe allumée se voit de très loin. S'accroupir rend discret.
 - **Les morts.** Ils ne se ressemblent pas : la plupart traînent, quelques-uns sont vifs les premières heures, d'autres rampent ; plus ou moins solides, plus ou moins sourds. Ils se dégradent en quatre jours (plus lents, sens émoussés, plus fragiles). Un coup à la tête vaut presque deux coups au torse ; les coups aux jambes finissent par le faire ramper ; abattu autrement qu'à la tête, il peut n'être que sonné et se relever. Les corps restent au sol.
 - **Les groupes.** Un mort qui s'excite entraîne ses voisins. Sans proie, ils se resserrent et dérivent le long de la route. Un grand bruit (explosion, générateur, vitre, cri, chien) les déplace de loin, même là où aucun joueur ne regarde. Un mort qui a perdu sa proie va là où il l'a vue en dernier, puis cherche. À plusieurs, ils enfoncent une porte plus vite.
-- **Les portes.** On les ferme, les morts les enfoncent, des planches clouées les font tenir plus longtemps.
+- **Les portes.** On les ferme, les morts les enfoncent, des planches clouées les font tenir plus longtemps. La planche va à la porte ou à la fenêtre qu'on regarde ; un marteau la décloue (on récupère la planche, pas toujours les clous). Un mort préfère une porte ouverte ou une fenêtre brisée à une porte solide.
 - **Les fenêtres.** 539 vraies fenêtres, les mêmes chez tous. On voit à travers, les morts aussi. On les ouvre de l'intérieur, on les brise (ça s'entend à trente mètres), on les enjambe lentement ; passer sans dégager le verre entaille le plus souvent. Les morts cognent à la vitre derrière laquelle ils ont vu quelqu'un, la brisent et passent. On les barricade comme une porte, jusqu'à trois planches, qui bouchent aussi la vue. Un rideau se tire.
-- **Les meubles.** Le butin est rangé là où il serait : nourriture au placard et au frigo, linge dans l'armoire, petits objets dans le chevet, outils à l'atelier ; un peu reste à vue. Fouiller prend du temps (le contenu se découvre objet par objet, plus lentement dans le noir) et fait du bruit. On peut y ranger ses affaires. Il faut rester devant : en s'éloignant, le meuble se referme. Les pillards se servent aussi dans les meubles, et une bombe détruit l'essentiel de ce qu'ils contiennent. En magasin, avant l'annonce, ce qui est en rayon se paie.
+- **Les meubles.** Le butin est rangé là où il serait : nourriture au placard et au frigo, linge dans l'armoire, petits objets dans le chevet, outils à l'atelier ; un peu reste à vue. Fouiller prend du temps (le contenu se découvre objet par objet, plus lentement dans le noir) et fait du bruit. On peut y ranger ses affaires. Il faut rester devant : en s'éloignant, le meuble se referme. Les pillards se servent aussi dans les meubles, et une bombe détruit l'essentiel de ce qu'ils contiennent. Pendant la fouille, la porte ou le tiroir se voit ouvert chez tous. Le dessous de l'évier et du lit, les voitures (une sur deux est fermée à clé : il faut briser la vitre, et ça s'entend) et les corps au sol se fouillent aussi ; un mort porte ce que portait la personne. En magasin, avant l'annonce, ce qui est en rayon se paie.
 - **Le froid.** Tant qu'il y a du courant, le frigo garde la nourriture six fois plus longtemps et le congélateur quarante fois. Sans courant, porte fermée, elle s'y gâte un peu plus vite qu'à l'air.
+- **Le courant chez soi.** Un groupe électrogène (rare : quincaillerie, caserne ; trop lourd pour un sac, il se porte à deux mains) posé près d'un bâtiment lui rend le courant : frigo, congélateur, lumières. Il boit de l'essence, qu'on tire aussi des voitures avec un tuyau et un bidon, s'entend de loin et attire, cale s'il tourne trop longtemps, casse sans vidange. Enfermé dans une pièce, ses gaz tuent : le jeu dit seulement « Tu as mal à la tête ».
+- **Les lumières.** Tant qu'il y a du courant, les lampadaires s'allument le soir et quelques fenêtres habitées sont éclairées ; tout s'éteint à la coupure. La nuit dehors dépend de la lune et du temps.
+- **Manger sans magasin.** Un potager : bêcher, semer, arroser, récolter, garder des graines ; quatre à sept jours de pousse par beau temps, rien quand il fait trop froid, le gel tue haricots et tomates. La pêche à la canne au bord de la rivière, des collets en forêt relevés le lendemain. Soupe et ragoût nourrissent mieux que leurs ingrédients ; viande salée ou séchée, poisson fumé et bocaux se gardent des jours.
+- **L'eau et le feu après la coupure.** Cinq pompes à main, un filtre de fortune puis l'ébullition, un jerrican. Un poêle à bois dans une maison sur trois : il faut le nourrir de bûches, fendues sur les souches à la hache ou à la scie.
+- **Les savoir-faire.** Douze (se battre avec un objet lourd, une lame ou les poings, menuiserie, cuisine, secours, couture, cueillette, discrétion, endurance, force, fouille). Ils viennent en faisant, lentement et de moins en moins vite, et s'érodent après des jours sans pratique. Ils changent le nombre de gestes, la qualité de ce qu'on fabrique, l'usure des armes, les coups, les soins, la fouille, le bruit, le souffle et le portage. Le métier et les traits donnent un niveau de départ. L'onglet Savoir le dit en mots.
+- **Les livres se lisent.** Page à page, à la lumière, à l'arrêt, pas quand on souffre trop. Un livre ne montre que ce qu'on en a lu, et double ce qu'apprend la pratique du savoir-faire dont il parle.
+- **Le moral.** Panique devant les morts, dans le noir, à la vue du sang : la visée et les gestes tremblent, la vue se resserre, le souffle raccourcit. Abattement sous la pluie, avec des corps dans la maison, à voir mourir quelqu'un, à manger toujours la même chose froide ; ennui à rester enfermé. Ce qui réconforte : un feu, un repas chaud, la radio tant qu'elle émet, lire, la compagnie d'un joueur ou de son animal, un lit au sec ; l'alcool et le tabac aussi, avec leur note. On s'habitue aux morts avec le temps.
 - **Les habitants.** Chacun a une maison, un état de santé et un comportement. Ils ne prennent corps que près des joueurs ; le reste est calculé comme des données, pour que toute la vallée vive.
 - **Les animaux.** Un chien ou un chat choisi à la création. Il a faim (croquettes, viande), il a peur des morts qu'il sent avant toi, il fait du bruit quand il a peur ou faim, et il part s'il n'est pas nourri.
 - **Les objets.** Nourriture qui se gâte, quantités (gorgées, parts, allumettes), armes qui s'usent et cassent, pile de lampe qui se vide, torche qui se consume.
-- **Ce qu'on porte.** On ne range que dans ce qu'on a sur soi : les deux poches du pantalon, celles de la veste, les compartiments d'un sac. Sans sac, il reste deux mains et ses poches. Cinq modèles de sacs traînent dans la vallée (banane, sac d'écolier, sac de sport, sac de randonnée, sac militaire à la caserne), chacun avec ses compartiments. Les objets longs (batte, hache, planche, lance) se tiennent en main, se glissent sous les sangles d'un grand sac, ou, pour les plus courts, dans un sac de sport. Un sac posé garde ce qu'il contient : un autre peut le reprendre tel quel. Retirer sa veste emporte ce qu'elle a dans les poches. À la mort, le sac tombe plein.
+- **Ce qu'on porte.** On ne range que dans ce qu'on a sur soi : les deux poches du pantalon, celles de la veste, les compartiments d'un sac. Sans sac, il reste deux mains et ses poches. Cinq modèles de sacs traînent dans la vallée (banane, sac d'écolier, sac de sport, sac de randonnée, sac militaire à la caserne), chacun avec ses compartiments. Les objets longs (batte, hache, planche, lance) se tiennent en main, se glissent sous les sangles d'un grand sac, ou, pour les plus courts, dans un sac de sport. Un sac posé garde ce qu'il contient : un autre peut le reprendre tel quel. Retirer sa veste emporte ce qu'elle a dans les poches. À la mort, le sac tombe plein. On frappe avec l'arme qu'on tient, de l'une ou l'autre main. La hache, une planche, un grand sac tenu à la main et tout ce qui pèse cinq kilos ou plus prennent les deux mains ; deux planches se portent en fagot, les bras pleins. Les autres joueurs voient ton sac, ce que tu tiens, ta lampe allumée, ta boiterie.
 - **Le poids.** Chaque objet pèse son poids, une bouteille s'allège à mesure qu'on la boit. Ce qu'on porte ralentit et coupe le souffle peu à peu, sans jamais bloquer net ; un bon sac à dos soulage, ce qu'on tient à bout de bras pèse davantage. Le jeu le dit en mots (« Ton sac te scie les épaules »), l'infobulle d'un objet aussi (« léger », « lourd »).
 - **La météo.** Clair, couvert, pluie, brouillard : elle change la température, la visibilité, le bruit des pas et remplit les collecteurs.
 
@@ -80,9 +90,10 @@ Le jeu ne dit jamais quelle recette existe ni quel geste faire. Tout est faisabl
 | Espace | Sauter |
 | Ctrl | S'accroupir |
 | Clic gauche | Frapper (viser haut touche la tête ; un mort à terre se frappe en visant vers le bas) |
-| E | Agir : ramasser, ouvrir, fouiller un meuble, ouvrir une fenêtre ou en dégager le verre, dormir, boire au robinet, parler |
-| F | L'autre action : remplir une bouteille, dire à son animal de rester, enjamber une fenêtre ouverte ou brisée, tirer le rideau |
-| Tab | Poches, sacs, établi et onglet Santé (glisser d'une poche à l'autre ou un soin sur une partie du corps, R : pivoter, clic droit : actions) |
+| E | Agir : ramasser, ouvrir, fouiller un meuble, ouvrir une fenêtre ou en dégager le verre, dormir, boire au robinet, parler, fouiller une voiture ou un corps, bêcher/semer/récolter une parcelle ; accroupi : sous le lit ou l'évier |
+| F | L'autre action : remplir une bouteille, dire à son animal de rester, enjamber une fenêtre ouverte ou brisée, tirer le rideau, lancer ou couper un groupe électrogène (essence ou huile en main : faire le plein, la vidange), déclouer une planche avec un marteau |
+| X | Échanger ce qu'on tient d'une main à l'autre |
+| Tab | Poches, sacs, établi, onglets Savoir et Santé (glisser d'une poche à l'autre ou un soin sur une partie du corps, R : pivoter, clic droit : actions, dont « Lire », « Boire une rasade », « Fumer ») |
 | F4 | Lampe (il faut l'avoir en main, avec une pile) |
 | F2, F3 | Lumière forcée, qualité d'image |
 
@@ -90,14 +101,16 @@ Le jeu ne dit jamais quelle recette existe ni quel geste faire. Tout est faisabl
 
 Sans écran, sur la machine du cloud :
 
-- **Tests unitaires** (`tests/unit.gd`, plus de 156 000 vérifications) : horloge, calendrier de l'épidémie, traits, corps, blessures et soins, gestes, recettes, objets, poches et sacs, poids, meubles et froid, reprise d'une ancienne sauvegarde, plan du monde, fenêtres, chemins, population, variétés de morts.
+- **Tests unitaires** (`tests/unit.gd`, plus de 166 000 vérifications) : horloge, calendrier de l'épidémie, traits, corps, blessures et soins, gestes, recettes, objets, poches et sacs, poids, meubles et froid, reprise d'une ancienne sauvegarde, plan du monde, fenêtres, chemins, population, variétés de morts.
 - **Douze scénarios joués à la place du joueur** (`tests/lancer-tests.sh`) : objets et inventaire à poches (sac posé puis repris avec son contenu), fabrication par gestes, partie à deux et retour après relance, demandes d'un joueur qui a rejoint (porte, robinet, lit), combat, mort et corps qui se relève, poursuite à travers une porte, corps (soif, robinet, sommeil, morsure, visée), animal, journée complète de la vie normale au bombardement, remède de bout en bout.
 
 Le douzième scénario se passe en forêt : troncs qui arrêtent, cueillette, champignon qui rend malade, bouteille remplie à la rivière, mort qui ne voit pas un joueur immobile sous les arbres.
 
 Dix étapes de plus depuis le 14 décembre : fouiller un placard et un frigo (révélation progressive, courant coupé, épicerie, pillards, bombe), seul puis à deux, et après relance de l'hôte ; se faire mordre au bras par un vrai mort, nettoyer, panser, changer le pansement, fabriquer et poser une attelle, boiter ; un joueur infirmier qui en soigne un autre ; un groupe attiré par un bruit, le dernier endroit connu, tête contre corps, un rampant ; ouvrir, briser, enjamber et barricader une fenêtre, un mort qui entre par là, l'état des fenêtres gardé après relance et reçu par un joueur qui rejoint.
 
-La série entière (tests unitaires et vingt-deux étapes) est passée sans échec le 14 décembre 2026, une fois. Les scénarios de combat se jouent en temps réel : pendant le travail, sur une machine chargée, « mort » et « blessures » ont chacun échoué une fois puis repassé seuls.
+Huit étapes de plus depuis le 16 décembre : savoir-faire et moral (moins de gestes avec la pratique, lecture avec et sans lumière, arme qui s'use moins, panique puis réconfort près d'un feu) et leur reprise après relance ; autonomie (groupe électrogène qui alimente une maison et pas la voisine, panne sèche, gaz, potager semé puis récolté, soupe, viande salée, pêche, collet, poêle), reprise après relance et vue par un joueur qui rejoint ; mains (frapper de la gauche, échanger, objets à deux mains) ; finitions (barricade visée, déclouer, voitures, corps, lampadaires) ; ce qu'un joueur voit de l'autre.
+
+La série entière du 14 décembre (tests unitaires et vingt-deux étapes) est passée sans échec, une fois. Celle du 16 décembre, à trente étapes, est en cours au moment où ces lignes sont écrites.
 
 Avec écran, en rendu logiciel : des images fixes de la maison, des rues des quatre villes, d'intérieurs, de la forêt, de la rivière, de l'inventaire et de la fiche de personnage.
 
@@ -112,25 +125,28 @@ Avec écran, en rendu logiciel : des images fixes de la maison, des rues des qua
 - **Une partie à plusieurs à l'écran** : seulement deux joueurs sans fenêtre.
 - **La fouille, le panneau de santé, la boiterie, le coup à la tête à la souris, le verre des fenêtres** : vérifiés par scénarios et images fixes, jamais ressentis en jouant. La fiche de personnage avec le trait Fouineur n'a pas été recapturée.
 - **Une horde qui enfonce une porte en direct**, et la dérive d'un groupe sur plusieurs jours : seules les règles sont testées.
+- **Du 16 décembre** : la lumière des lampadaires, des pièces alimentées et de la lune à l'écran (réglée à l'aveugle pour la forêt), le meuble montré ouvert, le son du groupe électrogène ; siphon, filtre, bocaux, vidange, surchauffe, gel et maladie du potager n'ont que des tests unitaires ; lire, boire une rasade et fumer n'ont pas été essayés par un joueur qui a rejoint ; toutes les vitesses (savoir-faire, moral, pousse, consommation) sont réglées au jugé.
 - **Le lanceur de tests Windows** (`tests\lancer-tests.ps1`) a été réécrit sans pouvoir être lancé.
 
 ## Défauts connus
 
 - Les sauvegardes d'avant le 14 décembre 2026 ne sont plus compatibles (les bâtiments des villes ont changé de numéro).
-- Un meuble fouillé reste une boîte fermée à l'image : ni porte qui s'ouvre, ni animation. L'évier, le lit et la table ne contiennent rien ; les immeubles n'ont pas de frigo. Pendant la fouille, l'établi n'est pas disponible.
+- La table ne contient rien. Pendant la fouille, l'établi n'est pas disponible. La vitre brisée d'une voiture ne se voit pas.
 - La silhouette du panneau de santé est faite de formes simples ; l'objet qu'on glisse masque en partie la partie visée.
-- Près d'une porte fermée, la barricade va à la porte et non à la fenêtre. On ne retire ses planches qu'à coups. Pas de volets.
-- De loin, un mort peut préférer une porte fermée à une fenêtre brisée. Le rampant se lit mal à l'image.
+- Planche en main et marteau en main ensemble sont refusés : pour clouer, le marteau doit être en poche. N'importe qui décloue n'importe quelles planches. Pas de volets.
+- Le rampant se lit mal à l'image. Les fenêtres éclairées sont un carreau lumineux : on ne voit pas l'intérieur.
 - 4 maisons sur 108 n'ont aucune fenêtre ; entrepôts et usine non plus.
-- Immeubles : seul le rez-de-chaussée se visite. Les lampadaires n'éclairent pas.
-- La nuit en forêt est presque noire ; de près, les fougères sont des étoiles plates.
+- Immeubles : seul le rez-de-chaussée se visite.
+- De près, les fougères sont des étoiles plates.
 - Pour boire à la rivière il faut viser l'eau de près, donc regarder vers le bas depuis la berge.
-- Une arme ramassée la main droite prise part en poche ou en main gauche, où elle ne frappe pas.
+- Aucune maison n'a de cuisinière ; poêles et pompes se traversent ; la soupe sort de la casserole comme un objet à part. Se laver existe dans les règles mais ne sert encore à rien.
 - Les ruines sont des tas sommaires.
 - Les habitants n'ont ni voix ni conversation : ils disent une phrase quand on leur parle.
 - On ne peut pas grimper, nager, ni conduire : tout le voyage se fait à pied.
-- Les autres joueurs ne voient pas ta lampe, ni ton sac sur ton dos.
-- Les capacités des sacs et le seuil d'encombrement sont réglés au jugé ; rien n'oblige à tenir un objet lourd à deux mains.
+- Chez les autres joueurs, le sac au dos paraît gros et raide, la boiterie et la fouille sont approximatives.
+- Les capacités des sacs et le seuil d'encombrement sont réglés au jugé.
+- Aucun livre n'éclaire la couture, le combat à l'objet lourd, la discrétion, l'endurance, la force ni la fouille. Seul et sans animal, l'abattement n'atteint jamais le seuil où le jeu en parle.
+- Un avertissement « ObjectDB instances were leaked at exit » apparaît parfois à la sortie, sans cause trouvée.
 
 ## Recettes (ne pas lire pour garder la découverte)
 
@@ -154,6 +170,21 @@ Avec écran, en rendu logiciel : des images fixes de la maison, des rues des qua
 | Fenêtre barricadée | planche, 3 clous | marteau | frapper | près d'une fenêtre, sans porte fermée à portée ; trois planches au plus |
 | Attelle | 2 bâtons, bandes (ou un lien) | | tourner | |
 | Bandes propres | bandes sales, casserole d'eau | | tourner | près d'un feu |
+| Parcelle | (sur terre nue, dehors) | bêche | frapper | |
+| Graines de tomate | tomate | | frotter | |
+| Légumes émincés | pomme de terre, carotte, tomate, haricots ou chou | lame | tailler | |
+| Soupe | 2 légumes émincés, casserole d'eau | | tourner | près d'un feu |
+| Ragoût | 2 légumes émincés, viande, casserole d'eau | | tourner | près d'un feu |
+| Bocal de légumes | bocal, 2 légumes émincés | casserole d'eau | tourner | près d'un feu |
+| Viande salée | viande, sel | | frotter | |
+| Viande séchée, poisson fumé | viande ; poisson | | frotter | près d'un feu |
+| Poisson cuit, pomme de terre cuite | poisson ; pomme de terre | | tourner | près d'un feu |
+| Viande | lapin | lame | tailler | |
+| Hameçon | clou | marteau | frapper | |
+| Canne à pêche | bâton, hameçon, fil | | tourner | |
+| Collet | fil de fer, ou corde | | tourner | |
+| Filtre | bouteille, tissu, charbon | | tourner | |
+| Eau filtrée | casserole d'eau | filtre | tourner | à bouillir ensuite |
 | Alarme | 2 boîtes vides | corde ou ruban adhésif | tourner | |
 | Lampe rechargée | lampe, piles | | tourner | |
 | Remède | échantillon, réactif | notes, centrifugeuse | tourner longtemps | à la station, générateur en marche |

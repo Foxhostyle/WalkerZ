@@ -24,7 +24,7 @@ const FRAIS := ["viande", "pomme", "soda", "eau", "pain", "antibiotiques", "caro
 const LINGE := ["pull", "bonnet", "veste", "impermeable", "tissu", "lunettes", "banane", "sac_ecole", "sac_sport", "sac_rando", "sac_militaire",
 	"blouson_cuir", "jean_epais", "gants", "bottes", "casque"]
 const CHEVET := ["livre", "montre", "lampe", "piles", "bandage", "desinfectant", "thermometre", "antibiotiques", "lunettes",
-	"telephone", "allumettes", "briquet", "fil", "antidouleur", "savon"]
+	"telephone", "allumettes", "briquet", "fil", "antidouleur", "savon", "cigarettes"]
 
 ## Les genres de meubles qui s'ouvrent.
 ##   nom     : titre du panneau ; invite : ce qu'on lit en le visant (« [E] Fouiller le placard »)
