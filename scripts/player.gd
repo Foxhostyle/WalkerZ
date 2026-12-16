@@ -8,6 +8,8 @@ const Traits := preload("res://scripts/traits.gd")
 const Layout := preload("res://scripts/layout.gd")
 const Forest := preload("res://scripts/sim/forest.gd")
 const Windows := preload("res://scripts/sim/windows.gd")
+const Grid := preload("res://scripts/grid.gd")
+const Containers := preload("res://scripts/sim/containers.gd")
 
 const WALK_SPEED := 3.5
 const SPRINT_SPEED := 6.0
@@ -320,6 +322,8 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 var _push := 0.0
+var _ouvrage := 0.0            # délai avant de redemander un coup de marteau, touche tenue
+var _ouvrage_geste := ""       # le geste de barricade commencé ("clouer", "arracher")
 
 ## Lance ce qu'on tient : la main droite d'abord.
 func throw_held() -> void:
@@ -413,6 +417,16 @@ func _physics_process(delta: float) -> void:
 			_interact(target, false)
 		elif Input.is_action_just_pressed("interagir2"):
 			_interact(target, true)
+	# Clouer, arracher les clous : tant qu'on tient la touche, le geste commencé se répète ;
+	# c'est l'hôte qui donne la cadence.
+	_ouvrage -= delta
+	if not Input.is_action_pressed("interagir2"):
+		_ouvrage_geste = ""
+	elif libre and not _ui_open() and _ouvrage <= 0.0 and _ouvrage_geste != "" and target.get("kind", "") in ["door", "window"]:
+		if target["kind"] == "door":
+			_barricade_work("porte", int(target["id"]), Net.doors.get(target["id"], {}), true)
+		elif _inside_window(int(target["id"])):
+			_barricade_work("fenetre", int(target["id"]), Windows.state(Net.windows, int(target["id"])), true)
 	# Pousser ou tirer le meuble qu'on regarde, tant qu'on tient la touche : l'hôte le déplace.
 	_push -= delta
 	if libre and not _ui_open() and _push <= 0.0 and target.get("kind", "") == "furniture" and int(target.get("meuble", -1)) >= 0 \
@@ -550,17 +564,36 @@ func _looked() -> Dictionary:
 		var vise := {"kind": "furniture", "type": str(collider.get_meta("furniture")), "building": int(collider.get_meta("building")),
 			"meuble": int(collider.get_meta("meuble", -1)), "accroupi": _crouch}
 		vise["cle"] = int(collider.get_meta("store")) if collider.has_meta("store") else Layout.store_key(int(vise["building"]), int(vise["meuble"]))
+		vise["point"] = hit["position"]    # l'endroit du meuble qu'on regarde : là qu'on pose ce qu'on tient
 		return vise
 	if collider.get("actor_id") != null:
 		return {"kind": "actor", "id": int(collider.get("actor_id"))}
 	return {}
 
 
-func _has(type: String) -> bool:
-	for it: Dictionary in Net.inventory:
-		if it["type"] == type:
-			return true
-	return false
+## Vrai si une main tient quelque chose.
+func _holds() -> bool:
+	return not Grid.held(Net.inventory, "main").is_empty() or not Grid.held(Net.inventory, "main2").is_empty()
+
+
+## Le geste de barricade que permet ce qu'on tient, devant cette porte ou cette fenêtre : la
+## demande part chez l'hôte. Renvoie faux s'il n'y a rien à y faire. "repete" : la touche est
+## tenue ; seuls clouer et arracher se répètent, et seulement le geste commencé.
+func _barricade_work(quoi: String, id: int, etat: Dictionary, repete := false) -> bool:
+	if etat.is_empty() or (quoi == "porte" and (etat.get("open", false) or float(etat.get("hp", 0.0)) <= 0.0)):
+		return false
+	var geste := Windows.work(etat, Net.inventory)
+	if geste == "" or (repete and (geste != _ouvrage_geste or not geste in ["clouer", "arracher"])):
+		return false
+	_ouvrage_geste = geste
+	_ouvrage = 0.2
+	Net.request({"poser": "board", "clouer": "nail"}.get(geste, "unboard"), [quoi, id])
+	return true
+
+
+func _inside_window(id: int) -> bool:
+	var w := Windows.get_window(id)
+	return not w.is_empty() and Windows.side(w, global_position) < 0.0
 
 
 ## E : l'action évidente. F : l'autre (remplir une bouteille, dire à son animal de rester).
@@ -578,17 +611,20 @@ func _interact(target: Dictionary, second: bool) -> void:
 			else:
 				Net.request("use_placed", [id])   # ce qui se manie sans se ramasser (lancer un groupe électrogène)
 		"door":
+			# E : ouvrir, fermer. F : la barricade (poser la planche, clouer, reprendre, arracher).
+			var porte: Dictionary = Net.doors.get(target["id"], {})
 			if not second:
 				Net.request("toggle_door", [target["id"]])
-			elif int((Net.doors.get(target["id"], {}) as Dictionary).get("planches", 0)) > 0:
-				Net.request("unboard", ["porte", target["id"]])    # au marteau, sans cogner
+			elif not _barricade_work("porte", int(target["id"]), porte) and int(porte.get("planches", 0)) > 0:
+				Net.request("unboard", ["porte", target["id"]])    # sans outil en main : l'hôte dit ce qui manque
 		"window":
-			# E : ouvrir, fermer, dégager le verre. F : l'enjamber si on peut, sinon le rideau.
+			# E : ouvrir, fermer, dégager le verre. F : la barricade ; sinon l'enjamber si on
+			# peut, sinon le rideau.
 			var fen: Dictionary = Windows.state(Net.windows, int(target["id"]))
 			if not second:
 				Net.request("toggle_window", [target["id"], "ouvrir"])
-			elif int(fen["planches"]) > 0 and _has("marteau"):
-				Net.request("unboard", ["fenetre", target["id"]])
+			elif _inside_window(int(target["id"])) and _barricade_work("fenetre", int(target["id"]), fen):
+				pass    # les planches sont du côté intérieur : du dehors, F garde son sens ordinaire
 			elif Windows.passable(fen):
 				Net.request("climb_window", [target["id"]])
 			else:
@@ -624,6 +660,9 @@ func _interact(target: Dictionary, second: bool) -> void:
 					var cle := int(target.get("cle", Layout.store_key(int(target["building"]), int(target.get("meuble", -1)))))
 					if not second and not Layout.store_at(cle).is_empty():
 						Net.request("open_store", [cle])
+					elif second and int(target.get("meuble", -1)) >= 0 and _holds() and Containers.has_top(Net.furniture_now(cle).get("f", {})):
+						# Poser ce qu'on tient sur la table (ou le comptoir, le bureau…), là où l'on regarde.
+						Net.request("put_on", [cle, target.get("point", Vector3.ZERO)])
 		"actor":
 			var perso: Dictionary = Net.actors.get(target["id"], {})
 			if perso.get("mode", "") == "dead":

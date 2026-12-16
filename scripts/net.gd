@@ -50,7 +50,7 @@ var health := 100
 var status: Dictionary = {}       # ma fiche : corps, argent, profil, effets… (voir server._send_status)
 var states: Dictionary = {}       # id réseau -> {pos, yaw, pitch, speed, crouch}
 var actors: Dictionary = {}       # id -> {kind, pos, yaw, mode} : habitants, zombies, animaux
-var doors: Dictionary = {}        # id de porte -> {open, hp, planches}
+var doors: Dictionary = {}        # id de porte -> {open, hp, planches} (+ posees, clous, arrache : barricade en cours, sim/windows.gd)
 var windows: Dictionary = {}      # id de fenêtre -> {etat, planches, eclats, rideau} ; seulement celles qui ont changé (sim/windows.gd)
 var meubles: Dictionary = {}      # numéro de meuble (Layout.store_key) -> {pos, tenue, casse} ; seulement ceux qu'on a déplacés (sim/physique.gd)
 var ruins: Dictionary = {}        # id de bâtiment -> vrai s'il est détruit
@@ -174,7 +174,7 @@ func send_state(pos: Vector3, yaw: float, pitch: float, speed: float, crouch := 
 ## joueur puis "args". Seules les demandes de la liste REQUESTS sont acceptées.
 const REQUESTS := ["pickup", "move_item", "use_item", "drop_item", "attack", "respawn", "sleep", "tap",
 	"toggle_door", "craft", "use_placed", "use_furniture", "talk", "pet_stay", "light", "care", "uncare", "toggle_window", "climb_window",
-	"open_store", "close_store", "store_take", "store_put", "store_move", "read", "sip", "swap_hands", "unboard",
+	"open_store", "close_store", "store_take", "store_put", "store_move", "read", "sip", "swap_hands", "unboard", "board", "nail", "put_on",
 	"push_furniture", "throw_item"]
 
 ## Rang d'un joueur parmi ceux qui sont là (0 pour le premier) : sert à ne pas faire

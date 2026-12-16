@@ -116,7 +116,62 @@ static func stove_spot(b: Dictionary) -> Vector3:
 				break
 		if libre:
 			return p
+	# Aucun coin libre : contre la façade ou le fond, entre le milieu et un coin, jamais devant la
+	# porte. (Ces places-là ne sont essayées qu'ensuite : les poêles déjà placés ne bougent pas.)
+	var porte := c.x + float(b.get("px", 0.0))
+	for coin: Vector2 in [Vector2(w * 0.3, d * dir), Vector2(-w * 0.3, d * dir), Vector2(w * 0.3, -d * dir), Vector2(-w * 0.3, -d * dir)]:
+		var p := Vector3(c.x + coin.x, 0.0, c.z + coin.y)
+		if coin.y * dir > 0.0 and absf(p.x - porte) < 1.6:
+			continue
+		if _stove_fits(p, meubles):
+			return p
 	return Layout.standing_spot(b, 4)
+
+
+static func _stove_fits(p: Vector3, meubles: Array) -> bool:
+	for f: Dictionary in meubles:
+		var size: Vector3 = f["size"]
+		var fp: Vector3 = f["pos"]
+		if absf(p.x - fp.x) < size.x / 2.0 + 0.55 and absf(p.z - fp.z) < size.z / 2.0 + 0.55:
+			return false
+	return true
+
+
+## Ce qui est scellé au sol : on ne le traverse pas, et les chemins le contournent.
+const SCELLES := ["poele", "pompe_main"]
+
+# --- La cuisinière ---
+const CUISINIERE_PORTEE := 2.2     # distance à laquelle on cuisine dessus
+const GAZ_PART := 0.5              # part des cuisinières qui marchent à la bouteille de gaz
+const GAZ_CUISSONS := [6, 14]      # cuissons que donne encore la bouteille, selon la maison
+
+## "gaz" ou "electrique" : fixé par la maison et la partie, le même chez tous.
+static func cooker_kind(building_id: int, graine: int) -> String:
+	return "gaz" if _cooker_draw(building_id, graine).randf() < GAZ_PART else "electrique"
+
+
+## Ce que la bouteille d'une cuisinière à gaz contient au début de la partie, en cuissons.
+static func cooker_bottle(building_id: int, graine: int) -> int:
+	var rng := _cooker_draw(building_id, graine)
+	rng.randf()
+	return rng.randi_range(int(GAZ_CUISSONS[0]), int(GAZ_CUISSONS[1]))
+
+
+static func _cooker_draw(building_id: int, graine: int) -> RandomNumberGenerator:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = graine * 71 + building_id * 1013 + 3
+	return rng
+
+
+## Vrai si elle chauffe : l'électrique tant que le bâtiment a du courant (réseau ou groupe), celle
+## à gaz tant que sa bouteille n'est pas vide — coupure ou pas. "faites" : cuissons déjà tirées.
+static func cooker_works(genre: String, courant: bool, faites: int, bouteille: int) -> bool:
+	return faites < bouteille if genre == "gaz" else courant
+
+
+## Ce qu'on se dit devant une cuisinière qui ne chauffe pas.
+static func cooker_refusal(genre: String) -> String:
+	return "Le brûleur ne s'allume plus : la bouteille de gaz est vide." if genre == "gaz" else "La plaque reste froide : il n'y a pas de courant."
 
 
 # --- L'eau ---

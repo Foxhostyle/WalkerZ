@@ -8,6 +8,7 @@ const Items := preload("res://scripts/items.gd")
 const Layout := preload("res://scripts/layout.gd")
 const Windows := preload("res://scripts/sim/windows.gd")
 const Containers := preload("res://scripts/sim/containers.gd")
+const Grid := preload("res://scripts/grid.gd")
 const Recipes := preload("res://scripts/recipes.gd")
 const Provisions := preload("res://scripts/sim/provisions.gd")
 const Body := preload("res://scripts/sim/body.gd")
@@ -139,7 +140,10 @@ func _window_prompt(id: int) -> String:
 	var w: Dictionary = Windows.get_window(id)
 	var dedans: bool = not w.is_empty() and Net.states.has(Net.my_id()) and Windows.side(w, Net.states[Net.my_id()]["pos"]) < 0.0
 	var gestes := ""
-	if int(s["planches"]) == 0:
+	var ouvrage := Windows.work_prompt(Windows.work(s, Net.inventory)) if dedans else ""
+	if ouvrage != "":
+		gestes = ("[E] Ouvrir    " if s["etat"] == "intacte" and int(s["planches"]) == 0 and Windows.leaning(s) == 0 else "") + ouvrage
+	elif int(s["planches"]) == 0:
 		match s["etat"]:
 			"intacte":
 				gestes = "[E] Ouvrir    [F] Rideau" if dedans else ""
@@ -147,18 +151,9 @@ func _window_prompt(id: int) -> String:
 				gestes = "[E] Fermer    [F] Enjamber"
 			"brisee":
 				gestes = "[E] Dégager le verre    [F] Enjamber" if s["eclats"] else "[F] Enjamber"
-	elif dedans and _a_un_marteau():
-		gestes = "[F] Déclouer une planche"
 	elif dedans and s["etat"] == "intacte":
 		gestes = "[F] Rideau"
 	return Windows.describe(s) + ("    " + gestes if gestes != "" else "")
-
-
-func _a_un_marteau() -> bool:
-	for it: Dictionary in Net.inventory:
-		if it["type"] == "marteau":
-			return true
-	return false
 
 
 func show_target(target: Dictionary, asleep: bool) -> void:
@@ -187,10 +182,15 @@ func show_target(target: Dictionary, asleep: bool) -> void:
 		"door":
 			var d: Dictionary = Net.doors.get(target["id"], {})
 			if not d.is_empty() and float(d["hp"]) > 0.0:
+				var ouvrage := "" if d["open"] else Windows.work_prompt(Windows.work(d, Net.inventory))
 				if int(d["planches"]) > 0 and not d["open"]:
-					text = "Porte barricadée" + ("    [F] Déclouer une planche" if _a_un_marteau() else "")
+					text = "Porte barricadée"
 				else:
 					text = "[E] Fermer la porte" if d["open"] else "[E] Ouvrir la porte"
+				if Windows.leaning(d) > 0:
+					text += ", " + Windows.leaning_words(d)
+				if ouvrage != "":
+					text += "    " + ouvrage
 		"window":
 			text = _window_prompt(int(target["id"]))
 		"furniture":
@@ -206,9 +206,16 @@ func show_target(target: Dictionary, asleep: bool) -> void:
 				"generateur":
 					text = "[E] Générateur"
 				_:
-					var meuble: Dictionary = Layout.store_at(int(target.get("cle", Layout.store_key(int(target["building"]), int(target.get("meuble", -1))))))
+					var cle := int(target.get("cle", Layout.store_key(int(target["building"]), int(target.get("meuble", -1)))))
+					var meuble: Dictionary = Layout.store_at(cle)
 					if not meuble.is_empty():
 						text = Containers.prompt(meuble["genre"])
+					# Une table, un comptoir : ce qu'on tient s'y pose.
+					if int(target.get("meuble", -1)) >= 0:
+						var en_main := not Grid.held(Net.inventory, "main").is_empty() or not Grid.held(Net.inventory, "main2").is_empty()
+						var poser := Containers.top_prompt(Net.furniture_now(cle).get("f", {}), en_main)
+						if poser != "":
+							text = poser if text == "" else text + "    " + poser
 		"actor":
 			var a: Dictionary = Net.actors.get(target["id"], {})
 			if not a.is_empty() and a["mode"] == "dead" and a["kind"] in ["zombie", "civil"]:

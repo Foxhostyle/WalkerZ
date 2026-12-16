@@ -367,6 +367,73 @@ static func distance(f: Dictionary, pos: Vector3) -> float:
 	return Vector2(dx, dz).length()
 
 
+# --- Poser sur un meuble ---
+
+## Les meubles qui ont un dessus où poser quelque chose : la table d'abord, et tout ce qui est
+## à hauteur de main. Ce qu'on y pose reste à vue, se reprend d'un geste, suit le meuble poussé.
+const PLATEAUX := ["table", "comptoir", "bureau", "etabli", "pupitre", "chevet", "placard", "caisse", "cuisiniere"]
+const PLATEAU_HAUT := 1.1     # plus haut, on ne pose plus rien à la main
+const POSE_PAS := 0.1         # pas de la recherche d'une place libre (m)
+const POSE_JEU := 0.01        # deux objets posés ne se touchent pas tout à fait
+
+static func has_top(f: Dictionary) -> bool:
+	if f.is_empty() or f.get("casse", false):
+		return false
+	return PLATEAUX.has(str(f.get("type", ""))) and (f["size"] as Vector3).y <= PLATEAU_HAUT
+
+
+## Vrai si un objet dont le centre est à "pos" repose sur ce meuble.
+static func on_top(f: Dictionary, pos: Vector3) -> bool:
+	var size: Vector3 = f["size"]
+	var c: Vector3 = f["pos"]
+	var haut := c.y + size.y / 2.0
+	return absf(pos.x - c.x) <= size.x / 2.0 and absf(pos.z - c.z) <= size.z / 2.0 and pos.y >= haut - 0.03 and pos.y < haut + 0.6
+
+
+## Où poser sur ce meuble un objet de cette taille, au plus près de l'endroit visé :
+## {pos} (le centre de l'objet posé) ou {refus}. "poses" : ce qui s'y trouve déjà, [[taille, centre]].
+## L'objet ne dépasse pas du plateau et ne chevauche rien ; s'il n'y a pas la place là où l'on
+## vise, il va à la place libre la plus proche.
+static func rest_on(f: Dictionary, vise: Vector3, taille: Vector3, poses: Array) -> Dictionary:
+	var size: Vector3 = f["size"]
+	var c: Vector3 = f["pos"]
+	var jx := (size.x - taille.x) / 2.0
+	var jz := (size.z - taille.z) / 2.0
+	if jx < 0.0 or jz < 0.0:
+		return {"refus": "Ça ne tient pas dessus."}
+	var haut := c.y + size.y / 2.0 + taille.y / 2.0
+	var voulu := Vector2(clampf(vise.x, c.x - jx, c.x + jx), clampf(vise.z, c.z - jz, c.z + jz))
+	# La place visée d'abord, puis une trame régulière sur tout le plateau.
+	var places: Array[Vector2] = [voulu]
+	for i in int(floor(2.0 * jx / POSE_PAS)) + 2:
+		for j in int(floor(2.0 * jz / POSE_PAS)) + 2:
+			places.append(Vector2(minf(c.x - jx + i * POSE_PAS, c.x + jx), minf(c.z - jz + j * POSE_PAS, c.z + jz)))
+	var meilleur := Vector2.ZERO
+	var d_meilleur := INF
+	for p: Vector2 in places:
+		var d := p.distance_squared_to(voulu)
+		if d >= d_meilleur:
+			continue
+		var libre := true
+		for o: Array in poses:
+			var ot: Vector3 = o[0]
+			var op: Vector3 = o[1]
+			if absf(op.x - p.x) < (ot.x + taille.x) / 2.0 + POSE_JEU and absf(op.z - p.y) < (ot.z + taille.z) / 2.0 + POSE_JEU:
+				libre = false
+				break
+		if libre:
+			meilleur = p
+			d_meilleur = d
+	if d_meilleur == INF:
+		return {"refus": "Il n'y a plus de place dessus."}
+	return {"pos": Vector3(meilleur.x, haut, meilleur.y)}
+
+
+## Ce qu'on lit en visant un meuble où l'on peut poser ce qu'on tient.
+static func top_prompt(f: Dictionary, en_main: bool) -> String:
+	return "[F] Poser dessus" if en_main and has_top(f) else ""
+
+
 ## Vrai si on fouille à tâtons : il fait nuit, rien n'éclaire la pièce, ni lampe ni feu.
 static func is_dark(jour: float, courant: bool, lampe: bool, feu: bool) -> bool:
 	return jour < 0.3 and not courant and not lampe and not feu

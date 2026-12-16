@@ -54,7 +54,7 @@ func _initialize() -> void:
 	]
 	tests.append_array(["test_skills_progress", "test_skills_effects", "test_skills_reading", "test_skills_words",
 		"test_mood_panic", "test_mood_gloom", "test_mood_comfort", "test_mood_effects"])
-	tests.append_array(["test_hands_rules", "test_hands_look", "test_boards_aim", "test_navgrid_doors",
+	tests.append_array(["test_hands_rules", "test_hands_look", "test_boards_aim", "test_boards_work", "test_horde_separation", "test_tops_cookers", "test_navgrid_doors",
 		"test_containers_late", "test_containers_cars_corpses", "test_containers_open", "test_lights"])
 	tests.append_array(["test_physique_poids", "test_physique_glisse", "test_physique_porte", "test_physique_morts",
 		"test_physique_lancer", "test_physique_chute", "test_navgrid_meubles", "test_physique_plan"])
@@ -643,8 +643,8 @@ func test_recipes_data() -> bool:
 		if r.has("pose"):
 			ok(Items.TYPES.has(r["pose"]) and Items.TYPES[r["pose"]].has("fixe"), "%s : pose une installation qui existe" % id)
 		ok(r.has("donne") or r.has("pose") or r.has("special"), "%s : sert à quelque chose" % id)
-		ok(["", "feu", "porte", "abri", "courant", "terre"].has(r.get("pres", "")), "%s : condition de lieu connue" % id)
-		ok(["", "bouillir", "barricade", "piles", "filtrer"].has(r.get("special", "")), "%s : cas à part connu" % id)
+		ok(["", "feu", "abri", "courant", "terre"].has(r.get("pres", "")), "%s : condition de lieu connue" % id)
+		ok(["", "bouillir", "piles", "filtrer"].has(r.get("special", "")), "%s : cas à part connu" % id)
 		if r.get("special", "") == "bouillir":
 			ok((r.get("garde", []) as Array).has("casserole_eau"), "%s : on fait bouillir une casserole d'eau" % id)
 		if r.get("special", "") == "piles":
@@ -691,7 +691,7 @@ func test_recipes_find() -> bool:
 	ok(Recipes.find(["tissu", "couteau"], "tailler", Items) == "bandes" and Recipes.find(["tissu"], "tailler", Items) == "bandes_main", "bandes au couteau ou à la main")
 	ok(Recipes.find(["baton", "couteau"], "tailler", Items) == "lance", "bâton + couteau, tailler : la lance")
 	ok(Recipes.find(["baton", "couteau", "ruban"], "tourner", Items) == "lance_couteau", "bâton + couteau + ruban, tourner : la lance à lame")
-	ok(Recipes.find(["planche", "clous", "marteau"], "frapper", Items) == "barricade", "planche + clous + marteau : barricade")
+	ok(Recipes.find(["planche", "clous", "marteau"], "frapper", Items) == "" and not Recipes.RECIPES.has("barricade"), "barricader ne se fait plus à l'établi : la planche se pose, puis se cloue (sim/windows.gd)")
 	ok(Recipes.find(["batte", "clous", "hache"], "frapper", Items) == "batte_cloutee", "le dos de la hache sert de marteau")
 	ok(Recipes.find(["echantillon", "reactif", "notes", "centrifugeuse"], "tourner", Items) == "remede", "le remède")
 	ok(Recipes.find(["echantillon", "reactif", "centrifugeuse"], "tourner", Items) == "", "pas de remède sans les notes")
@@ -758,7 +758,6 @@ func test_recipes_books() -> bool:
 		"cuire_riz": ["cuisine", ["riz", "casserole d'eau"]],
 		"griller_chataignes": ["foret", ["châtaignes", "grillées", "feu", "remuant"]],
 		"collecteur": ["scout", ["bâche", "seau", "corde", "tournant"]],
-		"barricade": ["bricolage", ["porte fermée", "planche", "trois clous", "marteau", "frappe"]],
 		"alarme": ["bricolage", ["deux boîtes", "corde", "enroulant"]],
 		"attelle": ["os", ["attelle", "deux bâtons", "bande de tissu", "en tournant"]],
 		"attelle_lien": ["os", ["corde", "ruban adhésif"]],
@@ -802,7 +801,11 @@ func test_recipes_books() -> bool:
 			ok(texte.contains(mot), "%s : le livre « %s » dit « %s »" % [id, livre, mot])
 	# Les chiffres des livres sont ceux des recettes.
 	ok(float(Recipes.RECIPES["ouvrir_couteau"]["risque"]) == 0.25, "au couteau, on se coupe une fois sur quatre")
-	ok(int(Recipes.RECIPES["batte_cloutee"]["consomme"]["clous"]) == 6 and int(Recipes.RECIPES["barricade"]["consomme"]["clous"]) == 3, "six clous pour la batte, trois pour la porte")
+	ok(int(Recipes.RECIPES["batte_cloutee"]["consomme"]["clous"]) == 6 and Windows.CLOUS_PAR_PLANCHE == 3, "six clous pour la batte, trois par planche")
+	# Barricader n'est plus une recette, mais le livre l'explique toujours, avec les mains qu'il faut.
+	var bricolage: String = (Recipes.LIVRES["bricolage"]["texte"] as String).to_lower()
+	for mot: String in ["porte fermée", "pose-la", "de l'intérieur", "marteau en main", "trois clous", "décloue", "arrache-clou", "un à un"]:
+		ok(bricolage.contains(mot) or (mot == "décloue" and bricolage.contains("déclouer")), "barricader : le livre « bricolage » dit « %s »" % mot)
 	ok(int(Recipes.RECIPES["feu_planches"]["consomme"]["planche"]) == 2 and int(Recipes.RECIPES["feu_batons"]["consomme"]["baton"]) == 2, "deux planches ou deux bâtons pour un feu")
 	ok((Recipes.RECIPES["baton_scie"]["donne"] as Array).size() == 2 and (Recipes.RECIPES["baton_lame"]["donne"] as Array).size() == 1, "deux bâtons à la scie, un seul à la lame")
 	ok((Recipes.RECIPES["bandes"]["donne"] as Array).size() > (Recipes.RECIPES["bandes_main"]["donne"] as Array).size(), "à la main, on tire moins de bandes")
@@ -5556,18 +5559,359 @@ func test_boards_aim() -> bool:
 	ok(Windows.most_aimed(ici, PI, [porte]) == 0, "une seule chose à portée : c'est elle, même de dos")
 	ok(Windows.most_aimed(ici, 0.0, [Vector3(0.6, 0, -1.5), Vector3(-0.2, 0, -1.5)]) == 1, "deux fenêtres devant : celle qui est le plus en face")
 	ok(Windows.most_aimed(Vector3(0, 1.6, 0), 0.0, [porte, fenetre]) == 0, "la hauteur des yeux ne change rien")
-	# Déclouer : la planche revient toujours, les clous pas tous.
-	var rng := _rng(5)
-	var total := 0
-	var vus := {}
-	for i in 400:
-		var n := Windows.nails_back(rng)
-		ok(n >= 0 and n <= Windows.CLOUS_PAR_PLANCHE, "entre zéro et trois clous")
-		vus[n] = true
-		total += n
-	ok(vus.size() == Windows.CLOUS_PAR_PLANCHE + 1, "tous les cas arrivent, de zéro à trois")
-	near(float(total) / 400.0, Windows.CLOUS_PAR_PLANCHE * Windows.CLOU_REDRESSE, 0.2, "en moyenne, la moitié des clous resservent")
 	ok(Windows.BRUIT_DECLOUE < Windows.BRUIT_BRIS, "déclouer fait moins de bruit que briser une vitre")
+	return true
+
+
+## Barricader en deux temps : la planche se pose, puis se cloue, marteau en main ; on la retire
+## clou après clou (sim/windows.gd).
+## Poser sur une table ; la cuisinière des maisons, à gaz ou électrique ; poêles et pompes scellés.
+func test_tops_cookers() -> bool:
+	# --- Le dessus des meubles ---
+	var table := {"type": "table", "size": Vector3(1.6, 0.8, 0.8), "pos": Vector3(10.0, 0.4, 5.0)}
+	ok(Containers.has_top(table) and Containers.has_top({"type": "comptoir", "size": Vector3(2.4, 1.0, 0.7), "pos": Vector3.ZERO}), "on pose sur une table, sur un comptoir")
+	ok(not Containers.has_top({"type": "etagere", "size": Vector3(2.0, 1.8, 0.4), "pos": Vector3.ZERO}) and not Containers.has_top({"type": "lit", "size": Vector3(0.9, 0.5, 2.0), "pos": Vector3.ZERO}), "pas sur une étagère haute, pas sur un lit")
+	var cassee := table.duplicate()
+	cassee["casse"] = true
+	ok(not Containers.has_top(cassee) and not Containers.has_top({}), "pas sur une table brisée")
+	ok(_mots_seuls(Containers.top_prompt(table, true).replace("[F]", "")) and Containers.top_prompt(table, false) == "" and Containers.top_prompt(cassee, true) == "", "l'invite : seulement avec quelque chose en main, devant un meuble entier")
+	var livre: Vector3 = Items.TYPES["livre"]["taille"]
+	var p: Dictionary = Containers.rest_on(table, Vector3(10.2, 0.8, 5.1), livre, [])
+	ok(p.has("pos") and absf((p["pos"] as Vector3).x - (10.2)) < 0.001 and absf((p["pos"] as Vector3).z - (5.1)) < 0.001, "l'objet se pose là où l'on vise")
+	ok(absf((p["pos"] as Vector3).y - (0.8 + livre.y / 2.0)) < 0.001 and Containers.on_top(table, p["pos"]), "il repose sur le plateau, pas dedans")
+	ok(not Containers.on_top(table, Vector3(10.2, livre.y / 2.0, 5.1)) and not Containers.on_top(table, Vector3(12.0, 0.85, 5.0)), "ce qui est par terre ou à côté n'est pas dessus")
+	p = Containers.rest_on(table, Vector3(14.0, 0.8, 9.0), livre, [])
+	ok(p.has("pos") and (p["pos"] as Vector3).x + livre.x / 2.0 <= 10.8 + 0.0001 and (p["pos"] as Vector3).z + livre.z / 2.0 <= 5.4 + 0.0001, "visé trop loin : il reste sur le plateau, sans dépasser")
+	# On remplit la table en visant toujours le même point : chaque objet trouve sa place à côté.
+	var poses := []
+	var refus := ""
+	for i in 200:
+		var q: Dictionary = Containers.rest_on(table, Vector3(10.0, 0.8, 5.0), livre, poses)
+		if q.has("refus"):
+			refus = q["refus"]
+			break
+		poses.append([livre, q["pos"]])
+	var chevauche := 0
+	var dehors := 0
+	var loin := 0.0
+	for i in poses.size():
+		var a: Vector3 = poses[i][1]
+		dehors += 0 if Containers.on_top(table, a) and absf(a.x - 10.0) + livre.x / 2.0 <= 0.8001 and absf(a.z - 5.0) + livre.z / 2.0 <= 0.4001 else 1
+		if i > 0:
+			loin = maxf(loin, Vector2(a.x - 10.0, a.z - 5.0).length() - Vector2((poses[i - 1][1] as Vector3).x - 10.0, (poses[i - 1][1] as Vector3).z - 5.0).length())
+		for j in i:
+			var b: Vector3 = poses[j][1]
+			chevauche += 1 if absf(a.x - b.x) < livre.x and absf(a.z - b.z) < livre.z else 0
+	var au_mieux := int(1.6 / livre.x) * int(0.8 / livre.z)
+	ok(poses.size() >= maxi(2, au_mieux / 2) and poses.size() <= au_mieux, "une table porte plusieurs objets (%d livres, %d au mieux)" % [poses.size(), au_mieux])
+	ok(chevauche == 0 and dehors == 0, "aucun ne chevauche un autre ni ne dépasse (%d, %d)" % [chevauche, dehors])
+	ok(loin > -0.11, "chacun va à la place libre la plus proche du point visé")
+	ok(refus != "" and _mots_seuls(refus), "table pleine : un refus en mots")
+	var trop: Dictionary = Containers.rest_on(table, table["pos"], Items.TYPES["planche"]["taille"], [])
+	var chevet := {"type": "chevet", "size": Vector3(0.5, 0.5, 0.4), "pos": Vector3.ZERO}
+	ok(Containers.rest_on(chevet, Vector3.ZERO, Items.TYPES["planche"]["taille"], []).has("refus") and _mots_seuls(Containers.rest_on(chevet, Vector3.ZERO, Items.TYPES["planche"]["taille"], [])["refus"]), "une planche ne tient pas sur une table de chevet")
+	ok(trop.has("pos") == ((Items.TYPES["planche"]["taille"] as Vector3).x <= 1.6 and (Items.TYPES["planche"]["taille"] as Vector3).z <= 0.8), "elle tient sur la table si le plateau est assez grand")
+
+	# --- La cuisinière : une par maison, ajoutée sans rien déplacer ---
+	var maisons := 0
+	var sans := 0
+	var mal_placees := 0
+	var gaz := 0
+	for b: Dictionary in Layout.buildings():
+		if b["kind"] != "maison":
+			continue
+		maisons += 1
+		var meubles := Layout.furniture(b)
+		var dernier: Dictionary = meubles[meubles.size() - 1]
+		if Containers.genre(dernier) != "cuisiniere" or not dernier.get("tard", false):
+			sans += 1
+			continue
+		gaz += 1 if Provisions.cooker_kind(int(b["id"]), 7) == "gaz" else 0
+		var dp: Vector3 = dernier["pos"]
+		var ds: Vector3 = dernier["size"]
+		if not Layout.inside(b, dp, -0.3):
+			mal_placees += 1
+		for i in meubles.size() - 1:
+			var fp: Vector3 = meubles[i]["pos"]
+			var fs: Vector3 = meubles[i]["size"]
+			if absf(dp.x - fp.x) < (ds.x + fs.x) / 2.0 and absf(dp.z - fp.z) < (ds.z + fs.z) / 2.0:
+				mal_placees += 1
+		for k in 6:
+			if Containers.distance(dernier, Layout.standing_spot(b, k)) < 0.3:
+				mal_placees += 1
+	ok(maisons > 50 and sans == 0, "chaque maison a sa cuisinière, dernier meuble de la liste (%d maisons, %d sans)" % [maisons, sans])
+	ok(mal_placees == 0, "aucune dans un mur, dans un meuble ou là où l'on se tient (%d)" % mal_placees)
+	ok(gaz > maisons * 0.3 and gaz < maisons * 0.7, "à peu près une sur deux est à gaz (%d sur %d)" % [gaz, maisons])
+	ok(Provisions.cooker_kind(12, 7) == Provisions.cooker_kind(12, 7) and Provisions.cooker_bottle(12, 7) == Provisions.cooker_bottle(12, 7), "le genre et la bouteille : les mêmes à chaque fois")
+	var bouteilles_ok := true
+	for id in 200:
+		var n := Provisions.cooker_bottle(id, 3)
+		bouteilles_ok = bouteilles_ok and n >= int(Provisions.GAZ_CUISSONS[0]) and n <= int(Provisions.GAZ_CUISSONS[1])
+	ok(bouteilles_ok, "une bouteille donne de six à quatorze cuissons")
+	ok(Provisions.cooker_works("electrique", true, 0, 0) and not Provisions.cooker_works("electrique", false, 0, 99), "l'électrique : tant qu'il y a du courant, et seulement")
+	ok(Provisions.cooker_works("gaz", false, 0, 8) and Provisions.cooker_works("gaz", false, 7, 8) and not Provisions.cooker_works("gaz", true, 8, 8), "le gaz : sans courant, jusqu'à la dernière cuisson de la bouteille")
+	ok(_mots_seuls(Provisions.cooker_refusal("gaz")) and _mots_seuls(Provisions.cooker_refusal("electrique")) and Provisions.cooker_refusal("gaz") != Provisions.cooker_refusal("electrique"), "elle ne chauffe pas : on dit pourquoi, en mots")
+	# Le four : rempli par un tirage à part, rien d'autre que des casseroles et des allumettes.
+	var butin := Layout.initial_loot(7)
+	var fours := 0
+	var autres := 0
+	for b: Dictionary in Layout.buildings():
+		var meubles := Layout.furniture(b)
+		for i in meubles.size():
+			if not meubles[i].get("tard", false):
+				continue
+			for e: Dictionary in (butin["meubles"] as Dictionary).get(Layout.store_key(int(b["id"]), i), []):
+				fours += 1
+				autres += 0 if e["type"] in ["casserole", "allumettes"] else 1
+				autres += 1 if int(b["id"]) == Layout.PLAYER_HOME else 0
+	ok(fours > 5 and autres == 0, "dans les fours : quelques casseroles et allumettes (%d), rien chez soi" % fours)
+
+	# --- Poêles et pompes : scellés, à une place où l'on ne se tient pas ---
+	ok(Provisions.SCELLES.has("poele") and Provisions.SCELLES.has("pompe_main") and not Provisions.SCELLES.has("feu"), "un poêle, une pompe ne se traversent pas ; un feu de camp, si")
+	var poeles := 0
+	var genes := 0
+	for b: Dictionary in Layout.buildings():
+		if not Provisions.has_stove(b):
+			continue
+		poeles += 1
+		var sp := Provisions.stove_spot(b)
+		genes += 0 if Layout.inside(b, sp, -0.4) else 1
+		for k in 6:
+			genes += 1 if Layout.standing_spot(b, k).distance_to(sp) < 0.6 else 0
+		for f: Dictionary in Layout.furniture(b):
+			genes += 1 if Containers.distance(f, sp) < 0.3 else 0
+		var porte := Layout.doorstep(b, -0.6)
+		genes += 1 if porte.distance_to(sp) < 1.0 else 0
+	ok(poeles >= 10 and genes == 0, "aucun poêle sur une place debout, dans un meuble ou devant la porte (%d poêles, %d gênés)" % [poeles, genes])
+	return true
+
+
+func test_boards_work() -> bool:
+	var rng := _rng(5)
+	var tient := func(types: Array) -> Array:
+		var inv := []
+		for i in types.size():
+			inv.append({"uid": i, "type": types[i], "slot": ["main", "main2"][i], "etat": {}})
+		return inv
+	var poches := func(inv: Array, types: Array) -> Array:
+		for i in types.size():
+			inv.append({"uid": 10 + i, "type": types[i], "slot": "poche", "dans": Grid.PANTALON, "poche": 0, "x": i, "y": 0, "rot": false, "etat": {}})
+		return inv
+	# Les mains : une planche les prend toutes les deux, le marteau n'y tient pas avec elle.
+	ok(Items.two_handed("planche") and Grid.hand_error(tient.call(["planche"]), "marteau", "main2") != "", "planche en main : pas de place pour le marteau")
+	for porte: bool in [true, false]:
+		var s: Dictionary = {"open": false, "hp": 60.0, "planches": 0} if porte else Windows.default_state()
+		var nom := "porte" if porte else "fenêtre"
+		ok(Windows.leaning(s) == 0 and Windows.can_lean(s) and Windows.leaning_words(s) == "", "%s nue : rien de posé, de la place" % nom)
+		ok(Windows.work(s, tient.call([])) == "" and Windows.work(s, tient.call(["marteau"])) == "", "%s nue, sans planche : rien à faire" % nom)
+		ok(Windows.work(s, poches.call([], ["planche", "marteau"])) == "", "%s : ce qui est rangé ne compte pas, il faut tenir" % nom)
+		ok(Windows.work(s, tient.call(["planche"])) == "poser", "%s : planche en main, on la pose" % nom)
+		ok(Windows.drive_nail(s, rng) == "", "%s : sans planche posée, le marteau ne cloue rien" % nom)
+		ok(Windows.lean(s) and Windows.leaning(s) == 1 and int(s["planches"]) == 0, "%s : la planche est posée, pas clouée" % nom)
+		ok(Windows.leaning_words(s).contains("posée"), "%s : ça se lit" % nom)
+		if not porte:
+			ok(not Windows.passable(s) and not Windows.blocks_sight(s) and Windows.describe(s).contains("posée"), "une planche posée ne bouche pas la vue, et l'invite le dit")
+			var ouverte := Windows.default_state()
+			ouverte["etat"] = "ouverte"
+			Windows.lean(ouverte)
+			ok(Windows.passable(ouverte), "posée devant une fenêtre ouverte, elle n'arrête personne")
+		ok(Windows.work(s, tient.call([])) == "reprendre" and Windows.work(s, tient.call(["batte"])) == "reprendre", "%s : sans marteau en main, on ne peut que la reprendre" % nom)
+		ok(Windows.work(s, poches.call(tient.call([]), ["marteau"])) == "reprendre", "%s : marteau en poche, on ne cloue pas" % nom)
+		ok(Windows.work(s, tient.call(["marteau"])) == "clouer" and Windows.work(s, tient.call(["lampe", "marteau"])) == "clouer", "%s : marteau dans une main ou l'autre, on cloue" % nom)
+		ok(Windows.work(s, tient.call(["hache"])) == "clouer", "%s : le dos de la hache cloue aussi" % nom)
+		# Trois clous, sans en tordre un (adresse 0 : la main parfaite).
+		ok(Windows.drive_nail(s, rng, 0.0) == "clou" and Windows.drive_nail(s, rng, 0.0) == "clou", "%s : deux clous, elle ne tient pas encore" % nom)
+		ok(int(s["planches"]) == 0 and Windows.leaning(s) == 1 and int(s["clous"]) == 2, "%s : toujours posée" % nom)
+		ok(Windows.drive_nail(s, rng, 0.0) == "fixee", "%s : au troisième, elle est clouée" % nom)
+		ok(int(s["planches"]) == 1 and Windows.leaning(s) == 0 and int(s["clous"]) == 0, "%s : une planche clouée, plus rien de posé" % nom)
+		# Reprendre une planche à demi clouée : les clous déjà enfoncés sont perdus.
+		Windows.lean(s)
+		Windows.drive_nail(s, rng, 0.0)
+		ok(Windows.take_back(s) and Windows.leaning(s) == 0 and int(s["clous"]) == 0 and int(s["planches"]) == 1, "%s : la planche reprise, le clou perdu, l'autre tient" % nom)
+		ok(not Windows.take_back(s), "%s : rien de posé, rien à reprendre" % nom)
+		# Jamais plus de trois, posées et clouées réunies.
+		ok(Windows.lean(s) and Windows.lean(s) and not Windows.lean(s) and not Windows.can_lean(s), "%s : une clouée et deux posées, pas une de plus" % nom)
+		ok(Windows.work(s, tient.call(["planche"])) == "reprendre", "%s pleine : la planche en main ne se pose plus" % nom)
+		ok(Windows.leaning_words(s).contains("des planches"), "%s : au pluriel" % nom)
+		ok(Windows.drop_leaning(s) == 2 and Windows.leaning(s) == 0 and int(s["planches"]) == 1, "%s : ce qui n'est que posé tombe, ce qui est cloué reste" % nom)
+		# Arracher : il faut l'outil en main, clou après clou.
+		ok(Windows.work(s, tient.call([])) == "" and Windows.work(s, tient.call(["batte"])) == "" and Windows.work(s, tient.call(["hache"])) == "", "%s : sans arrache-clou en main, rien" % nom)
+		ok(Windows.work(s, poches.call(tient.call([]), ["marteau"])) == "", "%s : marteau en poche, rien non plus" % nom)
+		ok(Windows.work(s, tient.call(["marteau"])) == "arracher", "%s : marteau en main, on arrache" % nom)
+		var r1 := Windows.pull_nail(s, rng)
+		var r2 := Windows.pull_nail(s, rng)
+		ok(not r1["vient"] and not r2["vient"] and int(s["planches"]) == 1 and int(s["arrache"]) == 2, "%s : deux clous arrachés, elle tient encore" % nom)
+		ok(Windows.pull_nail(s, rng)["vient"] and int(s["planches"]) == 0 and int(s["arrache"]) == 0, "%s : au troisième, la planche vient" % nom)
+		ok(Windows.pull_nail(s, rng).is_empty(), "%s : plus rien à arracher" % nom)
+	# Une ancienne sauvegarde ne connaît pas ces valeurs : tout se lit comme « rien de posé ».
+	var vieille := {"open": false, "hp": 60.0, "planches": 2}
+	ok(Windows.leaning(vieille) == 0 and Windows.can_lean(vieille) and Windows.work(vieille, tient.call(["marteau"])) == "arracher", "porte d'une ancienne sauvegarde : deux planches clouées, rien de posé")
+	ok(not Windows.pull_nail(vieille, rng)["vient"] and int(vieille["planches"]) == 2, "… et elle se décloue comme une autre")
+	# Les clous : un débutant en tord, une main sûre presque pas ; un clou arraché sur deux ressert.
+	var tordus := 0
+	var tordus_expert := 0
+	var droits := 0
+	for i in 2000:
+		var s := Windows.default_state()
+		Windows.lean(s)
+		tordus += 1 if Windows.drive_nail(s, rng, 1.0) == "tordu" else 0
+		tordus_expert += 1 if Windows.drive_nail(s, rng, 0.5) == "tordu" else 0
+		var c := {"open": false, "hp": 60.0, "planches": 1}
+		droits += 1 if Windows.pull_nail(c, rng)["droit"] else 0
+	near(float(tordus) / 2000.0, Windows.CLOU_TORDU, 0.03, "un débutant tord un clou de temps en temps")
+	near(float(tordus_expert) / 2000.0, Windows.CLOU_TORDU * 0.5, 0.03, "une main sûre, deux fois moins")
+	near(float(droits) / 2000.0, Windows.CLOU_REDRESSE, 0.04, "un clou arraché sur deux ressert")
+	# Le temps et le bruit.
+	near(Windows.nail_delay(), Windows.CLOU_DELAI, 0.001, "un coup de marteau toutes les 0,9 s")
+	ok(Windows.nail_delay(0.6) < Windows.nail_delay() and Windows.nail_delay(1.4) > Windows.nail_delay(), "plus vite pour qui a la main, plus lent pour un maladroit")
+	ok(Windows.nail_delay(0.0) >= Windows.CLOU_DELAI * 0.5 and Windows.nail_delay(9.0) <= Windows.CLOU_DELAI * 1.6, "… dans des bornes")
+	ok(Windows.pries("marteau") and not Windows.pries("hache") and not Windows.pries("batte") and not Windows.pries("couteau"), "seul le marteau arrache les clous")
+	ok(Windows.pry_delay("marteau") > Windows.nail_delay(), "arracher un clou est plus long que l'enfoncer")
+	ok(Windows.pry_delay("marteau") * Windows.CLOUS_PAR_PLANCHE >= 3.0, "retirer une planche prend du temps (%.1f s au moins)" % (Windows.pry_delay("marteau") * (Windows.CLOUS_PAR_PLANCHE - 1)))
+	ok(Windows.BRUIT_CLOU > Windows.BRUIT_DECLOUE and Windows.BRUIT_DECLOUE > Windows.BRUIT_POSE and Windows.BRUIT_POSE > 0.0, "clouer s'entend plus loin qu'arracher, et poser à peine")
+	for geste: String in ["poser", "clouer", "reprendre", "arracher"]:
+		ok(Windows.work_prompt(geste).begins_with("[F] ") and _mots_seuls(Windows.work_prompt(geste)), "%s : l'invite le dit sans chiffre" % geste)
+	ok(Windows.work_prompt("") == "", "rien à faire : rien à lire")
+	return true
+
+
+# --- Les morts ne se marchent pas dessus (sim/horde.gd) ---
+
+func _fiche_mort(id: int, pos: Vector3, mode := "chase") -> Dictionary:
+	return {"id": id, "kind": "zombie", "mode": mode, "pos": pos}
+
+
+## Plus petite distance entre deux fiches.
+func _plus_proches(fiches: Array) -> float:
+	var dmin := INF
+	for i in fiches.size():
+		for j in range(i + 1, fiches.size()):
+			dmin = minf(dmin, _flat_distance(fiches[i]["pos"], fiches[j]["pos"]))
+	return dmin
+
+
+func test_horde_separation() -> bool:
+	var a := _fiche_mort(1, Vector3(10, 0, 5))
+	ok(Horde.separation(a, []) == Vector3.ZERO and Horde.separation(a, [a]) == Vector3.ZERO, "seul, rien ne le pousse (lui-même ne compte pas)")
+	var loin := _fiche_mort(2, Vector3(10.0 + Horde.ECART + 0.01, 0, 5))
+	ok(Horde.separation(a, [a, loin]) == Vector3.ZERO, "un voisin à plus d'une largeur de corps ne gêne pas")
+	# À deux : poussées égales et opposées, le long de la ligne qui les joint, plus fortes de près.
+	var b := _fiche_mort(2, Vector3(10.3, 0, 5))
+	var pa := Horde.separation(a, [a, b])
+	var pb := Horde.separation(b, [a, b])
+	ok(pa.x < 0.0 and pb.x > 0.0 and is_zero_approx(pa.z) and is_zero_approx(pa.y), "chacun est poussé à l'opposé de l'autre, au sol")
+	ok((pa + pb).length() < 0.0001, "action et réaction s'annulent")
+	near(pa.length(), 1.0 - 0.3 / Horde.ECART, 0.001, "la poussée vaut ce qu'il manque d'écart")
+	b["pos"] = Vector3(10.6, 0, 5)
+	ok(Horde.separation(a, [a, b]).length() < pa.length(), "plus loin, elle pousse moins")
+	# Exactement au même endroit : ils partent quand même, chacun de son côté.
+	b["pos"] = Vector3(10, 0, 5)
+	pa = Horde.separation(a, [a, b])
+	pb = Horde.separation(b, [a, b])
+	near(pa.length(), 1.0, 0.001, "l'un sur l'autre : poussée entière")
+	ok((pa + pb).length() < 0.0001 and pa == Horde.separation(a, [b, a]), "… opposée pour l'autre, et toujours la même (rien n'est tiré au sort)")
+	# Ceux qui gisent ou enjambent une fenêtre ne gênent pas ; un rampant, si.
+	for mode: String in ["dead", "down", "climb"]:
+		b["mode"] = mode
+		ok(Horde.separation(a, [a, b]) == Vector3.ZERO, "un mort « %s » ne pousse personne" % mode)
+	for mode: String in ["idle", "walk", "chase", "attack", "stagger"]:
+		b["mode"] = mode
+		ok(Horde.separation(a, [a, b]) != Vector3.ZERO, "un mort « %s » tient sa place" % mode)
+	# Cerné, la poussée reste bornée ; au milieu d'un cercle, elle s'annule.
+	var cercle := [a]
+	for k in 8:
+		cercle.append(_fiche_mort(10 + k, Vector3(10.0 + cos(TAU * k / 8.0) * 0.3, 0, 5.0 + sin(TAU * k / 8.0) * 0.3)))
+	ok(Horde.separation(a, cercle) == Vector3.ZERO, "cerné de tous côtés à égale distance : il ne sait où aller, il reste")
+	var tas := [a]
+	for k in 8:
+		tas.append(_fiche_mort(10 + k, Vector3(10.1 + 0.01 * k, 0, 5.0)))
+	near(Horde.separation(a, tas).length(), 1.0, 0.001, "huit du même côté : la poussée ne dépasse jamais 1")
+	ok(Horde.separation(a, tas).x < 0.0, "… et l'éloigne du tas")
+
+	# Serré, on ne marche pas à travers celui qui est devant ; on peut toujours s'en écarter ou le longer.
+	var devant := Vector3(-1, 0, 0) * 0.8      # un voisin collé devant, côté +x : la poussée va vers -x
+	var elan := Vector3(1.9, 0, 0)
+	var un := func(p: Vector3) -> PackedVector3Array: return PackedVector3Array([p])
+	ok(Horde.jostle(elan, PackedVector3Array()) == elan, "personne ne le gêne : il marche comme il veut")
+	ok(Horde.jostle(elan, un.call(devant)).x < 0.0, "collé à celui de devant, il n'avance plus vers lui : il recule")
+	near(Horde.jostle(Vector3(0, 0, 1.9), un.call(devant)).z, 1.9, 0.001, "il peut le longer de côté sans rien perdre")
+	near(Horde.jostle(Vector3(-1.9, 0, 0), un.call(devant)).x, -1.9 - 0.8 * Horde.POUSSEE, 0.001, "s'en écarter n'est jamais freiné")
+	ok(Horde.jostle(elan, un.call(devant * 0.1)).x > 0.0 and Horde.jostle(elan, un.call(devant * 0.1)).x < elan.x, "à peine frôlé, il avance encore, moins vite")
+	near(Horde.jostle(Vector3(4.4, 0, 0), un.call(devant * 0.5)).x, -0.4 * Horde.POUSSEE, 0.001, "même un mort qui court est arrêté net par celui qu'il serre")
+	# Pris entre deux : les poussées s'annulent, mais il ne traverse ni l'un ni l'autre.
+	var sandwich := PackedVector3Array([Vector3(-0.6, 0, 0), Vector3(0.6, 0, 0)])
+	ok(Horde._sum(sandwich) == Vector3.ZERO, "pris entre deux, rien ne le pousse")
+	ok(is_zero_approx(Horde.jostle(elan, sandwich).x) and is_zero_approx(Horde.jostle(-elan, sandwich).x), "… et il ne passe à travers ni celui de devant ni celui de derrière")
+	near(Horde.jostle(Vector3(0, 0, 1.9), sandwich).z, 1.9, 0.001, "… mais peut sortir du rang par le côté")
+	ok(Horde.press(a, [a, _fiche_mort(2, Vector3(10.3, 0, 5)), _fiche_mort(3, Vector3(10, 0, 5.3)), _fiche_mort(4, Vector3(20, 0, 5))]).size() == 2, "press : une poussée par voisin trop proche, rien pour les autres")
+
+	# Douze morts au même point : en trois secondes ils se sont écartés, sans se disperser.
+	var groupe := []
+	for i in 12:
+		groupe.append(_fiche_mort(100 + i, Vector3(50, 0, 0)))
+	var dt := Horde.ECART_CADENCE
+	for pas in 30:
+		var pousses := []
+		for f: Dictionary in groupe:
+			pousses.append(Horde.jostle(Vector3.ZERO, Horde.press(f, groupe)))
+		for i in groupe.size():
+			groupe[i]["pos"] = (groupe[i]["pos"] as Vector3) + (pousses[i] as Vector3) * dt
+	var dmin := _plus_proches(groupe)
+	ok(dmin > Horde.ECART * 0.6, "douze morts partis du même point ne se superposent plus (au plus près : %.2f m)" % dmin)
+	var etale := 0.0
+	for f: Dictionary in groupe:
+		etale = maxf(etale, _flat_distance(f["pos"], Vector3(50, 0, 0)))
+	ok(etale < 3.0, "… et restent groupés (le plus loin à %.1f m)" % etale)
+
+	# Devant une porte : dix morts veulent tous le même point, un mur leur barre la route.
+	# Ils s'entassent en demi-cercle devant elle au lieu de se fondre en un seul.
+	var porte := Vector3(0, 0, 0)
+	var foule := []
+	var rng := _rng(3)
+	for i in 10:
+		foule.append(_fiche_mort(200 + i, Vector3(rng.randf_range(-3.0, 3.0), 0, rng.randf_range(4.0, 9.0))))
+	var pas_dt := 1.0 / 60.0
+	var pousses := []
+	pousses.resize(foule.size())
+	pousses.fill(Vector3.ZERO)
+	for pas in 60 * 12:
+		if pas % 6 == 0:
+			for i in foule.size():
+				pousses[i] = Horde.press(foule[i], foule)
+		for i in foule.size():
+			var p: Vector3 = foule[i]["pos"]
+			var vers := Vector3(porte.x - p.x, 0, porte.z - p.z)
+			var marche := vers.normalized() * Horde.SHAMBLE_SPEED if vers.length() > 0.5 else Vector3.ZERO
+			p += Horde.jostle(marche, pousses[i]) * pas_dt
+			p.z = maxf(p.z, 0.3)    # le mur de façade
+			foule[i]["pos"] = p
+	dmin = _plus_proches(foule)
+	var loin_max := 0.0
+	var colles := 0
+	for f: Dictionary in foule:
+		var d := _flat_distance(f["pos"], porte)
+		loin_max = maxf(loin_max, d)
+		colles += 1 if d < 1.2 else 0
+	ok(dmin > 0.4, "devant la porte, aucun ne se confond avec un autre (au plus près : %.2f m)" % dmin)
+	ok(loin_max < 2.6, "ils s'entassent contre elle (le dernier à %.1f m)" % loin_max)
+	ok(colles >= 2 and colles < 10, "quelques-uns au contact, les autres derrière (%d au contact)" % colles)
+
+	# Le coût : soixante-dix morts dans la même case de la grille, chacun compare aux soixante-neuf autres.
+	var pop := _empty_pop(4)
+	for i in 70:
+		pop.spawn_zombie(Vector3(600.0 + pop.rng.randf_range(0.0, 4.0), 0.0, pop.rng.randf_range(0.0, 4.0)), 30.0 * Clock.HOUR, "traine")
+	var grille: Dictionary = Horde.build_grid(pop.actors)
+	var t0 := Time.get_ticks_usec()
+	var pousses_70 := 0
+	for id in pop.actors:
+		var f: Dictionary = pop.actors[id]
+		var voisins: Array = Horde.grid_near(grille, "zombie", f["pos"], Horde.ECART)
+		if Horde.jostle(Vector3(1.9, 0, 0), Horde.press(f, voisins)) != Vector3(1.9, 0, 0):
+			pousses_70 += 1
+	var micro := float(Time.get_ticks_usec() - t0)
+	print("UNIT separation : %.0f µs pour 70 morts serrés, soit %.2f ms par seconde de jeu réel à %d calculs par seconde" % [micro, micro / 1000.0 / Horde.ECART_CADENCE, int(1.0 / Horde.ECART_CADENCE)])
+	ok(pousses_70 >= 60, "soixante-dix dans quatre mètres sur quatre : presque tous se poussent (%d sur 70)" % pousses_70)
+	ok(micro < 20000.0, "un tour de calcul pour soixante-dix corps tient en bien moins d'une image (%.1f ms)" % (micro / 1000.0))
 	return true
 
 

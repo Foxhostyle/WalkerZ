@@ -25,6 +25,7 @@ const PRES := 14.0             # distance à laquelle on remarque ce que fait un
 var srv: Node                     # l'hôte (server.gd)
 var reservoirs: Dictionary = {}   # voiture -> unités d'essence qui lui restent (absente : intacte)
 var souches: Dictionary = {}      # souche -> heure à partir de laquelle elle redonnera du bois
+var cuissons: Dictionary = {}     # bâtiment -> cuissons tirées de la bouteille de sa cuisinière à gaz
 var _taches: Dictionary = {}      # id réseau -> {quoi, reste, pos…} : ce qui demande d'attendre sur place
 var _bruit := 0.0
 var _poeles: Array = []           # numéros des bâtiments dont le poêle brûle
@@ -35,12 +36,13 @@ func _init(serveur: Node) -> void:
 
 
 func save_data() -> Dictionary:
-	return {"reservoirs": reservoirs, "souches": souches}
+	return {"reservoirs": reservoirs, "souches": souches, "cuissons": cuissons}
 
 
 func load_data(data: Dictionary) -> void:
 	reservoirs = data.get("reservoirs", {})
 	souches = data.get("souches", {})
+	cuissons = data.get("cuissons", {})    # absent d'une partie d'avant : toutes les bouteilles sont pleines
 	_taches = {}
 
 
@@ -50,6 +52,7 @@ func ensure_fixtures(neuf := false) -> void:
 	if neuf:
 		reservoirs = {}
 		souches = {}
+		cuissons = {}
 		_taches = {}
 	var a := {}
 	for id in srv.items:
@@ -170,20 +173,49 @@ func indoor_air(building_id: int, air: float) -> float:
 	return air + 4.0
 
 
-## Vrai s'il y a là de quoi cuire sans feu de camp : un poêle qui brûle, ou une cuisinière dans
-## un bâtiment qui a du courant.
-func heat_near(pos: Vector3) -> bool:
+## Vrai s'il y a là de quoi cuire sans feu de camp : un poêle qui brûle, ou une cuisinière qui
+## marche. L'électrique chauffe tant que le bâtiment a du courant ; celle à gaz ne s'allume que
+## le temps d'une cuisson ("cuire"), tant que sa bouteille n'est pas vide.
+func heat_near(pos: Vector3, cuire := false) -> bool:
+	if _stove_near(pos):
+		return true
+	var c := cooker_near(pos)
+	return not c.is_empty() and c["marche"] and (cuire or c["genre"] == "electrique")
+
+
+func _stove_near(pos: Vector3) -> bool:
 	for id in srv.items:
 		var def: Dictionary = srv.items[id]
 		if def["type"] == "poele" and float(def["etat"].get("q", 0.0)) > 0.0 and (def["pos"] as Vector3).distance_to(pos) < 3.5:
 			return true
-	var b := Layout.building_at(pos)
-	if b.is_empty() or not has_power(int(b["id"])):
-		return false
-	for f: Dictionary in Layout.furniture(b):
-		if Containers.genre(f) == "cuisiniere" and Containers.distance(f, pos) < 2.2:
-			return true
 	return false
+
+
+## La cuisinière à portée de main : {} ou {b, genre ("gaz", "electrique"), marche}.
+func cooker_near(pos: Vector3) -> Dictionary:
+	var b := Layout.building_at(pos)
+	if b.is_empty() or srv.ruins.has(int(b["id"])):
+		return {}
+	var id := int(b["id"])
+	for f: Dictionary in Layout.furniture(b):
+		if Containers.genre(f) == "cuisiniere" and Containers.distance(f, pos) < Provisions.CUISINIERE_PORTEE:
+			var genre := Provisions.cooker_kind(id, srv.graine)
+			return {"b": id, "genre": genre, "marche": Provisions.cooker_works(genre, has_power(id), int(cuissons.get(id, 0)), Provisions.cooker_bottle(id, srv.graine))}
+	return {}
+
+
+## Ce qu'on se dit quand rien ne chauffe : la raison, si l'on est devant une cuisinière.
+func cooker_refusal(pos: Vector3) -> String:
+	var c := cooker_near(pos)
+	return "" if c.is_empty() or c["marche"] else Provisions.cooker_refusal(c["genre"])
+
+
+## Une cuisson vient d'être faite ici : si c'est le gaz qui a chauffé, la bouteille baisse.
+func cooked(pos: Vector3, autre_feu: bool) -> void:
+	var c := cooker_near(pos)
+	if autre_feu or _stove_near(pos) or c.is_empty() or c["genre"] != "gaz" or not c["marche"]:
+		return
+	cuissons[int(c["b"])] = int(cuissons.get(int(c["b"]), 0)) + 1
 
 
 func _indoors(pos: Vector3) -> bool:

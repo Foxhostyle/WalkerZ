@@ -46,7 +46,12 @@ La vallée fait un peu plus de deux kilomètres de long et 240 mètres de large,
 - **Le bruit et la vue.** Courir, frapper, scier, clouer, tousser, un chien qui aboie : tout s'entend de plus ou moins loin. La nuit et dans le brouillard les morts voient moins loin, mais une lampe allumée se voit de très loin. S'accroupir rend discret.
 - **Les morts.** Ils ne se ressemblent pas : la plupart traînent, quelques-uns sont vifs les premières heures, d'autres rampent ; plus ou moins solides, plus ou moins sourds. Ils se dégradent en quatre jours (plus lents, sens émoussés, plus fragiles). Un coup à la tête vaut presque deux coups au torse ; les coups aux jambes finissent par le faire ramper ; abattu autrement qu'à la tête, il peut n'être que sonné et se relever. Les corps restent au sol.
 - **Les groupes.** Un mort qui s'excite entraîne ses voisins. Sans proie, ils se resserrent et dérivent le long de la route. Un grand bruit (explosion, générateur, vitre, cri, chien) les déplace de loin, même là où aucun joueur ne regarde. Un mort qui a perdu sa proie va là où il l'a vue en dernier, puis cherche. À plusieurs, ils enfoncent une porte plus vite.
-- **Les portes.** On les ferme, les morts les enfoncent, des planches clouées les font tenir plus longtemps. La planche va à la porte ou à la fenêtre qu'on regarde ; un marteau la décloue (on récupère la planche, pas toujours les clous). Un mort préfère une porte ouverte ou une fenêtre brisée à une porte solide.
+- **Les portes.** On les ferme, les morts les enfoncent, des planches clouées les font tenir plus longtemps.
+- **Barricader.** Une planche se pose d'abord contre la porte fermée ou la fenêtre : elle ne tient pas encore, se reprend à la main et tombe si l'on ouvre la porte. Puis, marteau en main et clous sur soi, on cloue : trois clous par planche, un coup après l'autre (plus vite avec la pratique), chaque coup s'entend de la rue ; un débutant tord parfois un clou. Trois planches au plus. Une fenêtre se barricade de l'intérieur.
+- **Déclouer.** Marteau en main, les clous viennent un à un, lentement et bruyamment ; un sur deux ressort droit. Au dernier, la planche revient dans les mains. Sans outil, rien ne vient.
+- **Les morts en nombre ne se superposent plus.** Deux morts trop proches se repoussent : ils s'entassent devant une porte, ceux de derrière s'arrêtent et cherchent sur place.
+- **Poser sur un meuble.** Ce qu'on tient se pose sur une table, un comptoir, un bureau, un établi, là où l'on regarde ; l'objet reste à vue, se reprend, et suit la table qu'on pousse.
+- **La cuisinière.** Chaque maison en a une. Électrique (une sur deux) : elle chauffe tant que la maison a du courant, réseau ou groupe. À gaz : elle marche après la coupure, jusqu'à la bouteille vide (six à quatorze cuissons). On y cuit et on y fait bouillir comme sur un feu ; son four se fouille. Poêles et pompes ne se traversent plus.
 - **Les fenêtres.** 539 vraies fenêtres, les mêmes chez tous. On voit à travers, les morts aussi. On les ouvre de l'intérieur, on les brise (ça s'entend à trente mètres), on les enjambe lentement ; passer sans dégager le verre entaille le plus souvent. Les morts cognent à la vitre derrière laquelle ils ont vu quelqu'un, la brisent et passent. On les barricade comme une porte, jusqu'à trois planches, qui bouchent aussi la vue. Un rideau se tire.
 - **Pousser les meubles.** Chaque meuble pèse son poids, du chevet (9 kg) au frigo (95 kg). On le pousse ou on le tire en le regardant, d'autant plus lentement qu'il est lourd, et ça racle : les morts l'entendent. Les plus lourds demandent d'être deux. Il garde ce qu'il contient. Devant une porte, il l'empêche de s'ouvrir et la fait tenir plus longtemps ; les morts finissent par le repousser ou le briser. Sa place est la même chez tous et reste après une relance.
 - **Lancer.** Ce qu'on tient se lance, plus ou moins loin selon son poids et sa force. Une bouteille éclate et s'entend de loin : les morts vont vers le bruit. Un objet lourd blesse un peu. Le reste retombe et se ramasse.
@@ -100,6 +105,7 @@ Le jeu ne dit jamais quelle recette existe ni quel geste faire. Tout est faisabl
 | E | Agir : ramasser, ouvrir, fouiller un meuble, ouvrir une fenêtre ou en dégager le verre, dormir, boire au robinet, parler, fouiller une voiture ou un corps, bêcher/semer/récolter une parcelle ; accroupi : sous le lit ou l'évier |
 | F | L'autre action : remplir une bouteille, dire à son animal de rester, enjamber une fenêtre ouverte ou brisée, tirer le rideau, lancer ou couper un groupe électrogène (essence ou huile en main : faire le plein, la vidange), déclouer une planche avec un marteau |
 | X | Échanger ce qu'on tient d'une main à l'autre |
+| F (suite) | Planche en main devant une porte fermée ou une fenêtre : la poser contre ; marteau en main : clouer ou arracher les clous (tenir) ; devant une table avec quelque chose en main : poser dessus |
 | G, H | Pousser, tirer le meuble qu'on regarde (tenir la touche) |
 | R | Lancer ce qu'on tient (la main droite d'abord) |
 | Tab | Poches, sacs, établi, onglets Savoir et Santé (glisser d'une poche à l'autre ou un soin sur une partie du corps, R : pivoter, clic droit : actions, dont « Lire », « Boire une rasade », « Fumer ») |
@@ -123,6 +129,8 @@ La série entière du 14 décembre (tests unitaires et vingt-deux étapes) est p
 
 Trois étapes de plus pour la physique (16 décembre, au soir) : le moteur est bien Jolt, un mort abattu finit au sol près de la place décidée par l'hôte et se fouille, quinze morts abattus d'un coup, une table poussée à la vitesse prévue, un frigo qui ne vient qu'à deux (le second pousseur est simulé), une porte calée qui ne s'ouvre plus et tient plus longtemps, une bouteille lancée qui éclate et attire deux morts, un marteau lancé qui blesse ; puis le meuble resté à sa place après relance de l'hôte et vu au même endroit par un joueur qui rejoint. La série entière (169 830 vérifications unitaires et trente-trois étapes) est passée deux fois sans échec pendant le travail ; à la troisième, le scénario « savoir » a échoué sur la montée de la panique (47 pour 50 attendus), puis est repassé trois fois de suite joué seul.
 
+Deux étapes de plus (16 décembre, dans la nuit) : « foule » (douze morts nés au même point s'écartent, huit s'entassent devant une porte fermée sans se confondre, soixante-dix en marche) et « cuisine » (poser sur une table, cuisinière à gaz jusqu'à la bouteille vide, électrique avec et sans courant, buter sur un poêle et une pompe). Avec 172 246 vérifications unitaires et trente-quatre étapes, trois séries complètes : la première avec un échec (« mort », repassé quatre fois seul), la deuxième avec trois échecs d'une seule cause (« horde », défaut du test corrigé depuis), la troisième sans échec. Le scénario « savoir » ne dépend plus de l'errance des morts. La recherche de la porte entre deux points ne parcourt plus toutes les portes : soixante-dix corps en marche coûtent moins de 6 ms par image sur la machine du cloud, contre 13 à 17 avant.
+
 Avec écran, en rendu logiciel : des images fixes de la maison, des rues des quatre villes, d'intérieurs, de la forêt, de la rivière, de l'inventaire et de la fiche de personnage.
 
 ## Ce qui n'a pas été vérifié
@@ -138,21 +146,23 @@ Avec écran, en rendu logiciel : des images fixes de la maison, des rues des qua
 - **Une horde qui enfonce une porte en direct**, et la dérive d'un groupe sur plusieurs jours : seules les règles sont testées.
 - **Du 16 décembre** : la lumière des lampadaires, des pièces alimentées et de la lune à l'écran (réglée à l'aveugle pour la forêt), le meuble montré ouvert, le son du groupe électrogène ; siphon, filtre, bocaux, vidange, surchauffe, gel et maladie du potager n'ont que des tests unitaires ; lire, boire une rasade et fumer n'ont pas été essayés par un joueur qui a rejoint ; toutes les vitesses (savoir-faire, moral, pousse, consommation) sont réglées au jugé.
 - **La physique** : la fluidité et l'allure des chutes, des objets qui roulent et des éclats de verre (deux images fixes seulement) ; la chute vue par un autre joueur, celle d'un joueur mort ou d'un habitant tué ; pousser à deux vrais joueurs ; un groupe de morts contre un meuble ; un meuble sous une fenêtre ; les sons de raclement et d'impact.
+- **Du 16 décembre, dans la nuit** : le rythme du marteau, la foule devant une porte, l'allure des planches posées et de la cuisinière (aucune image) ; la touche F tenue au vrai clavier ; poser, clouer et poser sur une table depuis un joueur qui a rejoint ; les bouteilles de gaz après une vraie relance de l'hôte.
 - **Le lanceur de tests Windows** (`tests\lancer-tests.ps1`) a été réécrit sans pouvoir être lancé.
 
 ## Défauts connus
 
 - Les sauvegardes d'avant le 14 décembre 2026 ne sont plus compatibles (les bâtiments des villes ont changé de numéro).
 - Les meubles glissent mais ne tournent pas et ne basculent pas. Un mort jeté contre une fenêtre peut basculer dans l'ouverture : il est alors recouché d'un bloc à sa place. Un corps tombé trop loin de sa place y revient d'un petit saut. Les portes ne battent pas sous les coups.
-- La table ne contient rien. Pendant la fouille, l'établi n'est pas disponible. La vitre brisée d'une voiture ne se voit pas.
+- Pendant la fouille, l'établi n'est pas disponible. La vitre brisée d'une voiture ne se voit pas.
 - La silhouette du panneau de santé est faite de formes simples ; l'objet qu'on glisse masque en partie la partie visée.
-- Planche en main et marteau en main ensemble sont refusés : pour clouer, le marteau doit être en poche. N'importe qui décloue n'importe quelles planches. Pas de volets.
+- Pas de pied-de-biche : seul le marteau arrache les clous. N'importe qui décloue n'importe quelles planches. Les fenêtres ne se barricadent que de l'intérieur ; une planche posée contre une fenêtre ne tombe pas quand on l'ouvre. Pas de volets.
 - Le rampant se lit mal à l'image. Les fenêtres éclairées sont un carreau lumineux : on ne voit pas l'intérieur.
 - 4 maisons sur 108 n'ont aucune fenêtre ; entrepôts et usine non plus.
 - Immeubles : seul le rez-de-chaussée se visite.
 - De près, les fougères sont des étoiles plates.
 - Pour boire à la rivière il faut viser l'eau de près, donc regarder vers le bas depuis la berge.
-- Aucune maison n'a de cuisinière ; poêles et pompes se traversent ; la soupe sort de la casserole comme un objet à part. Se laver existe dans les règles mais ne sert encore à rien.
+- La soupe sort de la casserole comme un objet à part. Se laver existe dans les règles mais ne sert encore à rien. Aucun livre ne parle encore du gaz ni de poser sur une table. Dans une ancienne sauvegarde, cinq poêles sont au milieu du passage et les fours sont vides.
+- Le scénario « mort » échoue parfois : si le joueur meurt d'hémorragie entre deux coups, il ne laisse pas de corps. Le scénario « mains » affiche une erreur « Lambda capture » sans conséquence connue.
 - Les ruines sont des tas sommaires.
 - Les habitants n'ont ni voix ni conversation : ils disent une phrase quand on leur parle.
 - On ne peut pas grimper, nager, ni conduire : tout le voyage se fait à pied.
@@ -179,8 +189,6 @@ Avec écran, en rendu logiciel : des images fixes de la maison, des rues des qua
 | Eau sûre | casserole d'eau | | tourner | près d'un feu |
 | Viande cuite, riz cuit | viande ; riz + casserole d'eau | | tourner | près d'un feu |
 | Collecteur de pluie | bâche, seau | corde ou ruban adhésif | tourner | |
-| Porte barricadée | planche, 3 clous | marteau | frapper | près d'une porte, bruit |
-| Fenêtre barricadée | planche, 3 clous | marteau | frapper | près d'une fenêtre, sans porte fermée à portée ; trois planches au plus |
 | Attelle | 2 bâtons, bandes (ou un lien) | | tourner | |
 | Bandes propres | bandes sales, casserole d'eau | | tourner | près d'un feu |
 | Parcelle | (sur terre nue, dehors) | bêche | frapper | |

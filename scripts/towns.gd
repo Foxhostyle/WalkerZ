@@ -62,7 +62,9 @@ const DESSUS := {"table": 2, "comptoir": 2, "etagere": 3, "placard": 2, "bureau"
 ##   recul  : distance de la façade à l'axe de la route, au premier rang
 ##   lot    : largeur du terrain (celle du bâtiment si absent)
 ##   murs   : cloisons [u0, v0, u1, v1] ; les passages sont les trous entre deux cloisons
-##   meubles: [nom, u, v, rot (0 ou 1), table de butin de la pièce (facultatif)]
+##   meubles: [nom, u, v, rot (0 ou 1), table de butin de la pièce (facultatif), tirage à part
+##            (facultatif : 1, avec les dessous d'évier ; 2, le troisième tirage, pour ce qui est
+##            venu encore après — les cuisinières des maisons)]
 ##   tenir  : [u, v, pas] centre des six places où l'on se tient debout
 ##   sol    : endroits du sol où du butin peut traîner
 ##   toit   : "pignon" (faîtage dans la profondeur), "long" (faîtage le long de la rue), "plat", "tole", "sheds"
@@ -72,13 +74,14 @@ const PLANS := {
 		"murs": [[3.5, 4.7, 4.0, 4.7], [5.5, 4.7, 7.9, 4.7], [3.5, 4.7, 3.5, 7.9]],
 		"meubles": [["placard", 2.35, 7.58, 0, "cuisine"], ["table", 5.2, 2.2, 0, "cuisine"], ["etagere", 6.4, 0.32, 0, "salon"],
 			["chevet", 6.6, 7.68, 0, "chambre"], ["evier", 0.8, 7.58, 0], ["frigo", 0.47, 6.1, 0], ["canape", 7.43, 2.4, 1],
-			["lit", 7.43, 6.85, 0], ["armoire", 4.35, 7.58, 0]],
+			["lit", 7.43, 6.85, 0], ["armoire", 4.35, 7.58, 0], ["cuisiniere", 0.42, 6.85, 0, "cuisine", 2]],
 		"tenir": [2.3, 2.6], "sol": [[1.0, 4.2], [6.5, 3.9]]},
 	"m_moyenne": {"genre": "maison", "w": 10.0, "d": 8.0, "porte": 4.0, "recul": 7.5, "toit": "long",
 		"murs": [[0.1, 4.6, 1.2, 4.6], [2.7, 4.6, 6.3, 4.6], [7.8, 4.6, 9.9, 4.6], [5.0, 4.6, 5.0, 7.9]],
 		"meubles": [["placard", 9.58, 2.5, 1, "cuisine"], ["table", 7.2, 2.3, 0, "cuisine"], ["etagere", 0.32, 3.0, 1, "salon"],
 			["bureau", 7.6, 7.53, 0, "chambre"], ["chevet", 2.0, 7.68, 0, "chambre"], ["evier", 9.58, 1.0, 1], ["frigo", 9.53, 4.1, 0],
-			["canape", 1.5, 0.57, 0], ["lit2", 0.87, 6.88, 0], ["armoire", 3.9, 7.58, 0], ["lit", 9.43, 6.85, 0], ["lit", 5.55, 6.85, 0]],
+			["canape", 1.5, 0.57, 0], ["lit2", 0.87, 6.88, 0], ["armoire", 3.9, 7.58, 0], ["lit", 9.43, 6.85, 0], ["lit", 5.55, 6.85, 0],
+			["cuisiniere", 7.4, 0.42, 0, "cuisine", 2]],
 		"tenir": [4.2, 2.6], "sol": [[2.5, 2.9], [6.0, 3.8]]},
 	"m_grande": {"genre": "maison", "w": 12.0, "d": 10.0, "porte": 6.0, "recul": 7.5, "toit": "long",
 		"murs": [[7.5, 0.1, 7.5, 2.5], [7.5, 4.0, 7.5, 5.5], [0.1, 5.5, 1.5, 5.5], [3.0, 5.5, 5.5, 5.5], [7.0, 5.5, 9.5, 5.5],
@@ -87,19 +90,20 @@ const PLANS := {
 			["table", 3.6, 3.8, 0, "salon"], ["chevet", 1.1, 9.68, 0, "chambre"],
 			["bureau", 6.45, 9.53, 0, "chambre"], ["etabli", 10.2, 9.53, 0, "atelier"], ["etagere", 11.68, 7.2, 1, "atelier"],
 			["evier", 9.0, 0.42, 0], ["frigo", 11.53, 1.6, 0], ["canape", 0.57, 2.5, 1], ["lit2", 2.25, 8.88, 0],
-			["armoire", 4.07, 7.0, 1], ["lit", 5.0, 8.88, 0], ["lit", 7.9, 8.88, 0]],
+			["armoire", 4.07, 7.0, 1], ["lit", 5.0, 8.88, 0], ["lit", 7.9, 8.88, 0], ["cuisiniere", 8.05, 0.42, 0, "cuisine", 2]],
 		"tenir": [6.0, 2.0], "sol": [[2.0, 4.6], [8.6, 4.6]]},
 	"m_longue": {"genre": "maison", "w": 12.0, "d": 7.0, "porte": 4.5, "recul": 7.5, "toit": "long",
 		"murs": [[7.0, 0.1, 7.0, 2.6], [7.0, 4.1, 7.0, 6.9], [0.1, 4.2, 2.2, 4.2]],
 		"meubles": [["placard", 2.4, 6.58, 0, "cuisine"], ["table", 4.6, 5.0, 0, "cuisine"], ["etagere", 6.71, 5.5, 1, "salon"],
 			["chevet", 8.7, 6.68, 0, "chambre"], ["bureau", 11.53, 2.6, 1, "chambre"], ["evier", 0.8, 6.58, 0], ["frigo", 0.47, 4.9, 0],
-			["canape", 1.3, 0.57, 0], ["lit2", 10.0, 5.88, 0], ["armoire", 9.5, 0.42, 0], ["lit", 7.6, 1.2, 0]],
+			["canape", 1.3, 0.57, 0], ["lit2", 10.0, 5.88, 0], ["armoire", 9.5, 0.42, 0], ["lit", 7.6, 1.2, 0],
+			["cuisiniere", 0.42, 5.75, 0, "cuisine", 2]],
 		"tenir": [4.5, 2.3], "sol": [[2.8, 3.0], [8.5, 3.3]]},
 	"m_ouvriere": {"genre": "maison", "w": 6.5, "d": 9.0, "porte": 1.6, "recul": 6.5, "toit": "long",
 		"murs": [[2.3, 4.5, 3.9, 4.5], [5.4, 4.5, 6.4, 4.5], [3.2, 4.5, 3.2, 8.9]],
 		"meubles": [["placard", 0.42, 6.6, 1, "cuisine"], ["table", 4.2, 2.9, 0, "cuisine"], ["etagere", 6.18, 3.0, 1, "salon"],
 			["chevet", 5.1, 8.68, 0, "chambre"], ["evier", 0.8, 8.58, 0], ["frigo", 2.75, 8.53, 0], ["canape", 4.6, 0.57, 0],
-			["lit", 5.93, 7.88, 0], ["armoire", 4.0, 8.58, 0]],
+			["lit", 5.93, 7.88, 0], ["armoire", 4.0, 8.58, 0], ["cuisiniere", 1.8, 8.58, 0, "cuisine", 2]],
 		"tenir": [1.9, 2.4], "sol": [[1.2, 3.8], [4.6, 5.6]]},
 	"immeuble": {"genre": "immeuble", "w": 14.0, "d": 10.0, "porte": 7.0, "recul": 6.5, "toit": "plat", "etages": 2,
 		"murs": [[6.0, 0.1, 6.0, 2.0], [6.0, 3.5, 6.0, 6.5], [6.0, 8.0, 6.0, 9.9], [8.0, 0.1, 8.0, 2.0], [8.0, 3.5, 8.0, 6.5],
@@ -369,6 +373,8 @@ static func meubles(b: Dictionary) -> Array:
 			f["butin"] = m[4]
 		if m.size() > 5:
 			f["apres"] = true
+			if int(m[5]) == 2:
+				f["tard"] = true
 		out.append(f)
 	return out
 

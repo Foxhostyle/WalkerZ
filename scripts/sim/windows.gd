@@ -15,6 +15,7 @@ extends RefCounted
 
 const Layout := preload("res://scripts/layout.gd")
 const Towns := preload("res://scripts/towns.gd")
+const Items := preload("res://scripts/items.gd")
 
 const PAR_BATIMENT := 32       # numéro d'une fenêtre : bâtiment * PAR_BATIMENT + rang
 const PLANCHES_MAX := 3
@@ -133,7 +134,13 @@ static func side(w: Dictionary, pos: Vector3) -> float:
 
 const CLOUS_PAR_PLANCHE := 3   # ce qu'on enfonce pour faire tenir une planche
 const CLOU_REDRESSE := 0.5     # chance qu'un clou arraché serve encore
-const BRUIT_DECLOUE := 7.0     # arracher une planche au marteau s'entend bien moins que la clouer
+const BRUIT_DECLOUE := 7.0     # chaque clou arraché grince : bien moins fort que le marteau
+const BRUIT_POSE := 2.0        # appuyer une planche contre le cadre
+const BRUIT_CLOU := 16.0       # chaque coup de marteau s'entend de la rue
+const CLOU_DELAI := 0.9        # secondes entre deux coups de marteau (un coup, un clou)
+const CLOU_TORDU := 0.15       # chance qu'un clou se torde sous le marteau d'un débutant : il est perdu
+## Ce qui arrache un clou, et les secondes que prend chacun avec cet outil.
+const ARRACHE := {"marteau": 1.5}
 
 
 ## Parmi des points au sol, le rang de celui qui est le plus en face de qui regarde vers "yaw"
@@ -154,14 +161,133 @@ static func most_aimed(pos: Vector3, yaw: float, points: Array) -> int:
 	return best
 
 
-## Combien de clous resservent quand on décloue une planche : chacun a une chance sur deux
-## d'être tordu. La planche, elle, se récupère toujours.
-static func nails_back(rng: RandomNumberGenerator) -> int:
-	var n := 0
-	for i in CLOUS_PAR_PLANCHE:
-		if rng.randf() < CLOU_REDRESSE:
-			n += 1
+# Barricader se fait en deux temps, les mains étant ce qu'elles sont : la planche (deux mains)
+# se pose d'abord contre la porte ou la fenêtre, puis on la cloue, marteau en main, clou après
+# clou. L'état d'une porte ou d'une fenêtre porte pour cela trois valeurs facultatives :
+#   posees  : planches appuyées, pas encore clouées (elles ne retiennent rien)
+#   clous   : clous déjà enfoncés dans la planche qu'on est en train de fixer
+#   arrache : clous déjà arrachés de la planche qu'on est en train de retirer
+
+## Planches appuyées contre elle, pas encore clouées.
+static func leaning(s: Dictionary) -> int:
+	return int(s.get("posees", 0))
+
+
+## Vrai s'il reste la place d'une planche de plus (clouées et posées réunies).
+static func can_lean(s: Dictionary) -> bool:
+	return int(s.get("planches", 0)) + leaning(s) < PLANCHES_MAX
+
+
+## Appuie une planche contre elle. Renvoie faux s'il n'y a plus de place.
+static func lean(s: Dictionary) -> bool:
+	if not can_lean(s):
+		return false
+	s["posees"] = leaning(s) + 1
+	return true
+
+
+## Reprend une planche posée, à la main. Les clous à demi enfoncés y restent : ils sont perdus.
+static func take_back(s: Dictionary) -> bool:
+	if leaning(s) <= 0:
+		return false
+	s["posees"] = leaning(s) - 1
+	s["clous"] = 0
+	return true
+
+
+## Les planches posées tombent (la porte s'ouvre ou cède). Renvoie combien.
+static func drop_leaning(s: Dictionary) -> int:
+	var n := leaning(s)
+	s["posees"] = 0
+	s["clous"] = 0
 	return n
+
+
+## Un coup de marteau sur la planche posée : un clou y passe. "adresse" : facteur de celui qui
+## cloue (moins de 1 : il a la main). Renvoie "" (rien à clouer : aucun clou n'est pris),
+## "tordu" (le clou est perdu), "clou" (un de plus tient) ou "fixee" (le dernier : la planche
+## est clouée, elle compte désormais).
+static func drive_nail(s: Dictionary, rng: RandomNumberGenerator, adresse := 1.0) -> String:
+	if leaning(s) <= 0:
+		return ""
+	if rng.randf() < CLOU_TORDU * adresse:
+		return "tordu"
+	s["clous"] = int(s.get("clous", 0)) + 1
+	if int(s["clous"]) < CLOUS_PAR_PLANCHE:
+		return "clou"
+	s["clous"] = 0
+	s["posees"] = leaning(s) - 1
+	s["planches"] = int(s.get("planches", 0)) + 1
+	return "fixee"
+
+
+## Vrai si cet objet arrache les clous.
+static func pries(type: String) -> bool:
+	return ARRACHE.has(type)
+
+
+## Secondes entre deux coups de marteau, et entre deux clous arrachés avec cet outil.
+static func nail_delay(adresse := 1.0) -> float:
+	return CLOU_DELAI * clampf(adresse, 0.5, 1.6)
+
+
+static func pry_delay(outil: String, adresse := 1.0) -> float:
+	return float(ARRACHE.get(outil, 1.5)) * clampf(adresse, 0.5, 1.6)
+
+
+## Arrache un clou d'une planche clouée. Renvoie {} s'il n'y en a pas, sinon {droit (le clou
+## ressert), vient (c'était le dernier : la planche est libre)}.
+static func pull_nail(s: Dictionary, rng: RandomNumberGenerator) -> Dictionary:
+	if int(s.get("planches", 0)) <= 0:
+		return {}
+	var out := {"droit": rng.randf() < CLOU_REDRESSE, "vient": false}
+	s["arrache"] = int(s.get("arrache", 0)) + 1
+	if int(s["arrache"]) >= CLOUS_PAR_PLANCHE:
+		s["arrache"] = 0
+		s["planches"] = int(s["planches"]) - 1
+		out["vient"] = true
+	return out
+
+
+## Ce que fait la touche d'ouvrage devant une porte fermée ou une fenêtre, d'après son état et
+## ce qu'on tient dans les mains ("inv" : l'inventaire, on n'y regarde que les mains) :
+##   "poser"     une planche en main, et de la place : on l'appuie contre
+##   "clouer"    une planche posée, de quoi frapper en main
+##   "reprendre" une planche posée, sans marteau : on la reprend
+##   "arracher"  des planches clouées, un outil qui arrache les clous en main
+##   ""          rien à y faire avec ça
+static func work(s: Dictionary, inv: Array) -> String:
+	var planche := false
+	var frappe := false
+	var arrache := false
+	for it: Dictionary in inv:
+		if it.get("slot", "") in ["main", "main2"]:
+			planche = planche or it["type"] == "planche"
+			frappe = frappe or Items.has_tool(it["type"], "frappe")
+			arrache = arrache or pries(it["type"])
+	if planche and can_lean(s):
+		return "poser"
+	if leaning(s) > 0:
+		return "clouer" if frappe else "reprendre"
+	if int(s.get("planches", 0)) > 0 and arrache:
+		return "arracher"
+	return ""
+
+
+## Ce qu'on lit pour ce geste (rien de chiffré).
+static func work_prompt(geste: String) -> String:
+	return {"poser": "[F] Poser la planche contre", "clouer": "[F] Clouer (tenir)", "reprendre": "[F] Reprendre la planche",
+		"arracher": "[F] Arracher les clous (tenir)"}.get(geste, "")
+
+
+## Les mots d'une barricade en cours, à ajouter à ce qu'on lit en la visant ("" s'il n'y a rien).
+static func leaning_words(s: Dictionary) -> String:
+	match leaning(s):
+		0:
+			return ""
+		1:
+			return "une planche posée contre, à clouer"
+	return "des planches posées contre, à clouer"
 
 
 # --- Leur état ---
@@ -216,6 +342,8 @@ static func describe(s: Dictionary) -> String:
 			mots += ", deux planches en travers"
 		_:
 			mots += ", barricadée"
+	if leaning(s) > 0:
+		mots += ", " + leaning_words(s)
 	if s["rideau"]:
 		mots += ", rideau tiré"
 	return mots

@@ -145,7 +145,7 @@ $h = Start-TestHost @('--host', '--name=Hote', '--save=user://test_autonomie.sav
 Invoke-Game @('--join=127.0.0.1', '--name=Ami', '--test=autonomie-suite')
 Stop-TestHost $h
 
-"=== 27. Les deux mains, la planche a ce qu'on regarde, declouer, le mort qui prefere la fenetre brisee ==="
+"=== 27. Les deux mains, la planche posee puis clouee marteau en main, les clous arraches un a un, le mort qui prefere la fenetre brisee ==="
 Invoke-Solo 'mains' @('--sans-habitants')
 "=== 28. Sous l'evier, sous le lit, voitures, corps, frigo d'immeuble ; lampadaires et fenetres eclairees ==="
 Invoke-Solo 'finitions' @('--sans-habitants', '--heure=20')
@@ -162,6 +162,11 @@ Invoke-Game @('--host', '--name=Hote', '--save=user://test_physique.sav', '--tes
 $h = Start-TestHost @('--host', '--name=Hote', '--save=user://test_physique.sav', '--sans-habitants')
 Invoke-Game @('--join=127.0.0.1', '--name=Ami', '--test=physique-suite')
 Stop-TestHost $h
+
+"=== 33. La foule : douze morts au meme point s'ecartent, huit s'entassent devant une porte, soixante-dix en marche ==="
+Invoke-Solo 'foule' @('--sans-habitants')
+"=== 34. La table ou l'on pose, la cuisiniere a gaz ou electrique, le poele et la pompe qu'on ne traverse plus ==="
+Invoke-Solo 'cuisine' @('--sans-habitants')
 
 Remove-Item "$env:APPDATA\Godot\app_userdata\Walker Z\test*.sav" -ErrorAction SilentlyContinue
 "=== Total des echecs : $total ==="

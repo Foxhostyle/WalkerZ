@@ -1,8 +1,9 @@
 extends RefCounted
 ## Les morts ne se ressemblent pas, et ils ne restent pas seuls. Ici, les règles sans corps ni
 ## scène : ce qu'un mort devient selon la façon dont la personne est morte, comment il se
-## dégrade avec les jours, où porte un coup, ce que pèse un groupe contre une porte, et la
-## grille qui évite de comparer tout le monde à tout le monde.
+## dégrade avec les jours, où porte un coup, ce que pèse un groupe contre une porte, la
+## grille qui évite de comparer tout le monde à tout le monde, et ce qui les empêche de se
+## marcher dessus.
 ##
 ## Ce qu'un zombie a en plus dans sa fiche (voir population.gd) :
 ##   genre    : "traine" (la plupart), "vif" (court, les premières heures), "rampant"
@@ -33,6 +34,12 @@ const HEAD_HIGH := 1.95
 const HEAD_WIDTH := 0.22       # … et écart toléré de part et d'autre : il faut viser juste
 const LEGS_HIGH := 0.75
 const LYING_HIGH := 1.1        # au-dessus, le coup passe par-dessus un mort à terre
+
+const ECART := 0.75            # deux morts plus proches que ça se gênent (m) : la largeur d'un corps
+const POUSSEE := 1.4           # allure (m/s) à laquelle ils s'écartent quand ils sont l'un sur l'autre
+const ECART_CADENCE := 0.1     # un corps refait ce calcul tous les dixièmes de seconde
+const ECART_CALME := 0.06      # en deçà, la poussée ne vaut pas un pas : il reste où il est
+const FERMETE := 3.0           # serré au tiers, il ne peut plus du tout avancer vers celui qui le gêne
 
 const CASE := 16.0             # côté d'une case de la grille (m)
 const DRIFT := 1.0             # dérive à chaque nouvelle errance (m) ; le double en groupe : un lieu par jour environ
@@ -195,6 +202,77 @@ static func grid_near(grid: Dictionary, kind: String, pos: Vector3, rayon: float
 			if cases.has(c):
 				out.append_array(cases[c])
 	return out
+
+
+# --- Ne pas se marcher dessus ---
+
+## Ce que chaque voisin trop proche pèse sur un mort : pour chacun, un vecteur au sol qui
+## l'en éloigne, d'autant plus long (jusqu'à 1) qu'il est près ; rien au-delà d'ECART. À deux,
+## les poussées sont égales et opposées. "voisins" : les fiches des morts alentour, lui compris
+## ou non (grid_near). Ceux qui gisent ou enjambent une fenêtre ne gênent pas.
+static func press(a: Dictionary, voisins: Array, ecart := ECART) -> PackedVector3Array:
+	var out := PackedVector3Array()
+	var pos: Vector3 = a["pos"]
+	var id := int(a["id"])
+	var e2 := ecart * ecart
+	for v: Dictionary in voisins:
+		var p: Vector3 = v["pos"]
+		var dx := pos.x - p.x
+		var dz := pos.z - p.z
+		var d2 := dx * dx + dz * dz
+		if d2 >= e2:
+			continue
+		var autre := int(v["id"])
+		if autre == id or v["mode"] in ["dead", "down", "climb"]:
+			continue
+		var d := sqrt(d2)
+		if d < 0.01:
+			# Exactement au même endroit : chacun part de son côté, dans un sens tiré de leurs numéros.
+			var angle := float(hash(Vector2i(mini(id, autre), maxi(id, autre))) % 628) / 100.0
+			var sens := 1.0 if id < autre else -1.0
+			dx = cos(angle) * sens
+			dz = sin(angle) * sens
+			d = 0.0
+		else:
+			dx /= d
+			dz /= d
+		var force := 1.0 - d / ecart
+		out.append(Vector3(dx * force, 0.0, dz * force))
+	return out
+
+
+## La poussée d'ensemble : la somme de celles des voisins, de longueur 1 au plus, nulle quand
+## elle ne vaut pas un pas (personne à moins d'ECART, ou cerné de tous côtés à égale distance).
+static func separation(a: Dictionary, voisins: Array, ecart := ECART) -> Vector3:
+	return _sum(press(a, voisins, ecart))
+
+
+static func _sum(poussees: PackedVector3Array) -> Vector3:
+	var total := Vector3.ZERO
+	for p: Vector3 in poussees:
+		total += p
+	if total.length() < ECART_CALME:
+		return Vector3.ZERO
+	return total.limit_length(1.0)
+
+
+## L'allure réelle d'un mort serré par d'autres. "move" : là où il voulait aller (m/s) ;
+## "poussees" : ce que rend press. Il ne marche pas à travers ceux qui le touchent : la part de
+## son élan dirigée vers chacun est retenue, d'autant plus qu'il en est près (il piétine
+## derrière, ou glisse de côté), et l'ensemble l'écarte à l'allure POUSSEE. Devant une porte,
+## c'est ce qui les fait s'entasser côte à côte au lieu de se fondre en un seul.
+static func jostle(move: Vector3, poussees: PackedVector3Array) -> Vector3:
+	if poussees.is_empty():
+		return move
+	for p: Vector3 in poussees:
+		var force := p.length()
+		if force <= 0.0:
+			continue
+		var n := p / force
+		var contre := move.dot(n)
+		if contre < 0.0:
+			move -= n * (contre * minf(1.0, force * FERMETE))
+	return move + _sum(poussees) * POUSSEE
 
 
 # --- La dérive des groupes ---

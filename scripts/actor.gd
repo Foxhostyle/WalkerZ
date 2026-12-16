@@ -21,6 +21,7 @@ const CLOSE_RANGE := 2.5      # à cette distance, il vous remarque même de dos
 const MEMORY := 7.0           # secondes pendant lesquelles il continue de chercher
 const PERSIST := 25.0         # … et pendant lesquelles il marche encore vers le dernier endroit connu
 const PACK_RANGE := 16.0      # distance à laquelle il remarque un autre mort qui s'excite
+const CROWD_ARRIVAL := 3.0    # serré par d'autres à cette distance du but, il se tient pour arrivé
 const CLIMB_SECONDS := 2.5    # le temps d'enjamber une fenêtre
 const MASK := 1 | 32          # bloqué par le décor et par les vitres
 const ATTACK_START := 1.5     # distance à laquelle il lance son coup
@@ -71,6 +72,9 @@ var _climb := 0.0            # il enjambe une fenêtre
 var _climb_time := 1.0
 var _climb_from := Vector3.ZERO
 var _climb_to := Vector3.ZERO
+var _ecart := PackedVector3Array()   # ce que pèsent sur lui ses voisins trop proches (Horde.press)
+var _ecart_dans := 0.0
+static var separe := true      # pour les tests : faux, les morts se traversent comme avant
 
 var _perso: Node3D           # corps animé (zombie, habitant)
 var _animal: Node3D          # corps simple (chien, chat)
@@ -101,6 +105,7 @@ func _ready() -> void:
 		_data["corps"] = true
 		_goal = global_position
 		_think = randf() * 0.3
+		_ecart_dans = randf() * Horde.ECART_CADENCE
 		_groan = randf_range(4.0, 20.0)
 	else:
 		set_physics_process(false)
@@ -141,7 +146,7 @@ func _physics_process(delta: float) -> void:
 	var move := Vector3.ZERO
 	match kind:
 		"zombie":
-			move = _zombie(delta)
+			move = Horde.jostle(_zombie(delta), _apart(delta))
 		"civil":
 			move = _civil(delta)
 		_:
@@ -324,6 +329,14 @@ func _chase(delta: float) -> Vector3:
 			_search = randf_range(8.0, 18.0)
 			_wait = 0.0
 		return Vector3.ZERO
+	# Arrivé derrière les autres, qui occupent déjà l'endroit : pour lui aussi c'est là. Il ne
+	# pousse pas sans fin pour atteindre un point que d'autres tiennent.
+	if _window < 0 and not _sees and not _ecart.is_empty() and _memory <= MEMORY - 1.0 and _flat(but - global_position).length() < CROWD_ARRIVAL:
+		_memory = 0.0
+		_persist = 0.0
+		_search = randf_range(8.0, 18.0)
+		_wait = 0.0
+		return Vector3.ZERO
 	# Une porte fermée sur son chemin : il cogne dessus jusqu'à ce qu'elle cède. À plusieurs,
 	# ils poussent ensemble et elle cède bien plus vite.
 	var devant := global_position + dir * 1.2
@@ -356,6 +369,21 @@ func _chase(delta: float) -> Vector3:
 		return Vector3.ZERO
 	_face(dir, delta)
 	return dir * Population.zombie_speed(_data)
+
+
+## Les morts ne se traversent pas : ceux qui le serrent de trop près le retiennent et le
+## repoussent (Horde.press, Horde.jostle).
+## Le calcul n'est refait que dix fois par seconde, sur les seuls voisins de sa case.
+func _apart(delta: float) -> PackedVector3Array:
+	_ecart_dans -= delta
+	if _ecart_dans <= 0.0:
+		_ecart_dans = Horde.ECART_CADENCE
+		_ecart = PackedVector3Array()
+		if separe:
+			var voisins: Array = Horde.grid_near(Net.server.pop._grille, "zombie", global_position, Horde.ECART)
+			if voisins.size() > 1:
+				_ecart = Horde.press(_data, voisins)
+	return _ecart
 
 
 ## Il pèse contre un meuble qui lui barre le passage. À plusieurs, ils le repoussent plus vite.

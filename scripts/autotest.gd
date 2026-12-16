@@ -57,6 +57,13 @@ extends Node
 ##                  à entrer ; la bouteille lancée qui éclate et attire les morts, l'objet lâché qui tombe
 ##   physique-suite : après relance (ou chez celui qui rejoint), les meubles sont restés déplacés
 ##   vue-chute, vue-barrage : captures de morts effondrés contre un mur, d'une porte calée par une armoire
+##   foule        : douze morts nés au même point s'écartent (et se confondent si l'on coupe la règle) ;
+##                  huit s'entassent devant une porte fermée sans se superposer, et la cognent à
+##                  plusieurs ; soixante-dix corps serrés, avec et sans la règle : le coût
+##   cuisine      : poser ce qu'on tient sur la table (là où l'on vise, puis à côté), le reprendre, la
+##                  table poussée l'emporte ; cuisinière à gaz (marche sans courant, jusqu'à la
+##                  bouteille vide) et électrique (seulement avec du courant) ; poêle et pompe
+##                  qu'on ne traverse plus et que les chemins contournent
 ## Les scénarios qui s'appuient sur la logique de l'hôte (tous sauf objets et persistance)
 ## ne se lancent que chez l'hôte.
 
@@ -78,6 +85,7 @@ const Mood := preload("res://scripts/sim/mood.gd")
 const Recipes := preload("res://scripts/recipes.gd")
 const Physique := preload("res://scripts/sim/physique.gd")
 const Chute := preload("res://scripts/chute.gd")
+const Actor := preload("res://scripts/actor.gd")
 const M := preload("res://scripts/vitrine/perso_maillage.gd")
 
 var scenario := ""
@@ -194,6 +202,10 @@ func _ready() -> void:
 			await _physique()
 		"physique-suite":
 			await _physique_suite()
+		"foule":
+			await _foule()
+		"cuisine":
+			await _cuisine()
 		"vue-chute":
 			await _vue_chute()
 		"vue-barrage":
@@ -1595,6 +1607,17 @@ func _me() -> CharacterBody3D:
 	return get_tree().get_first_node_in_group("local_player") as CharacterBody3D
 
 
+## Remet un personnage à cette place (sa fiche et son corps), sans rien changer d'autre.
+func _tenir(id: int, pos: Vector3) -> void:
+	var a: Dictionary = Net.server.pop.actors.get(id, {})
+	if a.is_empty():
+		return
+	a["pos"] = Vector3(pos.x, 0.0, pos.z)
+	var n: Node = Net.world.actor_node(id)
+	if n != null:
+		n.global_position = Vector3(pos.x, n.global_position.y, pos.z)
+
+
 func _goto(pos: Vector3) -> void:
 	_me().global_position = Vector3(pos.x, maxf(pos.y, 0.2), pos.z)
 	_me().velocity = Vector3.ZERO
@@ -2126,6 +2149,10 @@ func _frapper(id: int, hauteur: float, max_seconds: float) -> int:
 			me.global_position -= to.normalized() * 0.08
 		elif to.length() <= 2.0:
 			me._try_attack()
+		elif to.length() < 3.0 and node != null and node.is_lying():
+			# Jeté à terre un peu trop loin pour la batte : on fait le pas qui manque (sans cela,
+			# ni lui ni le joueur ne bougeaient plus, et le combat n'aboutissait jamais).
+			me.global_position += to.normalized() * 0.04
 	print("TEST   (il vit encore : %s, a %.1f m, vie %.0f, joueur %d)" % [Net.actors[id]["mode"], (Net.actors[id]["pos"] as Vector3).distance_to(me.global_position), float(Net.actors[id]["hp"]), Net.health])
 	return -1
 
@@ -2453,8 +2480,7 @@ func _fenetres() -> void:
 				await _wait(0.4)
 		if _item("planche").is_empty() or _item("clous").is_empty() or _item("marteau").is_empty():
 			break
-		Net.request("craft", [[int(_item("planche")["uid"]), int(_item("clous")["uid"]), int(_item("marteau")["uid"])], "frapper"])
-		await _wait(0.5)
+		await _barricader("fenetre", idb)
 		if i == 0:
 			_check("une planche clouee en travers", int(_fen_etat(b)["planches"]) == 1 and not Windows.blocks_sight(_fen_etat(b)))
 			_check("on voit encore entre les planches", Net.world.line_clear(_oeil(b, -1.0), _oeil(b, 1.0)))
@@ -2755,11 +2781,17 @@ func _savoir() -> void:
 	srv._send_status(1)
 	await _wait(0.3)
 	var gestes_calme: int = ui.needed("batte_cloutee")
+	# Sourds et aveugles, ils errent quand même : en quelques secondes l'un d'eux sortait du
+	# rayon où il fait peur, et la panique plafonnait. On les tient donc à leur place, et l'on
+	# compte en temps de jeu (quatorze secondes réelles à l'allure normale), pas en temps réel.
+	var t0: float = srv.time
 	var t := 0.0
 	while t < 14.0 and float(moi["corps"]["panique"]) < 52.0:
-		await _wait(0.5)
-		t += 0.5
+		await _wait(0.25)
+		t = (srv.time - t0) / Clock.SCALE
 		_goto(ici)
+		for i in morts.size():
+			_tenir(morts[i], ici + Vector3(7.0, 0.0, -3.0 + 3.0 * float(i)))
 	srv._send_status(1)
 	await _wait(0.3)
 	var effets: Dictionary = Net.status["effets"]
@@ -3441,6 +3473,392 @@ func _vue_generateur() -> void:
 
 
 
+# --- Les morts en nombre ne se confondent pas ---
+
+## Plus petite distance entre deux corps de cette liste de fiches (ceux qui ont un corps).
+func _au_plus_pres(fiches: Array) -> float:
+	var places := []
+	for f: Dictionary in fiches:
+		var n: Node3D = Net.world.actor_node(int(f["id"]))
+		if n != null:
+			places.append(n.global_position)
+	var dmin := INF
+	for i in places.size():
+		for j in range(i + 1, places.size()):
+			dmin = minf(dmin, Vector2(places[i].x - places[j].x, places[i].z - places[j].z).length())
+	return dmin
+
+
+## Temps moyen d'une image de physique (ms), mesuré sur "secondes".
+func _cout_physique(secondes: float) -> float:
+	var total := 0.0
+	var n := 0
+	var t := 0.0
+	while t < secondes:
+		await get_tree().physics_frame
+		t += get_physics_process_delta_time()
+		total += Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS)
+		n += 1
+	return total / float(maxi(1, n)) * 1000.0
+
+
+## Devant un meuble du bâtiment, à "recul" mètres de son bord, du côté du centre de la pièce.
+func _devant_meuble(b: Dictionary, f: Dictionary, recul := 0.7) -> Vector3:
+	var p: Vector3 = f["pos"]
+	var size: Vector3 = f["size"]
+	var vers: Vector3 = (b["c"] as Vector3) - p
+	if absf(vers.x) > absf(vers.z):
+		return Vector3(p.x + signf(vers.x) * (size.x / 2.0 + recul), 0.2, p.z)
+	return Vector3(p.x, 0.2, p.z + signf(vers.z) * (size.z / 2.0 + recul))
+
+
+## Une maison du lotissement ou d'un bourg dont la cuisinière est de ce genre : {b, f}.
+func _maison_a(genre: String) -> Dictionary:
+	for b: Dictionary in Layout.buildings():
+		if b["kind"] != "maison" or int(b["id"]) == Layout.PLAYER_HOME or Provisions.cooker_kind(int(b["id"]), Net.server.graine) != genre:
+			continue
+		for f: Dictionary in Layout.furniture(b):
+			if Containers.genre(f) == "cuisiniere":
+				return {"b": b, "f": f}
+	return {}
+
+
+## Fait bouillir une casserole d'eau de rivière là où l'on est. Renvoie vrai si l'eau est devenue sûre.
+func _bouillir() -> bool:
+	_donner("casserole_eau", {"eau": "riviere"})
+	await _wait(0.3)
+	var pot := _item("casserole_eau")
+	Net.request("craft", [[int(pot["uid"])], "tourner"])
+	await _wait(0.5)
+	pot = _item("casserole_eau")
+	var sure: bool = pot.get("etat", {}).get("eau", "") == "sure"
+	Net.server.players[Net.my_name]["items"].erase(Net.server._find(Net.server.players[Net.my_name]["items"], int(pot["uid"])))
+	Net.server._changed(1, Net.server.players[Net.my_name])
+	await _wait(0.2)
+	return sure
+
+
+func _cuisine() -> void:
+	if not _host_only():
+		return
+	var srv: Node = Net.server
+	var pdata: Dictionary = srv.players[Net.my_name]
+	var home := Layout.building(Layout.PLAYER_HOME)
+	srv.time_factor = 0.0
+
+	# 1. La table : on y pose ce qu'on tient, là où l'on regarde.
+	var cle := Layout.store_key(Layout.PLAYER_HOME, 0)
+	var table: Dictionary = Net.furniture_now(cle)["f"]
+	_check("le premier meuble de la maison est sa table", table["type"] == "table" and Containers.has_top(table))
+	var haut: float = (table["pos"] as Vector3).y + (table["size"] as Vector3).y / 2.0
+	# Ce qui s'y trouve au début de la partie (un livre, une pomme, des allumettes) y repose déjà.
+	var deja := []
+	for id in Net.world_items:
+		if Containers.on_top(table, Net.world_items[id]["pos"]):
+			deja.append(id)
+	_check("ce qui traine sur la table au debut y repose (%d objets)" % deja.size(), deja.size() >= 2)
+	for id: int in deja:
+		srv.items.erase(id)
+		Net.broadcast_item_removed(id)
+	_goto(_devant_meuble(home, table))
+	await _wait(0.4)
+	var point := Vector3((table["pos"] as Vector3).x - 0.45, haut, (table["pos"] as Vector3).z)
+	var vise: Dictionary = await _aim(point)
+	_check("on vise la table", vise.get("kind", "") == "furniture" and vise.get("type", "") == "table" and vise.has("point"))
+	_check("mains vides : rien ne s'offre devant la table", not (Net.world.hud._prompt as Label).text.contains("Poser"))
+	_donner("conserve")
+	await _en_main("conserve")
+	var boite := int(_item("conserve")["uid"])
+	vise = await _aim(point)
+	await _wait(0.2)
+	_check("une boite en main : la table s'offre (%s)" % (Net.world.hud._prompt as Label).text, (Net.world.hud._prompt as Label).text.contains("[F] Poser dessus"))
+	_me()._interact(vise, true)
+	await _wait(0.4)
+	var posee: Dictionary = Net.world_items.get(boite, {})
+	_check("[F] : la boite quitte la main et se retrouve sur la table", _item("conserve").is_empty() and not posee.is_empty() and Containers.on_top(table, posee["pos"]))
+	_check("la ou l'on visait (a %.2f m)" % (Vector2((posee["pos"] as Vector3).x - point.x, (posee["pos"] as Vector3).z - point.z).length() if not posee.is_empty() else 9.0), not posee.is_empty() and Vector2((posee["pos"] as Vector3).x - point.x, (posee["pos"] as Vector3).z - point.z).length() < 0.15)
+	_check("chacun la voit : un corps a viser sur le plateau", Net.world._item_nodes.has(boite) and absf((Net.world._item_nodes[boite] as Node3D).global_position.y - haut) < 0.3)
+	# Un livre visé au même endroit va à côté, sans chevaucher.
+	_donner("livre")
+	await _en_main("livre")
+	var livre := int(_item("livre")["uid"])
+	Net.request("put_on", [cle, (posee["pos"] as Vector3)])
+	await _wait(0.4)
+	var pose2: Dictionary = Net.world_items.get(livre, {})
+	var tb: Vector3 = Items.TYPES["conserve"]["taille"]
+	var tl: Vector3 = Items.TYPES["livre"]["taille"]
+	_check("un livre pose au meme endroit va a cote, sans chevaucher", not pose2.is_empty() and Containers.on_top(table, pose2["pos"])
+		and (absf((pose2["pos"] as Vector3).x - (posee["pos"] as Vector3).x) >= (tb.x + tl.x) / 2.0 or absf((pose2["pos"] as Vector3).z - (posee["pos"] as Vector3).z) >= (tb.z + tl.z) / 2.0))
+	# Une planche (deux mains) : elle tient sur la table si le plateau est assez grand, sinon on le dit.
+	_donner("planche")
+	await _en_main("planche")
+	var planche := int(_item("planche")["uid"])
+	_notices.clear()
+	Net.request("put_on", [cle, table["pos"]])
+	await _wait(0.4)
+	var tient: bool = (Items.TYPES["planche"]["taille"] as Vector3).x <= (table["size"] as Vector3).x and (Items.TYPES["planche"]["taille"] as Vector3).z <= (table["size"] as Vector3).z
+	_check("une planche : %s" % ("elle se pose ou la table est pleine" if tient else "trop longue, elle ne tient pas dessus"), (Net.world_items.has(planche) or _noticed("plus de place")) if tient else (_noticed("ne tient pas") and not _item("planche").is_empty()))
+	if not _item("planche").is_empty():
+		Net.request_drop(planche)
+		await _wait(0.3)
+	# De trop loin, ou sur un meuble sans dessus : rien.
+	_donner("pomme")
+	await _en_main("pomme")
+	var lit := -1
+	var meubles := Layout.furniture(home)
+	for i in meubles.size():
+		if meubles[i]["type"] == "lit":
+			lit = Layout.store_key(Layout.PLAYER_HOME, i)
+	Net.request("put_on", [lit, meubles[lit % 100]["pos"]])
+	await _wait(0.3)
+	_check("on ne pose rien sur un lit de cette facon", not _item("pomme").is_empty())
+	_goto(Layout.doorstep(home, 3.0) + Vector3(0, 0.2, 0))
+	await _wait(0.3)
+	Net.request("put_on", [cle, table["pos"]])
+	await _wait(0.3)
+	_check("ni de dehors, a travers le mur", not _item("pomme").is_empty())
+	_goto(_devant_meuble(home, table))
+	await _wait(0.3)
+	# On reprend la boîte d'un geste, comme n'importe quel objet à vue.
+	Net.request_drop(int(_item("pomme")["uid"]))
+	await _wait(0.3)
+	vise = await _aim(posee["pos"])
+	_check("la boite posee se vise", vise.get("kind", "") == "item" and int(vise.get("id", -1)) == boite)
+	_me()._interact(vise, false)
+	await _wait(0.4)
+	_check("[E] : on la reprend", not _item("conserve").is_empty() and not Net.world_items.has(boite))
+	# La table poussée emporte ce qui est dessus.
+	var avant: Vector3 = Net.world_items[livre]["pos"]
+	var fait: float = srv._move_furniture(cle, Vector3(0.3, 0.0, 0.0))
+	await _wait(0.3)
+	var apres: Vector3 = Net.world_items[livre]["pos"]
+	_check("la table poussee de %.2f m emporte le livre (%.2f m)" % [fait, apres.distance_to(avant)], fait > 0.1 and absf(apres.distance_to(avant) - fait) < 0.01 and Containers.on_top(Net.furniture_now(cle)["f"], apres))
+
+	# 2. La cuisinière de la maison : c'est un meuble, on l'ouvre, on y cuit.
+	var four := _meuble(home, "cuisiniere")
+	_check("la maison des joueurs a une cuisiniere", four >= 0)
+	srv.flags["courant"] = false
+	srv.flags["alimentes"] = []
+	var gaz := _maison_a("gaz")
+	var elec := _maison_a("electrique")
+	_check("des cuisinieres a gaz et des electriques dans la vallee", not gaz.is_empty() and not elec.is_empty())
+	# À gaz : le courant est coupé, elle marche quand même, jusqu'à la bouteille vide.
+	var gid := int(gaz["b"]["id"])
+	_goto(_devant_meuble(gaz["b"], gaz["f"]))
+	await _wait(0.5)
+	var bouteille := Provisions.cooker_bottle(gid, srv.graine)
+	_check("sans rien allumer, une cuisiniere a gaz ne rechauffe pas la piece", not srv._near_fire(_me().global_position))
+	_check("courant coupe, cuisiniere a gaz : l'eau bout", await _bouillir())
+	_check("la bouteille a baisse d'une cuisson (sur %d)" % bouteille, int(srv.autonomie.cuissons.get(gid, 0)) == 1)
+	srv.autonomie.cuissons[gid] = bouteille - 1
+	_check("la derniere cuisson de la bouteille", await _bouillir() and int(srv.autonomie.cuissons[gid]) == bouteille)
+	_notices.clear()
+	_check("bouteille vide : l'eau ne bout plus", not await _bouillir())
+	_check("et on se dit pourquoi", _noticed("bouteille de gaz est vide"))
+	var garde: Dictionary = srv.autonomie.save_data()
+	_check("la sauvegarde retient les bouteilles entamees", int((garde.get("cuissons", {}) as Dictionary).get(gid, 0)) == bouteille)
+	# Électrique : rien sans courant ; avec un groupe qui alimente la maison, elle chauffe.
+	var eid := int(elec["b"]["id"])
+	_goto(_devant_meuble(elec["b"], elec["f"]))
+	await _wait(0.5)
+	_notices.clear()
+	_check("courant coupe, cuisiniere electrique : l'eau ne bout pas", not await _bouillir())
+	_check("et on se dit pourquoi", _noticed("il n'y a pas de courant"))
+	srv.flags["alimentes"] = [eid]
+	_check("un groupe alimente la maison : l'eau bout", await _bouillir())
+	_check("l'electrique ne touche a aucune bouteille", not srv.autonomie.cuissons.has(eid))
+	srv.flags["alimentes"] = []
+	srv.flags["courant"] = true
+	_check("le courant du reseau revenu : elle marche aussi", await _bouillir())
+	_check("le four s'ouvre comme un meuble", Layout.store_at(_meuble(elec["b"], "cuisiniere")).get("genre", "") == "cuisiniere")
+
+	# 3. Le poêle et la pompe : on ne passe plus au travers, et les chemins les contournent.
+	for type: String in ["poele", "pompe_main"]:
+		var fixe := {}
+		for id in Net.world_items:
+			if Net.world_items[id]["type"] == type and absf((Net.world_items[id]["pos"] as Vector3).x) < 70.0:
+				fixe = Net.world_items[id]
+		_check("%s : il y en a au lotissement" % type, not fixe.is_empty())
+		if fixe.is_empty():
+			continue
+		var fp: Vector3 = fixe["pos"]
+		var taille: Vector3 = Items.TYPES[type]["taille"]
+		# Du côté libre (vers le centre de la maison pour le poêle), on marche droit dessus.
+		var b := Layout.building_at(fp)
+		var vers := Vector3(1, 0, 0)
+		if not b.is_empty():
+			vers = ((b["c"] as Vector3) - fp)
+			vers = Vector3(signf(vers.x), 0, 0) if absf(vers.x) > absf(vers.z) else Vector3(0, 0, signf(vers.z))
+		var depart := Vector3(fp.x, 0.2, fp.z) + vers * 1.6
+		_goto(depart)
+		var me := _me()
+		me.rotation.y = atan2(vers.x, vers.z)     # face à l'objet
+		await _wait(0.3)
+		Input.action_press("avancer")
+		await _wait(1.6)
+		Input.action_release("avancer")
+		await _wait(0.2)
+		var reste := Vector2(me.global_position.x - fp.x, me.global_position.z - fp.z).length()
+		var bord := (taille.x if vers.x != 0.0 else taille.z) / 2.0
+		_check("%s : on bute dessus (arrete a %.2f m du centre, parti de 1.60)" % [type, reste], reste < 1.2 and reste >= bord + 0.2 and me.global_position.distance_to(depart) > 0.3)
+		var grille: RefCounted = null
+		for z: Dictionary in Net.world._grids:
+			if (z["rect"] as Rect2).has_point(Vector2(fp.x, fp.z)):
+				grille = z["grid"]
+		_check("%s : les chemins des morts le contournent" % type, grille != null and not grille.is_free(Vector3(fp.x, 0.0, fp.z)) and not grille.line_free(Vector3(fp.x, 0.0, fp.z) - vers * 1.2, Vector3(fp.x, 0.0, fp.z) + vers * 1.2) == true)
+		# Il se vise et s'utilise toujours.
+		_goto(depart - vers * 0.5)
+		await _wait(0.3)
+		vise = await _aim(fp)
+		_check("%s : il se vise toujours" % type, vise.get("kind", "") == "item")
+	_goto(Layout.standing_spot(home, 1) + Vector3(0, 0.2, 0))
+	await _wait(0.5)
+
+
+func _foule() -> void:
+	if not _host_only():
+		return
+	var srv: Node = Net.server
+	var pop = srv.pop
+	var home := Layout.building(Layout.PLAYER_HOME)
+	var rue := Vector3(-14.0, 0.0, 0.0)
+	_goto(Vector3(-26.0, 0.2, 0.0))
+	await _wait(0.3)
+
+	# 1. Douze morts nés au même point. Sans la règle, ils restent l'un dans l'autre.
+	Actor.separe = false
+	var tas := []
+	for i in 12:
+		var m := _mort_simple(rue, 100.0)
+		m["vue"] = 0.0
+		m["ouie"] = 0.0
+		tas.append(m)
+	await _wait(1.6)
+	var corps := 0
+	for m: Dictionary in tas:
+		corps += 1 if Net.world.actor_node(int(m["id"])) != null else 0
+	_check("douze morts ont pris corps au meme endroit (%d)" % corps, corps == 12)
+	var confondus := _au_plus_pres(tas)
+	_check("sans la regle, ils se confondent (au plus pres : %.2f m)" % confondus, confondus < 0.1)
+	Actor.separe = true
+	await _wait(2.5)
+	var ecartes := _au_plus_pres(tas)
+	_check("avec elle, en deux secondes et demie plus aucun n'est dans un autre (au plus pres : %.2f m)" % ecartes, ecartes > 0.4)
+	var loin := 0.0
+	for m: Dictionary in tas:
+		loin = maxf(loin, Vector2((m["pos"] as Vector3).x - rue.x, (m["pos"] as Vector3).z - rue.z).length())
+	_check("ils restent un groupe (le plus loin a %.1f m)" % loin, loin < 5.0)
+	for m: Dictionary in tas:
+		pop.actors.erase(int(m["id"]))
+	await _wait(0.5)
+
+	# 2. Huit morts devant une porte fermée. Rideaux tirés : ils n'ont que le bruit, et la porte.
+	var id_porte := int(home["id"])
+	var porte: Vector3 = Layout.doors()[id_porte]["pos"]
+	_goto(Layout.standing_spot(home, 1) + Vector3(0, 0.2, 0))
+	srv.set_door(id_porte, false)
+	srv.doors[id_porte]["hp"] = 100000.0    # qu'elle tienne le temps de la mesure
+	for w: Dictionary in Windows.of_building(id_porte):
+		srv._window_state(int(w["id"]))["rideau"] = true
+		srv._window_changed(int(w["id"]))
+	await _wait(0.4)
+	var foule := []
+	var parvis := Layout.doorstep(home, 7.0)
+	for i in 8:
+		foule.append(_mort_simple(parvis + Vector3(-3.5 + float(i), 0.0, float(i % 2) * 1.5), 100.0))
+	await _wait(1.0)
+	_actor_events.clear()
+	var t := 0.0
+	var premier_coup := -1.0
+	var pire := INF          # la plus petite distance vue entre deux corps, une fois la porte atteinte
+	while t < 40.0 and (premier_coup < 0.0 or t < premier_coup + 8.0):
+		if int(t * 4.0) % 4 == 0:
+			srv.noise(_me().global_position, 30.0)
+		await _wait(0.25)
+		t += 0.25
+		if premier_coup < 0.0 and float(srv.doors[id_porte]["hp"]) < 100000.0:
+			premier_coup = t
+		if premier_coup >= 0.0 and t > premier_coup + 3.0:
+			pire = minf(pire, _au_plus_pres(foule))
+	_check("ils arrivent a la porte et cognent (%.0f s)" % premier_coup, premier_coup >= 0.0)
+	var devant := 0
+	var dehors := 0
+	var plus_loin := 0.0
+	for m: Dictionary in foule:
+		var d := Vector2((m["pos"] as Vector3).x - porte.x, (m["pos"] as Vector3).z - porte.z).length()
+		devant += 1 if d < 3.2 else 0
+		plus_loin = maxf(plus_loin, d)
+		dehors += 1 if not Layout.inside(home, m["pos"], 0.1) else 0
+	_check("la porte tient, tous sont restes dehors (%d sur 8)" % dehors, dehors == 8 and Net.doors[id_porte]["open"] == false)
+	_check("ils s'entassent devant elle (%d a moins de trois metres, le dernier a %.1f m)" % [devant, plus_loin], devant >= 6 and plus_loin < 6.0)
+	_check("serres, pas confondus (au plus pres pendant cinq secondes : %.2f m)" % pire, pire > 0.3 and pire < 1.5)
+	var cogneurs := {}
+	for e: Array in _actor_events:
+		if e[1] == "attaque":
+			cogneurs[e[0]] = true
+	var presses := 0
+	for m: Dictionary in foule:
+		var n: Node = Net.world.actor_node(int(m["id"]))
+		if n != null:
+			presses = maxi(presses, n._pressing())
+	_check("ils sont plusieurs a cogner (%d), et a peser ensemble (%d)" % [cogneurs.size(), presses], cogneurs.size() >= 2 and presses >= 3)
+	_check("la porte encaisse", float(srv.doors[id_porte]["hp"]) < 100000.0 - 60.0)
+	for m: Dictionary in foule:
+		pop.actors.erase(int(m["id"]))
+	await _wait(0.5)
+
+	# 3. Soixante-dix corps dans la rue : le coût, avec et sans la règle. D'abord en marche
+	# serrée vers un bruit lointain (les deux cas marchent autant), puis entassés sur un bruit.
+	_goto(Vector3(-62.0, 0.2, 0.0))
+	await _wait(0.3)
+	var centre := Vector3(-22.0, 0.0, 0.0)
+	var masse := []
+	for i in 70:
+		var m := _mort_simple(centre + Vector3(-3.0 + float(i % 10) * 0.6, 0.0, -2.0 + float(i / 10) * 0.6), 100.0)
+		m["vue"] = 0.0
+		masse.append(m)
+	await _wait(1.5)
+	_check("soixante-dix morts ont pris corps (%d)" % Net.world.actor_nodes("zombie").size(), Net.world.actor_nodes("zombie").size() == 70)
+	var couts := {}
+	for avec: bool in [false, true]:
+		Actor.separe = avec
+		var loin_de_tout: Vector3 = centre + Vector3(-38.0 if avec else 38.0, 0.0, 0.0)
+		srv.noise(loin_de_tout, 80.0)
+		await _wait(1.5)
+		srv.noise(loin_de_tout, 80.0)
+		couts[avec] = await _cout_physique(4.0)
+		var en_marche := 0
+		for m: Dictionary in masse:
+			en_marche += 1 if m["mode"] == "chase" else 0
+		_check("%s la regle, ils marchent tous vers le bruit (%d sur 70)" % ["avec" if avec else "sans", en_marche], en_marche >= 60)
+		if avec:
+			var serres := _au_plus_pres(masse)
+			_check("soixante-dix en marche serree : aucun dans un autre (au plus pres : %.2f m)" % serres, serres > 0.3)
+	Actor.separe = true
+	print("TEST cout de la physique, 70 corps en marche : %.2f ms par image avec la regle, %.2f ms sans" % [couts[true], couts[false]])
+	_check("en marche, la regle ne degrade pas : %.2f ms par image avec, %.2f ms sans" % [couts[true], couts[false]], float(couts[true]) < float(couts[false]) * 1.5 + 1.5)
+	# Entassés sur un bruit : ils arrivent, se serrent autour, et ceux de derrière s'en tiennent là.
+	var tas_ici := _centre_de(masse)
+	for m: Dictionary in masse:
+		var n: Node = Net.world.actor_node(int(m["id"]))
+		if n != null:
+			n._memory = 0.0    # les grands bruits d'avant les tiendraient en éveil une demi-minute
+	srv.noise(tas_ici, 16.0)
+	await _wait(10.0)
+	var cout_tas := await _cout_physique(3.0)
+	var serres_tas := _au_plus_pres(masse)
+	var encore := 0
+	for m: Dictionary in masse:
+		encore += 1 if m["mode"] in ["chase", "attack"] else 0
+	print("TEST cout de la physique, 70 corps entasses sur un bruit : %.2f ms par image" % cout_tas)
+	_check("entasses sur un bruit : aucun dans un autre (au plus pres : %.2f m)" % serres_tas, serres_tas > 0.3)
+	_check("ceux de derriere ne poussent pas sans fin : %d sur 70 marchent encore au bout de dix secondes" % encore, encore < 35)
+	# Le temps absolu dépend de la machine (et de sa charge) : on le rapporte, on ne le juge pas.
+	for m: Dictionary in masse:
+		pop.actors.erase(int(m["id"]))
+	await _wait(0.3)
+
+
 # --- Les mains, les barricades, le chemin des morts ---
 
 ## Vrai si le chemin (parti de "depart") passe à moins de "rayon" mètres de "point".
@@ -3463,6 +3881,68 @@ func _longueur(depart: Vector3, chemin: PackedVector3Array) -> float:
 		total += Vector2(b.x - a.x, b.z - a.z).length()
 		a = b
 	return total
+
+
+## Passe cet objet dans la main droite, ou le range dans une poche. Renvoie vrai si c'est fait.
+func _prendre_en_main(type: String) -> bool:
+	if _item(type).is_empty():
+		return false
+	Net.request_move(int(_item(type)["uid"]), "main", 0, 0, false)
+	await _wait(0.3)
+	return _slot(type) == "main"
+
+
+func _ranger(type: String) -> bool:
+	var it := _item(type)
+	var place := Grid.find_spot(Net.inventory, type)
+	if it.is_empty() or place.is_empty():
+		return false
+	Net.request_move(int(it["uid"]), "poche", int(place["x"]), int(place["y"]), bool(place["rot"]), int(place["dans"]), int(place["poche"]))
+	await _wait(0.3)
+	return _slot(type) == "poche"
+
+
+func _etat_barricade(quoi: String, id: int) -> Dictionary:
+	return Net.doors[id] if quoi == "porte" else Windows.state(Net.windows, id)
+
+
+## Frappe du marteau (qu'on tient) jusqu'à ce que la planche posée soit clouée. Renvoie le
+## nombre de coups donnés, ou -1 si elle ne l'est toujours pas.
+func _clouer(quoi: String, id: int, max_coups := 12) -> int:
+	var avant := int(_etat_barricade(quoi, id)["planches"])
+	var clous := Items.quantity("clous", _item("clous")["etat"]) if not _item("clous").is_empty() else 0
+	for coup in max_coups:
+		Net.request("nail", [quoi, id])
+		await _wait(Windows.nail_delay(1.6) + 0.15)
+		if int(_etat_barricade(quoi, id)["planches"]) > avant:
+			var reste := Items.quantity("clous", _item("clous")["etat"]) if not _item("clous").is_empty() else 0
+			return clous - reste
+	return -1
+
+
+## Barricade comme le fait un joueur : la planche qu'il tient posée contre, puis le marteau
+## sorti de la poche, les clous, et le marteau rangé. Renvoie le nombre de clous passés, ou -1.
+func _barricader(quoi: String, id: int) -> int:
+	Net.request("board", [quoi, id])
+	await _wait(0.4)
+	if not await _prendre_en_main("marteau"):
+		return -1
+	var clous := await _clouer(quoi, id)
+	await _ranger("marteau")
+	return clous
+
+
+## Arrache les clous (outil en main) jusqu'à ce qu'une planche vienne. Renvoie les secondes
+## que ça a pris, ou -1.
+func _arracher(quoi: String, id: int, max_secondes := 12.0) -> float:
+	var avant := int(_etat_barricade(quoi, id)["planches"])
+	var t0 := Time.get_ticks_msec()
+	while float(Time.get_ticks_msec() - t0) / 1000.0 < max_secondes:
+		Net.request("unboard", [quoi, id])
+		await _wait(0.2)
+		if int(_etat_barricade(quoi, id)["planches"]) < avant:
+			return float(Time.get_ticks_msec() - t0) / 1000.0
+	return -1.0
 
 
 func _planches_la() -> int:
@@ -3555,7 +4035,8 @@ func _mains() -> void:
 	await _wait(0.4)
 	_check("on ne frappe pas les bras charges", _noticed("Tes deux mains sont prises") and _attaques == avant)
 
-	# La planche va à ce qu'on regarde : la fenêtre, puis la porte.
+	# Barricader avec ses deux mains : la planche se pose contre ce qu'on vise, puis se cloue
+	# marteau en main. D'abord la fenêtre, puis la porte.
 	server._give(pdata, "marteau", {}, moi)
 	server._give(pdata, "clous", {}, moi)
 	server._changed(moi, pdata)
@@ -3578,54 +4059,128 @@ func _mains() -> void:
 	var dp := Vector2(ici.x - porte.x, ici.z - porte.z).length()
 	var dw := Vector2(ici.x - (w["pos"] as Vector3).x, ici.z - (w["pos"] as Vector3).z).length()
 	_check("une porte fermee et une fenetre a portee de main (%.1f m et %.1f m)" % [dp, dw], dp < server.USE_RANGE - 0.1 and dw < server.USE_RANGE - 0.1)
+	# La planche en main, le marteau n'y tient pas : c'est pour ça qu'elle se pose d'abord.
+	Net.request_move(int(_item("marteau")["uid"]), "main2", 0, 0, false)
+	await _wait(0.4)
+	_check("planche en main : le marteau reste en poche", _slot("marteau") == "poche" and _slot("planche") == "main")
+	_notices.clear()
+	Net.request("nail", ["fenetre", idw])
+	await _wait(0.3)
+	_check("rien de pose : le marteau n'a rien a clouer", int(_fen_etat(w)["planches"]) == 0 and Windows.leaning(_fen_etat(w)) == 0)
 	await _aim((w["pos"] as Vector3) + Vector3(0, 1.5, 0))
 	await _wait(0.3)
-	Net.request("craft", [[int(_item("planche")["uid"]), int(_item("clous")["uid"]), int(_item("marteau")["uid"])], "frapper"])
-	await _wait(0.6)
-	_check("tourne vers la fenetre : c'est elle qui recoit la planche", int(_fen_etat(w)["planches"]) == 1 and int(Net.doors[Layout.PLAYER_HOME]["planches"]) == 0)
+	var vise: Dictionary = _me()._looked()
+	_check("on vise la fenetre", vise.get("kind", "") == "window" and int(vise.get("id", -1)) == idw)
+	_check("l'ecran propose de poser la planche", (Net.world.hud._prompt.text as String).contains("Poser la planche"))
+	_me()._interact(vise, true)    # la touche F, comme un joueur
+	await _wait(0.5)
+	_check("F : la planche est posee contre la fenetre, pas clouee", Windows.leaning(_fen_etat(w)) == 1 and int(_fen_etat(w)["planches"]) == 0 and int(Net.doors[Layout.PLAYER_HOME]["planches"]) == 0)
+	_check("elle a quitte les mains, qui sont libres", _item("planche").is_empty() and Grid.free_hand(Net.inventory) != "")
+	_check("posee, elle ne bouche rien", not Windows.blocks_sight(_fen_etat(w)))
+	_check("l'ecran dit qu'elle reste a clouer", (Net.world.hud._prompt.text as String).contains("posée contre") and (Net.world.hud._prompt.text as String).contains("Reprendre"))
+	# Sans marteau en main, F la reprend ; on la repose.
+	_me()._interact(vise, true)
+	await _wait(0.5)
+	_check("sans marteau en main, F reprend la planche", Windows.leaning(_fen_etat(w)) == 0 and _slot("planche") == "main")
+	_me()._interact(vise, true)
+	await _wait(0.5)
+	_check("reposee", Windows.leaning(_fen_etat(w)) == 1 and _item("planche").is_empty())
+	# Marteau en poche : rien. Marteau en main : un clou par coup, l'hôte donne la cadence.
+	_notices.clear()
+	Net.request("nail", ["fenetre", idw])
+	await _wait(0.4)
+	_check("marteau en poche : l'hote le refuse", int(_fen_etat(w).get("clous", 0)) == 0 and _noticed("marteau en main"))
+	_check("marteau pris en main", await _prendre_en_main("marteau"))
+	_check("l'ecran propose de clouer", (Net.world.hud._prompt.text as String).contains("Clouer"))
+	var clous_avant := Items.quantity("clous", _item("clous")["etat"])
+	var menuiserie := float(pdata["savoir"]["xp"]["menuiserie"])
+	await _wait(Windows.nail_delay(1.6) + 0.2)
+	_events.clear()
+	_me()._interact(vise, true)
+	Net.request("nail", ["fenetre", idw])    # deux demandes coup sur coup : l'hôte n'en compte qu'une
+	await _wait(0.3)
+	var passes := clous_avant - Items.quantity("clous", _item("clous")["etat"])
+	_check("un coup de marteau, un clou, pas deux (cadence de l'hote)", passes == 1)
+	_check("le coup s'entend", _events.has("clou"))
+	var debut := Time.get_ticks_msec()
+	var clous_mis := await _clouer("fenetre", idw)
+	var duree := float(Time.get_ticks_msec() - debut) / 1000.0
+	_check("la planche est clouee (%d clous de plus, %.1f s)" % [clous_mis, duree], clous_mis >= 0 and int(_fen_etat(w)["planches"]) == 1 and Windows.leaning(_fen_etat(w)) == 0 and _noticed("La planche tient"))
+	_check("trois clous au moins y sont passes, a la cadence du marteau", passes + clous_mis >= Windows.CLOUS_PAR_PLANCHE and duree >= Windows.nail_delay(0.5))
+	_check("clouer apprend la menuiserie", float(pdata["savoir"]["xp"]["menuiserie"]) > menuiserie)
+	_check("la porte n'a rien recu", int(Net.doors[Layout.PLAYER_HOME]["planches"]) == 0 and Windows.leaning(Net.doors[Layout.PLAYER_HOME]) == 0)
+	# La porte : une planche posée tombe si on ouvre ; fermée, elle se cloue.
+	await _ranger("marteau")
 	server._give(pdata, "planche", {}, moi)
 	server._changed(moi, pdata)
 	await _wait(0.3)
 	await _aim(porte + Vector3(0, 1.2, 0))
 	await _wait(0.3)
-	if not _item("planche").is_empty():
-		Net.request("craft", [[int(_item("planche")["uid"]), int(_item("clous")["uid"]), int(_item("marteau")["uid"])], "frapper"])
-	await _wait(0.6)
-	_check("tourne vers la porte : c'est la porte", int(Net.doors[Layout.PLAYER_HOME]["planches"]) == 1 and int(_fen_etat(w)["planches"]) == 1)
+	vise = _me()._looked()
+	_check("on vise la porte", vise.get("kind", "") == "door" and int(vise.get("id", -1)) == Layout.PLAYER_HOME)
+	_me()._interact(vise, true)
+	await _wait(0.5)
+	_check("tourne vers la porte : c'est contre elle que la planche est posee", Windows.leaning(Net.doors[Layout.PLAYER_HOME]) == 1 and Windows.leaning(_fen_etat(w)) == 0 and int(_fen_etat(w)["planches"]) == 1)
 	_check("la planche est partie des mains", _item("planche").is_empty())
-
-	# Déclouer : au marteau, de l'intérieur ; la planche revient.
-	var marteau := int(_item("marteau")["uid"])
-	Net.request_drop(marteau)
+	_check("une planche seulement posee ne compte pas pour clouee", int(Net.doors[Layout.PLAYER_HOME]["planches"]) == 0)
+	var au_sol := _planches_la()
+	Net.request("toggle_door", [Layout.PLAYER_HOME])
+	await _wait(0.5)
+	_check("on ouvre : la porte s'ouvre et la planche tombe par terre", Net.doors[Layout.PLAYER_HOME]["open"] == true and Windows.leaning(Net.doors[Layout.PLAYER_HOME]) == 0 and _find("planche") >= 0 and _planches_la() == au_sol + 1)
+	Net.request("toggle_door", [Layout.PLAYER_HOME])
+	await _wait(0.5)
+	Net.request_pickup(_find("planche"))
 	await _wait(0.4)
+	_check("planche reprise a deux mains", _slot("planche") == "main")
+	_check("la porte reçoit sa planche, clouee marteau en main", await _barricader("porte", Layout.PLAYER_HOME) >= Windows.CLOUS_PAR_PLANCHE and int(Net.doors[Layout.PLAYER_HOME]["planches"]) == 1 and int(_fen_etat(w)["planches"]) == 1)
+	_notices.clear()
+	Net.request("toggle_door", [Layout.PLAYER_HOME])
+	await _wait(0.4)
+	_check("clouee, la porte ne s'ouvre plus", Net.doors[Layout.PLAYER_HOME]["open"] == false and _noticed("barricadée"))
+
+	# Déclouer : il faut l'outil en main, les clous viennent un à un, et ça prend du temps.
+	var marteau := int(_item("marteau")["uid"])
 	_notices.clear()
 	Net.request("unboard", ["porte", Layout.PLAYER_HOME])
 	await _wait(0.4)
-	_check("sans marteau, les clous ne viennent pas", int(Net.doors[Layout.PLAYER_HOME]["planches"]) == 1 and _noticed("Sans marteau"))
+	_check("marteau en poche : les clous ne viennent pas", int(Net.doors[Layout.PLAYER_HOME]["planches"]) == 1 and int(Net.doors[Layout.PLAYER_HOME].get("arrache", 0)) == 0 and _noticed("Sans marteau en main"))
+	Net.request_drop(marteau)
+	await _wait(0.4)
+	Net.request("unboard", ["porte", Layout.PLAYER_HOME])
+	await _wait(0.4)
+	_check("sans marteau du tout, non plus", int(Net.doors[Layout.PLAYER_HOME]["planches"]) == 1 and int(Net.doors[Layout.PLAYER_HOME].get("arrache", 0)) == 0)
 	Net.request_pickup(_find("marteau"))
 	await _wait(0.4)
-	_check("marteau repris", not _item("marteau").is_empty())
+	_check("marteau repris, en main", not _item("marteau").is_empty() and await _prendre_en_main("marteau"))
+	_check("l'ecran propose d'arracher les clous", (Net.world.hud._prompt.text as String).contains("Arracher"))
 	var planches := _planches_la()
 	var hp_porte := float(Net.doors[Layout.PLAYER_HOME]["hp"])
+	await _wait(Windows.pry_delay("marteau", 1.6))
+	_events.clear()
 	Net.request("unboard", ["porte", Layout.PLAYER_HOME])
-	await _wait(0.5)
-	_check("la planche de la porte est declouee, sans cogner dessus", int(Net.doors[Layout.PLAYER_HOME]["planches"]) == 0 and float(Net.doors[Layout.PLAYER_HOME]["hp"]) == hp_porte)
+	Net.request("unboard", ["porte", Layout.PLAYER_HOME])
+	await _wait(0.3)
+	_check("un clou arrache, pas deux : la planche tient encore", int(Net.doors[Layout.PLAYER_HOME]["planches"]) == 1 and int(Net.doors[Layout.PLAYER_HOME].get("arrache", 0)) == 1 and _events.has("arrache"))
+	var secondes := await _arracher("porte", Layout.PLAYER_HOME)
+	_check("la planche de la porte vient, clou apres clou (%.1f s), sans cogner dessus" % secondes, secondes >= Windows.pry_delay("marteau", 0.5) and int(Net.doors[Layout.PLAYER_HOME]["planches"]) == 0 and float(Net.doors[Layout.PLAYER_HOME]["hp"]) == hp_porte)
 	_check("on recupere la planche", _planches_la() == planches + 1 and _noticed("La planche vient."))
 	_pres(w, 1.0)
 	await _wait(0.5)
 	_notices.clear()
 	Net.request("unboard", ["fenetre", idw])
 	await _wait(0.4)
-	_check("du dehors, on ne decloue pas une fenetre", int(_fen_etat(w)["planches"]) == 1 and _noticed("de l'intérieur"))
+	_check("du dehors, on ne decloue pas une fenetre", int(_fen_etat(w)["planches"]) == 1 and int(_fen_etat(w).get("arrache", 0)) == 0 and _noticed("de l'intérieur"))
 	_pres(w, -1.0)
 	await _wait(0.5)
 	if not _item("planche").is_empty():
 		Net.request_drop(int(_item("planche")["uid"]))    # les mains libres pour la suivante
 		await _wait(0.3)
+	if _slot("marteau") != "main":
+		await _prendre_en_main("marteau")
 	planches = _planches_la()
-	Net.request("unboard", ["fenetre", idw])
-	await _wait(0.5)
-	_check("de l'interieur, oui : la fenetre est degagee", int(_fen_etat(w)["planches"]) == 0 and _planches_la() == planches + 1)
+	secondes = await _arracher("fenetre", idw)
+	_check("de l'interieur, oui : la fenetre est degagee (%.1f s)" % secondes, secondes > 0.0 and int(_fen_etat(w)["planches"]) == 0 and _planches_la() == planches + 1)
+	await _wait(Windows.pry_delay("marteau", 1.6))
 	Net.request("unboard", ["fenetre", idw])
 	await _wait(0.3)
 	_check("plus rien a declouer : rien ne se passe", int(_fen_etat(w)["planches"]) == 0 and _planches_la() == planches + 1)

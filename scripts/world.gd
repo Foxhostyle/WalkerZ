@@ -22,6 +22,7 @@ const Eclairage := preload("res://scripts/eclairage.gd")
 const Lights := preload("res://scripts/sim/lights.gd")
 const Physique := preload("res://scripts/sim/physique.gd")
 const MaisonJeu := preload("res://scripts/decor_maison.gd")
+const Provisions := preload("res://scripts/sim/provisions.gd")
 
 const EMBODY_RANGE := 70.0    # hôte : un personnage prend corps à cette distance d'un joueur
 const DISEMBODY_RANGE := 85.0 # … et le perd au-delà
@@ -329,7 +330,8 @@ func _spawn_item(id: int) -> void:
 	var def: Dictionary = Net.world_items[id]
 	var info: Dictionary = Items.TYPES[def["type"]]
 	var body := StaticBody3D.new()
-	body.collision_layer = LAYER_OBJECTS
+	# Un poêle, une pompe : scellés, on ne les traverse pas. Le reste se vise sans arrêter les pieds.
+	body.collision_layer = LAYER_OBJECTS | (LAYER_DECOR if Provisions.SCELLES.has(def["type"]) else 0)
 	body.collision_mask = 0
 	body.position = def["pos"]
 	body.set_meta("item_id", id)
@@ -348,7 +350,7 @@ func _spawn_item(id: int) -> void:
 		(visual.mesh as PrimitiveMesh).material = _flat_mat(Color(1.0, 0.5, 0.1), 3.0)
 	var size: Vector3 = info["taille"]
 	var shape := BoxShape3D.new()
-	shape.size = size + Vector3(0.06, 0.06, 0.06)  # un peu plus large : plus facile à viser
+	shape.size = size + (Vector3.ZERO if Provisions.SCELLES.has(def["type"]) else Vector3(0.06, 0.06, 0.06))  # un peu plus large : plus facile à viser
 	var col := CollisionShape3D.new()
 	col.shape = shape
 	body.add_child(col)
@@ -391,6 +393,10 @@ func _on_world_event(what: String, pos: Vector3, _data: Dictionary) -> void:
 		"fouille":
 			# Une porte de placard, un tiroir : ça s'entend dans la pièce.
 			sound("porte", pos, -9.0)
+		"clou":
+			sound("craft_frappe", pos + Vector3(0, 1.2, 0), 6.0)    # le marteau sur le clou
+		"arrache":
+			sound("craft_taille", pos + Vector3(0, 1.2, 0), 2.0)    # le clou qui grince en sortant
 		"coup":
 			# Le coup qui abat : le corps tombera dans ce sens (scripts/chute.gd).
 			if _actors.has(int(_data["a"])):
@@ -559,6 +565,12 @@ func _build_grids() -> void:
 		for s: Array in _loose_solids():
 			if rect.has_point(Vector2((s[1] as Vector3).x, (s[1] as Vector3).z)):
 				solides.append(s)
+		# Les poêles et les pompes, là où l'hôte les a posés : les chemins les contournent.
+		for id in Net.world_items:
+			var def: Dictionary = Net.world_items[id]
+			var ip: Vector3 = def["pos"]
+			if Provisions.SCELLES.has(def["type"]) and rect.has_point(Vector2(ip.x, ip.z)):
+				solides.append([Items.TYPES[def["type"]]["taille"], ip])
 		# Les meubles qui se poussent sont déclarés à part : la grille saura les déplacer.
 		var mobiles := []
 		for b: Dictionary in Layout.buildings():
@@ -621,7 +633,10 @@ func _build_doors() -> void:
 		var planks := Node3D.new()
 		planks.position = Vector3(pos.x, 0.0, pos.z)
 		add_child(planks)
-		_door_nodes[id] = {"pivot": pivot, "leaf": leaf, "planks": planks, "dir": float(d["dir"]), "open": false}
+		var posees := Node3D.new()
+		posees.position = Vector3(pos.x, 0.0, pos.z)
+		add_child(posees)
+		_door_nodes[id] = {"pivot": pivot, "leaf": leaf, "planks": planks, "posees": posees, "dir": float(d["dir"]), "open": false}
 		_refresh_door(id, true)
 
 
@@ -669,6 +684,24 @@ func _refresh_door(id: int, silent := false) -> void:
 		mi.position = Vector3(0.0, 0.5 + 0.55 * k, -0.09 * float(n["dir"]))
 		mi.rotation.z = [0.08, -0.06, 0.04][k % 3]
 		planks.add_child(mi)
+	# Celles qui ne sont que posées, debout contre le battant, en attendant les clous.
+	var posees: Node3D = n["posees"]
+	var appuyees := Windows.leaning(d)
+	while posees.get_child_count() > appuyees:
+		var last := posees.get_child(posees.get_child_count() - 1)
+		posees.remove_child(last)
+		last.queue_free()
+	while posees.get_child_count() < appuyees:
+		var k := posees.get_child_count()
+		var box := BoxMesh.new()
+		box.size = Vector3(0.16, Layout.DOOR_W + 0.5, 0.04)
+		box.material = _flat_mat(Color(0.6, 0.47, 0.3), 0.0)
+		var mi := MeshInstance3D.new()
+		mi.mesh = box
+		mi.position = Vector3(-0.3 + 0.3 * k, (Layout.DOOR_W + 0.5) / 2.0 - 0.02, -0.2 * float(n["dir"]))
+		mi.rotation.x = 0.14 * float(n["dir"])
+		mi.rotation.z = [0.05, -0.04, 0.03][k % 3]
+		posees.add_child(mi)
 
 
 # --- Fenêtres ---
@@ -751,6 +784,11 @@ func _window_visual(id: int, s: Dictionary) -> void:
 	for k in int(s["planches"]):
 		var planche := _window_part(vue, Vector3(l + 0.5, 0.17, 0.035), Vector3(0.0, -h / 2.0 + h * (float(k) + 0.5) / 3.0, -0.13 - 0.01 * float(k % 2)), _flat_mat(Color(0.6, 0.47, 0.3), 0.0))
 		planche.rotation.z = [0.07, -0.05, 0.04][k % 3]
+	# Celles qui ne sont que posées : debout sur l'appui, penchées contre le cadre.
+	for k in Windows.leaning(s):
+		var posee := _window_part(vue, Vector3(0.17, l + 0.5, 0.035), Vector3(-l / 4.0 + l / 4.0 * float(k), (l + 0.5 - h) / 2.0, -0.2 - 0.02 * float(k)), _flat_mat(Color(0.6, 0.47, 0.3), 0.0))
+		posee.rotation.x = -0.1
+		posee.rotation.z = [0.2, -0.15, 0.1][k % 3]
 	if s["rideau"]:
 		_window_part(vue, Vector3(l + 0.2, h + 0.2, 0.02), Vector3(0.0, 0.0, -0.17), _flat_mat(Color(0.42, 0.36, 0.3), 0.0))
 
@@ -940,6 +978,9 @@ func _furniture_visual(g: Geo, f: Dictionary) -> void:
 		"frigo":
 			g.boite(size, xf, "email", Color(0.8, 0.8, 0.78), 0.03)
 			g.boite(Vector3(size.x + 0.01, 0.015, size.z + 0.01), Transform3D(Basis.IDENTITY, Vector3(pos.x, size.y * 0.68, pos.z)), "plastique_noir")
+		"cuisiniere":
+			g.boite(Vector3(size.x, size.y - 0.04, size.z), Transform3D(Basis.IDENTITY, Vector3(pos.x, (size.y - 0.04) / 2.0, pos.z)), "email", Color(0.8, 0.8, 0.8))
+			g.boite(Vector3(size.x + 0.02, 0.04, size.z + 0.02), Transform3D(Basis.IDENTITY, Vector3(pos.x, size.y - 0.02, pos.z)), "plastique_noir", Color(0.8, 0.8, 0.8))
 		"placard":
 			g.boite(Vector3(size.x, size.y - 0.04, size.z), Transform3D(Basis.IDENTITY, Vector3(pos.x, (size.y - 0.04) / 2.0, pos.z)), "peint", Color(0.74, 0.72, 0.66))
 			g.boite(Vector3(size.x + 0.02, 0.04, size.z + 0.02), Transform3D(Basis.IDENTITY, Vector3(pos.x, size.y - 0.02, pos.z)), "beton", Color(0.8, 0.8, 0.8))

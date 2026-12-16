@@ -45,7 +45,7 @@ var players: Dictionary = {}   # pseudo -> fiche (voir player_data)
 var pop := Population.new()
 var foret := Forest.new()      # la cueillette : ce qui a été pris, ce qui repousse
 var autonomie := Autonomie.new(self)   # courant par bâtiment, potager, pêche, collets… (scripts/autonomie.gd)
-var doors: Dictionary = {}     # id de porte -> {open, hp, planches}
+var doors: Dictionary = {}     # id de porte -> {open, hp, planches} (+ posees, clous, arrache : barricade en cours, sim/windows.gd)
 var windows: Dictionary = {}   # id de fenêtre -> {etat, planches, eclats, rideau} : seulement celles qui ont changé
 var meubles: Dictionary = {}   # numéro de meuble -> {pos, tenue, casse} : seulement ceux qu'on a poussés (voir sim/physique.gd)
 var ruins: Dictionary = {}     # id de bâtiment -> vrai s'il a été touché par une bombe
@@ -685,12 +685,17 @@ func _body_event(peer: int, pdata: Dictionary, ev: String) -> void:
 		wake(peer, "")
 
 
-func _near_fire(pos: Vector3) -> bool:
+## "cuire" : on veut y cuisiner ; une cuisinière à gaz ne brûle que le temps d'une cuisson.
+func _near_fire(pos: Vector3, cuire := false) -> bool:
+	return _campfire_near(pos) or autonomie.heat_near(pos, cuire)   # un poêle qui brûle, une cuisinière qui marche
+
+
+func _campfire_near(pos: Vector3) -> bool:
 	for id in items:
 		var def: Dictionary = items[id]
 		if def["type"] == "feu" and (def["pos"] as Vector3).distance_to(pos) < 3.5:
 			return true
-	return autonomie.heat_near(pos)   # un poêle qui brûle, une cuisinière sous tension
+	return false
 
 
 func _near_furniture(pos: Vector3, type: String) -> bool:
@@ -953,6 +958,42 @@ func drop_item(peer: int, uid: int) -> void:
 	_changed(peer, pdata)
 
 
+## Poser ce qu'on tient sur le meuble qu'on regarde (une table, un comptoir, un bureau…), au
+## plus près de l'endroit visé. L'objet reste à vue : chacun peut le reprendre.
+func put_on(peer: int, key: int, vise: Vector3) -> void:
+	var pdata := _alive(peer)
+	var m := Net.furniture_now(key)
+	if pdata.is_empty() or m.is_empty() or not Net.states.has(peer) or pdata["dort"]:
+		return
+	var f: Dictionary = m["f"]
+	var b: Dictionary = m["b"]
+	var pos: Vector3 = Net.states[peer]["pos"]
+	if not Containers.has_top(f) or ruins.has(int(b["id"])) or not Layout.inside(b, pos) or Containers.distance(f, pos) > Containers.PORTEE:
+		return
+	var inv: Array = pdata["items"]
+	var it := Grid.held(inv, "main")
+	if it.is_empty():
+		it = Grid.held(inv, "main2")
+	if it.is_empty():
+		return
+	var poses := []
+	for id in items:
+		if Containers.on_top(f, items[id]["pos"]):
+			poses.append([Items.TYPES[items[id]["type"]]["taille"], items[id]["pos"]])
+	var place := Containers.rest_on(f, vise, Items.TYPES[it["type"]]["taille"], poses)
+	if place.has("refus"):
+		Net.notify(peer, place["refus"])
+		return
+	var etat: Dictionary = it["etat"]
+	var contenu := Grid.pack(inv, int(it["uid"]))
+	if not contenu.is_empty():
+		etat["contenu"] = contenu    # un sac posé garde ce qu'il a dans les poches
+	inv.erase(it)
+	_add_world_item(int(it["uid"]), it["type"], place["pos"], etat)
+	noise(pos, 1.5 * Traits.factor(pdata["profil"], "bruit"))
+	_changed(peer, pdata)
+
+
 ## Pose au sol un objet de l'inventaire. Un sac ou une veste emporte ce qu'il a dans les poches.
 func _to_ground(peer: int, pdata: Dictionary, it: Dictionary, offset: Vector3) -> void:
 	var inv: Array = pdata["items"]
@@ -1059,6 +1100,8 @@ func set_door(door_id: int, open: bool) -> void:
 	if open and door_blocked(door_id) > 0.0:
 		return    # calée par un meuble : il faut d'abord le tirer de là
 	doors[door_id]["open"] = open
+	if open:
+		_drop_leaning(door_id)
 	Net.broadcast_door(door_id, doors[door_id])
 
 
@@ -1081,10 +1124,22 @@ func bash_door(door_id: int, damage: float) -> bool:
 	d["hp"] = float(d["hp"]) - damage
 	if float(d["hp"]) <= 0.0:
 		d["open"] = true
+		_drop_leaning(door_id)
 		Net.broadcast_door(door_id, d)
 		return true
 	Net.broadcast_door(door_id, d)
 	return false
+
+
+## Les planches seulement posées contre une porte tombent au sol dès qu'elle s'ouvre ou cède.
+func _drop_leaning(door_id: int) -> void:
+	var n := Windows.drop_leaning(doors[door_id])
+	var pied := _door_pos(door_id)
+	for i in n:
+		_add_world_item(next_id, "planche", Layout._resting("planche", Vector3(pied.x + 0.25 * float(i) - 0.2, 0.0, pied.z)), {})
+		next_id += 1
+	if n > 0:
+		noise(pied, 6.0)
 
 
 func _door_pos(door_id: int) -> Vector3:
@@ -1094,15 +1149,24 @@ func _door_pos(door_id: int) -> Vector3:
 	return Vector3.ZERO
 
 
-## La porte fermée qui barre le passage entre deux points proches, ou -1.
+var _portes_par_case: Dictionary = {}   # tranche de quatre mètres le long de la route -> portes du plan qui s'y trouvent
+
+## La porte fermée qui barre le passage entre deux points proches, ou -1. Chaque mort en marche
+## le demande à chaque image : on ne regarde que les portes de sa tranche de route.
 func door_between(a: Vector3, b: Vector3) -> int:
-	for d: Dictionary in Layout.doors():
-		var id := int(d["id"])
-		if not doors.has(id) or doors[id]["open"] or float(doors[id]["hp"]) <= 0.0:
-			continue
-		var p: Vector3 = d["pos"]
-		if absf(a.x - p.x) < 1.0 and absf(b.x - p.x) < 1.2 and (a.z - p.z) * (b.z - p.z) <= 0.2 and absf(a.z - p.z) < 1.6:
-			return id
+	if _portes_par_case.is_empty():
+		for d: Dictionary in Layout.doors():
+			var c := int(floor((d["pos"] as Vector3).x / 4.0))
+			if not _portes_par_case.has(c):
+				_portes_par_case[c] = []
+			_portes_par_case[c].append(d)
+	for c in range(int(floor((a.x - 1.0) / 4.0)), int(floor((a.x + 1.0) / 4.0)) + 1):
+		for d: Dictionary in _portes_par_case.get(c, []):
+			var p: Vector3 = d["pos"]
+			if absf(a.x - p.x) < 1.0 and absf(b.x - p.x) < 1.2 and (a.z - p.z) * (b.z - p.z) <= 0.2 and absf(a.z - p.z) < 1.6:
+				var id := int(d["id"])
+				if doors.has(id) and not doors[id]["open"] and float(doors[id]["hp"]) > 0.0:
+					return id
 	return -1
 
 
@@ -1669,6 +1733,7 @@ func strike(pos: Vector3, building_id: int) -> void:
 		if doors.has(building_id):
 			doors[building_id]["hp"] = 0.0
 			doors[building_id]["open"] = true
+			Windows.drop_leaning(doors[building_id])    # ce qui était posé contre elle est sous les gravats
 			Net.broadcast_door(building_id, doors[building_id])
 		for id in items.keys():
 			if Layout.inside(b, items[id]["pos"]) and rng.randf() < 0.7:
@@ -1727,24 +1792,15 @@ func craft(peer: int, uids: Array, geste: String) -> void:
 		return
 	var r: Dictionary = Recipes.RECIPES[rid]
 	var pos: Vector3 = Net.states[peer]["pos"]
-	var door_id := -1
-	var window_id := -1
 	match r.get("pres", ""):
 		"feu":
-			if not _near_fire(pos):
-				Net.notify(peer, "Sans feu, ça ne donnera rien.")
+			if not _near_fire(pos, true):
+				var froide: String = autonomie.cooker_refusal(pos)
+				Net.notify(peer, froide if froide != "" else "Sans feu, ça ne donnera rien.")
 				return
 		"abri":
 			if meteo == "pluie" and Layout.building_at(pos).is_empty():
 				Net.notify(peer, "Sous cette pluie, rien ne prend.")
-				return
-		"porte":
-			# Une porte fermée et une fenêtre à portée : on barricade celle qu'on regarde.
-			var cible := _board_target(pos, float(Net.states[peer]["yaw"]))
-			door_id = int(cible["porte"])
-			window_id = int(cible["fenetre"])
-			if door_id < 0 and window_id < 0:
-				Net.notify(peer, "Il faut une porte fermée ou une fenêtre, juste là.")
 				return
 		"courant":
 			if not _generator_runs(pos):
@@ -1790,16 +1846,6 @@ func craft(peer: int, uids: Array, geste: String) -> void:
 		"bouillir":
 			var pot: Dictionary = its[types.find("casserole_eau")]
 			pot["etat"]["eau"] = "sure"
-		"barricade":
-			if door_id >= 0:
-				doors[door_id]["planches"] = int(doors[door_id]["planches"]) + 1
-				Net.broadcast_door(door_id, doors[door_id])
-			elif window_id >= 0:
-				var fen := _window_state(window_id)
-				if fen["etat"] == "ouverte":
-					fen["etat"] = "intacte"
-				fen["planches"] = int(fen["planches"]) + 1
-				_window_changed(window_id)
 		"piles":
 			its[types.find("lampe")]["etat"]["pile"] = 1.0
 	for type: String in r.get("donne", []):
@@ -1829,6 +1875,8 @@ func craft(peer: int, uids: Array, geste: String) -> void:
 		Net.notify(peer, "Tu t'es brûlé la main droite au feu.")
 	if r.has("bruit"):
 		noise(pos, float(r["bruit"]) * Traits.factor(pdata["profil"], "bruit"))
+	if r.get("pres", "") == "feu":
+		autonomie.cooked(pos, _campfire_near(pos))    # la bouteille de gaz baisse d'une cuisson
 	autonomie.crafted(peer, pdata, r, its)
 	Net.send_craft(peer, true, rid)
 	_practice(peer, pdata, Skills.recipe_skill(rid, r), Skills.craft_gain(r))
@@ -1846,95 +1894,178 @@ func _index_type(its: Array, type: String) -> int:
 	return -1
 
 
-func _closed_door_near(pos: Vector3) -> int:
-	for d: Dictionary in Layout.doors():
-		var id := int(d["id"])
-		if doors.has(id) and not doors[id]["open"] and float(doors[id]["hp"]) > 0.0 \
-				and (d["pos"] as Vector3).distance_to(pos) < USE_RANGE:
-			return id
-	return -1
+# --- Barricader : poser la planche, la clouer, la retirer ---
 
+var _ouvrage: Dictionary = {}   # id réseau -> heure (ms) du dernier coup de marteau ou du dernier clou arraché
 
-## Ce qu'on barricade depuis "pos" en regardant vers "yaw" : {porte, fenetre}, un seul des deux
-## (l'autre vaut -1), ou les deux à -1 s'il n'y a rien à portée. Entre une porte fermée et des
-## fenêtres, c'est ce qui est le plus en face qui reçoit la planche.
-func _board_target(pos: Vector3, yaw: float) -> Dictionary:
-	var ids := []
-	var points := []
-	var door_id := _closed_door_near(pos)
-	if door_id >= 0 and int(doors[door_id]["planches"]) < 3:
-		ids.append(["porte", door_id])
-		points.append(_door_pos(door_id))
-	for w: Dictionary in Windows.near(pos, USE_RANGE):
-		if int(Windows.state(windows, int(w["id"]))["planches"]) < Windows.PLANCHES_MAX:
-			ids.append(["fenetre", int(w["id"])])
-			points.append(w["pos"])
-	var out := {"porte": -1, "fenetre": -1}
-	var k := Windows.most_aimed(pos, yaw, points)
-	if k >= 0:
-		out[ids[k][0]] = ids[k][1]
-	return out
-
-
-## Déclouer une planche d'une porte ("porte") ou d'une fenêtre ("fenetre") avec un marteau, sans
-## cogner dessus : on récupère la planche, et ceux des clous qui ne se sont pas tordus. Les
-## planches sont clouées du côté intérieur : une fenêtre ne se décloue que de là.
-func unboard(peer: int, quoi: String, id: int) -> void:
-	var pdata := _alive(peer)
-	if pdata.is_empty() or not Net.states.has(peer):
-		return
+## La porte ("porte") ou la fenêtre ("fenetre") sur laquelle ce joueur travaille : {s (son état,
+## qu'on s'apprête à changer), pos}, ou {} s'il est trop loin, du mauvais côté, ou si elle ne se
+## barricade pas. Les planches d'une fenêtre sont du côté intérieur : tout s'y fait de là.
+func _barricade(peer: int, quoi: String, id: int, dire := true) -> Dictionary:
+	if not Net.states.has(peer):
+		return {}
 	var pos: Vector3 = Net.states[peer]["pos"]
-	var inv: Array = pdata["items"]
 	var ou := Vector3.ZERO
 	if quoi == "porte":
-		if not doors.has(id) or int(doors[id]["planches"]) <= 0:
-			return
+		if not doors.has(id) or float(doors[id]["hp"]) <= 0.0:
+			return {}
 		ou = _door_pos(id)
 	elif quoi == "fenetre":
 		var w := Windows.get_window(id)
-		if w.is_empty() or int(Windows.state(windows, id)["planches"]) <= 0:
-			return
+		if w.is_empty():
+			return {}
 		ou = w["pos"]
-		if Windows.side(w, pos) > 0.0:
-			Net.notify(peer, "Les planches sont clouées de l'intérieur.")
-			return
 	else:
-		return
+		return {}
 	if Vector2(pos.x - ou.x, pos.z - ou.z).length() > USE_RANGE + 0.6:
-		return
-	if _find_type(inv, "marteau").is_empty():
-		Net.notify(peer, "Sans marteau, les clous ne viennent pas.")
-		return
+		return {}
+	if quoi == "fenetre" and Windows.side(Windows.get_window(id), pos) > 0.0:
+		if dire:
+			Net.notify(peer, "Les planches sont clouées de l'intérieur.")
+		return {}
+	return {"s": doors[id] if quoi == "porte" else _window_state(id), "pos": ou}
+
+
+func _barricade_changed(quoi: String, id: int) -> void:
 	if quoi == "porte":
-		doors[id]["planches"] = int(doors[id]["planches"]) - 1
 		Net.broadcast_door(id, doors[id])
 	else:
-		var s := _window_state(id)
-		s["planches"] = int(s["planches"]) - 1
 		_window_changed(id)
-	_give(pdata, "planche", {}, peer)
-	var clous := Windows.nails_back(rng)
-	if clous > 0:
-		var boite := _find_type(inv, "clous")
-		if boite.is_empty():
-			_give(pdata, "clous", {"q": clous}, peer)
-		else:
-			boite["etat"]["q"] = int(boite["etat"].get("q", 0)) + clous
-	Net.notify(peer, "La planche vient. " + ["Les clous sont tordus, bons à jeter.", "Un clou est encore droit.", "Deux clous sont encore droits.", "Les clous sont encore droits."][clampi(clous, 0, 3)])
-	noise(ou, Windows.BRUIT_DECLOUE * Traits.factor(pdata["profil"], "bruit"))
+
+
+## Ce que le joueur tient dans une main et qui répond à "convient" (une fonction du type), ou {}.
+func _held_where(inv: Array, convient: Callable) -> Dictionary:
+	for main: String in Grid.MAINS:
+		var it := Grid.held(inv, main)
+		if not it.is_empty() and convient.call(it["type"]):
+			return it
+	return {}
+
+
+## Ce que vaut la main de ce joueur pour clouer et déclouer : moins de 1, il va plus vite et
+## tord moins de clous.
+func _nail_skill(pdata: Dictionary) -> float:
+	var bras: Dictionary = Wounds.apply({}, pdata["corps"])
+	return Traits.factor(pdata["profil"], "gestes") * Skills.factor(_skills(pdata), "menuiserie", "gestes") * float(bras.get("coup_lent", 1.0))
+
+
+## Poser contre une porte fermée ou une fenêtre la planche qu'on tient. Elle ne retient encore
+## rien : il reste à la clouer (nail). Les mains sont libres pour le marteau.
+func board(peer: int, quoi: String, id: int) -> void:
+	var pdata := _alive(peer)
+	if pdata.is_empty() or pdata["dort"]:
+		return
+	var inv: Array = pdata["items"]
+	var planche := _held_where(inv, func(type: String) -> bool: return type == "planche")
+	if planche.is_empty():
+		return
+	var cible := _barricade(peer, quoi, id)
+	if cible.is_empty():
+		return
+	var s: Dictionary = cible["s"]
+	if quoi == "porte" and s["open"]:
+		Net.notify(peer, "Il faut d'abord la fermer.")
+		return
+	if not Windows.lean(s):
+		Net.notify(peer, "Il n'y a plus la place d'une planche.")
+		return
+	if quoi == "fenetre" and s["etat"] == "ouverte":
+		s["etat"] = "intacte"    # on la referme pour y appuyer la planche
+	inv.erase(planche)
+	noise(cible["pos"], Windows.BRUIT_POSE * Traits.factor(pdata["profil"], "bruit"))
+	_barricade_changed(quoi, id)
+	Mood.busy(pdata["corps"])
 	_changed(peer, pdata)
 
 
-## La fenêtre la plus proche qu'on peut encore barricader, ou -1.
-func _window_to_board(pos: Vector3) -> int:
-	var best := -1
-	var dmin := INF
-	for w: Dictionary in Windows.near(pos, USE_RANGE):
-		var d := (w["pos"] as Vector3).distance_to(Vector3(pos.x, 0.0, pos.z))
-		if d < dmin and int(Windows.state(windows, int(w["id"]))["planches"]) < Windows.PLANCHES_MAX:
-			dmin = d
-			best = int(w["id"])
-	return best
+## Un coup de marteau sur la planche posée : un clou de la boîte y passe. Il faut tenir de quoi
+## frapper (marteau, dos de la hache) et avoir des clous sur soi. Trois clous, et la planche
+## tient. Chaque coup s'entend de loin ; l'hôte impose le temps entre deux coups.
+func nail(peer: int, quoi: String, id: int) -> void:
+	var pdata := _alive(peer)
+	if pdata.is_empty() or pdata["dort"]:
+		return
+	var inv: Array = pdata["items"]
+	var cible := _barricade(peer, quoi, id)
+	if cible.is_empty() or Windows.leaning(cible["s"]) <= 0:
+		return
+	var now := Time.get_ticks_msec()
+	var adresse := _nail_skill(pdata)
+	if now - int(_ouvrage.get(peer, -9000)) < int(Windows.nail_delay(adresse) * 1000.0):
+		return
+	if _held_where(inv, func(type: String) -> bool: return Items.has_tool(type, "frappe")).is_empty():
+		_ouvrage[peer] = now
+		Net.notify(peer, "Il te faut le marteau en main.")
+		return
+	var boite := _find_type(inv, "clous")
+	if boite.is_empty():
+		_ouvrage[peer] = now
+		Net.notify(peer, "Tu n'as pas de clous.")
+		return
+	_ouvrage[peer] = now
+	_consume(inv, boite)
+	var s: Dictionary = cible["s"]
+	var r := Windows.drive_nail(s, rng, adresse)
+	noise(cible["pos"], Windows.BRUIT_CLOU * Traits.factor(pdata["profil"], "bruit"))
+	Net.broadcast_world_event("clou", cible["pos"], {})
+	match r:
+		"tordu":
+			Net.notify(peer, "Le clou s'est tordu sous le marteau.")
+		"fixee":
+			Net.notify(peer, "La planche tient.")
+			_practice(peer, pdata, "menuiserie", float(Skills.GAIN["geste"]) * 8.0)
+	_barricade_changed(quoi, id)
+	Mood.busy(pdata["corps"])
+	_changed(peer, pdata)
+
+
+## Retirer une planche d'une porte ("porte") ou d'une fenêtre ("fenetre"). Une planche seulement
+## posée se reprend à la main. Une planche clouée demande un outil en main qui arrache les clous
+## (Windows.ARRACHE) : un clou à la fois, chacun prend du temps et grince. Au dernier la planche
+## vient ; les clous restés droits retournent dans la boîte. On ne cogne pas sur la porte.
+func unboard(peer: int, quoi: String, id: int) -> void:
+	var pdata := _alive(peer)
+	if pdata.is_empty() or pdata["dort"]:
+		return
+	var inv: Array = pdata["items"]
+	var cible := _barricade(peer, quoi, id)
+	if cible.is_empty():
+		return
+	var s: Dictionary = cible["s"]
+	if Windows.leaning(s) > 0:
+		Windows.take_back(s)
+		_barricade_changed(quoi, id)
+		_give(pdata, "planche", {}, peer)
+		noise(cible["pos"], Windows.BRUIT_POSE * Traits.factor(pdata["profil"], "bruit"))
+		_changed(peer, pdata)
+		return
+	if int(s["planches"]) <= 0:
+		return
+	var now := Time.get_ticks_msec()
+	var outil := _held_where(inv, func(type: String) -> bool: return Windows.pries(type))
+	if outil.is_empty():
+		if now - int(_ouvrage.get(peer, -9000)) > 1000:
+			_ouvrage[peer] = now
+			Net.notify(peer, "Sans marteau en main, les clous ne viennent pas.")
+		return
+	if now - int(_ouvrage.get(peer, -9000)) < int(Windows.pry_delay(outil["type"], _nail_skill(pdata)) * 1000.0):
+		return
+	_ouvrage[peer] = now
+	var r := Windows.pull_nail(s, rng)
+	noise(cible["pos"], Windows.BRUIT_DECLOUE * Traits.factor(pdata["profil"], "bruit"))
+	Net.broadcast_world_event("arrache", cible["pos"], {})
+	if r["droit"]:
+		var boite := _find_type(inv, "clous")
+		if boite.is_empty():
+			_give(pdata, "clous", {"q": 1}, peer)
+		else:
+			boite["etat"]["q"] = Items.quantity("clous", boite["etat"]) + 1
+	if r["vient"]:
+		_give(pdata, "planche", {}, peer)
+		Net.notify(peer, "La planche vient.")
+	_barricade_changed(quoi, id)
+	Mood.busy(pdata["corps"])
+	_changed(peer, pdata)
 
 
 # --- Ce qui est installé par terre : feux, collecteurs, alarmes ---

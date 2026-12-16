@@ -288,6 +288,8 @@ static func furniture(b: Dictionary) -> Array:
 			# Le coin cuisine, contre le mur du fond : un placard bas et un frigo.
 			out.append({"type": "placard", "size": Vector3(1.8, 0.9, 0.6), "pos": Vector3(c.x - 0.9, 0.45, c.z - dir * 3.6)})
 			out.append({"type": "frigo", "size": Vector3(0.7, 1.8, 0.7), "pos": Vector3(c.x + 3.55, 0.9, c.z - dir * 3.55)})
+			# La cuisinière, entre l'évier et le placard. Ajoutée en dernier : les numéros des autres meubles ne bougent pas.
+			out.append({"type": "cuisiniere", "size": Vector3(0.6, 0.9, 0.6), "pos": Vector3(c.x - 2.15, 0.45, c.z - dir * 3.6), "apres": true, "tard": true})
 		"magasin":
 			out.append({"type": "comptoir", "size": Vector3(2.4, 1.0, 0.7), "pos": Vector3(c.x - 2.5, 0.5, c.z + dir * 1.5)})
 			for k in 3:
@@ -639,7 +641,7 @@ static func _late_loot(graine: int, rangement: Dictionary) -> void:
 		var meubles := furniture(b)
 		for i in meubles.size():
 			var genre := Containers.genre(meubles[i])
-			if genre == "" or not (Containers.is_late(genre) or meubles[i].get("apres", false)):
+			if genre == "" or not (Containers.is_late(genre) or meubles[i].get("apres", false)) or meubles[i].get("tard", false):
 				continue
 			var base: Array = BUTIN_PIECES[meubles[i]["butin"]] if meubles[i].has("butin") else BUTIN[b["kind"]]
 			var contenu := Containers.fill(genre, base, rng, is_shop(b))
@@ -649,6 +651,22 @@ static func _late_loot(graine: int, rangement: Dictionary) -> void:
 		var contenu := Containers.fill(vehicles()[key]["type"], [], rng, false)
 		if not contenu.is_empty():
 			rangement[key] = contenu
+	# Troisième tirage, pour ce qui est venu encore après ("tard") : le four des cuisinières.
+	var tard := RandomNumberGenerator.new()
+	tard.seed = graine * 59 + 23
+	for b: Dictionary in buildings():
+		var id := int(b["id"])
+		if id == PLAYER_HOME:
+			continue
+		var meubles := furniture(b)
+		for i in meubles.size():
+			var genre := Containers.genre(meubles[i])
+			if genre == "" or not meubles[i].get("tard", false):
+				continue
+			var base: Array = BUTIN_PIECES[meubles[i]["butin"]] if meubles[i].has("butin") else BUTIN[b["kind"]]
+			var contenu := Containers.fill(genre, base, tard, is_shop(b))
+			if not contenu.is_empty():
+				rangement[store_key(id, i)] = contenu
 
 
 ## Ce qui traîne à vue à la création du monde : [{type, pos}] (voir initial_loot).

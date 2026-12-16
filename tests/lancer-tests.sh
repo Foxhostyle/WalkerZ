@@ -150,7 +150,7 @@ demarrer_hote --host --name=Hote --save=user://test_autonomie.sav --sans-habitan
 jouer --join=127.0.0.1 --name=Ami --test=autonomie-suite
 arreter_hote
 
-echo "=== 27. Les deux mains, la planche à ce qu'on regarde, déclouer, le mort qui préfère la fenêtre brisée ==="
+echo "=== 27. Les deux mains, la planche posée puis clouée marteau en main, les clous arrachés un à un, le mort qui préfère la fenêtre brisée ==="
 seul mains --sans-habitants
 echo "=== 28. Sous l'évier, sous le lit, voitures, corps, frigo d'immeuble ; lampadaires et fenêtres éclairées ==="
 seul finitions --sans-habitants --heure=20
@@ -167,6 +167,11 @@ echo "=== 32. Hôte relancé + client : celui qui rejoint voit les meubles dépl
 demarrer_hote --host --name=Hote --save=user://test_physique.sav --sans-habitants
 jouer --join=127.0.0.1 --name=Ami --test=physique-suite
 arreter_hote
+
+echo "=== 33. La foule : douze morts au même point s'écartent, huit s'entassent devant une porte, soixante-dix en marche ==="
+seul foule --sans-habitants
+echo "=== 34. La table où l'on pose, la cuisinière à gaz ou électrique, le poêle et la pompe qu'on ne traverse plus ==="
+seul cuisine --sans-habitants
 
 rm -f "${XDG_DATA_HOME:-$HOME/.local/share}/godot/app_userdata/Walker Z"/test*.sav
 rm -rf "$tmp"
