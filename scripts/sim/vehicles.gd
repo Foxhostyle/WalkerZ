@@ -251,6 +251,31 @@ static func run_over(car: Dictionary, vitesse: float) -> Dictionary:
 	return {"passe": true, "degats": vitesse * HEURT_DEGATS, "recul": 0.6 + vitesse * 0.15}
 
 
+# --- Les morts contre la voiture ---
+
+const VITRES := 60.0           # ce que les vitres encaissent avant de voler en éclats (trois coups d'un mort)
+const ASSAUT_PORTEE := 0.9     # distance à la carrosserie d'où un mort atteint les vitres
+const ASSAUT_PARTIES := ["tete", "cou", "torse", "bras_g", "bras_d", "main_g", "main_d"]   # ce qui dépasse d'un siège
+
+## Un mort à cet endroit peut-il s'en prendre à ceux qui sont à bord ? Il lui faut être contre
+## la carrosserie, et qu'elle n'aille pas plus vite que lui : lancée, elle le laisse sur place.
+static func assailable(car: Dictionary, pos: Vector3) -> bool:
+	return distance(car, pos) <= ASSAUT_PORTEE and absf(float(car.get("v", 0.0))) < HEURT_SEUIL
+
+
+## Le coup d'un mort contre une voiture occupée. Les vitres d'abord : tant qu'elles tiennent,
+## ceux qui sont dedans sont à l'abri, mais pas pour longtemps. Brisées, les bras passent : le
+## coup porte sur le haut du corps. Renvoie {porte (il atteint l'occupant), brise (les vitres
+## viennent de céder), part (où il touche)}. "vitres" n'est dans la fiche qu'une fois entamées.
+static func assault(car: Dictionary, degats: float, rng: RandomNumberGenerator) -> Dictionary:
+	var vitres := float(car.get("vitres", VITRES))
+	if vitres > 0.0:
+		vitres = maxf(0.0, vitres - maxf(0.0, degats))
+		car["vitres"] = vitres
+		return {"porte": false, "brise": vitres <= 0.0, "part": ""}
+	return {"porte": true, "brise": false, "part": ASSAUT_PARTIES[rng.randi() % ASSAUT_PARTIES.size()]}
+
+
 # --- L'essence ---
 
 ## Ce que dit l'aiguille, de 0 (au fond) à 4 (presque plein).

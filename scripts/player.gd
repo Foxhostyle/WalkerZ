@@ -392,6 +392,8 @@ func _try_attack() -> void:
 		# Presser la détente n'essouffle pas : l'hôte dit si le coup part.
 		Net.request_attack()
 		return
+	if not Net.seat_of(peer_id).is_empty():
+		return    # assis dans une voiture, on n'a pas la place de frapper : l'hôte le refuserait, ni geste ni souffle perdu
 	# Qui a l'habitude de frapper s'y essouffle moins (clé "souffle_coup" : voir sim/skills.gd).
 	stamina = maxf(0.0, stamina - (3.0 + 8.0 * float(weapon["delai"])) * Traits.factor(profil, "combat") * float((Net.status.get("effets", {}) as Dictionary).get("souffle_coup", 1.0)))
 	if stamina <= 0.0:

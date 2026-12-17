@@ -30,6 +30,7 @@ const Vehicles := preload("res://scripts/sim/vehicles.gd")
 const EMBODY_RANGE := 70.0    # hôte : un personnage prend corps à cette distance d'un joueur
 const DISEMBODY_RANGE := 85.0 # … et le perd au-delà
 const MAX_BODIES := 70
+const ITEM_SIGHT := 300.0     # un objet posé se voit jusqu'à 300 fois sa plus grande dimension (60 m au moins)
 const LAYER_DECOR := 1
 const LAYER_OBJECTS := 2      # visé par le regard, pas par les pieds
 const LAYER_ANIMALS := 16
@@ -64,12 +65,17 @@ func _ready() -> void:
 	if ResourceLoader.exists("res://scripts/sounds.gd"):
 		_sounds = (load("res://scripts/sounds.gd") as Script).new()
 		add_child(_sounds)
+	var tt := Time.get_ticks_msec()
 	_build_environment()
+	print("CHRONO environment ", Time.get_ticks_msec() - tt); tt = Time.get_ticks_msec()
 	_build_collisions()
+	print("CHRONO collisions ", Time.get_ticks_msec() - tt); tt = Time.get_ticks_msec()
 	_build_doors()
 	_build_windows()
+	print("CHRONO doors+windows ", Time.get_ticks_msec() - tt); tt = Time.get_ticks_msec()
 	if Net.server != null:
 		_build_grids()
+	print("CHRONO grids ", Time.get_ticks_msec() - tt, " total depuis lancement ", Time.get_ticks_msec())
 
 	hud = Hud.new()
 	add_child(hud)
@@ -355,6 +361,12 @@ func _spawn_item(id: int) -> void:
 	var visual: MeshInstance3D = AutonomieView.build(def) if AutonomieView.has(def["type"]) else Items.make_mesh(def["type"])
 	if info.has("allonge"):
 		visual.rotation.x = PI / 2.0
+	if not AutonomieView.has(def["type"]):
+		# Un petit objet n'est plus dessiné quand il ne ferait plus que deux ou trois points à
+		# l'écran : des centaines de boîtes et de bouteilles, derrière les murs de tout le
+		# quartier, étaient dessinées une à une à chaque image.
+		var taille: Vector3 = info["taille"]
+		visual.visibility_range_end = clampf(maxf(taille.x, maxf(taille.y, taille.z)) * ITEM_SIGHT, 60.0, 250.0)
 	body.add_child(visual)
 	if def["type"] == "feu":
 		var flamme := OmniLight3D.new()
@@ -521,9 +533,12 @@ func _build_environment() -> void:
 	add_child(eclairage)
 	if DisplayServer.get_name() == "headless":
 		return
+	var tt := Time.get_ticks_msec()
 	decor = Decor.new()
 	add_child(decor)
+	print("CHRONO  decor ", Time.get_ticks_msec() - tt); tt = Time.get_ticks_msec()
 	_build_valley()
+	print("CHRONO  valley ", Time.get_ticks_msec() - tt); tt = Time.get_ticks_msec()
 	_build_rain()
 
 

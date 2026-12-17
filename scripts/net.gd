@@ -210,8 +210,28 @@ func spawn_rank(id: int) -> int:
 	return maxi(0, ids.find(id))
 
 
+## Ce qu'on peut encore demander selon l'état où l'on est : mort, rien que revenir ; endormi,
+## rien que se réveiller ; assis dans une voiture, pas ce qui demande d'être debout dehors.
+const SI_MORT := ["respawn", "close_store"]
+const SI_DORT := ["sleep", "close_store"]
+const PAS_ASSIS := ["pickup", "craft", "use_placed", "use_furniture", "tap", "wash", "toggle_door", "toggle_window",
+	"climb_window", "open_store", "store_take", "store_put", "store_move", "board", "nail", "unboard", "put_on",
+	"push_furniture", "throw_item", "force_car", "lock_door", "force_door", "car_enter", "car_refuel", "sleep"]
+
+## Vrai si cette demande a un sens dans cet état. L'hôte le vérifie avant toute demande, la
+## sienne comprise : chaque fonction de server.gd n'a pas à y repenser.
+static func allowed(methode: String, mort: bool, dort: bool, assis: bool) -> bool:
+	if mort:
+		return SI_MORT.has(methode)
+	if dort:
+		return SI_DORT.has(methode)
+	return not (assis and PAS_ASSIS.has(methode))
+
+
 func request(methode: String, args: Array = []) -> void:
 	if server != null:
+		if server.refuses(1, methode):
+			return
 		server.callv(methode, [1] + args)
 	else:
 		_request.rpc_id(1, methode, args)
@@ -477,6 +497,8 @@ func _request(methode: String, args: Array) -> void:
 	var callable := Callable(server, methode)
 	# Le nombre et le genre des arguments viennent d'un autre joueur : on ne fait rien s'ils ne collent pas.
 	if args.size() != callable.get_argument_count() - 1 or not args_fit(_types_of(methode), args):
+		return
+	if server.refuses(multiplayer.get_remote_sender_id(), methode):
 		return
 	callable.callv([multiplayer.get_remote_sender_id()] + args)
 

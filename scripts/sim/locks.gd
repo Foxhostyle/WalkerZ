@@ -110,6 +110,18 @@ static func wanted(b: Dictionary, ctx: Dictionary) -> int:
 	return LAISSER
 
 
+## Les gens tournent leur clé au moment où ils le décident (l'heure de fermer, le dernier qui
+## sort, le premier qui rentre), pas à chaque minute : une porte qu'un joueur a ouverte depuis
+## n'est pas refermée par personne. "memo" (numéro de lieu -> dernière décision appliquée) est
+## tenu par l'hôte ; renvoie "voulu" si c'est une décision nouvelle, LAISSER sinon.
+static func decide(memo: Dictionary, id: int, voulu: int, dedans: int) -> int:
+	var cle := voulu * 2 + (1 if dedans > 0 else 0)
+	if voulu == LAISSER or int(memo.get(id, -1)) == cle:
+		return LAISSER
+	memo[id] = cle
+	return voulu
+
+
 ## À l'annonce, une partie des commerçants baissent le rideau avant de partir.
 static func at_announcement(b: Dictionary, vivants: int, graine: int) -> int:
 	if kind(b) != "commerce" or vivants <= 0:

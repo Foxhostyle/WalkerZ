@@ -169,22 +169,34 @@ static func _sous_voiture(x: float, z: float) -> bool:
 
 # --- Construction ---
 
+const LANTERNE_OMBRE := 35.0   # distance (m) jusqu'où la lanterne d'une maison porte des ombres
+const SOL_PAVE := 48    # cases de côté pour un pavé du sol (29 m au centre, où la maille est fine)
+
 func _ready() -> void:
 	name = "Habillage"
 	Matieres.regler("sol_y", 0.0)
+	var tt := Time.get_ticks_msec()
 	ambiance = Ambiance.new()
 	add_child(ambiance)
 	_veg = Vegetation.new()
+	print("CHRONO   ambiance ", Time.get_ticks_msec() - tt); tt = Time.get_ticks_msec()
 	_sol()
+	print("CHRONO   sol ", Time.get_ticks_msec() - tt); tt = Time.get_ticks_msec()
 	_maisons()
+	print("CHRONO   maisons ", Time.get_ticks_msec() - tt); tt = Time.get_ticks_msec()
 	_voitures()
 	_poteaux()
+	print("CHRONO   voitures poteaux ", Time.get_ticks_msec() - tt); tt = Time.get_ticks_msec()
 	_arbres()
+	print("CHRONO   arbres ", Time.get_ticks_msec() - tt); tt = Time.get_ticks_msec()
 	_foret()
+	print("CHRONO   foret ", Time.get_ticks_msec() - tt); tt = Time.get_ticks_msec()
 	_herbe()
+	print("CHRONO   herbe ", Time.get_ticks_msec() - tt); tt = Time.get_ticks_msec()
 	_feuilles()
 	_voile()
 	_charger_reglages()
+	print("CHRONO   feuilles reglages ", Time.get_ticks_msec() - tt); tt = Time.get_ticks_msec()
 	_camera_de_prise()
 
 
@@ -222,33 +234,61 @@ func _sol() -> void:
 			var d := 0.5
 			norms[j * n + i] = Vector3(hauteur(x - d, z) - hauteur(x + d, z), 2.0 * d, hauteur(x, z - d) - hauteur(x, z + d)).normalized()
 			cols[j * n + i] = masques(x, z) if maxf(absf(x), absf(z)) < 70.0 else Color(0, 0, 0, 1)
-	for j in n - 1:
-		for i in n - 1:
-			var a := j * n + i
-			idx.append(a); idx.append(a + 1); idx.append(a + n)
-			idx.append(a + 1); idx.append(a + n + 1); idx.append(a + n)
-	var arrays := []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = verts
-	arrays[Mesh.ARRAY_NORMAL] = norms
-	arrays[Mesh.ARRAY_COLOR] = cols
-	arrays[Mesh.ARRAY_INDEX] = idx
-	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	mesh.surface_set_material(0, Matieres.get_mat("sol_jeu"))
-	var mi := MeshInstance3D.new()
-	mi.name = "Sol"
-	mi.mesh = mesh
-	add_child(mi)
+	# Le même sol, découpé en pavés de SOL_PAVE cases : d'un seul tenant, ses 166 000 triangles
+	# étaient redessinés en entier pour l'ombre de chaque lampe et pour chaque tranche de
+	# l'ombre du soleil. Les points et les normales sont ceux du sol entier : aucun raccord.
+	var groupe := Node3D.new()
+	groupe.name = "Sol"
+	add_child(groupe)
+	var j0 := 0
+	while j0 < n - 1:
+		var j1 := mini(j0 + SOL_PAVE, n - 1)
+		var i0 := 0
+		while i0 < n - 1:
+			var i1 := mini(i0 + SOL_PAVE, n - 1)
+			var large := i1 - i0 + 1
+			var pv := PackedVector3Array()
+			var pn := PackedVector3Array()
+			var pc := PackedColorArray()
+			for j in range(j0, j1 + 1):
+				pv.append_array(verts.slice(j * n + i0, j * n + i1 + 1))
+				pn.append_array(norms.slice(j * n + i0, j * n + i1 + 1))
+				pc.append_array(cols.slice(j * n + i0, j * n + i1 + 1))
+			idx = PackedInt32Array()
+			for j in j1 - j0:
+				for i in i1 - i0:
+					var a := j * large + i
+					idx.append(a); idx.append(a + 1); idx.append(a + large)
+					idx.append(a + 1); idx.append(a + large + 1); idx.append(a + large)
+			var arrays := []
+			arrays.resize(Mesh.ARRAY_MAX)
+			arrays[Mesh.ARRAY_VERTEX] = pv
+			arrays[Mesh.ARRAY_NORMAL] = pn
+			arrays[Mesh.ARRAY_COLOR] = pc
+			arrays[Mesh.ARRAY_INDEX] = idx
+			var mesh := ArrayMesh.new()
+			mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+			mesh.surface_set_material(0, Matieres.get_mat("sol_jeu"))
+			var mi := MeshInstance3D.new()
+			mi.mesh = mesh
+			groupe.add_child(mi)
+			i0 = i1
+		j0 = j1
 
 
 func _maisons() -> void:
 	var g := Geo.new(5)
 	var maison := MaisonJeu.new()
 	var centres := Layout.house_centers()
+	# Un lot de maillages par maison (le même chantier, vidé entre deux : rien ne change aux
+	# pièces) : la lanterne d'une maison ne redessine plus les cinq autres pour faire son ombre.
+	var groupe := Node3D.new()
+	groupe.name = "Maisons"
+	add_child(groupe)
 	for i in centres.size():
 		maison.construire(g, centres[i], i)
-	g.poser(self, "Maisons")
+		g.poser(groupe, "Maison%d" % i)
+		g.vider()
 	for p in maison.lampes:
 		var l := OmniLight3D.new()
 		l.position = p
@@ -258,6 +298,12 @@ func _maisons() -> void:
 		l.omni_attenuation = 1.3
 		l.shadow_bias = 0.06
 		l.light_volumetric_fog_energy = 0.6
+		# De loin, la lanterne éclaire toujours mais son ombre n'est plus calculée : six lanternes,
+		# six faces chacune, redessinaient tout le quartier à chaque image, même hors de vue utile.
+		l.distance_fade_enabled = true
+		l.distance_fade_begin = 4000.0
+		l.distance_fade_shadow = LANTERNE_OMBRE
+		l.distance_fade_length = 10.0
 		add_child(l)
 		_lampes.append(l)
 
@@ -404,9 +450,11 @@ func _foret() -> void:
 			var s := r.randf_range(8.0, 15.0)
 			var k := r.randi() % 4 if loin < 140.0 else 4 + r.randi() % 2
 			listes[k].append(Transform3D(Basis(Vector3.UP, r.randf() * TAU).scaled(Vector3(s, s * r.randf_range(0.85, 1.1), s)), Vector3(x, y - 0.2, z)))
+	# Par dalles : d'une ville, ou le dos tourné, on ne dessine plus tout le tour de la vallée
+	# (2,4 millions de triangles d'un bloc), et l'ombre du soleil ne prend que les arbres proches.
 	for k in 6:
-		_veg._multi(self, "Bois%d" % k, modeles[k], listes[k], [], k < 4)
-	_veg._multi(self, "Sapins", _veg._sapin(), sapins, [], false)
+		_veg._multi_dalles(self, "Bois%d" % k, modeles[k], listes[k], k < 4, 70.0 if k < 4 else 130.0)
+	_veg._multi_dalles(self, "Sapins", _veg._sapin(), sapins, false, 130.0)
 
 
 ## Répartit des instances en dalles carrées, chacune masquée au-delà de "portee" : de loin,

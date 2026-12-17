@@ -21,11 +21,11 @@ extends RefCounted
 const TYPES := {
 	# --- Manger ---
 	"conserve": {"nom": "Boîte de conserve", "court": "Conserve", "couleur": Color(0.75, 0.75, 0.78),
-		"taille": Vector3(0.14, 0.16, 0.14), "cases": Vector2i(1, 1), "prix": 3},
+		"taille": Vector3(0.11, 0.13, 0.11), "cases": Vector2i(1, 1), "prix": 3},
 	"conserve_ouverte": {"nom": "Conserve ouverte", "court": "Conserve", "couleur": Color(0.8, 0.55, 0.3),
-		"taille": Vector3(0.14, 0.16, 0.14), "cases": Vector2i(1, 1), "mange": {"faim": 35.0, "eau": 6.0}, "frais": 20.0, "vide": "boite_vide"},
+		"taille": Vector3(0.11, 0.16, 0.11), "cases": Vector2i(1, 1), "mange": {"faim": 35.0, "eau": 6.0}, "frais": 20.0, "vide": "boite_vide"},
 	"boite_vide": {"nom": "Boîte vide", "court": "Boîte", "couleur": Color(0.55, 0.55, 0.58),
-		"taille": Vector3(0.14, 0.16, 0.14), "cases": Vector2i(1, 1)},
+		"taille": Vector3(0.11, 0.16, 0.11), "cases": Vector2i(1, 1)},
 	"pain": {"nom": "Pain", "court": "Pain", "couleur": Color(0.78, 0.6, 0.35),
 		"taille": Vector3(0.3, 0.1, 0.12), "cases": Vector2i(2, 1), "mange": {"faim": 14.0, "eau": 0.0}, "q": 2, "frais": 72.0, "prix": 2},
 	"pomme": {"nom": "Pomme", "court": "Pomme", "couleur": Color(0.7, 0.2, 0.15),
@@ -35,7 +35,7 @@ const TYPES := {
 	"riz": {"nom": "Paquet de riz", "court": "Riz", "couleur": Color(0.92, 0.9, 0.8),
 		"taille": Vector3(0.14, 0.2, 0.07), "cases": Vector2i(1, 2), "prix": 3},
 	"riz_cuit": {"nom": "Casserole de riz", "court": "Riz cuit", "couleur": Color(0.95, 0.95, 0.9),
-		"taille": Vector3(0.2, 0.1, 0.2), "cases": Vector2i(2, 2), "mange": {"faim": 22.0, "eau": 6.0}, "q": 3, "frais": 30.0, "vide": "casserole"},
+		"taille": Vector3(0.34, 0.12, 0.22), "cases": Vector2i(2, 2), "mange": {"faim": 22.0, "eau": 6.0}, "q": 3, "frais": 30.0, "vide": "casserole"},
 	"viande": {"nom": "Viande crue", "court": "Viande", "couleur": Color(0.7, 0.25, 0.25),
 		"taille": Vector3(0.18, 0.05, 0.14), "cases": Vector2i(1, 1), "mange": {"faim": 20.0, "eau": 2.0, "cru": true}, "frais": 30.0, "prix": 6},
 	"viande_cuite": {"nom": "Viande cuite", "court": "Viande c.", "couleur": Color(0.45, 0.25, 0.15),
@@ -68,7 +68,7 @@ const TYPES := {
 		"taille": Vector3(0.09, 0.3, 0.09), "cases": Vector2i(1, 2), "soin": "desinfectant", "q": 3, "vide": "", "prix": 14},
 	# --- Soigner ---
 	"bandage": {"nom": "Bandage", "court": "Bandage", "couleur": Color(0.95, 0.95, 0.9),
-		"taille": Vector3(0.16, 0.1, 0.16), "cases": Vector2i(1, 1), "soin": "bandage", "prix": 4},
+		"taille": Vector3(0.1, 0.09, 0.14), "cases": Vector2i(1, 1), "soin": "bandage", "prix": 4},
 	"bandes": {"nom": "Bandes de tissu", "court": "Bandes", "couleur": Color(0.8, 0.78, 0.7),
 		"taille": Vector3(0.16, 0.06, 0.16), "cases": Vector2i(1, 1), "soin": "bandage", "force": 3.5},
 	"desinfectant": {"nom": "Désinfectant", "court": "Désinf.", "couleur": Color(0.55, 0.3, 0.65),
@@ -111,9 +111,9 @@ const TYPES := {
 	"piles": {"nom": "Piles", "court": "Piles", "couleur": Color(0.9, 0.7, 0.1),
 		"taille": Vector3(0.12, 0.08, 0.08), "cases": Vector2i(1, 1), "prix": 5},
 	"radio": {"nom": "Radio portative", "court": "Radio", "couleur": Color(0.3, 0.3, 0.32),
-		"taille": Vector3(0.18, 0.12, 0.06), "cases": Vector2i(2, 1), "prix": 25},
+		"taille": Vector3(0.18, 0.26, 0.06), "cases": Vector2i(2, 1), "prix": 25},    # avec son antenne
 	"montre": {"nom": "Montre", "court": "Montre", "couleur": Color(0.75, 0.7, 0.5),
-		"taille": Vector3(0.05, 0.02, 0.05), "cases": Vector2i(1, 1), "prix": 20},
+		"taille": Vector3(0.05, 0.02, 0.2), "cases": Vector2i(1, 1), "prix": 20},    # bracelet à plat
 	"telephone": {"nom": "Téléphone", "court": "Tél.", "couleur": Color(0.12, 0.12, 0.14),
 		"taille": Vector3(0.07, 0.01, 0.15), "cases": Vector2i(1, 1)},
 	"corde": {"nom": "Corde", "court": "Corde", "couleur": Color(0.7, 0.62, 0.4),
@@ -130,9 +130,9 @@ const TYPES := {
 	"tissu": {"nom": "Tissu", "court": "Tissu", "couleur": Color(0.6, 0.6, 0.7),
 		"taille": Vector3(0.25, 0.04, 0.2), "cases": Vector2i(2, 1), "prix": 3},
 	"casserole": {"nom": "Casserole", "court": "Casser.", "couleur": Color(0.4, 0.4, 0.42),
-		"taille": Vector3(0.22, 0.12, 0.22), "cases": Vector2i(2, 2), "prix": 10},
+		"taille": Vector3(0.34, 0.12, 0.22), "cases": Vector2i(2, 2), "prix": 10},
 	"casserole_eau": {"nom": "Casserole d'eau", "court": "Cass. eau", "couleur": Color(0.35, 0.5, 0.7),
-		"taille": Vector3(0.22, 0.12, 0.22), "cases": Vector2i(2, 2), "boit": 22.0, "q": 4, "vide": "casserole"},
+		"taille": Vector3(0.34, 0.12, 0.22), "cases": Vector2i(2, 2), "boit": 22.0, "q": 4, "vide": "casserole"},
 	"bache": {"nom": "Bâche", "court": "Bâche", "couleur": Color(0.2, 0.4, 0.6),
 		"taille": Vector3(0.3, 0.08, 0.25), "cases": Vector2i(2, 2), "prix": 9},
 	"seau": {"nom": "Seau", "court": "Seau", "couleur": Color(0.3, 0.45, 0.3),
@@ -180,7 +180,7 @@ const TYPES := {
 	"cle": {"nom": "Clé", "court": "Clé", "couleur": Color(0.75, 0.68, 0.4),
 		"taille": Vector3(0.03, 0.01, 0.07), "cases": Vector2i(1, 1)},
 	"torche": {"nom": "Torche", "court": "Torche", "couleur": Color(0.35, 0.25, 0.15),
-		"taille": Vector3(0.05, 0.05, 0.7), "cases": Vector2i(1, 3), "allonge": true, "lumiere": true, "q": 60, "vide": "baton",
+		"taille": Vector3(0.09, 0.09, 0.7), "cases": Vector2i(1, 3), "allonge": true, "lumiere": true, "q": 60, "vide": "baton",
 		"coups": 25, "arme": {"degats": 12, "portee": 1.8, "delai": 0.7, "recul": 0.3}},
 	# --- Vêtements ---
 	"veste": {"nom": "Veste chaude", "court": "Veste", "couleur": Color(0.25, 0.3, 0.2),
@@ -192,7 +192,7 @@ const TYPES := {
 	"impermeable": {"nom": "Imperméable", "court": "Imper.", "couleur": Color(0.75, 0.7, 0.1),
 		"taille": Vector3(0.3, 0.06, 0.25), "cases": Vector2i(2, 2), "vetement": {"isolation": 2.0, "pluie": 0.9}, "prix": 25},
 	"lunettes": {"nom": "Lunettes", "court": "Lunettes", "couleur": Color(0.15, 0.15, 0.15),
-		"taille": Vector3(0.14, 0.04, 0.05), "cases": Vector2i(1, 1), "vetement": {"isolation": 0.0, "pluie": 0.0}},
+		"taille": Vector3(0.14, 0.045, 0.14), "cases": Vector2i(1, 1), "vetement": {"isolation": 0.0, "pluie": 0.0}},    # branches dépliées
 	# Ce qui arrête des dents : du cuir, de la toile épaisse. Rien n'arrête tout, et tout s'use.
 	"blouson_cuir": {"nom": "Blouson de cuir", "court": "Blouson", "couleur": Color(0.16, 0.11, 0.08),
 		"taille": Vector3(0.35, 0.1, 0.3), "cases": Vector2i(2, 2), "vetement": {"isolation": 5.0, "pluie": 0.4, "couvre": ["torse", "bras_g", "bras_d"], "protege": 0.7, "tenue": 24}, "prix": 120},
@@ -265,9 +265,9 @@ const TYPES := {
 	# La soupe et le ragoût restent dans la casserole où ils ont cuit : on y mange part après
 	# part, et la dernière rend la casserole (voir la clé "dans" des recettes).
 	"soupe": {"nom": "Casserole de soupe", "court": "Soupe", "couleur": Color(0.7, 0.55, 0.2),
-		"taille": Vector3(0.22, 0.12, 0.22), "cases": Vector2i(2, 2), "mange": {"faim": 20.0, "eau": 14.0}, "q": 3, "vide": "casserole", "frais": 36.0},
+		"taille": Vector3(0.34, 0.12, 0.22), "cases": Vector2i(2, 2), "mange": {"faim": 20.0, "eau": 14.0}, "q": 3, "vide": "casserole", "frais": 36.0},
 	"ragout": {"nom": "Casserole de ragoût", "court": "Ragoût", "couleur": Color(0.5, 0.3, 0.15),
-		"taille": Vector3(0.22, 0.12, 0.22), "cases": Vector2i(2, 2), "mange": {"faim": 30.0, "eau": 8.0}, "q": 4, "vide": "casserole", "frais": 36.0},
+		"taille": Vector3(0.34, 0.12, 0.22), "cases": Vector2i(2, 2), "mange": {"faim": 30.0, "eau": 8.0}, "q": 4, "vide": "casserole", "frais": 36.0},
 	"bocal": {"nom": "Bocal vide", "court": "Bocal", "couleur": Color(0.8, 0.88, 0.85),
 		"taille": Vector3(0.1, 0.16, 0.1), "cases": Vector2i(1, 2), "prix": 3},
 	"bocal_legumes": {"nom": "Bocal de légumes", "court": "Bocal l.", "couleur": Color(0.55, 0.6, 0.3),

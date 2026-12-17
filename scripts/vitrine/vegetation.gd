@@ -199,6 +199,24 @@ func _multi(parent: Node3D, nom: String, mesh: Mesh, xfs: Array, couleurs: Array
 	return mmi
 
 
+## Les mêmes instances que _multi, réparties en dalles carrées de "cote" mètres : le moteur ne
+## dessine que les dalles en vue (et, pour les ombres, celles qui sont à portée), au lieu de
+## tout le lot dès qu'un seul arbre se voit. Rien ne change à l'image.
+func _multi_dalles(parent: Node3D, nom: String, mesh: Mesh, xfs: Array, ombres: bool, cote: float) -> Node3D:
+	var groupe := Node3D.new()
+	groupe.name = nom
+	parent.add_child(groupe)
+	var par_dalle := {}
+	for xf: Transform3D in xfs:
+		var cle := Vector2i(floori(xf.origin.x / cote), floori(xf.origin.z / cote))
+		if not par_dalle.has(cle):
+			par_dalle[cle] = []
+		par_dalle[cle].append(xf)
+	for cle: Vector2i in par_dalle:
+		_multi(groupe, "%s_%d_%d" % [nom, cle.x, cle.y], mesh, par_dalle[cle], [], ombres)
+	return groupe
+
+
 ## Ronciers et haie nue : des gerbes de tiges arquées, le long du fossé et en limite du terrain.
 func _ronciers(parent: Node3D) -> void:
 	var modeles: Array[ArrayMesh] = []

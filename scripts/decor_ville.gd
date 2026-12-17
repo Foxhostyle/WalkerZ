@@ -58,7 +58,8 @@ func construire(monde: Node3D, decor: Node3D) -> void:
 		for k in 4:
 			var g := Geo.new(60 + k)
 			_veg._arbre(g, 170 + k * 7, 1.0, "chene" if k % 2 == 0 else "frene", 4)
-			_veg._multi(_monde, "ArbresVille%d" % k, g.maillage("ecorce"), listes[k], [], true)
+			# Par dalles : chaque ville ne dessine que ses arbres, et seulement ceux qu'on voit.
+			_veg._multi_dalles(_monde, "ArbresVille%d" % k, g.maillage("ecorce"), listes[k], true, 70.0)
 
 
 func _ville(z: Dictionary) -> void:

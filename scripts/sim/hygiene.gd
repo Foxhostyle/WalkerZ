@@ -57,6 +57,8 @@ static func stain(body: Dictionary, inv: Array, quantite: float) -> void:
 	body["souille"] = clampf(float(body.get("souille", 0.0)) + quantite, 0.0, 1.0)
 	for it: Dictionary in inv:
 		if _is_clothing(it):
+			if not it.has("etat"):
+				it["etat"] = {}    # un vêtement venu d'une vieille sauvegarde, sans état
 			var etat: Dictionary = it["etat"]
 			etat["souille"] = clampf(float(etat.get("souille", 0.0)) + quantite * LINGE, 0.0, 1.0)
 	body["linge"] = clothes(inv)
@@ -101,7 +103,7 @@ static func wash(body: Dictionary, inv: Array, t: float, savon: bool, courante: 
 	var linge := false
 	if courante:
 		for it: Dictionary in inv:
-			if _is_clothing(it) and float(it["etat"].get("souille", 0.0)) > 0.0:
+			if _is_clothing(it) and float((it.get("etat", {}) as Dictionary).get("souille", 0.0)) > 0.0:
 				it["etat"]["souille"] = float(it["etat"]["souille"]) * reste
 				if float(it["etat"]["souille"]) < 0.02:
 					it["etat"].erase("souille")

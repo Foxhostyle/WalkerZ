@@ -296,6 +296,13 @@ func _migrate_stores(data: Dictionary) -> void:
 ## Un joueur quitte la partie : on retient où il était, il y reviendra.
 func player_left(peer: int) -> void:
 	_sessions.erase(peer)
+	# Ce qu'on retenait de lui pour un instant (dernier coup, dernier lancer…) ne sert plus.
+	for memo: Dictionary in [_last_attack, _ouvrage, _trop_lourd, _lancers, _recharges, _heurts, autonomie._taches]:
+		memo.erase(peer)
+	for key: int in _pousses.keys():
+		(_pousses[key] as Dictionary).erase(peer)
+		if (_pousses[key] as Dictionary).is_empty():
+			_pousses.erase(key)
 	var pdata := _data_of(peer)
 	if pdata.is_empty():
 		_unseat(peer)
@@ -341,13 +348,63 @@ func save() -> void:
 	if f == null:
 		push_error("Sauvegarde impossible : %s" % save_file)
 		return
-	f.store_string(var_to_str({
+	f.store_string(_save_text({
 		"version": SAVE_VERSION, "next_id": next_id, "items": _items_to_save(), "stores": stores, "fouilles": fouilles, "voitures": cars, "autos": autos, "players": players,
 		"doors": doors, "fenetres": windows, "meubles": meubles, "ruins": ruins, "time": time, "phase": phase, "normal_hours": normal_hours,
 		"meteo": meteo, "flags": flags, "graine": graine,
 		"actors": pop.actors, "next_actor": pop.next_id, "foret": foret.save_data(),
 		"autonomie": autonomie.save_data(),
 	}))
+
+
+const SAVE_STABLE := ["stores", "items"]   # ce qui pèse dans la sauvegarde et change rarement
+var _save_cache: Dictionary = {}           # clé -> {tout: [empreinte, taille, texte], par: {sous-clé -> [empreinte, texte]}}
+
+## Le texte de la sauvegarde : au caractère près celui de var_to_str(data). Le contenu des
+## meubles et les objets posés en font les deux tiers et ne changent presque pas d'une
+## sauvegarde à l'autre : seuls les meubles et les objets qui ont changé sont remis en texte
+## (une empreinte se calcule bien plus vite qu'un texte).
+func _save_text(data: Dictionary) -> String:
+	# Les clés dans l'ordre où var_to_str les range : le fichier reste le même qu'avant.
+	var cles := data.keys()
+	cles.sort()
+	var morceaux := PackedStringArray()
+	for cle: String in cles:
+		morceaux.append(var_to_str(cle) + ": " + (_stable_text(cle, data[cle]) if SAVE_STABLE.has(cle) else var_to_str(data[cle])))
+	return "{\n" + ",\n".join(morceaux) + "\n}"
+
+
+## Le texte d'un dictionnaire à clés entières dont peu d'entrées changent : celui de var_to_str.
+## Rien n'a changé : le texte de la dernière fois. Sinon, entrée par entrée, seules celles qui
+## ont changé sont remises en texte.
+func _stable_text(nom: String, d: Dictionary) -> String:
+	if d.is_empty():
+		_save_cache.erase(nom)
+		return var_to_str(d)
+	var garde: Dictionary = _save_cache.get(nom, {})
+	var tout: Array = garde.get("tout", [])
+	var empreinte := d.hash()
+	if not tout.is_empty() and tout[0] == empreinte and tout[1] == d.size():
+		return tout[2]
+	var cles := d.keys()
+	for cle: Variant in cles:
+		if typeof(cle) != TYPE_INT:
+			return var_to_str(d)
+	cles.sort()
+	var avant: Dictionary = garde.get("par", {})
+	var par := {}
+	var morceaux := PackedStringArray()
+	for cle: int in cles:
+		var valeur: Variant = d[cle]
+		var h := hash(valeur)
+		var e: Array = avant.get(cle, [])
+		if e.is_empty() or e[0] != h:
+			e = [h, "%d: %s" % [cle, var_to_str(valeur)]]
+		par[cle] = e
+		morceaux.append(e[1])
+	var texte := "{\n" + ",\n".join(morceaux) + "\n}"
+	_save_cache[nom] = {"tout": [empreinte, d.size(), texte], "par": par}
+	return texte
 
 
 ## Les objets posés, tels qu'on les sauvegarde. Un objet lancé qui vole encore n'est plus dans
@@ -553,6 +610,52 @@ func _alive(peer: int) -> Dictionary:
 	if pdata.is_empty() or float(pdata["hp"]) <= 0.0:
 		return {}
 	return pdata
+
+
+## Vrai si ce joueur, dans l'état où il est (mort, endormi, assis dans une voiture), ne peut
+## pas demander cela (Net.allowed). Appelé par Net avant chaque demande.
+func refuses(peer: int, methode: String) -> bool:
+	var pdata := _data_of(peer)
+	if pdata.is_empty():
+		return false    # inconnu : chaque fonction le refuse déjà d'elle-même
+	var non := not Net.allowed(methode, float(pdata["hp"]) <= 0.0, bool(pdata.get("dort", false)), _seats.has(peer))
+	if non and methode == "craft":
+		Net.send_craft(peer, false, "")    # son établi attend une réponse avant d'accepter un autre geste
+	return non
+
+
+## Vrai si la main de ce joueur peut aller jusqu'à ce point : ni mur, ni porte close, ni vitre
+## entière entre ses yeux et lui, tout droit ou en passant le bras par-dessus (un appui de
+## fenêtre ouverte, un muret). Un meuble, un objet posé ne font pas écran (ce qu'on prend est
+## dessus, dedans ou derrière). Sans monde (tests des règles), rien ne fait écran.
+func _reaches(peer: int, cible: Vector3) -> bool:
+	if Net.world == null or not Net.states.has(peer):
+		return true
+	var state: Dictionary = Net.states[peer]
+	var oeil: Vector3 = (state["pos"] as Vector3) + Vector3(0, 1.0 if state.get("crouch", false) else 1.5, 0)
+	if _hand_free(oeil, cible):
+		return true
+	var dessus := Vector3(cible.x, minf(oeil.y, cible.y + 1.1), cible.z)
+	return dessus.y > cible.y + 0.3 and _hand_free(oeil, dessus) and _hand_free(dessus, cible)
+
+
+## Vrai si rien de bâti ne coupe ce trajet de la main (voir _reaches).
+func _hand_free(de: Vector3, vers: Vector3) -> bool:
+	var query := PhysicsRayQueryParameters3D.create(de, vers, 1 | 32)    # le décor et les vitres (world.gd)
+	var espace: PhysicsDirectSpaceState3D = Net.world.get_world_3d().direct_space_state
+	var vus: Array[RID] = []
+	for i in 8:
+		query.exclude = vus
+		var hit := espace.intersect_ray(query)
+		if hit.is_empty() or (hit["position"] as Vector3).distance_to(vers) < 0.2:
+			return true    # rien, ou seulement ce sur quoi la chose repose
+		var c: Object = hit["collider"]
+		# Seul ce qui est bâti arrête la main : un mur, une porte, une vitre. Un meuble, un objet
+		# posé, un objet qui tombe encore (habillage), quelqu'un : on passe le bras à côté.
+		if c is StaticBody3D and not (c.has_meta("furniture") or c.has_meta("item_id")):
+			return false
+		vus.append(hit["rid"])
+	return false
 
 
 func _find(inv: Array, uid: int) -> Dictionary:
@@ -790,6 +893,7 @@ func sleep(peer: int, on: bool) -> void:
 		Net.notify(peer, "Impossible de fermer l'œil : quelque chose rôde tout près.")
 		return
 	pdata["dort"] = true
+	pdata.erase("lit")    # le livre lui tombe des mains : on ne lit pas en dormant, ni au réveil sans le rouvrir
 	_send_status(peer)
 	_send_clock()
 
@@ -814,7 +918,7 @@ func pickup(peer: int, item_id: int) -> void:
 	var def: Dictionary = items[item_id]
 	var player_pos: Vector3 = Net.states[peer]["pos"]
 	var item_pos: Vector3 = def["pos"]
-	if player_pos.distance_to(item_pos) > PICKUP_RANGE:
+	if player_pos.distance_to(item_pos) > PICKUP_RANGE or not _reaches(peer, item_pos + Vector3(0, 0.08, 0)):
 		return
 	var type: String = def["type"]
 	if not Items.TYPES.has(type) or Items.TYPES[type].has("fixe"):
@@ -840,7 +944,7 @@ func pickup(peer: int, item_id: int) -> void:
 		# On ne l'emporte pas moteur tournant : il cale, et ce qu'il alimentait n'a plus de courant.
 		etat["marche"] = false
 		autonomie._survey()
-	if foret.poses.values().has(item_id):
+	if foret.picked(item_id, time):
 		_practice(peer, pdata, "cueillette", float(Skills.GAIN["cueillette"]))   # cueilli là où ça pousse
 	items.erase(item_id)
 	inv.append(entry)
@@ -1009,7 +1113,21 @@ func _consume(inv: Array, it: Dictionary) -> void:
 		elif Grid.free_hand(inv) != "":
 			it["slot"] = Grid.free_hand(inv)
 		else:
-			inv.erase(it)
+			# Ni poche ni main libre : le contenant vidé tombe aux pieds, il ne s'évapore pas.
+			var peer := _owner_of(inv)
+			if peer != 0:
+				_to_ground(peer, _data_of(peer), it, Vector3(0.4, 0, 0).rotated(Vector3.UP, rng.randf() * TAU))
+			else:
+				inv.erase(it)
+
+
+## Le joueur (présent) à qui est cet inventaire, ou 0.
+func _owner_of(inv: Array) -> int:
+	for peer: int in Net.players:
+		var pdata := _data_of(peer)
+		if not pdata.is_empty() and is_same(pdata["items"], inv):
+			return peer
+	return 0
 
 
 func drop_item(peer: int, uid: int) -> void:
@@ -1087,7 +1205,12 @@ func _ground_spot(peer: int, type: String, offset: Vector3) -> Vector3:
 	var size: Vector3 = Items.TYPES[type]["taille"]
 	if Net.world == null:
 		return feet + offset + Vector3(0, size.y / 2.0, 0)
-	return Net.world.place_on_ground(feet, offset, size.y / 2.0)
+	var ou: Vector3 = Net.world.place_on_ground(feet, offset, size.y / 2.0)
+	# Ce qu'on lâche ne traverse pas une vitre entière pour finir de l'autre côté du mur : s'il
+	# tombait hors de portée de la main, il tombe aux pieds.
+	if Net.states.has(peer) and not _reaches(peer, ou):
+		ou = Net.world.place_on_ground(feet, Vector3.ZERO, size.y / 2.0)
+	return ou
 
 
 ## L'évier : boire au robinet, ou remplir une bouteille. Au bord de la rivière, c'est elle qu'on boit.
@@ -1159,6 +1282,25 @@ func _corpse_gone(id: int, pos: Vector3, joueur: bool) -> void:
 			n += 1
 	stores.erase(cle)
 	fouilles.erase(cle)
+
+
+## Un meuble vient de céder sous les morts : ce qu'il contenait se répand par terre autour de
+## lui. Rien n'y reste enfermé, puisqu'on ne peut plus l'ouvrir.
+func _spill_store(key: int, pos: Vector3) -> void:
+	if not stores.has(key) or (stores[key] as Array).is_empty():
+		return
+	var n := 0
+	for e: Dictionary in stores[key]:
+		if not Items.TYPES.has(e["type"]):
+			continue
+		var size: Vector3 = Items.TYPES[e["type"]]["taille"]
+		var ecart := Vector3(0.45 + 0.08 * float(n % 5), 0.0, 0.0).rotated(Vector3.UP, n * 1.3)
+		var sol := Vector3(pos.x, 0.0, pos.z)
+		var ou: Vector3 = Net.world.place_on_ground(sol, ecart, size.y / 2.0) if Net.world != null else sol + ecart + Vector3(0, size.y / 2.0, 0)
+		_add_world_item(int(e["uid"]), e["type"], ou, e.get("etat", {}))
+		n += 1
+	stores[key] = []
+	fouilles.erase(key)
 
 
 ## Remplit un récipient. Une eau douteuse mélangée à une eau sûre reste douteuse.
@@ -1336,32 +1478,39 @@ func _update_locks() -> void:
 		var voulu := Locks.wanted(b, {"phase": phase, "heure": heure, "dedans": n, "vivants": int(compte[0].get(id, 0)),
 			"partis": n == 0 and int(_presents.get(id, 0)) > 0, "graine": graine})
 		_presents[id] = n
-		_set_lock(id, voulu)
+		# Ils ne tournent la clé qu'au moment où ils le décident, pas à chaque minute.
+		if not _set_lock(id, Locks.decide(_serrures, id, voulu, n)):
+			_serrures.erase(id)    # un joueur dans l'embrasure : ils y reviendront
 
+
+var _serrures: Dictionary = {}    # numéro de lieu -> la dernière décision de ses gens (Locks.decide)
 
 ## Un habitant tourne sa clé (ou le verrou, de l'intérieur) pour passer.
 func unlock_door(door_id: int) -> void:
 	if doors.has(door_id) and Locks.locked(doors[door_id]):
 		Locks.turn(doors[door_id], false)
 		Net.broadcast_door(door_id, doors[door_id])
+		_serrures.erase(door_id)    # il refermera derrière lui
 
 
-## Un habitant ferme ou ouvre sa serrure. Il ne claque pas la porte au nez d'un joueur.
-func _set_lock(door_id: int, voulu: int) -> void:
+## Un habitant ferme ou ouvre sa serrure. Il ne claque pas la porte au nez d'un joueur :
+## renvoie faux s'il a dû remettre à plus tard.
+func _set_lock(door_id: int, voulu: int) -> bool:
 	if voulu == Locks.LAISSER or not doors.has(door_id):
-		return
+		return true
 	var d: Dictionary = doors[door_id]
 	if float(d["hp"]) <= 0.0 or d.get("force", false) or bool(d.get("verrou", false)) == (voulu == Locks.VERROUILLER):
-		return
+		return true
 	if voulu == Locks.VERROUILLER:
 		if d["open"]:
 			if _player_near(_door_pos(door_id), 2.5):
-				return
+				return false
 			d["open"] = false
 		Locks.turn(d, true)
 	else:
 		Locks.turn(d, false)
 	Net.broadcast_door(door_id, d)
+	return true
 
 
 ## À l'annonce, une partie des commerçants ferment boutique à clé.
@@ -1888,6 +2037,21 @@ func zombie_hits(target: int, damage: float, part := "") -> void:
 	var pdata := _alive(target)
 	if pdata.is_empty():
 		return
+	if _seats.has(target) and autos.has(int(_seats[target])):
+		# Assis dans une voiture : le coup porte d'abord sur les vitres (Vehicles.assault).
+		var key := int(_seats[target])
+		var car: Dictionary = autos[key]
+		var r0 := Vehicles.assault(car, damage, rng)
+		var haut: Vector3 = (car["pos"] as Vector3) + Vector3(0, 0.4, 0)
+		noise(car["pos"], 14.0)
+		if not r0["porte"]:
+			Net.broadcast_world_event("vitre" if r0["brise"] else "cogne_vitre", haut, {"voiture": key} if r0["brise"] else {})
+			if r0["brise"]:
+				for peer: int in (car["occ"] as Dictionary).values():
+					Net.notify(peer, "Les vitres volent en éclats.")
+				_car_changed(key)
+			return
+		part = r0["part"]
 	if not Wounds.PARTIES.has(part):
 		part = Wounds.random_part(rng)
 	# Les vêtements qui couvrent l'endroit arrêtent une partie des dents et des griffes, et s'abîment.
@@ -1937,6 +2101,10 @@ func _kill(peer: int, pdata: Dictionary) -> void:
 	pdata["hp"] = 0.0
 	pdata["dort"] = false
 	close_store(peer)
+	# Mort assis dans une voiture : son corps (et ce qui lui échappe des mains) tombe à côté de
+	# sa portière, pas dans la carrosserie où l'on ne pourrait ni le voir ni le fouiller.
+	if _seats.has(peer) and Net.states.has(peer):
+		Net.states[peer]["pos"] = _standing_pos(peer)
 	_unseat(peer)
 	var inv: Array = pdata["items"]
 	var reste: Dictionary = Containers.strip(inv)
@@ -2437,7 +2605,12 @@ func unboard(peer: int, quoi: String, id: int) -> void:
 	noise(cible["pos"], Windows.BRUIT_DECLOUE * Traits.factor(pdata["profil"], "bruit"))
 	Net.broadcast_world_event("arrache", cible["pos"], {})
 	if r["droit"]:
-		var boite := _find_type(inv, "clous")
+		# Le clou va dans une boîte qui a encore de la place ; toutes pleines, il en commence une autre.
+		var boite := {}
+		for it: Dictionary in inv:
+			if it["type"] == "clous" and Items.quantity("clous", it["etat"]) < int(Items.TYPES["clous"]["q"]):
+				boite = it
+				break
 		if boite.is_empty():
 			_give(pdata, "clous", {"q": 1}, peer)
 		else:
@@ -2495,7 +2668,7 @@ func use_placed(peer: int, item_id: int) -> void:
 	if pdata.is_empty() or not items.has(item_id) or not Net.states.has(peer):
 		return
 	var def: Dictionary = items[item_id]
-	if (Net.states[peer]["pos"] as Vector3).distance_to(def["pos"]) > PICKUP_RANGE:
+	if (Net.states[peer]["pos"] as Vector3).distance_to(def["pos"]) > PICKUP_RANGE or not _reaches(peer, (def["pos"] as Vector3) + Vector3(0, 0.08, 0)):
 		return
 	var inv: Array = pdata["items"]
 	if autonomie.use_placed(peer, pdata, item_id, def):   # groupe, parcelle, collet, pompe, poêle
@@ -2823,6 +2996,13 @@ func open_store(peer: int, key: int) -> void:
 		return
 	if Containers.distance(m["f"], pos) > Containers.PORTEE:
 		return
+	if key >= Layout.CORPS and not _reaches(peer, (m["f"]["pos"] as Vector3) + Vector3(0, 0.3, 0)):
+		return    # un corps de l'autre côté du mur
+	if m["f"].get("casse", false):
+		# Brisé par les morts : ce qu'il contenait est par terre, il n'y a plus rien à ouvrir.
+		_spill_store(key, m["f"]["pos"])
+		Net.notify(peer, "Il est en morceaux.")
+		return
 	if Containers.car_locked(m["genre"], key, graine) and not cars.has(key):
 		Net.notify(peer, "Elle est fermée à clé.")
 		return
@@ -3082,6 +3262,8 @@ func _patient(peer: int, cible: int) -> Dictionary:
 		return {}
 	if (Net.states[peer]["pos"] as Vector3).distance_to(Net.states[cible]["pos"]) > CARE_RANGE:
 		return {}
+	if not _reaches(peer, (Net.states[cible]["pos"] as Vector3) + Vector3(0, 1.0, 0)):
+		return {}    # on ne soigne pas à travers un mur
 	return pd
 
 
@@ -3593,6 +3775,7 @@ func shove_furniture(key: int, dir: Vector3, n: int) -> bool:
 			close_store(peer)
 	Net.broadcast_furniture(key, etat)
 	Net.broadcast_world_event("meuble_casse", etat["pos"], {"kg": kg})
+	_spill_store(key, etat["pos"])
 	return true
 
 
@@ -3780,6 +3963,17 @@ func car_leave(peer: int) -> void:
 	Net.send_climb(peer, sortie, 0.35)
 	noise(car["pos"], 5.0)
 	Net.broadcast_world_event("portiere", car["pos"], {})
+
+
+## Vrai si ce mort, là où il est, peut frapper ce joueur assis dans une voiture ; faux s'il
+## n'y est pas assis, ou si le mort n'est pas contre la carrosserie (Vehicles.assailable).
+func car_assault(peer: int, pos: Vector3) -> bool:
+	return _seats.has(peer) and autos.has(int(_seats[peer])) and Vehicles.assailable(autos[int(_seats[peer])], pos)
+
+
+## Vrai si ce joueur est assis dans une voiture.
+func seated(peer: int) -> bool:
+	return _seats.has(peer)
 
 
 ## Retire ce joueur de son siège (il descend, meurt ou quitte la partie).

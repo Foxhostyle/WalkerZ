@@ -24,6 +24,7 @@ const PERSIST := 25.0         # … et pendant lesquelles il marche encore vers 
 const PACK_RANGE := 16.0      # distance à laquelle il remarque un autre mort qui s'excite
 const CROWD_ARRIVAL := 3.0    # serré par d'autres à cette distance du but, il se tient pour arrivé
 const CLIMB_SECONDS := 2.5    # le temps d'enjamber une fenêtre
+const GRID_SLACK := 3.0      # ce qu'un habitant a pu parcourir depuis que la grille des voisins a été refaite
 const MASK := 1 | 32          # bloqué par le décor et par les vitres
 const ATTACK_START := 1.5     # distance à laquelle il lance son coup
 const ATTACK_REACH := 2.0     # distance à laquelle le coup touche encore
@@ -236,18 +237,21 @@ func _perceive() -> void:
 		if (seen or heard) and dist < best_dist:
 			best = id
 			best_dist = dist
-	for id in Net.actors:
-		var a: Dictionary = Net.actors[id]
+	# Les habitants : seulement ceux des cases que sa vue peut atteindre (la grille de la
+	# population, refaite quatre fois par seconde : d'où la marge), et la distance d'abord. Le
+	# sous-bois ne fait que raccourcir la vue ; passer en revue chaque habitant du monde et
+	# sonder la forêt jusqu'à lui coûtait l'essentiel du temps d'une foule.
+	for a: Dictionary in Horde.grid_near(Net.server.pop._grille, "civil", global_position, minf(sight, best_dist) + GRID_SLACK):
 		if a["kind"] != "civil" or a["mode"] == "dead":
 			continue
 		var apos: Vector3 = a["pos"]
 		var to := _flat(apos - global_position)
 		var dist := to.length()
-		if dist >= best_dist or dist > sight * Forest.sight_factor(global_position, apos):
+		if dist >= best_dist or dist > sight or dist > sight * Forest.sight_factor(global_position, apos):
 			continue
 		if dist <= CLOSE_RANGE or forward.dot(to / maxf(dist, 0.01)) >= SIGHT_DOT:
 			if Net.world.line_clear(oeil, apos + EYE):
-				best = -(int(id) + 1)
+				best = -(int(a["id"]) + 1)
 				best_dist = dist
 	_sees = best != 0
 	if best != 0:
@@ -302,7 +306,7 @@ func _chase(delta: float) -> Vector3:
 	if _target_alive() and _memory > 0.0:
 		var tpos := _target_pos()
 		var to := _flat(tpos - global_position)
-		if to.length() <= ATTACK_START and _can_hit(tpos):
+		if _reach(tpos, ATTACK_START):
 			_face(to, delta)
 			if _cooldown <= 0.0:
 				_windup = ATTACK_WINDUP
@@ -500,7 +504,7 @@ func _strike() -> void:
 	if not _target_alive():
 		return
 	var tpos := _target_pos()
-	if _flat(tpos - global_position).length() <= ATTACK_REACH and _can_hit(tpos):
+	if _reach(tpos, ATTACK_REACH):
 		Net.server.zombie_hits(_target, ATTACK_DAMAGE * (0.6 if Horde.crawls(_data) else 1.0))
 
 
@@ -556,6 +560,15 @@ func _target_pos() -> Vector3:
 	if _target > 0:
 		return Net.states[_target]["pos"]
 	return Net.actors[-_target - 1]["pos"]
+
+
+## Vrai si son coup peut partir : la cible est à portée et rien ne l'en sépare. Assise dans une
+## voiture, c'est contre la carrosserie qu'il doit être : il s'en prend aux vitres, puis à ceux
+## qui sont dedans (Vehicles.assailable et assault, chez l'hôte).
+func _reach(tpos: Vector3, portee: float) -> bool:
+	if _target > 0 and Net.server.seated(_target):
+		return Net.server.car_assault(_target, global_position)
+	return _flat(tpos - global_position).length() <= portee and _can_hit(tpos)
 
 
 ## Vrai si son coup peut atteindre la cible : rien entre eux, pas même une vitre entière.

@@ -150,6 +150,12 @@ func tick(delta: float) -> void:
 			Net.notify(peer, {"peche": "Tu as bougé : la ligne revient vide.", "coupe": "Tu laisses la souche.",
 				"siphon": "Le tuyau se désamorce."}[t["quoi"]])
 			continue
+		if not Provisions.task_goes_on(t, pdata["items"]):
+			# L'outil a quitté ses mains (posé, donné, rangé dans un meuble) : plus rien ne se fait tout seul.
+			_taches.erase(peer)
+			Net.notify(peer, {"peche": "Sans la canne, la ligne part au fil de l'eau.", "coupe": "Sans outil, la souche reste entière.",
+				"siphon": "Sans le tuyau, plus rien ne coule."}[t["quoi"]])
+			continue
 		t["reste"] = float(t["reste"]) - delta
 		if float(t["reste"]) <= 0.0:
 			_taches.erase(peer)

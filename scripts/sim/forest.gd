@@ -593,6 +593,19 @@ func step(t: float, joueurs: Array, objets: Dictionary) -> Dictionary:
 	return {"poser": poser, "retirer": retirer}
 
 
+## Un joueur vient de ramasser l'objet "objet". S'il venait d'un point de cueillette, le point
+## est cueilli sur-le-champ (il repoussera) et l'objet n'est plus à la forêt : reposé par terre,
+## il ne sera ni recompté comme une cueillette ni retiré quand tout le monde s'éloigne.
+## Renvoie vrai si c'en était un.
+func picked(objet: int, t: float) -> bool:
+	for id: int in poses.keys():
+		if int(poses[id]) == objet:
+			poses.erase(id)
+			pris[id] = t + regrow_seconds(_spot(id))
+			return true
+	return false
+
+
 ## L'hôte vient de poser l'objet "objet" pour ce point.
 func placed(spot_id: int, objet: int) -> void:
 	poses[spot_id] = objet

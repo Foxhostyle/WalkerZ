@@ -576,6 +576,14 @@ static func treat(body: Dictionary, part: String, soin: Dictionary, opts: Dictio
 		"panser":
 			if not o["panser"] and not o["changer"]:
 				return {"ok": false, "msg": "Il n'y a rien à panser là.", "rend": []}
+			# Avant de défaire l'ancien pansement : le nouveau tiendra-t-il sur une plaie au moins ?
+			# Sinon rien ne change (on ne se retrouve pas la plaie à l'air, le pansement perdu).
+			var feuilles: bool = soin.get("pans", "") == "plantain"
+			var posable := la.any(func(x: Dictionary) -> bool:
+				return (is_open(x) or x["genre"] == "entorse") and not x["eclat"] and not (feuilles and float(x["sang"]) > 3.0))
+			if not posable:
+				var verre := la.any(func(x: Dictionary) -> bool: return x["eclat"])
+				return {"ok": false, "msg": "Il y a un éclat de verre dedans : il faut l'ôter d'abord." if verre else "Ça saigne trop pour des feuilles.", "rend": []}
 			if o["changer"]:
 				rend = undress(body, part)["rend"]
 			var fait := false

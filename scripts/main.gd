@@ -245,7 +245,7 @@ func _profile_text() -> String:
 	if not noms.is_empty():
 		texte += " · " + ", ".join(noms)
 	if _profile["animal"] != "aucun":
-		texte += " · " + _profile["animal"]
+		texte += " · " + str(Traits.ANIMAUX.get(_profile["animal"], {}).get("nom", _profile["animal"]))    # son nom, pas son identifiant
 	return texte
 
 

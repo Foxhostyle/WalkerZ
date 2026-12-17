@@ -391,12 +391,19 @@ func _refresh_state() -> void:
 	if not Net.status.has("corps"):
 		_state.text = ""
 		return
+	if int(Net.status.get("hp", 1)) <= 0:
+		# Mort : plus rien à dire de son corps. Revenu dans la partie déjà mort, on n'a pas reçu
+		# l'annonce de sa mort : l'écran dit quand même de quoi (Body.death_text).
+		_state.text = ""
+		if _death_cause.text == "":
+			_death_cause.text = Body.death_text(str(Net.status["corps"].get("cause", "")))
+		return
 	var mots: Array[String] = Body.describe(Net.status["corps"], float(Net.health), Net.status.get("precis", false), Net.status.get("profil", {}))
 	var effets: Dictionary = Net.status.get("effets", {})
 	if effets.get("peur", false) and not mots.has("La peur te serre le ventre.") and not mots.has("Tu paniques : tes mains ne t'obéissent plus."):
-		mots.append("La peur te serre le ventre")
+		mots.append("La peur te serre le ventre.")
 	if effets.get("myope", false):
-		mots.append("Sans tes lunettes, tout est flou au loin")
+		mots.append("Sans tes lunettes, tout est flou au loin.")
 	var charge := Body.burden_words(float(effets.get("charge", 0.0)), effets.get("sac", false))
 	if charge != "":
 		mots.append(charge)

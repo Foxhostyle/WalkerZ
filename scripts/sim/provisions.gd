@@ -40,6 +40,24 @@ static func bite_chance(heure: float, meteo: String, appat: bool) -> float:
 	return clampf((PECHE_APPAT if appat else PECHE_NU) * fishing_hour(heure, meteo), 0.0, 0.95)
 
 
+## Ce qu'on fait en attendant sur place (pêcher, débiter une souche, siphonner) ne continue
+## que si l'on a encore l'outil sur soi : la canne lancée (celle-là, pas une autre), la hache ou
+## la scie, le tuyau. "t" : la tâche {quoi, uid, outil} ; "inv" : l'inventaire de celui qui la fait.
+static func task_goes_on(t: Dictionary, inv: Array) -> bool:
+	for it: Dictionary in inv:
+		match str(t.get("quoi", "")):
+			"peche":
+				if it.get("type", "") == "canne" and int(it.get("uid", -1)) == int(t.get("uid", -2)):
+					return true
+			"coupe":
+				if it.get("type", "") == str(t.get("outil", "")):
+					return true
+			"siphon":
+				if it.get("type", "") == "tuyau":
+					return true
+	return false
+
+
 static func fishing_wait(rng: RandomNumberGenerator) -> float:
 	return rng.randf_range(PECHE_ATTENTE[0], PECHE_ATTENTE[1])
 

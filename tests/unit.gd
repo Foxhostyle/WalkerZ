@@ -82,7 +82,8 @@ func _extra_tests() -> Array:
 		"test_death_corpse", "test_crowbar", "test_hygiene_dirt", "test_hygiene_wash",
 		"test_locks_rules", "test_locks_keys", "test_locks_alarm", "test_vehicles_drive", "test_vehicles_start",
 		"test_vehicles_crash", "test_firearms_shot", "test_firearms_aim", "test_firearms_loot", "test_serrures_livres",
-		"test_interactions_planches", "test_interactions_demandes"]
+		"test_interactions_planches", "test_interactions_demandes",
+		"test_etats_demandes", "test_serrures_decision", "test_voiture_assaut", "test_taches_outil", "test_pansement_refuse", "test_tailles_objets", "test_cueillette_reprise"]
 
 
 func ok(condition: bool, label: String) -> void:
@@ -7371,4 +7372,191 @@ func test_serrures_livres() -> bool:
 	var tir: String = (Recipes.LIVRES["tir"]["texte"] as String).to_lower()
 	ok(tir.contains("enray") and tir.contains("recharg") and tir.contains("bruit"), "le livre de tir parle de l'enrayement, du rechargement, du bruit")
 	ok(Recipes.LIVRES_COURANTS.has("mecanique") and Recipes.LIVRES_COURANTS.has("tir"), "ces livres se trouvent")
+	return true
+
+
+# --- Seconde passe : ce qu'on peut demander selon son état, et quelques règles restées fausses ---
+
+func test_etats_demandes() -> bool:
+	var NetScript: Script = load("res://scripts/net.gd")
+	var toutes: Array = NetScript.REQUESTS
+	for liste: Array in [NetScript.SI_MORT, NetScript.SI_DORT, NetScript.PAS_ASSIS]:
+		for m: String in liste:
+			ok(toutes.has(m), "« %s » est bien une demande du jeu" % m)
+	for m: String in toutes:
+		ok(NetScript.allowed(m, false, false, false), "debout et éveillé, « %s » se demande" % m)
+		ok(NetScript.allowed(m, true, false, false) == (m in ["respawn", "close_store"]), "mort, « %s » : seulement revenir" % m)
+		ok(NetScript.allowed(m, true, true, true) == (m in ["respawn", "close_store"]), "mort passe avant tout le reste (« %s »)" % m)
+		ok(NetScript.allowed(m, false, true, false) == (m in ["sleep", "close_store"]), "endormi, « %s » : seulement se réveiller" % m)
+	for m: String in ["pickup", "craft", "push_furniture", "open_store", "store_take", "toggle_door", "climb_window", "use_placed", "tap", "board", "throw_item", "car_enter", "sleep"]:
+		ok(not NetScript.allowed(m, false, false, true), "assis dans une voiture, pas de « %s »" % m)
+	for m: String in ["car_leave", "car_ignite", "car_drive", "attack", "reload", "use_item", "move_item", "drop_item", "care", "sip", "read", "light", "talk"]:
+		ok(NetScript.allowed(m, false, false, true), "assis, « %s » reste possible" % m)
+	return true
+
+
+func test_serrures_decision() -> bool:
+	# Les gens tournent leur clé quand ils le décident, pas à chaque minute.
+	var memo := {}
+	ok(Locks.decide(memo, 7, Locks.VERROUILLER, 0) == Locks.VERROUILLER, "la première fois, la décision s'applique")
+	ok(Locks.decide(memo, 7, Locks.VERROUILLER, 0) == Locks.LAISSER, "la minute d'après, personne ne revient tourner la clé")
+	ok(Locks.decide(memo, 7, Locks.VERROUILLER, 2) == Locks.VERROUILLER, "quelqu'un rentre : il s'enferme")
+	ok(Locks.decide(memo, 7, Locks.VERROUILLER, 1) == Locks.LAISSER, "qu'ils soient un ou deux dedans n'y change rien")
+	ok(Locks.decide(memo, 7, Locks.OUVRIR, 1) == Locks.OUVRIR and Locks.decide(memo, 7, Locks.OUVRIR, 1) == Locks.LAISSER, "le matin, on ouvre, une fois")
+	ok(Locks.decide(memo, 7, Locks.LAISSER, 0) == Locks.LAISSER and Locks.decide(memo, 7, Locks.OUVRIR, 1) == Locks.LAISSER, "« laisser » n'efface pas ce qui a été décidé")
+	ok(Locks.decide(memo, 8, Locks.VERROUILLER, 0) == Locks.VERROUILLER, "chaque lieu a sa mémoire")
+	memo.erase(7)
+	ok(Locks.decide(memo, 7, Locks.OUVRIR, 1) == Locks.OUVRIR, "oubliée (un habitant vient de passer la porte), la décision se reprend")
+	# Une journée ordinaire dans une maison vide dont un joueur a ouvert la porte : fermée une fois, pas soixante.
+	var maison := {}
+	for b: Dictionary in Layout.buildings():
+		if Locks.kind(b) == "logement":
+			maison = b
+			break
+	ok(not maison.is_empty(), "un logement dans la vallée")
+	var tours := 0
+	var m2 := {}
+	for minute in 60:
+		var voulu := Locks.wanted(maison, {"phase": "normal", "heure": 14.0 + minute / 60.0, "dedans": 0, "vivants": 2, "partis": false, "graine": 5})
+		tours += 1 if Locks.decide(m2, int(maison["id"]), voulu, 0) != Locks.LAISSER else 0
+	ok(tours == 1, "en une heure, la clé n'est tournée qu'une fois (%d)" % tours)
+	return true
+
+
+func test_voiture_assaut() -> bool:
+	var car := _auto()
+	var contre := (car["pos"] as Vector3) + Basis(Vector3.UP, float(car["yaw"])) * Vector3(Vehicles.LARGE / 2.0 + 0.4, 0.0, 0.0)
+	var loin := (car["pos"] as Vector3) + Vector3(Vehicles.LONG + 2.0, 0.0, 0.0)
+	ok(Vehicles.assailable(car, contre) and not Vehicles.assailable(car, loin), "il faut être contre la carrosserie")
+	car["v"] = 8.0
+	ok(not Vehicles.assailable(car, contre), "lancée, elle laisse les morts sur place")
+	car["v"] = 0.0
+	var rng := _rng(3)
+	var coups := 0
+	var r := {}
+	while coups < 50:
+		r = Vehicles.assault(car, 20.0, rng)
+		coups += 1
+		if r["porte"] or r["brise"]:
+			break
+		ok(float(car["vitres"]) > 0.0 and r["part"] == "", "tant que les vitres tiennent, personne n'est touché")
+	ok(r["brise"] and not r["porte"] and coups >= 2 and coups <= 6, "les vitres cèdent en quelques coups (%d), et ce coup-là ne touche encore personne" % coups)
+	ok(float(car["vitres"]) == 0.0, "elles ne tombent pas sous zéro")
+	for i in 20:
+		r = Vehicles.assault(car, 20.0, rng)
+		ok(r["porte"] and not r["brise"] and Wounds.PARTIES.has(r["part"]) and not str(r["part"]).begins_with("jambe") and not str(r["part"]).begins_with("pied"),
+			"vitres brisées, les bras passent : le haut du corps (%s)" % r["part"])
+	var saine := _auto()
+	Vehicles.assault(saine, -5.0, rng)
+	ok(float(saine["vitres"]) == Vehicles.VITRES, "un coup négatif ne répare rien")
+	return true
+
+
+func test_taches_outil() -> bool:
+	var canne := {"uid": 4, "type": "canne", "slot": "main"}
+	var autre := {"uid": 9, "type": "canne", "slot": "poche"}
+	var hache := {"uid": 5, "type": "hache", "slot": "main"}
+	var peche := {"quoi": "peche", "uid": 4}
+	ok(Provisions.task_goes_on(peche, [hache, canne]), "la canne en main : on pêche")
+	ok(not Provisions.task_goes_on(peche, [hache]), "la canne posée : la ligne ne pêche pas toute seule")
+	ok(not Provisions.task_goes_on(peche, [autre]), "une autre canne dans le sac n'est pas celle qu'on a lancée")
+	ok(Provisions.task_goes_on({"quoi": "coupe", "outil": "hache"}, [hache]) and not Provisions.task_goes_on({"quoi": "coupe", "outil": "hache"}, [canne]), "sans la hache, la souche reste entière")
+	ok(not Provisions.task_goes_on({"quoi": "coupe", "outil": "scie"}, [hache]), "commencée à la scie, pas finie à la hache qu'on n'a pas levée")
+	ok(Provisions.task_goes_on({"quoi": "siphon"}, [{"uid": 1, "type": "tuyau"}]) and not Provisions.task_goes_on({"quoi": "siphon"}, []), "le siphon demande son tuyau")
+	ok(not Provisions.task_goes_on({}, [canne, hache]), "une tâche inconnue ne continue pas")
+	return true
+
+
+func test_pansement_refuse() -> bool:
+	# Changer un pansement qui ne pourra pas être remplacé : rien ne doit bouger.
+	var body := Body.new_body()
+	var w: Dictionary = Wounds.add(body, "jambe_d", "laceration", 0.9)
+	Wounds.treat(body, "jambe_d", Wounds.care_of("bandage"))
+	w["sang"] = 5.0
+	w["pans_sale"] = 1.0
+	ok(Wounds.options(body, "jambe_d")["changer"], "un pansement sale est à changer")
+	var r: Dictionary = Wounds.treat(body, "jambe_d", Wounds.care_of("plantain"))
+	ok(not r["ok"] and (r["rend"] as Array).is_empty(), "des feuilles sur une plaie qui saigne fort : refusé, rien de rendu")
+	ok(w["pans"] == "bandage" and float(w["pans_sale"]) == 1.0, "… et l'ancien pansement est toujours en place")
+	# Un éclat de verre reçu à travers le pansement : on ne peut pas repanser par-dessus.
+	var verre := Body.new_body()
+	var v: Dictionary = Wounds.add(verre, "main_g", "coupure", 0.5)
+	Wounds.treat(verre, "main_g", Wounds.care_of("bandage"))
+	v["eclat"] = true
+	v["pans_sale"] = 1.0
+	r = Wounds.treat(verre, "main_g", Wounds.care_of("bandage"))
+	ok(not r["ok"] and (r["rend"] as Array).is_empty() and v["pans"] == "bandage", "un éclat dessous : refusé sans défaire le pansement")
+	ok(str(r["msg"]).contains("éclat"), "… et on dit pourquoi")
+	# Le cas ordinaire marche toujours.
+	v["eclat"] = false
+	r = Wounds.treat(verre, "main_g", Wounds.care_of("bandage"))
+	ok(r["ok"] and r["rend"] == ["bandes_sales"] and float(v["pans_sale"]) == 0.0, "sans éclat, le pansement se change et l'ancien revient sale")
+	return true
+
+
+func test_tailles_objets() -> bool:
+	# La boîte d'un objet suit son dessin : ni conserve grosse comme un bocal, ni casserole sans manche.
+	var c: Vector3 = Items.TYPES["conserve"]["taille"]
+	ok(c.x <= 0.12 and c.y <= 0.14, "une boîte de conserve fait une dizaine de centimètres")
+	for type: String in ["casserole", "casserole_eau", "soupe", "ragout", "riz_cuit"]:
+		var t: Vector3 = Items.TYPES[type]["taille"]
+		ok(t.x >= 0.3 and t == Items.TYPES["casserole"]["taille"], "%s : la même casserole, manche compris" % type)
+	ok(float((Items.TYPES["radio"]["taille"] as Vector3).y) >= 0.24, "la radio a son antenne")
+	ok(float((Items.TYPES["montre"]["taille"] as Vector3).z) >= 0.18, "la montre a son bracelet")
+	ok(float((Items.TYPES["bandage"]["taille"] as Vector3).x) <= 0.12, "un rouleau de bandage tient dans la main")
+	# Ce qui change de genre en se vidant garde sa place : même nombre de cases, ou moins.
+	for type: String in Items.TYPES:
+		var vide: String = Items.TYPES[type].get("vide", "")
+		if vide == "" or not Items.TYPES.has(vide):
+			continue
+		var a: Vector2i = Items.TYPES[type]["cases"]
+		var b: Vector2i = Items.TYPES[vide]["cases"]
+		ok(b.x * b.y <= a.x * a.y or type == "torche", "%s vidé (« %s ») ne prend pas plus de place" % [type, vide])
+	# Un objet long reste rangeable là où il l'était : sa longueur n'a pas grandi au-delà des sangles.
+	for type: String in Items.TYPES:
+		var info: Dictionary = Items.TYPES[type]
+		var cases: Vector2i = info["cases"]
+		if maxi(cases.x, cases.y) >= 4 and not info.has("fixe"):
+			ok(Grid.length(type) <= 2.0, "%s : pas plus long que ce qu'on porte en travers d'un sac" % type)
+	return true
+
+
+func test_cueillette_reprise() -> bool:
+	# Ramasser ce qui pousse, le reposer, le reprendre : une seule cueillette, et l'objet reposé
+	# n'appartient plus à la forêt (elle ne le retirera pas quand on s'éloignera).
+	var foret := Forest.new(0.0)
+	var ici := Vector3.ZERO
+	var point := {}
+	for x in range(100, 1900, 20):
+		for z: float in [-60.0, -40.0, 40.0, 60.0]:
+			for s: Dictionary in Forest.spots_near(Vector3(x, 0, z), 20.0):
+				if foret.ready_at(s) <= 0.0:
+					point = s
+					ici = s["pos"]
+					break
+			if not point.is_empty():
+				break
+		if not point.is_empty():
+			break
+	ok(not point.is_empty(), "un point de cueillette déjà mûr quelque part dans la vallée")
+	if point.is_empty():
+		return true
+	var objets := {}
+	var passe: Dictionary = foret.step(10.0, [ici], objets)
+	ok((passe["poser"] as Array).has(point), "la forêt le pose quand on approche")
+	var n := 500
+	for s: Dictionary in passe["poser"]:
+		foret.placed(int(s["id"]), n)
+		objets[n] = {"type": s["type"], "pos": s["pos"]}
+		n += 1
+	var objet := int(foret.poses[int(point["id"])])
+	ok(not foret.picked(9999, 20.0), "ramasser autre chose n'est pas cueillir")
+	ok(foret.picked(objet, 20.0), "ramassé : c'est une cueillette")
+	ok(not foret.picked(objet, 21.0), "reposé puis repris : pas une seconde cueillette")
+	ok(not foret.poses.has(int(point["id"])) and float(foret.pris[int(point["id"])]) > 20.0, "le point repoussera plus tard")
+	# L'objet reposé par terre (même numéro) reste là quand tout le monde s'en va.
+	passe = foret.step(30.0, [ici + Vector3(0, 0, 500)], objets)
+	ok(not (passe["retirer"] as Array).has(objet), "la forêt ne reprend pas ce qu'on a reposé")
+	passe = foret.step(40.0, [ici], objets)
+	ok(not (passe["poser"] as Array).has(point), "et le point cueilli n'est pas regarni aussitôt")
 	return true
