@@ -10,6 +10,9 @@ const Forest := preload("res://scripts/sim/forest.gd")
 const Windows := preload("res://scripts/sim/windows.gd")
 const Grid := preload("res://scripts/grid.gd")
 const Containers := preload("res://scripts/sim/containers.gd")
+const Locks := preload("res://scripts/sim/locks.gd")
+const Vehicles := preload("res://scripts/sim/vehicles.gd")
+const Firearms := preload("res://scripts/sim/firearms.gd")
 
 const WALK_SPEED := 3.5
 const SPRINT_SPEED := 6.0
@@ -288,7 +291,9 @@ func apply_state(state: Dictionary, delta: float) -> void:
 		global_position = global_position.lerp(target, minf(1.0, 15.0 * delta))
 	rotation.y = lerp_angle(rotation.y, state["yaw"], minf(1.0, 15.0 * delta))
 	_head.rotation.x = state["pitch"]
-	_model.suivre(global_position, rotation.y)
+	# Assis dans une voiture : on ne voit dépasser que le buste.
+	_model.position.y = -0.45 if int(_look.get("voiture", -1)) >= 0 else 0.0
+	_model.suivre(global_position + Vector3(0, _model.position.y, 0), rotation.y)
 	var pitch: float = state["pitch"]
 	var devant := -global_transform.basis.z
 	_model.regarder(global_position + Vector3(0, EYE_HEIGHT, 0) + (devant * cos(pitch) + Vector3.UP * sin(pitch)) * 6.0)
@@ -325,8 +330,13 @@ var _push := 0.0
 var _ouvrage := 0.0            # délai avant de redemander un coup de marteau, touche tenue
 var _ouvrage_geste := ""       # le geste de barricade commencé ("clouer", "arracher")
 
-## Lance ce qu'on tient : la main droite d'abord.
+## Lance ce qu'on tient : la main droite d'abord. Une arme à feu ne se lance pas : le même
+## geste la recharge, ou la dégage.
 func throw_held() -> void:
+	var arme := Grid.striking(Net.inventory)
+	if not arme.is_empty() and Firearms.is_gun(arme["type"]):
+		Net.request("reload")
+		return
 	for main: String in ["main", "main2"]:
 		for it: Dictionary in Net.inventory:
 			if it["slot"] == main:
@@ -347,6 +357,10 @@ func _try_attack() -> void:
 	# Un bras blessé arme lentement (l'hôte applique la même règle).
 	var lent := float((Net.status.get("effets", {}) as Dictionary).get("coup_lent", 1.0))
 	_next_attack = now + float(weapon["delai"]) * (1.6 if _winded else 1.0) * lent
+	if Firearms.is_gun(_weapon):
+		# Presser la détente n'essouffle pas : l'hôte dit si le coup part.
+		Net.request_attack()
+		return
 	# Qui a l'habitude de frapper s'y essouffle moins (clé "souffle_coup" : voir sim/skills.gd).
 	stamina = maxf(0.0, stamina - (3.0 + 8.0 * float(weapon["delai"])) * Traits.factor(profil, "combat") * float((Net.status.get("effets", {}) as Dictionary).get("souffle_coup", 1.0)))
 	if stamina <= 0.0:
@@ -360,6 +374,11 @@ func _physics_process(delta: float) -> void:
 	if _climb > 0.0:
 		_climbing(delta)
 		return
+	var siege: Dictionary = Net.seat_of(peer_id)
+	if not siege.is_empty() and not _dead:
+		_seated(delta, siege)
+		return
+	_seat_key = -1
 	if not is_on_floor():
 		velocity.y -= _gravity * delta
 	var effets: Dictionary = Net.status.get("effets", {})
@@ -429,6 +448,8 @@ func _physics_process(delta: float) -> void:
 			_barricade_work("fenetre", int(target["id"]), Windows.state(Net.windows, int(target["id"])), true)
 	elif libre and not _ui_open() and _ouvrage <= 0.0 and _ouvrage_geste == "forcer" and target.get("kind", "") == "furniture":
 		_lever_work(int(target.get("cle", -1)))
+	elif libre and not _ui_open() and _ouvrage <= 0.0 and _ouvrage_geste == "forcer_porte" and target.get("kind", "") == "door":
+		_lock_work(int(target["id"]), true)
 	# Pousser ou tirer le meuble qu'on regarde, tant qu'on tient la touche : l'hôte le déplace.
 	_push -= delta
 	if libre and not _ui_open() and _push <= 0.0 and target.get("kind", "") == "furniture" and int(target.get("meuble", -1)) >= 0 \
@@ -597,12 +618,85 @@ func _barricade_work(quoi: String, id: int, etat: Dictionary, repete := false) -
 ## l'hôte, qui donne la cadence. Renvoie faux s'il n'y a rien à forcer avec ce qu'on tient.
 func _lever_work(cle: int) -> bool:
 	var m: Dictionary = Layout.store_at(cle)
-	if m.is_empty() or Containers.lever_prompt(m["genre"], Net.inventory) == "":
+	if m.is_empty() or Containers.lever_prompt(m["genre"], Net.inventory) == "" or Net.autos.get(cle, {}).get("ouverte", false):
 		return false
 	_ouvrage_geste = "forcer"
 	_ouvrage = 0.2
 	Net.request("force_car", [cle])
 	return true
+
+
+## Le geste de serrure que permet ce qu'on tient, devant cette porte : forcer (un levier en
+## main, touche tenue), verrouiller ou déverrouiller (de l'intérieur, ou avec la clé). La
+## demande part chez l'hôte. Renvoie faux s'il n'y a rien à y faire.
+func _lock_work(id: int, repete := false) -> bool:
+	var d: Dictionary = Net.doors.get(id, {})
+	var geste := Locks.work(d, Net.inventory, int(Layout.building_at(global_position).get("id", -1)) == id, id)
+	if geste == "" or (repete and geste != "forcer"):
+		return false
+	if geste == "forcer":
+		_ouvrage_geste = "forcer_porte"
+		_ouvrage = 0.2
+		Net.request("force_door", [id])
+	else:
+		Net.request("lock_door", [id])
+	return true
+
+
+# --- À bord d'une voiture ---
+
+var _seat_key := -1            # la voiture où l'on est assis
+var _seat_yaw := 0.0           # son cap à l'image d'avant : le regard tourne avec elle
+var _seat_send := 0.0
+
+## Assis : on ne marche plus, on va où va la voiture. E : descendre. Au volant, F met ou coupe
+## le contact (tenu : on insiste) et les touches de marche conduisent ; l'hôte décide du reste.
+func _seated(delta: float, siege: Dictionary) -> void:
+	var key := int(siege["key"])
+	var car: Dictionary = Net.autos[key]
+	# Là où on la voit : chez ceux qui ont rejoint, son volume suit l'hôte en douceur.
+	var ou := {"pos": car["pos"], "yaw": float(car["yaw"])}
+	var body: Node3D = Net.world.car_node(key) if Net.world != null else null
+	if body != null:
+		ou = {"pos": body.position, "yaw": body.rotation.y}
+	if _seat_key != key:
+		_seat_key = key
+		_seat_yaw = float(ou["yaw"])
+	rotation.y += angle_difference(_seat_yaw, float(ou["yaw"]))
+	_seat_yaw = float(ou["yaw"])
+	global_position = Vehicles.seat_pos(ou, int(siege["siege"]))
+	velocity = Vector3.ZERO
+	_crouch = true
+	stamina = minf(100.0, stamina + STAMINA_GAIN * delta)
+	if stamina > 30.0:
+		_winded = false
+	Net.send_state(global_position, rotation.y, _head.rotation.x, 0.0, true)
+	_view(delta, Net.status.get("effets", {}), 0.0)
+	var libre := not _asleep() and not _ui_open()
+	if hud != null:
+		hud.show_target({"kind": "siege", "key": key, "siege": int(siege["siege"])} if libre else {}, _asleep())
+		hud.set_stamina(stamina, _winded)
+	_ouvrage -= delta
+	_seat_send -= delta
+	if not libre:
+		return
+	if Input.is_action_just_pressed("interagir"):
+		Net.request("car_leave")
+		return
+	if int(siege["siege"]) != 0:
+		return
+	if Input.is_action_just_pressed("interagir2"):
+		_ouvrage = 0.4
+		Net.request("car_ignite")
+	elif Input.is_action_pressed("interagir2") and _ouvrage <= 0.0 and not car.get("marche", false):
+		_ouvrage = 0.4
+		Net.request("car_ignite")
+	if Input.is_action_just_pressed("lancer"):
+		throw_held()
+	if _seat_send <= 0.0:
+		_seat_send = 0.1
+		var input := Input.get_vector("gauche", "droite", "avancer", "reculer")
+		Net.request("car_drive", [-input.y, input.x, Input.is_action_pressed("sauter")])
 
 
 func _inside_window(id: int) -> bool:
@@ -631,8 +725,12 @@ func _interact(target: Dictionary, second: bool) -> void:
 			var porte: Dictionary = Net.doors.get(target["id"], {})
 			if not second:
 				Net.request("toggle_door", [target["id"]])
-			elif not _barricade_work("porte", int(target["id"]), porte) and int(porte.get("planches", 0)) > 0:
+			elif _barricade_work("porte", int(target["id"]), porte):
+				pass
+			elif int(porte.get("planches", 0)) > 0:
 				Net.request("unboard", ["porte", target["id"]])    # sans outil en main : l'hôte dit ce qui manque
+			else:
+				_lock_work(int(target["id"]))    # la serrure : la forcer, la fermer, l'ouvrir
 		"window":
 			# E : ouvrir, fermer, dégager le verre. F : la barricade ; sinon l'enjamber si on
 			# peut, sinon le rideau.
@@ -677,8 +775,12 @@ func _interact(target: Dictionary, second: bool) -> void:
 				_:
 					# Un meuble qui s'ouvre : l'hôte dit ce qu'on y découvre, peu à peu.
 					var cle := int(target.get("cle", Layout.store_key(int(target["building"]), int(target.get("meuble", -1)))))
-					if second and _lever_work(cle):
+					if second and Layout.store_at(cle).get("genre", "") == "voiture" and Grid.holds(Net.inventory, "essence"):
+						Net.request("car_refuel", [cle])    # le bidon en main : on fait le plein
+					elif second and _lever_work(cle):
 						pass    # un levier en main devant une voiture : on force la portière
+					elif second and Layout.store_at(cle).get("genre", "") == "voiture":
+						Net.request("car_enter", [cle])
 					elif not second and not Layout.store_at(cle).is_empty():
 						Net.request("open_store", [cle])
 					elif second and int(target.get("meuble", -1)) >= 0 and _holds() and Containers.has_top(Net.furniture_now(cle).get("f", {})):

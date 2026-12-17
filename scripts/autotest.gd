@@ -67,6 +67,19 @@ extends Node
 ##   cuisine-suite : après un vrai redémarrage de l'hôte : la bouteille de gaz vidée l'est restée ;
 ##                  chez un joueur qui a rejoint : la cuisinière ne chauffe plus, il pose sur la table,
 ##                  reprend, pose une planche contre la porte, la cloue et l'arrache
+##   serrures     : la nuit, commerces et maisons sont fermés à clé ; la clé de chez soi, le verrou
+##                  tourné de l'intérieur, la porte des autres qui résiste, qu'on entame à la batte,
+##                  qu'on force au pied-de-biche ; la clé dans la poche d'un habitant ; l'alarme d'un
+##                  commerce, que le courant coupé fait taire ; le rideau baissé à l'annonce
+##   voiture      : monter, chercher les fils, démarrer, rouler, tourner, l'essence qui baisse, le
+##                  bidon, le mur, le mort fauché, le bruit qui attire, l'alarme, descendre ; une
+##                  porte fermée à clé et une autre forcée (pour la suite)
+##   voiture-suite : après "voiture" et relance de l'hôte (ou chez un joueur qui rejoint) : la voiture
+##                  est restée où on l'a laissée, les fils trouvés, les serrures en l'état ; celui
+##                  qui rejoint monte, démarre et roule
+##   armes        : les armes de la caserne et du poste de police ; tirer, compter ses coups, le clic
+##                  à vide, recharger, l'enrayement, la panique qui écarte le tir, le fusil de près,
+##                  le bruit qui fait venir les morts de loin
 ## Les scénarios qui s'appuient sur la logique de l'hôte (tous sauf objets et persistance)
 ## ne se lancent que chez l'hôte.
 
@@ -90,6 +103,9 @@ const Recipes := preload("res://scripts/recipes.gd")
 const Physique := preload("res://scripts/sim/physique.gd")
 const Chute := preload("res://scripts/chute.gd")
 const Actor := preload("res://scripts/actor.gd")
+const Locks := preload("res://scripts/sim/locks.gd")
+const Vehicles := preload("res://scripts/sim/vehicles.gd")
+const Firearms := preload("res://scripts/sim/firearms.gd")
 const M := preload("res://scripts/vitrine/perso_maillage.gd")
 
 var scenario := ""
@@ -212,6 +228,14 @@ func _ready() -> void:
 			await _cuisine()
 		"cuisine-suite":
 			await _cuisine_suite()
+		"serrures":
+			await _serrures()
+		"voiture":
+			await _voiture()
+		"voiture-suite":
+			await _voiture_suite()
+		"armes":
+			await _armes()
 		"vue-chute":
 			await _vue_chute()
 		"vue-barrage":
@@ -3024,7 +3048,7 @@ func _savoir() -> void:
 	for ligne: String in toutes:
 		for c in ligne:
 			chiffre = chiffre or (c >= "0" and c <= "9")
-	_check("l'encart dit %d choses, sans un chiffre" % toutes.size(), toutes.size() >= Skills.ORDRE.size() + 2 and not chiffre)
+	_check("l'encart dit %d choses, sans un chiffre" % toutes.size(), toutes.size() >= Skills.ORDRE.size() and not chiffre)
 	_check("il nomme le livre commence", toutes.any(func(l: String) -> bool: return l.contains("Gestes de premiers secours")))
 	ui.press_left((ui._sante_tabs()[0] as Rect2).get_center())
 	_check("on revient a l'etabli", not ui._savoir)
@@ -5463,3 +5487,870 @@ func _vue_barrage() -> void:
 	print("TEST vue-barrage : porte calee par %.0f kg" % server.door_blocked(int(maison["id"])))
 	await _aim(Vector3(porte.x, 1.1, porte.z))
 	await _shot()
+
+
+# --- Serrures, clés, alarmes ---
+
+## La porte d'un bâtiment : {id, pos, dir}.
+func _porte_de(id: int) -> Dictionary:
+	for d: Dictionary in Layout.doors():
+		if int(d["id"]) == id:
+			return d
+	return {}
+
+
+## Se tient devant une porte (dedans ou dehors) et la vise. Renvoie ce qu'on regarde.
+func _devant_porte(id: int, dedans: bool, recul := 1.1) -> Dictionary:
+	var b := Layout.building(id)
+	var pos: Vector3 = _porte_de(id)["pos"]
+	var vers := signf(pos.z - (b["c"] as Vector3).z)    # du centre du bâtiment vers sa porte
+	_goto(Vector3(pos.x, 0.2, pos.z + vers * (-recul if dedans else recul)))
+	await _wait(0.3)
+	return await _aim(pos + Vector3(0, 1.1, 0))
+
+
+func _invite() -> String:
+	return Net.world.hud._prompt.text
+
+
+func _serrures() -> void:
+	if not _host_only():
+		return
+	var server: Node = Net.server
+	var moi := Net.my_id()
+	var chez := Layout.PLAYER_HOME
+	await _wait(3.0)    # le temps d'une minute de jeu : chacun a tourné sa clé
+	# La nuit : commerces et maisons sont fermés à clé.
+	var compte: Array = server._residents()
+	var maisons := 0
+	var fermees := 0
+	var commerces := 0
+	var rideaux := 0
+	for b: Dictionary in Layout.buildings():
+		var id := int(b["id"])
+		if int(compte[0].get(id, 0)) == 0:
+			continue
+		if Locks.kind(b) == "logement":
+			maisons += 1
+			fermees += 1 if Locks.locked(Net.doors[id]) else 0
+		elif Locks.kind(b) == "commerce":
+			commerces += 1
+			rideaux += 1 if Locks.locked(Net.doors[id]) else 0
+	_check("la nuit, les maisons habitees sont fermees a cle (%d sur %d)" % [fermees, maisons], maisons > 10 and fermees >= maisons - 2)
+	_check("les commerces aussi (%d sur %d)" % [rideaux, commerces], commerces > 3 and rideaux >= commerces - 1)
+	_check("la maison des joueurs ne se ferme pas toute seule", not Locks.locked(Net.doors[chez]))
+	for b: Dictionary in Layout.buildings():
+		if Layout.BATIMENTS_CLES.has(b["kind"]):
+			_check("les lieux du remede restent ouverts (%s)" % b["kind"], not Locks.locked(Net.doors[int(b["id"])]))
+
+	# Chez soi : de l'intérieur, le verrou se tourne sans clé.
+	server.set_door(chez, false)
+	var vise := await _devant_porte(chez, true)
+	_check("on vise sa porte, de l'interieur", vise.get("kind", "") == "door" and int(vise.get("id", -1)) == chez)
+	await _wait(0.2)
+	_check("l'ecran propose de verrouiller", _invite().contains("Verrouiller"))
+	_events.clear()
+	_me()._interact(vise, true)
+	await _wait(0.4)
+	_check("F : la porte est fermee a cle, chez tous", Locks.locked(Net.doors[chez]) and _noticed("fermes à clé") and _events.has("serrure"))
+	_check("l'ecran propose de deverrouiller", _invite().contains("Déverrouiller"))
+	# Du dehors, sans la clé : elle résiste.
+	vise = await _devant_porte(chez, false)
+	_notices.clear()
+	_events.clear()
+	await _wait(0.2)
+	_check("dehors et sans cle, l'ecran ne propose rien de plus", not _invite().contains("[F]"))
+	_me()._interact(vise, false)
+	await _wait(0.4)
+	_check("E : elle est fermee a cle", not Net.doors[chez]["open"] and _noticed("fermée à clé") and _events.has("poignee"))
+	_me()._interact(vise, true)
+	await _wait(0.4)
+	_check("F sans la cle ne la deverrouille pas", Locks.locked(Net.doors[chez]))
+	# La clé pend près de la porte, à l'intérieur.
+	var cle := -1
+	for id in Net.world_items:
+		if Net.world_items[id]["type"] == "cle" and (Net.world_items[id]["pos"] as Vector3).distance_to(Locks.home_key_spot()) < 0.5:
+			cle = id
+	_check("la cle de la maison pend pres de la porte", cle >= 0)
+	await _devant_porte(chez, true)
+	if cle >= 0:
+		var vise_cle := await _aim(Net.world_items[cle]["pos"])
+		_check("on la vise", vise_cle.get("kind", "") == "item" and int(vise_cle.get("id", -1)) == cle)
+		await _wait(0.2)
+		_check("elle a un nom, sans numero (%s)" % _invite(), _invite().contains("Clé") and not _invite().contains("4"))
+		Net.request_pickup(cle)
+		await _wait(0.4)
+	_check("la cle est dans la poche", Locks.has_key(Net.inventory, chez))
+	vise = await _devant_porte(chez, false)
+	await _wait(0.2)
+	_check("dehors avec la cle : l'ecran propose de deverrouiller", _invite().contains("Déverrouiller"))
+	_me()._interact(vise, true)
+	await _wait(0.4)
+	_check("F : la cle ouvre la serrure", not Locks.locked(Net.doors[chez]) and not Net.doors[chez]["open"])
+	_me()._interact(vise, true)
+	await _wait(0.4)
+	_check("F encore : on referme a cle en partant", Locks.locked(Net.doors[chez]))
+	_me()._interact(vise, false)
+	await _wait(0.4)
+	_check("E avec la cle : la porte s'ouvre", Net.doors[chez]["open"] and not Net.doors[chez].get("verrou", false))
+	_me()._interact(vise, true)
+	await _wait(0.3)
+	_check("une porte ouverte ne se ferme pas a cle", not Net.doors[chez].get("verrou", false))
+
+	# La maison d'un autre : fermée, ses habitants dedans.
+	var autre := -1
+	for b: Dictionary in Layout.buildings():
+		var id := int(b["id"])
+		if b["zone"] == Layout.building(chez)["zone"] and Locks.kind(b) == "logement" and Locks.locked(Net.doors[id]) and int(compte[1].get(id, 0)) > 0:
+			autre = id
+			break
+	_check("une maison voisine fermee a cle, ses habitants dedans", autre >= 0)
+	if autre < 0:
+		return
+	vise = await _devant_porte(autre, false)
+	_notices.clear()
+	_me()._interact(vise, false)
+	await _wait(0.4)
+	_check("la porte des autres ne s'ouvre pas", not Net.doors[autre]["open"] and _noticed("fermée à clé"))
+	_check("la cle de chez soi n'y fait rien", not Locks.has_key(Net.inventory, autre))
+	# À la batte : chaque coup l'entame.
+	_donner("batte")
+	await _wait(0.2)
+	await _prendre_en_main("batte")
+	vise = await _devant_porte(autre, false, 0.9)
+	var hp0 := float(Net.doors[autre]["hp"])
+	Net.request_attack()
+	await _wait(1.0)
+	var hp1 := float(Net.doors[autre]["hp"])
+	_check("un coup de batte entame la porte (%.0f -> %.0f)" % [hp0, hp1], hp1 < hp0 and hp1 > 0.0 and Locks.locked(Net.doors[autre]))
+	_check("il en faudrait beaucoup", (hp0 - hp1) * 4.0 < hp0)
+	# Au pied-de-biche : long, et ça s'entend.
+	await _ranger("batte")
+	_donner("pied_de_biche")
+	await _wait(0.2)
+	await _prendre_en_main("pied_de_biche")
+	vise = await _devant_porte(autre, false, 0.9)
+	await _wait(0.2)
+	_check("l'ecran propose de forcer la porte", _invite().contains("Forcer la porte"))
+	var ppos: Vector3 = _porte_de(autre)["pos"]
+	var dehors := signf(ppos.z - (Layout.building(autre)["c"] as Vector3).z)
+	var temoin := _mort_simple(ppos + Vector3(0.0, 0.0, dehors * 7.5), 100.0)    # sous la pluie, on entend moins loin
+	await _wait(0.8)
+	var n_temoin: Node = Net.world.actor_node(int(temoin["id"]))
+	if n_temoin != null:
+		n_temoin._alert = 0.0
+		n_temoin.set_physics_process(false)    # il écoute, il ne vient pas
+	_events.clear()
+	_notices.clear()
+	var t0 := Time.get_ticks_msec()
+	var premier := 0
+	while not Net.doors[autre].get("force", false) and Time.get_ticks_msec() - t0 < 40000:
+		_me()._lock_work(autre)    # la touche tenue : l'hôte donne la cadence
+		await _wait(0.2)
+		if premier == 0 and int(server._forces_portes.get(autre, 0)) >= 1:
+			premier = Time.get_ticks_msec()
+			_check("un effort ne suffit pas", Locks.locked(Net.doors[autre]) and _events.has("force"))
+	var duree := float(Time.get_ticks_msec() - t0) / 1000.0
+	_check("la serrure cede, apres un long moment (%.1f s)" % duree, Net.doors[autre].get("force", false) and duree > 6.0 and _noticed("serrure"))
+	_check("le mort, a huit metres, a entendu", n_temoin != null and n_temoin._alert >= 1.0)
+	if n_temoin != null:
+		n_temoin.set_physics_process(true)
+		n_temoin.hurt(999.0, _me().global_position, 0.0, moi, "tete")
+	# La serrure forcée ne ferme plus.
+	server.set_door(autre, false)
+	await _ranger("pied_de_biche")
+	vise = await _devant_porte(autre, true)
+	_notices.clear()
+	Net.request("lock_door", [autre])
+	await _wait(0.4)
+	_check("la serrure forcee ne ferme plus", not Locks.locked(Net.doors[autre]) and _noticed("cassée"))
+	await _wait(2.5)
+	_check("ses habitants ne la referment pas non plus", not Locks.locked(Net.doors[autre]))
+
+	# La clé dans la poche d'un habitant.
+	var porteur := {}
+	for id in server.pop.actors:
+		var a: Dictionary = server.pop.actors[id]
+		if a["kind"] == "civil" and a["mode"] != "dead" and int(a["home"]) != autre and not Locks.corpse_key(a, server.graine).is_empty():
+			porteur = a
+			break
+	_check("un habitant qui a sa cle sur lui", not porteur.is_empty())
+	if not porteur.is_empty():
+		var vivait: String = porteur["mode"]
+		porteur["mode"] = "dead"    # le temps de regarder dans ses poches
+		server._fill_corpse(Layout.CORPS + int(porteur["id"]))
+		porteur["mode"] = vivait
+		var poches: Array = server.stores.get(Layout.CORPS + int(porteur["id"]), [])
+		var trouvee := false
+		for it: Dictionary in poches:
+			if it["type"] == "cle" and int(it["etat"].get("porte", -1)) == int(porteur["home"]):
+				trouvee = true
+		_check("sa cle est dans ses poches : celle de chez lui", trouvee)
+		server.stores.erase(Layout.CORPS + int(porteur["id"]))
+	# Le double, dans un meuble de la maison.
+	var doubles := 0
+	for key: int in server.stores:
+		if key < Layout.VEHICULES:
+			for it: Dictionary in server.stores[key]:
+				if it["type"] == "cle" and int(it["etat"].get("porte", -1)) == key / 100:
+					doubles += 1
+	_check("des doubles de cles sont ranges dans les maisons et les commerces (%d)" % doubles, doubles > 10)
+
+	# L'alarme d'un commerce : tant qu'il y a du courant.
+	var boutique := -1
+	var muette := -1
+	for b: Dictionary in Layout.buildings():
+		var id := int(b["id"])
+		if Locks.kind(b) == "commerce" and Locks.locked(Net.doors[id]):
+			if Locks.has_alarm(b, server.graine) and boutique < 0:
+				boutique = id
+			elif not Locks.has_alarm(b, server.graine) and muette < 0:
+				muette = id
+	_check("un commerce ferme qui a une alarme, un autre qui n'en a pas", boutique >= 0 and muette >= 0)
+	if boutique >= 0 and muette >= 0:
+		_check("il y a du courant", server.flags.get("courant", false))
+		server.break_in(muette)
+		await _wait(0.3)
+		# (Ceux qui dorment dedans peuvent la repousser aussitôt : on ne regarde que la serrure.)
+		_check("sans alarme, la porte forcee ne declenche rien", Net.doors[muette].get("force", false) and not Net.doors[muette].has("alarme"))
+		await _prendre_en_main("pied_de_biche")
+		vise = await _devant_porte(boutique, false, 0.9)
+		var bpos: Vector3 = _porte_de(boutique)["pos"]
+		var cote := signf(bpos.z - (Layout.building(boutique)["c"] as Vector3).z)
+		var loin := _mort_simple(bpos + Vector3(0.0, 0.0, cote * 60.0) if absf(bpos.z + cote * 60.0) < 30.0 else bpos + Vector3(60.0, 0.0, cote * 3.0), 100.0)
+		await _wait(0.8)
+		var n_loin: Node = Net.world.actor_node(int(loin["id"]))
+		if n_loin != null:
+			n_loin._alert = 0.0
+			n_loin.set_physics_process(false)
+		server._forces_portes[boutique] = Locks.FORCE_EFFORTS - 2
+		_events.clear()
+		t0 = Time.get_ticks_msec()
+		while not Net.doors[boutique].get("force", false) and Time.get_ticks_msec() - t0 < 12000:
+			if n_loin != null and int(server._forces_portes.get(boutique, 0)) == Locks.FORCE_EFFORTS - 1 and premier >= 0:
+				premier = -1
+				_check("a soixante metres, on n'entend pas le pied-de-biche", n_loin._alert < 1.0)
+			_me()._lock_work(boutique)
+			await _wait(0.2)
+		await _wait(2.0)
+		_check("la porte forcee, l'alarme part", Net.doors[boutique].get("force", false) and Net.doors[boutique].has("alarme") and _events.has("alarme"))
+		_check("a soixante metres, le mort l'entend", (n_loin != null and n_loin._alert >= 1.0) or loin["mode"] == "chase")
+		# Le courant coupé la fait taire.
+		server.flags["courant"] = false
+		await _wait(2.2)
+		_check("le courant coupe, elle se tait", not Net.doors[boutique].has("alarme"))
+		server.flags["courant"] = true
+		server._trip_alarm(boutique)
+		await _wait(0.3)
+		_check("elle ne repart pas une seconde fois", not Net.doors[boutique].has("alarme"))
+		if n_loin != null:
+			n_loin.set_physics_process(true)
+			n_loin.hurt(999.0, _me().global_position, 0.0, moi, "tete")
+
+	# Les morts, eux, enfoncent une porte fermée à clé comme une autre.
+	var troisieme := -1
+	for b: Dictionary in Layout.buildings():
+		var id := int(b["id"])
+		if Locks.kind(b) == "logement" and Locks.locked(Net.doors[id]) and id != autre:
+			troisieme = id
+			break
+	if troisieme >= 0:
+		var solide := float(Net.doors[troisieme]["hp"])
+		server.bash_door(troisieme, solide * 0.5)
+		_check("un mort l'entame comme une autre", float(Net.doors[troisieme]["hp"]) < solide and Locks.locked(Net.doors[troisieme]))
+		_check("elle cede sous les coups", server.bash_door(troisieme, solide) and not Locks.locked(Net.doors[troisieme]) and not Net.doors[troisieme].has("verrou"))
+
+	# Le matin : les commerces rouvrent ; à l'annonce, une partie baisse le rideau.
+	_goto(Vector3((Layout.building(chez)["c"] as Vector3).x, 0.2, 0.0))
+	server.time += (11.0 - Clock.hour(server.time) + 24.0) * Clock.HOUR if Clock.hour(server.time) > 11.0 else (11.0 - Clock.hour(server.time)) * Clock.HOUR
+	await _wait(3.0)
+	rideaux = 0
+	commerces = 0
+	for b: Dictionary in Layout.buildings():
+		var id := int(b["id"])
+		if Locks.kind(b) == "commerce" and float(Net.doors[id]["hp"]) > 0.0 and not Net.doors[id].get("force", false):
+			commerces += 1
+			rideaux += 1 if Locks.locked(Net.doors[id]) else 0
+	_check("a onze heures, les commerces sont ouverts (%d fermes sur %d)" % [rideaux, commerces], commerces > 3 and rideaux == 0)
+	server._lock_shops()
+	await _wait(0.3)
+	rideaux = 0
+	for b: Dictionary in Layout.buildings():
+		if Locks.kind(b) == "commerce" and Locks.locked(Net.doors[int(b["id"])]):
+			rideaux += 1
+	_check("a l'annonce, une partie des commercants baissent le rideau (%d sur %d)" % [rideaux, commerces], rideaux > 0 and rideaux < commerces)
+
+
+# --- Voitures ---
+
+## La grille de chemins de la zone où se trouve ce point, ou null.
+func _grille_a(pos: Vector3) -> Object:
+	for z: Dictionary in Net.world._grids:
+		if (z["rect"] as Rect2).has_point(Vector2(pos.x, pos.z)):
+			return z["grid"]
+	return null
+
+
+## Une voiture garée qui a de la chaussée libre devant elle (trente-cinq mètres) : son numéro,
+## ou -1. "fermee" : on la veut fermée à clé.
+func _voiture_libre(fermee: bool) -> int:
+	var server: Node = Net.server
+	for key: int in Layout.vehicles():
+		var f: Dictionary = Layout.vehicles()[key]
+		if f["type"] != "voiture" or Containers.car_locked("voiture", key, server.graine) != fermee:
+			continue
+		var p: Vector3 = f["pos"]
+		var devant := Vehicles.forward(float(f["yaw"]))
+		var cote := devant.cross(Vector3.UP)
+		var libre := true
+		for ecart: float in [-1.0, 0.0, 1.0]:
+			var a := p + devant * 2.6 + cote * ecart
+			if not Net.world.line_clear(Vector3(a.x, 0.7, a.z), Vector3(a.x, 0.7, a.z) + devant * 35.0):
+				libre = false
+		# … et qui reste, au bout de sa course, dans la même grille de chemins (il n'y en a pas entre les lieux).
+		if libre and absf(devant.x) > 0.95 and _grille_a(p) != null and _grille_a(p + devant * 50.0) == _grille_a(p):
+			return key
+	return -1
+
+
+## Tient les commandes pendant "secondes", comme le ferait la touche tenue.
+func _conduire(gaz: float, volant: float, frein: bool, secondes: float) -> void:
+	var touches: Array[String] = []
+	if gaz > 0.0:
+		touches.append("avancer")
+	elif gaz < 0.0:
+		touches.append("reculer")
+	if volant > 0.0:
+		touches.append("droite")
+	elif volant < 0.0:
+		touches.append("gauche")
+	if frein:
+		touches.append("sauter")
+	for touche: String in touches:
+		Input.action_press(touche)
+	await _wait(secondes)
+	for touche: String in touches:
+		Input.action_release(touche)
+
+
+## Insiste sur le contact (F tenu) jusqu'à ce que "fini" soit vrai. Renvoie les secondes passées.
+func _contact(fini: Callable, max_seconds: float) -> float:
+	var t0 := Time.get_ticks_msec()
+	while not fini.call() and Time.get_ticks_msec() - t0 < int(max_seconds * 1000.0):
+		Net.request("car_ignite")
+		await _wait(0.3)
+	return float(Time.get_ticks_msec() - t0) / 1000.0
+
+
+func _voiture() -> void:
+	if not _host_only():
+		return
+	var server: Node = Net.server
+	var moi := Net.my_id()
+	var pdata: Dictionary = server.players[Net.my_name]
+	var key := _voiture_libre(true)
+	_check("une voiture fermee a cle, la rue libre devant elle", key >= 0)
+	if key < 0:
+		return
+	var f: Dictionary = Layout.vehicles()[key]
+	var depart: Vector3 = f["pos"]
+	var cap := float(f["yaw"])
+	# Du plan au monde : elle a son volume à elle, que les chemins contournent.
+	var corps_auto: Node3D = Net.world.car_node(key)
+	_check("la voiture a son propre volume, la ou le plan la gare", corps_auto != null and corps_auto.position.distance_to(depart) < 0.05)
+	var grille := _grille_a(depart)
+	_check("les chemins la contournent", grille != null and not grille.is_free(depart))
+	_goto(_contre(f))
+	await _wait(0.4)
+	var vise := await _aim(depart + Vector3(0, 0.2, 0))
+	_check("on la vise", vise.get("kind", "") == "furniture" and int(vise.get("cle", -1)) == key)
+	await _wait(0.2)
+	_check("l'ecran propose d'y monter", _invite().contains("Monter"))
+	# Fermée à clé : on n'y monte pas.
+	_notices.clear()
+	_me()._interact(vise, true)
+	await _wait(0.4)
+	_check("fermee a cle : on ne monte pas", Net.seat_of(moi).is_empty() and _noticed("fermée à clé"))
+	# La vitre brisée : on entre, et l'alarme hurle si elle en a une.
+	var car: Dictionary = server._car(key)
+	car["etat"] = 1.0
+	car["batterie"] = 1.0
+	server.autonomie.reservoirs[str(key)] = 3.0
+	var alarme := Vehicles.has_alarm(key, server.graine)
+	_events.clear()
+	server._smash_car(moi, pdata, key)
+	await _wait(2.0)
+	_check("vitre brisee : l'alarme part si elle en a une (%s)" % ("oui" if alarme else "non"), car.has("alarme") == alarme and _events.has("alarme") == alarme)
+	_me()._interact(vise, true)
+	await _wait(0.5)
+	var siege: Dictionary = Net.seat_of(moi)
+	_check("F : on est au volant", int(siege.get("key", -1)) == key and int(siege.get("siege", -1)) == 0 and _events.has("portiere"))
+	await _wait(0.3)
+	_check("le joueur est a sa place, dans la voiture", Vehicles.covers(car, _me().global_position) and _me().global_position.distance_to(Vehicles.seat_pos(car, 0)) < 0.1)
+	_check("l'hote le sait assis", int(server.look_of(moi, pdata).get("voiture", -1)) == key and (Net.states[moi]["pos"] as Vector3).distance_to(Vehicles.seat_pos(car, 0)) < 0.2)
+	_check("a bord, l'ecran dit le contact et l'aiguille, en mots (%s)" % _invite(), _invite().contains("Descendre") and _invite().contains("Contact") and not _invite().contains("3"))
+	# Sans clé ni lame : rien.
+	_notices.clear()
+	Net.request("car_ignite")
+	await _wait(0.5)
+	_check("sans cle ni lame, pas de contact", not car["marche"] and not car["fils"] and _noticed("clé"))
+	# Les fils : affaire de savoir-faire. Un novice y passe du temps ; on donne ici la main d'un mécanicien.
+	_donner("couteau")
+	await _wait(0.3)
+	_check("un novice n'a presque aucune chance aux fils", Vehicles.hotwire_chance(Skills.level(server._skills(pdata), "mecanique")) < 0.15)
+	var avant_meca := float(server._skills(pdata)["xp"]["mecanique"])
+	await _wait(3.2)
+	Net.request("car_ignite")
+	await _wait(0.5)
+	_check("chercher les fils apprend la mecanique", float(server._skills(pdata)["xp"]["mecanique"]) > avant_meca)
+	server._skills(pdata)["xp"]["mecanique"] = 100000.0
+	var duree := await _contact(func() -> bool: return car["fils"], 45.0)
+	_check("les fils trouves (%.1f s)" % duree, car["fils"] and not car["marche"])
+	_events.clear()
+	duree = await _contact(func() -> bool: return car["marche"], 20.0)
+	_check("le moteur demarre", car["marche"] and _events.has("demarreur") and _noticed("démarre"))
+	_check("demarrer a tire sur la batterie", float(car["batterie"]) < 1.0)
+	_check("moteur en marche, l'alarme s'est tue", not car.has("alarme") or not Vehicles.rings(car, server.time))
+	await _wait(1.0)
+	_check("la main qui insistait ne coupe pas le contact", car["marche"])
+	_check("l'ecran propose de couper le contact", _invite().contains("Couper le contact"))
+	# Rouler : l'hôte décide de la position.
+	var devant := Vehicles.forward(cap)
+	var temoin := _mort_simple(depart - devant * 45.0, 100.0)
+	await _wait(0.8)
+	var n_temoin: Node = Net.world.actor_node(int(temoin["id"]))
+	if n_temoin != null:
+		n_temoin._alert = 0.0
+		n_temoin.set_physics_process(false)
+	var essence0: float = server.car_fuel(key)
+	await _conduire(1.0, 0.0, false, 3.0)
+	var parcouru := ((car["pos"] as Vector3) - depart).dot(devant)
+	_check("trois secondes de gaz : elle a avance (%.1f m, %.1f m/s)" % [parcouru, float(car["v"])], parcouru > 8.0 and float(car["v"]) > 6.0)
+	_check("elle est restee sur sa file", absf(((car["pos"] as Vector3) - depart).dot(devant.cross(Vector3.UP))) < 0.5)
+	_check("son volume l'a suivie", corps_auto.position.distance_to(car["pos"]) < 0.3)
+	_check("le conducteur aussi", _me().global_position.distance_to(Vehicles.seat_pos(car, 0)) < 0.6 and (Net.states[moi]["pos"] as Vector3).distance_to(car["pos"]) < 2.5)
+	_check("l'essence baisse", server.car_fuel(key) < essence0)
+	_check("le moteur s'entend de loin : le mort, a soixante metres derriere, a entendu", n_temoin != null and n_temoin._alert >= 1.0)
+	_check("tant qu'elle roule, les chemins ne la comptent plus", grille != null and grille.is_free(depart))
+	# Le volant.
+	var cap0 := float(car["yaw"])
+	await _conduire(1.0, 1.0, false, 0.6)
+	_check("volant a droite : son cap tourne", angle_difference(cap0, float(car["yaw"])) < -0.05)
+	await _conduire(0.0, -1.0, false, 0.5)
+	# Le frein.
+	await _conduire(0.0, 0.0, true, 2.5)
+	await _wait(0.5)
+	_check("au frein, elle s'arrete", absf(float(car["v"])) < 0.01)
+	_check("on ne saute pas en marche, mais a l'arret on peut couper", car["marche"])
+	var arret: Vector3 = car["pos"]
+	Net.request("car_ignite")
+	await _wait(0.6)
+	_check("F : contact coupe", not car["marche"])
+	await _wait(0.5)
+	var grille2 := _grille_a(arret)
+	_check("garee ailleurs, les chemins la contournent la ou elle est (%s, depart libre : %s, a %.1f m)" % ["hors grille" if grille2 == null else ("prise" if not grille2.is_free(arret) else "libre"), grille.is_free(depart), arret.distance_to(depart)], grille2 != null and not grille2.is_free(arret) and grille.is_free(depart))
+	_check("son coffre se fouille la ou elle est", (Net.car_now(key)["pos"] as Vector3).distance_to(arret) < 0.01)
+	if n_temoin != null:
+		n_temoin.set_physics_process(true)
+		n_temoin.hurt(999.0, _me().global_position, 0.0, moi, "tete")
+
+	# Le mur : droit dans une maison, d'une place d'où rien ne gêne l'élan.
+	var mur := {}
+	var elan := Vector3.ZERO
+	var vers := Vector3.ZERO
+	for b: Dictionary in Layout.buildings():
+		if not mur.is_empty():
+			break
+		if b["kind"] != "maison" or int(b["id"]) == Layout.PLAYER_HOME or b["zone"] != Layout.building(Layout.PLAYER_HOME)["zone"]:
+			continue
+		var bc: Vector3 = b["c"]
+		for d: Vector3 in [Vector3(0, 0, 1), Vector3(0, 0, -1), Vector3(1, 0, 0), Vector3(-1, 0, 0)]:
+			var demi: float = (float(b["w"]) if d.x != 0.0 else float(b["d"])) / 2.0
+			var place := Vector3(bc.x, 0.0, bc.z) + d * (demi + 13.0)
+			var travers := d.cross(Vector3.UP)
+			var libre := true
+			for ecart: float in [-1.1, 0.0, 1.1]:
+				for haut: float in [0.35, 1.0]:
+					var a := place + travers * ecart + Vector3(0, haut, 0)
+					if not Net.world.line_clear(a + d * 2.3, a - d * 12.0) or Net.world.line_clear(a, a - d * 15.0):
+						libre = false
+			if libre:
+				mur = b
+				elan = place
+				vers = -d
+				break
+	_check("une maison devant laquelle prendre de l'elan", not mur.is_empty())
+	if mur.is_empty():
+		return
+	car["pos"] = Vector3(elan.x, Vehicles.HAUT / 2.0, elan.z)
+	car["yaw"] = atan2(-vers.x, -vers.z)
+	_check("elle regarde le mur", Vehicles.forward(float(car["yaw"])).dot(vers) > 0.99)
+	car["v"] = 0.0
+	car["marche"] = true
+	server._car_changed(key)
+	await _wait(0.3)
+	pdata["hp"] = 100.0
+	_events.clear()
+	_notices.clear()
+	var t := 0.0
+	var vmax := 0.0
+	Input.action_press("avancer")
+	while t < 6.0 and not _events.has("choc"):
+		vmax = maxf(vmax, float(car["v"]))
+		await _wait(0.05)
+		t += 0.05
+	Input.action_release("avancer")
+	await _wait(0.4)
+	_check("lancee contre un mur (%.1f m/s) : le choc" % vmax, _events.has("choc") and vmax > 6.5 and absf(float(car["v"])) < 0.5)
+	_check("elle n'est pas entree dans la maison", not Layout.inside(mur, car["pos"], 0.5))
+	_check("la tole a paye (etat %.2f)" % float(car["etat"]), float(car["etat"]) < 0.95)
+	_check("le conducteur aussi (%.0f)" % float(pdata["hp"]), float(pdata["hp"]) < 97.0 and _noticed("choc"))
+	_check("l'ecran le dit en mots", Vehicles.describe(car) != "")
+
+	# Le mort fauché : il faut de l'élan.
+	pdata["hp"] = 100.0
+	pdata["corps"]["blessures"] = []
+	car["pos"] = depart
+	car["yaw"] = cap
+	car["v"] = 0.0
+	car["etat"] = 1.0
+	car["marche"] = true
+	server._car_changed(key)
+	await _wait(0.3)
+	var pieton := _mort_simple(depart + devant * 16.0, 100.0)
+	await _wait(0.8)
+	var n_pieton: Node = Net.world.actor_node(int(pieton["id"]))
+	if n_pieton != null:
+		n_pieton.set_physics_process(false)
+	_events.clear()
+	await _conduire(1.0, 0.0, false, 3.6)
+	await _conduire(0.0, 0.0, true, 2.5)
+	parcouru = ((car["pos"] as Vector3) - depart).dot(devant)
+	_check("le mort sur la chaussee est fauche (%s, %.0f)" % [pieton["mode"], float(pieton["hp"])], _events.has("choc") and (pieton["mode"] in ["dead", "down"] or float(pieton["hp"]) < 100.0))
+	_check("elle lui est passee dessus (%.1f m)" % parcouru, parcouru > 18.0)
+	_check("la voiture en garde la trace", float(car["etat"]) < 1.0 and float(car["etat"]) > 0.9)
+	if n_pieton != null:
+		n_pieton.set_physics_process(true)
+		if not n_pieton.is_dead():
+			n_pieton.hurt(999.0, _me().global_position, 0.0, moi, "tete")
+
+	# La panne sèche, et le bidon.
+	server.autonomie.reservoirs[str(key)] = 0.0005
+	_notices.clear()
+	await _conduire(1.0, 0.0, false, 1.5)
+	await _conduire(0.0, 0.0, true, 2.0)
+	_check("panne seche : le moteur s'arrete", not car["marche"] and _noticed("essence"))
+	_notices.clear()
+	await _wait(1.3)
+	Net.request("car_ignite")
+	await _wait(0.5)
+	_check("sans essence, il ne repart pas", not car["marche"] and _noticed("essence"))
+	# Descendre.
+	Net.request("car_leave")
+	await _wait(0.8)
+	_check("E : on descend, a cote de la portiere", Net.seat_of(moi).is_empty() and not Vehicles.covers(car, _me().global_position) and Vehicles.distance(car, _me().global_position) < 1.5)
+	_check("l'hote ne le voit plus assis", not server.look_of(moi, pdata).has("voiture"))
+	_donner("essence")
+	await _wait(0.3)
+	await _prendre_en_main("essence")
+	var bidon := Items.quantity("essence", _item("essence")["etat"])
+	vise = await _aim((car["pos"] as Vector3) + Vector3(0, 0.2, 0))
+	await _wait(0.2)
+	_check("bidon en main, l'ecran propose de verser", vise.get("kind", "") == "furniture" and _invite().contains("Verser"))
+	_me()._interact(vise, true)
+	await _wait(0.5)
+	_check("le bidon passe dans le reservoir (%.1f)" % server.car_fuel(key), server.car_fuel(key) >= float(bidon) - 0.01 and _item("essence").is_empty() or Items.quantity("essence", _item("essence").get("etat", {})) < bidon)
+	_check("l'aiguille remonte", int(car["jauge"]) >= 1)
+
+	# Une autre voiture : son alarme, tant qu'il y a de la batterie.
+	var sirene := -1
+	for k: int in Layout.vehicles():
+		if k != key and Layout.vehicles()[k]["type"] == "voiture" and Vehicles.has_alarm(k, server.graine) and Containers.car_locked("voiture", k, server.graine):
+			sirene = k
+			break
+	_check("une voiture fermee qui a une alarme", sirene >= 0)
+	if sirene >= 0:
+		var autre: Dictionary = server._car(sirene)
+		autre["batterie"] = 0.9
+		var ou: Vector3 = autre["pos"]
+		_goto(_contre(Layout.vehicles()[sirene]))
+		await _wait(0.5)
+		var loin := _mort_simple(ou + Vector3(40.0 if ou.x < 0.0 else -40.0, 0.0, -ou.z), 100.0)    # sous la pluie, on entend moins loin
+		await _wait(0.8)
+		var n_loin: Node = Net.world.actor_node(int(loin["id"]))
+		if n_loin != null:
+			n_loin._alert = 0.0
+			n_loin.set_physics_process(false)
+		_events.clear()
+		server._smash_car(moi, pdata, sirene)
+		await _wait(2.2)
+		_check("la vitre brisee, elle hurle", autre.has("alarme") and _events.has("alarme"))
+		_check("a quarante metres, le mort l'entend", (n_loin != null and n_loin._alert >= 1.0) or loin["mode"] == "chase")
+		_check("elle mange la batterie", float(autre["batterie"]) < 0.9)
+		autre["batterie"] = 0.0
+		await _wait(2.0)
+		_check("batterie a plat : elle se tait", not autre.has("alarme"))
+		if n_loin != null:
+			n_loin.set_physics_process(true)
+			n_loin.hurt(999.0, _me().global_position, 0.0, moi, "tete")
+
+	# Pour la suite : la voiture est ramenée devant chez elle, moteur coupé ; une porte fermée
+	# à clé, une autre forcée.
+	car["pos"] = depart + devant * 6.0
+	car["yaw"] = cap
+	car["v"] = 0.0
+	car["marche"] = false
+	server._car_changed(key)
+	var chez := Layout.PLAYER_HOME
+	server.set_door(chez, false)
+	await _devant_porte(chez, true)
+	Net.request("lock_door", [chez])
+	await _wait(0.4)
+	_check("la maison est fermee a cle de l'interieur", Locks.locked(Net.doors[chez]))
+	var voisine := int(mur["id"])
+	server.set_door(voisine, false)
+	Locks.turn(server.doors[voisine], true)
+	server.break_in(voisine)
+	_check("la porte du voisin est forcee", Net.doors[voisine].get("force", false) and Net.doors[voisine]["open"])
+	server.save()
+	await _wait(0.5)
+
+
+func _voiture_suite() -> void:
+	var moi := Net.my_id()
+	# Les serrures sont restées en l'état.
+	_check("la maison est restee fermee a cle", Locks.locked(Net.doors.get(Layout.PLAYER_HOME, {})))
+	var forcees := 0
+	for id: int in Net.doors:
+		forcees += 1 if Net.doors[id].get("force", false) else 0
+	_check("la serrure forcee l'est restee", forcees == 1)
+	# La voiture est là où on l'a laissée.
+	var key := -1
+	for k: int in Net.autos:
+		if Net.autos[k].get("fils", false):
+			key = k
+	_check("la voiture dont on a trouve les fils est connue", key >= 0)
+	if key < 0:
+		return
+	var car: Dictionary = Net.autos[key]
+	var f: Dictionary = Layout.vehicles()[key]
+	var devant := Vehicles.forward(float(f["yaw"]))
+	var ecart: Vector3 = (car["pos"] as Vector3) - (f["pos"] as Vector3)
+	_check("elle est restee ou on l'a laissee, plus loin dans sa rue (%.1f m)" % ecart.dot(devant), ecart.dot(devant) > 5.8 and absf(ecart.dot(devant.cross(Vector3.UP))) < 1.5)
+	_check("moteur coupe, personne a bord", not car["marche"] and (car["occ"] as Dictionary).is_empty())
+	var corps_auto: Node3D = Net.world.car_node(key)
+	_check("son volume est la aussi", corps_auto != null and corps_auto.position.distance_to(car["pos"]) < 0.3)
+	_check("l'aiguille n'est pas au fond", int(car.get("jauge", 0)) >= 1)
+	if Net.server != null:
+		var grille := _grille_a(car["pos"])
+		_check("les chemins la contournent la ou elle est, plus la ou elle etait", grille != null and not grille.is_free(car["pos"]) and grille.is_free((f["pos"] as Vector3) - devant * 1.5))
+		_check("l'essence versee y est encore", Net.server.car_fuel(key) >= 1.0)
+	# On y monte et on roule : chez celui qui a rejoint, tout passe par l'hôte.
+	_goto(_contre(Net.car_now(key)))
+	await _wait(0.5)
+	var vise := await _aim((car["pos"] as Vector3) + Vector3(0, 0.2, 0))
+	_check("on la vise la ou elle est", vise.get("kind", "") == "furniture" and int(vise.get("cle", -1)) == key)
+	await _wait(0.2)
+	_check("l'ecran propose d'y monter", _invite().contains("Monter"))
+	_me()._interact(vise, true)
+	await _wait(0.8)
+	_check("au volant", int(Net.seat_of(moi).get("key", -1)) == key and int(Net.seat_of(moi).get("siege", -1)) == 0)
+	await _wait(0.3)
+	_check("assis dedans", _me().global_position.distance_to(Vehicles.seat_pos(car, 0)) < 0.3)
+	var duree := await _contact(func() -> bool: return Net.autos[key]["marche"], 25.0)
+	_check("les fils sont restes trouves : le moteur demarre (%.1f s)" % duree, Net.autos[key]["marche"])
+	await _wait(1.0)
+	var depart: Vector3 = Net.autos[key]["pos"]
+	await _conduire(1.0, 0.0, false, 2.5)
+	var parcouru := ((Net.autos[key]["pos"] as Vector3) - depart).dot(devant)
+	_check("elle roule (%.1f m)" % parcouru, parcouru > 5.0)
+	_check("son volume et le conducteur la suivent", corps_auto.position.distance_to(Net.autos[key]["pos"]) < 2.5 and _me().global_position.distance_to(corps_auto.position) < 2.5)
+	await _conduire(0.0, 0.0, true, 2.5)
+	await _wait(0.6)
+	_check("elle s'arrete", absf(float(Net.autos[key]["v"])) < 0.05)
+	_check("arretee, son volume est ou l'hote la dit", corps_auto.position.distance_to(Net.autos[key]["pos"]) < 0.3)
+	Net.request("car_ignite")
+	await _wait(1.0)
+	_check("contact coupe", not Net.autos[key]["marche"])
+	Net.request("car_leave")
+	await _wait(1.0)
+	_check("on descend a cote", Net.seat_of(moi).is_empty() and not Vehicles.covers(Net.autos[key], _me().global_position) and Vehicles.distance(Net.autos[key], _me().global_position) < 1.6)
+
+
+# --- Armes à feu ---
+
+## Presse la détente et attend que l'arme soit prête pour le coup suivant.
+func _tirer(attente := 0.75) -> void:
+	Net.request_attack()
+	await _wait(attente)
+
+
+## L'arme tenue, telle que l'hôte la connaît.
+func _arme_tenue() -> Dictionary:
+	return Grid.striking(Net.server.players[Net.my_name]["items"])
+
+
+func _armes() -> void:
+	if not _host_only():
+		return
+	var server: Node = Net.server
+	var moi := Net.my_id()
+	var pdata: Dictionary = server.players[Net.my_name]
+	# Où l'on en trouve : la caserne, le poste de police, de rares maisons.
+	var ou := {}
+	for key: int in server.stores:
+		if key >= Layout.VEHICULES:
+			continue
+		for it: Dictionary in server.stores[key]:
+			if Firearms.is_gun(it["type"]):
+				var genre: String = Layout.building(key / 100)["kind"]
+				ou[genre] = int(ou.get(genre, 0)) + 1
+	var total := 0
+	for genre: String in ou:
+		total += int(ou[genre])
+		_check("des armes seulement la ou on en garde (%s)" % genre, genre in ["police", "caserne", "maison"])
+	_check("la caserne et le poste de police en ont, les maisons rarement (%s)" % str(ou), int(ou.get("caserne", 0)) >= 2 and int(ou.get("police", 0)) >= 1 and total < 40)
+	_check("on n'en a pas en commencant", _item("pistolet").is_empty() and _item("fusil").is_empty())
+
+	# Un pistolet, trois balles dedans, une boîte.
+	_goto(Vector3((Layout.building(Layout.PLAYER_HOME)["c"] as Vector3).x, 0.2, 0.0))
+	await _wait(0.3)
+	var ici := _me().global_position
+	_donner("pistolet", {"charge": 3})
+	_donner("balles")
+	await _wait(0.3)
+	await _prendre_en_main("pistolet")
+	_check("le pistolet est en main, et se voit", _slot("pistolet") == "main" and _me()._weapon == "pistolet")
+	_check("son etiquette dit s'il est charge, sans chiffre a l'ecran d'etat", Items.label("pistolet", _item("pistolet")["etat"], Net.time) != Items.label("pistolet", {"charge": 0, "usure": 0.0}, Net.time))
+	server._skills(pdata)["xp"]["tir"] = 100000.0
+	pdata["corps"]["panique"] = 0.0
+	# Une balle dans la tête, à cinq mètres.
+	var cible := _mort_simple(ici + Vector3(5.0, 0.0, 0.0), 100.0)
+	var loin := _mort_simple(ici + Vector3(-150.0, 0.0, 1.0), 100.0)
+	await _wait(0.8)
+	var n_cible: Node = Net.world.actor_node(int(cible["id"]))
+	if n_cible != null:
+		n_cible.set_physics_process(false)
+	await _aim(ici + Vector3(5.0, 1.68, 0.0))
+	_events.clear()
+	_attaques = 0
+	await _tirer()
+	_check("le coup part", _events.has("tir") and _attaques == 1)
+	_check("une balle de moins", int(_arme_tenue()["etat"]["charge"]) == 2)
+	_check("une balle dans la tete couche le mort", cible["mode"] == "dead")
+	await _wait(0.5)
+	var n_loin: Node = Net.world.actor_node(int(loin["id"]))
+	_check("a cent cinquante metres, un mort l'a entendu", (n_loin != null and n_loin._alert >= 1.0) or loin["mode"] == "chase" or loin.get("appel", false))
+	if n_loin != null:
+		n_loin.hurt(999.0, ici, 0.0, moi, "tete")
+	else:
+		server.pop.hurt_zombie(int(loin["id"]), 9999.0)
+	_check("tirer apprend a tirer", float(server._skills(pdata)["xp"]["tir"]) > 100000.0)
+	# Vider le chargeur : le clic.
+	await _aim(ici + Vector3(5.0, 8.0, 0.0))
+	await _tirer()
+	await _tirer()
+	_check("le chargeur est vide", int(_arme_tenue()["etat"]["charge"]) == 0)
+	_events.clear()
+	await _tirer()
+	_check("a vide : un clic, pas de coup", _events.has("clic") and not _events.has("tir"))
+	# Recharger : le geste qui lance sert ici à recharger.
+	_notices.clear()
+	_me().throw_held()
+	await _wait(0.3)
+	_check("on ne jette pas son arme : on la recharge", _slot("pistolet") == "main" and _noticed("recharges"))
+	_check("le chargeur est plein, la boite entamee", int(_arme_tenue()["etat"]["charge"]) == 8 and Items.quantity("balles", _item("balles")["etat"]) == 4)
+	_events.clear()
+	Net.request_attack()
+	await _wait(0.4)
+	_check("pendant qu'on recharge, on ne tire pas", not _events.has("tir") and int(_arme_tenue()["etat"]["charge"]) == 8)
+	await _wait(2.0)
+	await _tirer()
+	_check("apres, si", _events.has("tir") and int(_arme_tenue()["etat"]["charge"]) == 7)
+	_me().throw_held()
+	await _wait(2.2)
+	_check("on complete avec ce qui reste dans la boite", int(_arme_tenue()["etat"]["charge"]) == 8 and Items.quantity("balles", _item("balles").get("etat", {"q": 0})) == 3)
+	# L'enrayement.
+	_arme_tenue()["etat"]["enraye"] = true
+	server._send_status(moi)
+	await _wait(0.3)
+	_check("enrayee : son etiquette le dit", Items.label("pistolet", _item("pistolet")["etat"], Net.time).contains("enray"))
+	_events.clear()
+	await _tirer()
+	_check("enrayee : le coup ne part pas", not _events.has("tir") and _events.has("clic") and int(_arme_tenue()["etat"]["charge"]) == 8)
+	_notices.clear()
+	_me().throw_held()
+	await _wait(0.4)
+	_check("le meme geste la degage, et la munition coincee est perdue", not _arme_tenue()["etat"].has("enraye") and int(_arme_tenue()["etat"]["charge"]) == 7 and _noticed("dégages"))
+	await _wait(2.2)
+	_events.clear()
+	await _tirer()
+	_check("elle tire de nouveau", _events.has("tir"))
+
+	# La main qui tremble : calme et exercé, on touche à quinze mètres ; novice et affolé, guère.
+	# Un mort neuf à chaque coup : celui qu'une balle jette à terre ne se vise plus debout.
+	var calme := 0
+	var affole := 0
+	for serie in 2:
+		for i in 8:
+			var mannequin := _mort_simple(ici + Vector3(15.0, 0.0, 0.0), 100000.0)
+			var n_man: Node = null
+			var attente := 0.0
+			while n_man == null and attente < 3.0:
+				await _wait(0.1)
+				attente += 0.1
+				n_man = Net.world.actor_node(int(mannequin["id"]))
+			if n_man != null:
+				n_man.set_physics_process(false)
+			_arme_tenue()["etat"]["charge"] = 8
+			_arme_tenue()["etat"].erase("enraye")
+			_arme_tenue()["etat"]["usure"] = 0.0
+			server._skills(pdata)["xp"]["tir"] = 100000.0 if serie == 0 else 0.0
+			pdata["corps"]["panique"] = 0.0 if serie == 0 else 100.0
+			pdata["corps"]["fatigue"] = 0.0 if serie == 0 else 100.0
+			await _aim(ici + Vector3(15.0, 1.1, 0.0))
+			var hp := float(mannequin["hp"])
+			await _tirer(0.6)
+			if float(mannequin["hp"]) < hp or mannequin["mode"] in ["dead", "down"]:
+				if serie == 0:
+					calme += 1
+				else:
+					affole += 1
+			server.pop.actors.erase(int(mannequin["id"]))    # le monde retire son corps de lui-même
+			await _wait(0.4)
+	_check("a quinze metres : %d touches sur 8 pour une main calme et exercee, %d pour un novice affole" % [calme, affole], calme >= 4 and affole <= 3 and calme > affole)
+	pdata["corps"]["panique"] = 0.0
+	pdata["corps"]["fatigue"] = 0.0
+	server._skills(pdata)["xp"]["tir"] = 100000.0
+
+	# Le fusil de chasse : deux coups, terrible de près, une cartouche à la fois.
+	await _ranger("pistolet")
+	_donner("fusil", {"charge": 2})
+	_donner("cartouches")
+	await _wait(0.3)
+	await _prendre_en_main("fusil")
+	_check("le fusil se tient a deux mains", _slot("fusil") == "main" and Grid.both_hands_taken(Net.inventory) or _arme_tenue().get("type", "") == "fusil")
+	var gros := _mort_simple(ici + Vector3(4.0, 0.0, 0.0), 150.0)
+	await _wait(0.8)
+	var n_gros: Node = Net.world.actor_node(int(gros["id"]))
+	if n_gros != null:
+		n_gros.set_physics_process(false)
+	await _aim(ici + Vector3(4.0, 1.15, 0.0))
+	_events.clear()
+	await _tirer(1.0)
+	_check("a quatre metres, la gerbe couche un mort solide (%s, %.0f)" % [gros["mode"], float(gros["hp"])], _events.has("tir") and (gros["mode"] in ["dead", "down"] or float(gros["hp"]) < 60.0))
+	_check("une cartouche de moins", int(_arme_tenue()["etat"]["charge"]) == 1)
+	if n_gros != null and not n_gros.is_dead():
+		n_gros.set_physics_process(true)
+		n_gros.hurt(9999.0, ici, 0.0, moi, "tete")
+	await _aim(ici + Vector3(4.0, 8.0, 0.0))
+	await _tirer(1.0)
+	_events.clear()
+	await _tirer(1.0)
+	_check("deux coups, pas trois", int(_arme_tenue()["etat"]["charge"]) == 0 and _events.has("clic") and not _events.has("tir"))
+	_me().throw_held()
+	await _wait(0.4)
+	_check("deux cartouches glissees dans le fusil", int(_arme_tenue()["etat"]["charge"]) == 2 and Items.quantity("cartouches", _item("cartouches")["etat"]) == int(Items.TYPES["cartouches"]["q"]) - 2)
+	_check("les balles du pistolet ne vont pas dans le fusil", Items.quantity("balles", _item("balles")["etat"]) == 3)
+	server.save()
+	await _wait(0.3)

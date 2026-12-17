@@ -32,7 +32,7 @@ const DOULEUR_MAX := 0.6          # au-delà, on ne lit plus
 const CHAMPIGNON := 0.2           # niveau de cueillette où l'on reconnaît le champignon qui rend malade
 
 const ORDRE := ["contondant", "lame", "poings", "menuiserie", "cuisine", "secours", "couture",
-	"cueillette", "discretion", "endurance", "force", "fouille"]
+	"cueillette", "discretion", "endurance", "force", "fouille", "mecanique", "tir"]
 
 ## Ce que chaque rang donne à lire, du débutant à celui qui n'y pense plus.
 const MOTS := {
@@ -48,6 +48,8 @@ const MOTS := {
 	"endurance": ["Tu t'essouffles vite.", "Tu tiens un peu mieux la course.", "Tu as du souffle.", "Tu cours longtemps sans faiblir.", "Tu pourrais courir des heures."],
 	"force": ["Tu n'as pas l'habitude de porter.", "Tes épaules se font à la charge.", "Tu portes lourd sans te plaindre.", "Un sac plein ne te fait plus peur.", "Tu portes comme une bête de somme."],
 	"fouille": ["Tu fouilles sans méthode.", "Tu sais où regarder d'abord.", "Tu fouilles vite.", "Un placard n'a plus de secret pour toi.", "D'un coup d'œil, tu sais ce qu'une pièce contient."],
+	"mecanique": ["Sous un capot, tu ne reconnais rien.", "Tu sais où sont la batterie et le contact.", "Tu te débrouilles avec un moteur.", "Tu fais démarrer ce qui peut encore démarrer.", "Une voiture n'a plus de secret pour toi."],
+	"tir": ["Tu n'as jamais tenu une arme à feu.", "Tu sais charger une arme et où est la détente.", "Tu tires à peu près où tu regardes.", "Ta main ne tremble plus quand le coup part.", "Tu tires comme on respire."],
 }
 
 ## Le mot discret qui vient quand on sent un progrès.
@@ -64,6 +66,8 @@ const PROGRES := {
 	"endurance": "Ton souffle revient plus vite qu'avant.",
 	"force": "La charge te pèse un peu moins.",
 	"fouille": "Tu sais mieux où chercher.",
+	"mecanique": "Les fils et les durites te parlent un peu plus.",
+	"tir": "L'arme te saute moins dans la main.",
 }
 
 ## Ce qu'un savoir-faire change, à pleine maîtrise : facteur = 1 + effet × niveau.
@@ -95,6 +99,8 @@ const GAIN := {
 	"discretion": 0.05,   # par minute de jeu à se déplacer accroupi (trois fois plus près des morts)
 	"endurance": 0.06,    # par minute de jeu à courir
 	"force": 0.04,        # par minute de jeu à marcher chargé, à pleine charge
+	"fils": 0.8,          # un essai sur les fils du contact (le triple quand ça prend)
+	"demarrage": 0.3,     # un moteur qu'on fait démarrer
 }
 
 ## Niveau de départ que donnent un métier ou un trait.
@@ -102,8 +108,8 @@ const DEPART := {
 	"menuisier": {"menuiserie": 0.3},
 	"infirmier": {"secours": 0.35},
 	"cuisinier": {"cuisine": 0.35, "lame": 0.1},
-	"vigile": {"contondant": 0.25, "poings": 0.2},
-	"bricoleur": {"menuiserie": 0.2, "couture": 0.1},
+	"vigile": {"contondant": 0.25, "poings": 0.2, "tir": 0.15},
+	"bricoleur": {"menuiserie": 0.2, "couture": 0.1, "mecanique": 0.15},
 	"secouriste": {"secours": 0.25},
 	"sportif": {"endurance": 0.3},
 	"costaud": {"force": 0.3},
@@ -136,6 +142,7 @@ const VITESSE := {
 const LIVRE_SAVOIR := {
 	"cuisine": "cuisine", "bricolage": "menuiserie", "armes": "lame", "secours": "secours",
 	"os": "secours", "foret": "cueillette", "scout": "cueillette",
+	"mecanique": "mecanique", "tir": "tir",
 }
 
 ## Le savoir-faire que demande une recette connue ; les autres se devinent (recipe_skill).

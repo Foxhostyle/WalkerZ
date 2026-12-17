@@ -161,6 +161,24 @@ const TYPES := {
 	"lance_couteau": {"nom": "Lance à lame", "court": "Lance l.", "couleur": Color(0.55, 0.45, 0.35),
 		"taille": Vector3(0.04, 0.04, 1.5), "cases": Vector2i(1, 4), "allonge": true,
 		"coups": 45, "casse": "couteau", "arme": {"degats": 34, "portee": 2.9, "delai": 0.9, "recul": 0.25}},
+	# Armes à feu (sim/firearms.gd). "arme" : le coup de crosse, quand elle est vide ou enrayée.
+	"pistolet": {"nom": "Pistolet", "court": "Pistolet", "couleur": Color(0.14, 0.14, 0.16),
+		"taille": Vector3(0.04, 0.14, 0.2), "cases": Vector2i(2, 1),
+		"arme": {"degats": 9, "portee": 1.5, "delai": 0.55, "recul": 0.1},
+		"feu": {"munition": "balles", "chargeur": 8, "degats": 60.0, "plombs": 1, "portee": 45.0, "ecart": 0.012, "gerbe": 0.0,
+			"bruit": 220.0, "delai": 0.5, "recharge": 2.6, "enraye": 0.012}},
+	"fusil": {"nom": "Fusil de chasse", "court": "Fusil", "couleur": Color(0.3, 0.2, 0.12),
+		"taille": Vector3(0.06, 0.14, 1.15), "cases": Vector2i(1, 4), "allonge": true, "deux_mains": true,
+		"arme": {"degats": 16, "portee": 1.8, "delai": 0.9, "recul": 0.3},
+		"feu": {"munition": "cartouches", "chargeur": 2, "degats": 24.0, "plombs": 8, "portee": 28.0, "ecart": 0.008, "gerbe": 0.045,
+			"bruit": 300.0, "delai": 0.8, "recharge": 1.5, "par_coup": true, "enraye": 0.006}},
+	"balles": {"nom": "Boîte de balles", "court": "Balles", "couleur": Color(0.7, 0.55, 0.2),
+		"taille": Vector3(0.09, 0.04, 0.06), "cases": Vector2i(1, 1), "q": 12, "vide": ""},
+	"cartouches": {"nom": "Boîte de cartouches", "court": "Cartou.", "couleur": Color(0.65, 0.12, 0.1),
+		"taille": Vector3(0.12, 0.07, 0.09), "cases": Vector2i(1, 1), "q": 8, "vide": ""},
+	# Une clé : son état dit ce qu'elle ouvre (sim/locks.gd).
+	"cle": {"nom": "Clé", "court": "Clé", "couleur": Color(0.75, 0.68, 0.4),
+		"taille": Vector3(0.03, 0.01, 0.07), "cases": Vector2i(1, 1)},
 	"torche": {"nom": "Torche", "court": "Torche", "couleur": Color(0.35, 0.25, 0.15),
 		"taille": Vector3(0.05, 0.05, 0.7), "cases": Vector2i(1, 3), "allonge": true, "lumiere": true, "q": 60, "vide": "baton",
 		"coups": 25, "arme": {"degats": 12, "portee": 1.8, "delai": 0.7, "recul": 0.3}},
@@ -347,6 +365,7 @@ const POIDS := {
 	"lampe": 0.3, "piles": 0.1, "radio": 0.5, "montre": 0.06, "telephone": 0.18, "corde": 0.8, "ruban": 0.15,
 	"clous": 0.5, "planche": 2.5, "baton": 0.6, "tissu": 0.2, "casserole": 0.9, "casserole_eau": 2.9, "bache": 1.2,
 	"seau": 0.6, "fil": 0.02, "essence": 4.5, "alarme": 0.4,
+	"pistolet": 0.9, "fusil": 3.2, "balles": 0.15, "cartouches": 0.3, "cle": 0.02,
 	"batte": 0.9, "batte_cloutee": 1.0, "lance": 0.6, "lance_couteau": 0.8, "torche": 0.7,
 	"veste": 1.2, "pull": 0.5, "bonnet": 0.08, "impermeable": 0.4, "lunettes": 0.03,
 	"blouson_cuir": 1.8, "gants": 0.2, "jean_epais": 0.8, "bottes": 1.4, "casque": 1.3,
@@ -369,6 +388,10 @@ const TACHE := 0.35
 const RAIDE := 0.7
 
 ## Ce que vaut un coup à mains nues.
+## Ce qu'on lit sur une clé, d'après ce qu'elle ouvre (etat["de"] : voir sim/locks.gd).
+const CLES := {"chez_toi": "Clé de chez toi", "maison": "Clé de maison", "commerce": "Clé de commerce",
+	"batiment": "Clé de bâtiment", "voiture": "Clé de voiture"}
+
 const POINGS := {"degats": 6, "portee": 1.6, "delai": 0.6, "recul": 0.0}
 
 
@@ -443,6 +466,9 @@ static func new_state(type: String, t := 0.0) -> Dictionary:
 		etat["pile"] = 1.0
 	if info.has("coups"):
 		etat["usure"] = 0.0
+	if info.has("feu"):
+		etat["charge"] = 0
+		etat["usure"] = 0.0
 	return etat
 
 
@@ -463,6 +489,16 @@ static func label(type: String, etat: Dictionary, t := 0.0, titre := "") -> Stri
 	if titre != "":
 		texte = "« %s »" % titre
 	var info: Dictionary = TYPES.get(type, {})
+	if type == "cle" and etat.has("de"):
+		texte = CLES.get(str(etat["de"]), texte)
+	if info.has("feu"):
+		# Ce qu'il reste dedans se compte, comme des clous ; une arme enrayée se voit.
+		texte += " (%d)" % int(etat.get("charge", 0))
+		if etat.get("enraye", false):
+			texte += ", enrayé"
+		elif float(etat.get("usure", 0.0)) > 0.6:
+			texte += ", encrassé"
+		return texte
 	if info.has("q") and etat.has("q"):
 		var q := int(etat["q"])
 		if info.has("boit"):

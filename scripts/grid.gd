@@ -238,6 +238,14 @@ static func swap_hands(inv: Array) -> bool:
 	return true
 
 
+## Vrai si une des deux mains tient un objet de ce type.
+static func holds(inv: Array, type: String) -> bool:
+	for it: Dictionary in inv:
+		if MAINS.has(it.get("slot", "")) and it["type"] == type:
+			return true
+	return false
+
+
 ## L'arme avec laquelle on frappe : celle de la main droite (la main forte) d'abord, sinon celle
 ## de la main gauche. {} : on cogne du poing.
 static func striking(inv: Array) -> Dictionary:

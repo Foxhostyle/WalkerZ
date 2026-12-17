@@ -20,6 +20,7 @@ signal world_event(kind: String, pos: Vector3, data: Dictionary)
 signal door_changed(door_id: int)
 signal window_changed(window_id: int)
 signal furniture_changed(key: int)
+signal car_changed(key: int)
 signal item_moved(item_id: int)
 signal climbed(to: Vector3, seconds: float)
 signal ruins_changed
@@ -30,6 +31,7 @@ signal crafted(ok: bool, recipe: String)
 signal store_changed
 
 const Layout := preload("res://scripts/layout.gd")
+const Vehicles := preload("res://scripts/sim/vehicles.gd")
 
 const MAX_CLIENTS := 5  # 6 joueurs avec l'hôte
 const ACTOR_RANGE := 110.0   # un joueur ne reçoit que les personnages proches de lui
@@ -53,6 +55,7 @@ var actors: Dictionary = {}       # id -> {kind, pos, yaw, mode} : habitants, zo
 var doors: Dictionary = {}        # id de porte -> {open, hp, planches} (+ posees, clous, arrache : barricade en cours, sim/windows.gd)
 var windows: Dictionary = {}      # id de fenêtre -> {etat, planches, eclats, rideau} ; seulement celles qui ont changé (sim/windows.gd)
 var meubles: Dictionary = {}      # numéro de meuble (Layout.store_key) -> {pos, tenue, casse} ; seulement ceux qu'on a déplacés (sim/physique.gd)
+var autos: Dictionary = {}        # numéro de voiture -> sa fiche (sim/vehicles.gd) ; seulement celles auxquelles on a touché
 var ruins: Dictionary = {}        # id de bâtiment -> vrai s'il est détruit
 var time := 0.0                   # heure du jeu, en secondes depuis le jour 1 à minuit
 var time_rate := 30.0             # secondes de jeu par seconde réelle
@@ -109,6 +112,7 @@ func host(new_world := false) -> String:
 	doors = server.doors
 	windows = server.windows
 	meubles = server.meubles
+	autos = server.autos
 	ruins = server.ruins
 	flags = server.flags
 	time = server.time
@@ -148,7 +152,27 @@ func leave() -> void:
 	doors = {}
 	windows = {}
 	meubles = {}
+	autos = {}
 	ruins = {}
+
+
+## Une voiture telle qu'elle est maintenant : {type, size, pos, yaw} (elle a pu rouler), ou {}.
+func car_now(key: int) -> Dictionary:
+	var f: Dictionary = Layout.vehicles().get(key, {})
+	if f.is_empty() or not autos.has(key):
+		return f
+	var ici: Dictionary = Vehicles.volume(autos[key], f["type"])
+	ici["yaw"] = float(autos[key]["yaw"])
+	return ici
+
+
+## La voiture où ce joueur est assis : {key, siege}, ou {}.
+func seat_of(peer: int) -> Dictionary:
+	for key: int in autos:
+		var siege: int = Vehicles.seat_of(autos[key], peer)
+		if siege >= 0:
+			return {"key": key, "siege": siege}
+	return {}
 
 
 ## Un meuble du plan tel qu'il est maintenant : {b, f} avec, dans "f", sa place actuelle (il a
@@ -175,7 +199,8 @@ func send_state(pos: Vector3, yaw: float, pitch: float, speed: float, crouch := 
 const REQUESTS := ["pickup", "move_item", "use_item", "drop_item", "attack", "respawn", "sleep", "tap",
 	"toggle_door", "craft", "use_placed", "use_furniture", "talk", "pet_stay", "light", "care", "uncare", "toggle_window", "climb_window",
 	"open_store", "close_store", "store_take", "store_put", "store_move", "read", "sip", "swap_hands", "unboard", "board", "nail", "put_on",
-	"push_furniture", "throw_item", "force_car", "wash"]
+	"push_furniture", "throw_item", "force_car", "wash",
+	"lock_door", "force_door", "car_enter", "car_leave", "car_ignite", "car_drive", "car_refuel", "reload"]
 
 ## Rang d'un joueur parmi ceux qui sont là (0 pour le premier) : sert à ne pas faire
 ## apparaître deux joueurs au même endroit, les numéros du réseau étant tirés au hasard.
@@ -255,6 +280,16 @@ func broadcast_window(window_id: int, w: Dictionary) -> void:
 ## Un meuble a bougé (ou cédé). "poses" : les objets posés dessus, qui le suivent (id -> position).
 func broadcast_furniture(key: int, m: Dictionary, poses: Dictionary = {}) -> void:
 	_furniture.rpc(key, m, poses)
+
+
+## Une voiture a changé (portière, contact, passagers, alarme, arrêt) : sa fiche entière.
+func broadcast_car(key: int, car: Dictionary) -> void:
+	_car.rpc(key, car)
+
+
+## Les voitures qui roulent : leur place, plusieurs fois par seconde.
+func broadcast_cars_moving(keys: PackedInt32Array, pos: PackedVector3Array, yaws: PackedFloat32Array, vs: PackedFloat32Array) -> void:
+	_cars_moving.rpc(keys, pos, yaws, vs)
 
 
 ## Dit à un joueur d'enjamber une fenêtre : il passe lentement de l'autre côté.
@@ -398,6 +433,7 @@ func _register(pname: String, profil: Dictionary) -> void:
 	var pdata := _add_player(id, pname, profil)
 	var depart: Variant = pdata.get("pos")
 	_furniture_all.rpc_id(id, meubles)    # avant l'accueil : le monde se bâtit avec les meubles là où ils sont
+	_cars_all.rpc_id(id, autos)           # … et les voitures là où on les a laissées
 	_welcome.rpc_id(id, players, world_items, doors, windows, ruins, depart if depart != null else Vector3.INF)
 	_clock.rpc_id(id, server.time, server.phase, server.meteo, time_rate, flags)
 	broadcast_players()
@@ -546,6 +582,27 @@ func _furniture(key: int, m: Dictionary, poses: Dictionary) -> void:
 	furniture_changed.emit(key)
 	for id in poses:
 		item_moved.emit(int(id))
+
+
+@rpc("authority", "call_remote", "reliable")
+func _cars_all(all: Dictionary) -> void:
+	autos = all
+
+
+@rpc("authority", "call_local", "reliable")
+func _car(key: int, car: Dictionary) -> void:
+	if server == null:
+		autos[key] = car
+	car_changed.emit(key)
+
+
+@rpc("authority", "call_remote", "unreliable_ordered")
+func _cars_moving(keys: PackedInt32Array, pos: PackedVector3Array, yaws: PackedFloat32Array, vs: PackedFloat32Array) -> void:
+	for i in keys.size():
+		if autos.has(keys[i]):
+			autos[keys[i]]["pos"] = pos[i]
+			autos[keys[i]]["yaw"] = yaws[i]
+			autos[keys[i]]["v"] = vs[i]
 
 
 @rpc("authority", "call_remote", "reliable")

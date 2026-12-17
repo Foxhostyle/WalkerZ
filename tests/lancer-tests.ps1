@@ -174,6 +174,19 @@ $h = Start-TestHost @('--host', '--name=Hote', '--save=user://test_cuisine.sav',
 Invoke-Game @('--join=127.0.0.1', '--name=Ami', '--test=cuisine-suite')
 Stop-TestHost $h
 
+"=== 37. Serrures : commerces et maisons fermes la nuit, la cle, le verrou, la batte, le pied-de-biche, l'alarme, le rideau a l'annonce ==="
+Invoke-Solo 'serrures' @('--heure=5')
+"=== 38. La voiture : les fils, le contact, rouler, l'essence, le mur, le mort fauche, le bidon, l'alarme ==="
+Invoke-Solo 'voiture' @('--sans-habitants')
+"=== 39. Hote relance : la voiture est restee ou on l'a laissee, les serrures en l'etat ; on repart avec ==="
+Invoke-Game @('--host', '--name=Hote', '--save=user://test_voiture.sav', '--test=voiture-suite', '--sans-habitants')
+"=== 40. Hote relance + client : celui qui rejoint voit la voiture deplacee, y monte, demarre et roule ==="
+$h = Start-TestHost @('--host', '--name=Hote', '--save=user://test_voiture.sav', '--sans-habitants')
+Invoke-Game @('--join=127.0.0.1', '--name=Ami', '--test=voiture-suite')
+Stop-TestHost $h
+"=== 41. Les armes a feu : ou l'on en trouve, tirer, le clic a vide, recharger, l'enrayement, la main qui tremble, le fusil ==="
+Invoke-Solo 'armes' @('--sans-habitants')
+
 Remove-Item "$env:APPDATA\Godot\app_userdata\Walker Z\test*.sav" -ErrorAction SilentlyContinue
 "=== Total des echecs : $total ==="
 exit $total

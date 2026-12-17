@@ -13,6 +13,8 @@ const Recipes := preload("res://scripts/recipes.gd")
 const Provisions := preload("res://scripts/sim/provisions.gd")
 const Body := preload("res://scripts/sim/body.gd")
 const InventoryUI := preload("res://scripts/inventory_ui.gd")
+const Locks := preload("res://scripts/sim/locks.gd")
+const Vehicles := preload("res://scripts/sim/vehicles.gd")
 
 var inventory: Control
 
@@ -191,6 +193,16 @@ func show_target(target: Dictionary, asleep: bool) -> void:
 					text += ", " + Windows.leaning_words(d)
 				if ouvrage != "":
 					text += "    " + ouvrage
+				elif int(d["planches"]) == 0:
+					# La serrure : on ne sait pas d'avance si elle est fermée, on le saura en essayant.
+					var moi: Dictionary = Net.states.get(Net.my_id(), {})
+					var dedans: bool = not moi.is_empty() and int(Layout.building_at(moi["pos"]).get("id", -1)) == int(target["id"])
+					var serrure := Locks.work_prompt(Locks.work(d, Net.inventory, dedans, int(target["id"])))
+					if serrure != "":
+						text += "    " + serrure
+		"siege":
+			if Net.autos.has(target["key"]):
+				text = Vehicles.seat_prompt(Net.autos[target["key"]], int(target["siege"]))
 		"window":
 			text = _window_prompt(int(target["id"]))
 		"furniture":
@@ -211,8 +223,12 @@ func show_target(target: Dictionary, asleep: bool) -> void:
 					if not meuble.is_empty():
 						text = Containers.prompt(meuble["genre"])
 						var forcer := Containers.lever_prompt(meuble["genre"], Net.inventory)
-						if forcer != "":
+						if meuble["genre"] == "voiture" and Grid.holds(Net.inventory, "essence"):
+							text += "    [F] Verser l'essence"
+						elif forcer != "" and not Net.autos.get(cle, {}).get("ouverte", false):
 							text += "    " + forcer
+						elif meuble["genre"] == "voiture":
+							text += "    " + Vehicles.door_prompt()
 					# Une table, un comptoir : ce qu'on tient s'y pose.
 					if int(target.get("meuble", -1)) >= 0:
 						var en_main := not Grid.held(Net.inventory, "main").is_empty() or not Grid.held(Net.inventory, "main2").is_empty()

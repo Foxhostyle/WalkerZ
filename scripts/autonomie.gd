@@ -305,7 +305,7 @@ func use(peer: int, pdata: Dictionary, it: Dictionary) -> bool:
 		"tuyau":
 			if _taches.has(peer):
 				return true
-			var auto := Provisions.car_near(pos)
+			var auto := Provisions.car_near(pos, Provisions.SIPHON_PORTEE, srv.cars_moved())
 			if auto.is_empty():
 				Net.notify(peer, "Il faut être contre une voiture.")
 				return true
@@ -342,7 +342,12 @@ func _fuel_can(inv: Array) -> Dictionary:
 
 ## Ce qu'il reste d'essence dans cette voiture.
 func fuel_left(cle: String) -> int:
-	return int(reservoirs.get(cle, Provisions.car_fuel(cle, srv.graine)))
+	return int(floor(fuel(cle)))
+
+
+## … au plus juste : une voiture qui roule en brûle un peu à chaque mètre (sim/vehicles.gd).
+func fuel(cle: String) -> float:
+	return float(reservoirs.get(cle, Provisions.car_fuel(cle, srv.graine)))
 
 
 func _bad_water(peer: int, pdata: Dictionary, risque: float) -> void:
@@ -406,7 +411,7 @@ func _finish(peer: int, pdata: Dictionary, t: Dictionary) -> void:
 			var bidon := _fuel_can(inv)
 			if bidon.is_empty() or fuel_left(t["cle"]) <= 0:
 				return
-			reservoirs[t["cle"]] = fuel_left(t["cle"]) - 1
+			reservoirs[t["cle"]] = fuel(t["cle"]) - 1.0
 			if bidon["type"] == "bidon":
 				bidon["type"] = "essence"
 				bidon["etat"] = {"q": 1}

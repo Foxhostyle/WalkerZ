@@ -23,6 +23,7 @@ const Lights := preload("res://scripts/sim/lights.gd")
 const Physique := preload("res://scripts/sim/physique.gd")
 const MaisonJeu := preload("res://scripts/decor_maison.gd")
 const Provisions := preload("res://scripts/sim/provisions.gd")
+const Vehicles := preload("res://scripts/sim/vehicles.gd")
 
 const EMBODY_RANGE := 70.0    # hôte : un personnage prend corps à cette distance d'un joueur
 const DISEMBODY_RANGE := 85.0 # … et le perd au-delà
@@ -43,6 +44,8 @@ var _item_nodes: Dictionary = {}  # id d'objet -> noeud
 var _door_nodes: Dictionary = {}  # id de porte -> {pivot, leaf, shape, planks}
 var _window_nodes: Dictionary = {} # id de fenêtre -> {body, vue (ce qui se voit, fait à la demande), etat}
 var _furniture_nodes: Dictionary = {} # numéro de meuble -> son volume, pour ceux qui se poussent (sim/physique.gd)
+var _car_nodes: Dictionary = {}   # numéro de voiture -> son volume, pour celles qui se conduisent (sim/vehicles.gd)
+var _car_parked: Dictionary = {}  # hôte : numéro de voiture -> faux tant qu'elle roule (la grille de chemins l'oublie)
 var _ruin_nodes: Dictionary = {}
 var _grids: Array = []            # hôte : [{rect, grid}] par zone
 var _sounds: Node
@@ -80,6 +83,7 @@ func _ready() -> void:
 	Net.door_changed.connect(_refresh_door)
 	Net.window_changed.connect(_refresh_window)
 	Net.furniture_changed.connect(_refresh_furniture)
+	Net.car_changed.connect(_refresh_car)
 	Net.item_moved.connect(_move_item)
 	Net.ruins_changed.connect(_refresh_ruins)
 	Net.clock_changed.connect(_on_clock)
@@ -98,6 +102,14 @@ func _process(delta: float) -> void:
 	for id in _players:
 		if id != Net.my_id() and Net.states.has(id):
 			_players[id].apply_state(Net.states[id], delta)
+	# Chez ceux qui ont rejoint : les voitures suivent ce que l'hôte en dit.
+	if Net.server == null:
+		for key: int in Net.autos:
+			var body: Node3D = _car_nodes.get(key)
+			if body != null:
+				var car: Dictionary = Net.autos[key]
+				body.position = body.position.lerp(car["pos"], minf(1.0, 14.0 * delta))
+				body.rotation.y = lerp_angle(body.rotation.y, float(car["yaw"]), minf(1.0, 14.0 * delta))
 	_sync -= delta
 	if _sync <= 0.0:
 		_sync = 0.25
@@ -225,6 +237,8 @@ func _sync_open() -> void:
 		var f: Dictionary = m["f"]
 		if Net.meubles.has(key):
 			f = Net.furniture_now(key)["f"]    # poussé : il s'ouvre là où il est
+		elif Net.autos.has(key):
+			f = Net.car_now(key)    # elle a roulé : son coffre est là où elle est
 		var qui: Vector3 = voulus[key]
 		var vue := Containers.open_view(m["genre"], f["size"], f["pos"], qui if qui != Vector3.INF else (f["pos"] as Vector3) + Vector3(0, 0, 1))
 		var node := Node3D.new()
@@ -408,6 +422,29 @@ func _on_world_event(what: String, pos: Vector3, _data: Dictionary) -> void:
 				_actors[int(_data["a"])].coup = {"de": _data["de"], "f": float(_data["f"]), "z": str(_data["z"]), "t": Time.get_ticks_msec()}
 		"force":
 			sound("porte_casse" if _data.get("cede", false) else "craft_taille", pos + Vector3(0, 0.9, 0), 4.0)    # la tôle qui grince, puis la serrure
+		"alarme":
+			sound("alarme", pos, 12.0)
+		"tir":
+			sound("tir", pos, 16.0)
+			var eclair := OmniLight3D.new()
+			eclair.position = pos
+			eclair.light_color = Color(1.0, 0.85, 0.5)
+			eclair.light_energy = 6.0
+			eclair.omni_range = 9.0
+			add_child(eclair)
+			var te := create_tween()
+			te.tween_property(eclair, "light_energy", 0.0, 0.08)
+			te.tween_callback(eclair.queue_free)
+		"clic", "serrure":
+			sound("clic", pos, 0.0)
+		"poignee":
+			sound("porte_cogne", pos + Vector3(0, 1.0, 0), -8.0)    # la poignée qu'on secoue
+		"portiere":
+			sound("porte", pos, -3.0)
+		"demarreur":
+			sound("demarreur", pos, 4.0)
+		"choc":
+			sound("porte_casse" if _data.get("fort", false) else "chute", pos, 8.0)
 		"racle":
 			sound("craft_frotte", pos, 6.0)
 		"cogne_meuble":
@@ -436,7 +473,7 @@ func _on_clock() -> void:
 	if decor != null:
 		decor.set_power(Net.flags.get("courant", true))
 	var ici: Vector3 = Net.states[Net.my_id()]["pos"] if Net.states.has(Net.my_id()) else Vector3.INF
-	sound_loop("moteur", (float(Net.flags.get("generateur", 0.0)) > Net.time and _local_zone() == "station") or AutonomieView.motor_near(ici, Net.world_items), -6.0)
+	sound_loop("moteur", (float(Net.flags.get("generateur", 0.0)) > Net.time and _local_zone() == "station") or AutonomieView.motor_near(ici, Net.world_items) or _engine_near(ici), -6.0)
 	if DisplayServer.get_name() != "headless":
 		AutonomieView.sync_power(self, Net.flags)   # les pièces d'une maison branchée sur un groupe
 
@@ -500,10 +537,14 @@ func _build_collisions() -> void:
 	_box(Vector3(1, 6, Forest.LIMIT_Z * 2.0 + 4.0), Vector3(Layout.WORLD_X + 15.0, 3, 0))
 	_box(Vector3(1, 6, Forest.LIMIT_Z * 2.0 + 4.0), Vector3(-Layout.WORLD_X - 15.0, 3, 0))
 	for s: Array in _loose_solids():
+		var auto := _car_of(s)
+		if auto >= 0 and Vehicles.drivable(Layout.vehicles()[auto]["type"]):
+			_car_body(auto)    # elle se conduit : son volume est le sien, et la suit
+			continue
 		var volume := _box(s[0], s[1])
 		# Une voiture se fouille (coffre, boîte à gants) : on la vise comme un meuble.
-		if is_equal_approx((s[0] as Vector3).y, 1.4) and is_equal_approx(maxf((s[0] as Vector3).x, (s[0] as Vector3).z), 4.2):
-			var cle := Layout.vehicle_at(s[1])
+		if auto >= 0:
+			var cle := auto
 			if cle >= 0:
 				volume.set_meta("furniture", Layout.vehicles()[cle]["type"])
 				volume.set_meta("building", -1)
@@ -533,6 +574,14 @@ func _build_collisions() -> void:
 					_furniture_dress(key, b, f, body)
 				if Net.meubles.has(key):
 					_refresh_furniture(key, true)
+
+
+## Le numéro de la voiture que ce volume du plan représente ([taille, centre]), ou -1.
+func _car_of(s: Array) -> int:
+	var taille: Vector3 = s[0]
+	if not is_equal_approx(taille.y, 1.4) or not is_equal_approx(maxf(taille.x, taille.z), 4.2):
+		return -1
+	return Layout.vehicle_at(s[1])
 
 
 ## Voitures, poteaux et troncs du lotissement.
@@ -569,9 +618,15 @@ func _build_grids() -> void:
 	for z: Dictionary in Layout.zones():
 		var rect: Rect2 = z["rect"]
 		var solides := []
+		var mobiles := []
 		for s: Array in _loose_solids():
 			if rect.has_point(Vector2((s[1] as Vector3).x, (s[1] as Vector3).z)):
-				solides.append(s)
+				# Les voitures qui se conduisent sont déclarées à part, comme les meubles qu'on pousse.
+				var auto := _car_of(s)
+				if auto >= 0 and Vehicles.drivable(Layout.vehicles()[auto]["type"]):
+					mobiles.append([auto, s[0], s[1]])
+				else:
+					solides.append(s)
 		# Les poêles et les pompes, là où l'hôte les a posés : les chemins les contournent.
 		for id in Net.world_items:
 			var def: Dictionary = Net.world_items[id]
@@ -579,7 +634,6 @@ func _build_grids() -> void:
 			if Provisions.SCELLES.has(def["type"]) and rect.has_point(Vector2(ip.x, ip.z)):
 				solides.append([Items.TYPES[def["type"]]["taille"], ip])
 		# Les meubles qui se poussent sont déclarés à part : la grille saura les déplacer.
-		var mobiles := []
 		for b: Dictionary in Layout.buildings():
 			if b["zone"] != z["id"]:
 				continue
@@ -611,6 +665,9 @@ func _build_grids() -> void:
 	# Les meubles déjà poussés (partie reprise) : la grille les prend là où ils sont.
 	for key: int in Net.meubles:
 		_refresh_furniture(key, true)
+	# Les voitures déjà déplacées aussi.
+	for key: int in Net.autos:
+		_refresh_car(key)
 
 
 # --- Portes ---
@@ -671,9 +728,15 @@ func _refresh_door(id: int, silent := false) -> void:
 			sound("porte_casse", pivot.global_position, 6.0)
 		elif open != n["open"]:
 			sound("porte", pivot.global_position)
+		elif bool(d.get("verrou", false)) != n.get("verrou", false):
+			sound("clic", pivot.global_position + Vector3(0, 1.0, 0), -4.0)    # la clé tourne
+		elif d.has("alarme") != n.get("alarme", false):
+			pass    # l'alarme part ou se tait : elle s'entend d'elle-même
 		else:
 			sound("porte_cogne", pivot.global_position, 6.0)
 	n["open"] = open
+	n["verrou"] = bool(d.get("verrou", false))
+	n["alarme"] = d.has("alarme")
 	# Les planches clouées en travers.
 	var planks: Node3D = n["planks"]
 	var voulu := int(d["planches"])
@@ -1280,3 +1343,121 @@ func _shards(pos: Vector3, elan: Vector3, combien: int) -> void:
 		body.angular_velocity = Vector3(rng.randf_range(-8, 8), rng.randf_range(-8, 8), rng.randf_range(-8, 8))
 		add_child(body)
 		get_tree().create_timer(6.0).timeout.connect(body.queue_free)
+
+
+# --- Voitures qui se conduisent (sim/vehicles.gd) ---
+
+## Vrai si un moteur de voiture tourne à portée d'oreille.
+func _engine_near(ici: Vector3) -> bool:
+	for key: int in Net.autos:
+		if Net.autos[key].get("marche", false) and (Net.autos[key]["pos"] as Vector3).distance_to(ici) < 45.0:
+			return true
+	return false
+
+
+## Le volume d'une voiture garée qui se conduit : on le vise et le fouille comme avant, il
+## arrête les corps et le regard, et l'hôte le déplace quand elle roule. Son avant regarde
+## vers -z.
+func _car_body(key: int) -> void:
+	var f: Dictionary = Layout.vehicles()[key]
+	var shape := BoxShape3D.new()
+	# Un peu au-dessus du sol : elle ne racle ni la chaussée ni les trottoirs.
+	shape.size = Vector3(Vehicles.LARGE, Vehicles.HAUT - 0.25, Vehicles.LONG)
+	var col := CollisionShape3D.new()
+	col.shape = shape
+	col.position.y = 0.125
+	var body := AnimatableBody3D.new()
+	body.sync_to_physics = false
+	body.add_child(col)
+	body.collision_layer = LAYER_DECOR
+	body.collision_mask = LAYER_DECOR | 8    # elle bute sur le décor, les morts et les habitants
+	body.set_meta("furniture", f["type"])
+	body.set_meta("building", -1)
+	body.set_meta("store", key)
+	_solid.add_child(body)
+	_car_nodes[key] = body
+	_car_parked[key] = true
+	var ici: Dictionary = Net.car_now(key)
+	body.position = ici["pos"]
+	body.rotation.y = float(ici["yaw"])
+	if decor != null and decor.has_method("_voiture"):
+		var g := Geo.new(7000 + key % 1000)
+		decor._voiture(g, Transform3D(Basis.IDENTITY, Vector3(0.0, -(f["pos"] as Vector3).y, 0.0)), DecorVille.CARROSSERIES[int(f.get("teinte", 0)) % DecorVille.CARROSSERIES.size()])
+		var vue := g.poser(body, "Vue")
+		for mi in vue.get_children():
+			(mi as GeometryInstance3D).visibility_range_end = 160.0
+
+
+## Le volume d'une voiture (pour les tests), ou null.
+func car_node(key: int) -> Node3D:
+	return _car_nodes.get(key)
+
+
+## Une voiture a changé (elle s'arrête, on y monte, le contact…) : son volume se met à sa
+## place, et chez l'hôte la grille de chemins la reprend là où elle est garée.
+func _refresh_car(key: int) -> void:
+	var body: Node3D = _car_nodes.get(key)
+	if body == null or not Net.autos.has(key):
+		return
+	var car: Dictionary = Net.autos[key]
+	if Net.server != null or body.position.distance_to(car["pos"]) > 6.0:
+		body.position = car["pos"]
+		body.rotation.y = float(car["yaw"])
+	if Net.server != null and absf(float(car.get("v", 0.0))) < 0.01:
+		_car_parked[key] = true
+		_car_grid(key, true)
+	_on_clock()    # un moteur qui démarre ou se tait
+
+
+## Hôte : met la voiture dans la grille de chemins de la zone où elle est garée (les morts et
+## les habitants la contournent), ou l'en retire quand elle roule.
+func _car_grid(key: int, garee: bool) -> void:
+	var ici: Dictionary = Net.car_now(key)
+	var pos: Vector3 = ici["pos"]
+	for z: Dictionary in _grids:
+		var rect: Rect2 = z["rect"]
+		if garee and rect.has_point(Vector2(pos.x, pos.z)):
+			z["grid"].place_mobile(key, ici["size"], pos, 100000.0)
+		elif z["grid"].has_furniture(key):
+			z["grid"].remove_furniture(key)
+
+
+## Hôte : déplace le volume d'une voiture de "pas", tournée vers "yaw", et dit ce qu'elle
+## heurte : {pos, mur (de 0 à 1 : à quel point elle arrive droit dessus)} ou {pos, acteur
+## (numéro du personnage)}. "ecrase" : elle va assez vite pour passer sur un corps.
+func move_car(key: int, pas: Vector3, yaw: float, ecrase := true) -> Dictionary:
+	var body: AnimatableBody3D = _car_nodes.get(key)
+	if body == null:
+		return {"pos": (Net.autos[key]["pos"] as Vector3) + pas}
+	if _car_parked.get(key, true):
+		_car_parked[key] = false
+		_car_grid(key, false)
+	body.rotation.y = yaw
+	var out := {}
+	var col := body.move_and_collide(pas)
+	if col != null:
+		var qui := col.get_collider()
+		if qui != null and qui.get("actor_id") != null:
+			out["acteur"] = int(qui.get("actor_id"))
+			if ecrase:
+				# Elle lui passe dessus : il ne l'arrête plus, le temps qu'elle soit passée.
+				body.add_collision_exception_with(qui)
+				get_tree().create_timer(1.5).timeout.connect(func() -> void:
+					if is_instance_valid(qui) and is_instance_valid(body):
+						body.remove_collision_exception_with(qui))
+				body.move_and_collide(col.get_remainder())
+		else:
+			var n := col.get_normal()
+			n.y = 0.0
+			var droit := 0.0    # un rebord sous elle n'est pas un mur
+			if n.length() > 0.01 and pas.length() > 0.0:
+				n = n.normalized()
+				droit = clampf(absf(pas.normalized().dot(n)), 0.0, 1.0)
+				var reste := col.get_remainder().slide(n)
+				reste.y = 0.0
+				if reste.length() > 0.001:
+					body.move_and_collide(reste)
+				out["mur"] = droit
+	body.position.y = Vehicles.HAUT / 2.0
+	out["pos"] = body.position
+	return out

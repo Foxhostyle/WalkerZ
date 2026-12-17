@@ -512,8 +512,8 @@ static func vehicles() -> Dictionary:
 	if not _vehicules.is_empty():
 		return _vehicules
 	var taille: Vector3 = Towns.OBJETS["voiture"]
-	_vehicules[VEHICULES] = {"type": "epave", "size": taille, "pos": Vector3(-6, 0.7, 1.6)}
-	_vehicules[VEHICULES + 1] = {"type": "epave", "size": taille, "pos": Vector3(7, 0.7, -1.6)}
+	_vehicules[VEHICULES] = {"type": "epave", "size": taille, "pos": Vector3(-6, 0.7, 1.6), "yaw": PI / 2.0, "teinte": 0}
+	_vehicules[VEHICULES + 1] = {"type": "epave", "size": taille, "pos": Vector3(7, 0.7, -1.6), "yaw": PI / 2.0, "teinte": 0}
 	for zi in ZONES.size():
 		var objets: Array = street_plan(ZONES[zi]["id"])["objets"]
 		for oi in objets.size():
@@ -522,7 +522,9 @@ static func vehicles() -> Dictionary:
 				continue
 			var s := Towns.volume(o)
 			var genre := "ambulance" if o.get("ambulance", false) else ("epave" if o.get("epave", false) else "voiture")
-			_vehicules[VEHICULES + (zi + 1) * 1000 + oi] = {"type": genre, "size": s, "pos": Vector3((o["pos"] as Vector3).x, s.y / 2.0, (o["pos"] as Vector3).z)}
+			# "yaw" : son cap (l'avant regarde vers -z, tourné d'autant) ; "teinte" : sa carrosserie.
+			_vehicules[VEHICULES + (zi + 1) * 1000 + oi] = {"type": genre, "size": s, "pos": Vector3((o["pos"] as Vector3).x, s.y / 2.0, (o["pos"] as Vector3).z),
+				"yaw": PI / 2.0 + float(int(o["rot"])) * PI / 2.0 + float(o.get("cap", 0.0)), "teinte": int(o.get("teinte", 0))}
 	return _vehicules
 
 

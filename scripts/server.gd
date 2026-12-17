@@ -22,6 +22,10 @@ const Skills := preload("res://scripts/sim/skills.gd")
 const Mood := preload("res://scripts/sim/mood.gd")
 const Physique := preload("res://scripts/sim/physique.gd")
 const Hygiene := preload("res://scripts/sim/hygiene.gd")
+const Locks := preload("res://scripts/sim/locks.gd")
+const Vehicles := preload("res://scripts/sim/vehicles.gd")
+const Firearms := preload("res://scripts/sim/firearms.gd")
+const Provisions := preload("res://scripts/sim/provisions.gd")
 
 const SAVE_VERSION := 5
 const PICKUP_RANGE := 4.0
@@ -42,6 +46,7 @@ var items: Dictionary = {}     # id d'objet -> {type, pos, etat} : objets posés
 var stores: Dictionary = {}    # numéro de meuble (Layout.store_key) -> ce qu'il contient (voir sim/containers.gd)
 var fouilles: Dictionary = {}  # numéro de meuble -> vrai une fois fouillé de fond en comble
 var cars: Dictionary = {}      # numéro de voiture -> vrai : sa vitre a été brisée, on y entre
+var autos: Dictionary = {}     # numéro de voiture -> sa fiche (sim/vehicles.gd) : seulement celles auxquelles on a touché
 var players: Dictionary = {}   # pseudo -> fiche (voir player_data)
 var pop := Population.new()
 var foret := Forest.new()      # la cueillette : ce qui a été pris, ce qui repousse
@@ -98,6 +103,7 @@ func _process(delta: float) -> void:
 		_update_placed(BODY_STEP)
 		_keep_cold(BODY_STEP)
 		autonomie.step(BODY_STEP)
+		_update_locks()
 
 	var vivants := []
 	var maitres := {}
@@ -119,6 +125,8 @@ func _process(delta: float) -> void:
 	_drain_events()
 	_search_stores(delta)
 	autonomie.tick(delta)
+	_sirens(delta)
+	_drive(delta)
 	if phase == "bombardement":
 		_bombing(dt)
 
@@ -152,6 +160,7 @@ func new_world() -> void:
 	stores = {}
 	fouilles = {}
 	cars = {}
+	autos.clear()
 	_sessions = {}
 	players = {}
 	doors = {}
@@ -172,6 +181,7 @@ func new_world() -> void:
 		items[next_id] = def
 		next_id += 1
 	_fill_stores(butin["meubles"])
+	_rare_loot()
 	autonomie.ensure_fixtures(true)
 	for d: Dictionary in Layout.doors():
 		doors[int(d["id"])] = {"open": int(d["building"]) == Layout.PLAYER_HOME, "hp": DOOR_HP, "planches": 0}
@@ -213,6 +223,10 @@ func load_world() -> bool:
 	stores = data["stores"]
 	fouilles = data["fouilles"]
 	cars = data.get("voitures", {})
+	autos = data.get("autos", {})    # absent des sauvegardes d'avant les voitures qu'on conduit : toutes sont à leur place
+	for key: int in autos:
+		# Personne n'est resté au volant, aucun moteur n'a tourné pendant l'arrêt.
+		autos[key].merge({"occ": {}, "marche": false, "v": 0.0}, true)
 	_sessions = {}
 	players = data["players"]
 	doors = data["doors"]
@@ -237,6 +251,8 @@ func load_world() -> bool:
 	foret.load_data(data.get("foret", {}))
 	autonomie.load_data(data.get("autonomie", {}))
 	autonomie.ensure_fixtures()
+	if not data.has("autos"):
+		_rare_loot()    # une partie d'avant les serrures : les clés et les rares armes y sont rangées maintenant
 	for pname: String in players:
 		players[pname]["dort"] = false
 		Body.repair(players[pname]["corps"])
@@ -280,6 +296,7 @@ func _migrate_stores(data: Dictionary) -> void:
 ## Un joueur quitte la partie : on retient où il était, il y reviendra.
 func player_left(peer: int) -> void:
 	_sessions.erase(peer)
+	_unseat(peer)
 	var pdata := _data_of(peer)
 	if pdata.is_empty():
 		return
@@ -301,7 +318,7 @@ func save() -> void:
 		push_error("Sauvegarde impossible : %s" % save_file)
 		return
 	f.store_string(var_to_str({
-		"version": SAVE_VERSION, "next_id": next_id, "items": items, "stores": stores, "fouilles": fouilles, "voitures": cars, "players": players,
+		"version": SAVE_VERSION, "next_id": next_id, "items": items, "stores": stores, "fouilles": fouilles, "voitures": cars, "autos": autos, "players": players,
 		"doors": doors, "fenetres": windows, "meubles": meubles, "ruins": ruins, "time": time, "phase": phase, "normal_hours": normal_hours,
 		"meteo": meteo, "flags": flags, "graine": graine,
 		"actors": pop.actors, "next_actor": pop.next_id, "foret": foret.save_data(),
@@ -319,6 +336,8 @@ func _send_clock() -> void:
 func _enter_phase(p: String) -> void:
 	phase = p
 	match p:
+		"annonce":
+			_lock_shops()
 		"bombardement":
 			_strike_dans = 60.0
 		"survie":
@@ -457,6 +476,8 @@ func look_of(peer: int, pdata: Dictionary) -> Dictionary:
 	var vu := Grid.appearance(pdata["items"], light_on(peer))
 	vu["boite"] = snappedf(float(Wounds.apply({}, pdata["corps"]).get("boite", 0.0)), 0.25) if float(pdata["hp"]) > 0.0 else 0.0
 	vu["fouille"] = int(_sessions[peer]["key"]) if _sessions.has(peer) else -1
+	if _seats.has(peer):
+		vu["voiture"] = int(_seats[peer])    # assis dans cette voiture
 	return vu
 
 
@@ -1133,6 +1154,14 @@ func toggle_door(peer: int, door_id: int) -> void:
 	if not d["open"] and door_blocked(door_id) > 0.0:
 		Net.notify(peer, "Un meuble la bloque.")
 		return
+	if Locks.locked(d):
+		# De l'intérieur le verrou se tourne à la main ; du dehors, il faut la clé.
+		if not _inside_door(peer, door_id) and not Locks.has_key(pdata["items"], door_id):
+			Net.notify(peer, "Elle est fermée à clé.")
+			noise(pos, Locks.BRUIT_POIGNEE)
+			Net.broadcast_world_event("poignee", pos, {})
+			return
+		Locks.turn(d, false)
 	set_door(door_id, not d["open"])
 	noise(pos, 4.0)
 
@@ -1167,7 +1196,9 @@ func bash_door(door_id: int, damage: float) -> bool:
 	d["hp"] = float(d["hp"]) - damage
 	if float(d["hp"]) <= 0.0:
 		d["open"] = true
+		d.erase("verrou")
 		_drop_leaning(door_id)
+		_trip_alarm(door_id)
 		Net.broadcast_door(door_id, d)
 		return true
 	Net.broadcast_door(door_id, d)
@@ -1211,6 +1242,224 @@ func door_between(a: Vector3, b: Vector3) -> int:
 				if doors.has(id) and not doors[id]["open"] and float(doors[id]["hp"]) > 0.0:
 					return id
 	return -1
+
+
+# --- Serrures (les règles sont dans sim/locks.gd) ---
+
+var _presents: Dictionary = {}       # bâtiment -> habitants vivants qui y étaient au dernier passage
+var _forces_portes: Dictionary = {}  # id de porte -> efforts déjà faits au pied-de-biche (rien n'en reste après une relance)
+var _sirene := 0.0                   # secondes avant le prochain hurlement des alarmes
+
+
+## Vrai si ce joueur se tient dans le bâtiment de cette porte.
+func _inside_door(peer: int, door_id: int) -> bool:
+	return Net.states.has(peer) and Layout.inside(Layout.building(door_id), Net.states[peer]["pos"])
+
+
+func _player_near(pos: Vector3, rayon: float) -> bool:
+	for peer in Net.players:
+		if Net.states.has(peer) and not Net.players[peer]["dead"] and (Net.states[peer]["pos"] as Vector3).distance_to(pos) < rayon:
+			return true
+	return false
+
+
+## Combien d'habitants vivants a chaque bâtiment, et combien sont chez eux : [vivants, dedans].
+func _residents() -> Array:
+	var vivants := {}
+	var dedans := {}
+	for id in pop.actors:
+		var a: Dictionary = pop.actors[id]
+		var chez := int(a.get("home", -1))
+		if a["kind"] != "civil" or a["mode"] == "dead" or chez < 0:
+			continue
+		vivants[chez] = int(vivants.get(chez, 0)) + 1
+		if Layout.inside(Layout.building(chez), a["pos"]):
+			dedans[chez] = int(dedans.get(chez, 0)) + 1
+	return [vivants, dedans]
+
+
+## Chaque minute de jeu : ceux qui vivent ou travaillent quelque part tournent leur clé, selon
+## l'heure et ce qui se passe. Un lieu sans personne reste comme il est.
+func _update_locks() -> void:
+	var compte := _residents()
+	var heure := Clock.hour(time)
+	for b: Dictionary in Layout.buildings():
+		var id := int(b["id"])
+		if not doors.has(id) or ruins.has(id):
+			continue
+		var n := int(compte[1].get(id, 0))
+		var voulu := Locks.wanted(b, {"phase": phase, "heure": heure, "dedans": n, "vivants": int(compte[0].get(id, 0)),
+			"partis": n == 0 and int(_presents.get(id, 0)) > 0, "graine": graine})
+		_presents[id] = n
+		_set_lock(id, voulu)
+
+
+## Un habitant tourne sa clé (ou le verrou, de l'intérieur) pour passer.
+func unlock_door(door_id: int) -> void:
+	if doors.has(door_id) and Locks.locked(doors[door_id]):
+		Locks.turn(doors[door_id], false)
+		Net.broadcast_door(door_id, doors[door_id])
+
+
+## Un habitant ferme ou ouvre sa serrure. Il ne claque pas la porte au nez d'un joueur.
+func _set_lock(door_id: int, voulu: int) -> void:
+	if voulu == Locks.LAISSER or not doors.has(door_id):
+		return
+	var d: Dictionary = doors[door_id]
+	if float(d["hp"]) <= 0.0 or d.get("force", false) or bool(d.get("verrou", false)) == (voulu == Locks.VERROUILLER):
+		return
+	if voulu == Locks.VERROUILLER:
+		if d["open"]:
+			if _player_near(_door_pos(door_id), 2.5):
+				return
+			d["open"] = false
+		Locks.turn(d, true)
+	else:
+		Locks.turn(d, false)
+	Net.broadcast_door(door_id, d)
+
+
+## À l'annonce, une partie des commerçants ferment boutique à clé.
+func _lock_shops() -> void:
+	var compte := _residents()
+	for b: Dictionary in Layout.buildings():
+		_set_lock(int(b["id"]), Locks.at_announcement(b, int(compte[0].get(int(b["id"]), 0)), graine))
+
+
+## F devant une porte fermée : tourner le verrou (de l'intérieur) ou la clé (du dehors).
+func lock_door(peer: int, door_id: int) -> void:
+	var pdata := _alive(peer)
+	if pdata.is_empty() or pdata["dort"] or not doors.has(door_id) or not Net.states.has(peer):
+		return
+	var d: Dictionary = doors[door_id]
+	var pos := _door_pos(door_id)
+	if (Net.states[peer]["pos"] as Vector3).distance_to(pos) > USE_RANGE + 0.6:
+		return
+	if not _inside_door(peer, door_id) and not Locks.has_key(pdata["items"], door_id):
+		Net.notify(peer, "Il te faut la clé.")
+		return
+	var refus := Locks.turn(d, not d.get("verrou", false))
+	if refus != "":
+		Net.notify(peer, refus)
+		return
+	noise(pos, 2.0)
+	Net.broadcast_world_event("serrure", pos, {})
+	Net.broadcast_door(door_id, d)
+	Net.notify(peer, "Tu fermes à clé." if d.get("verrou", false) else "Tu ouvres la serrure.")
+	save()
+
+
+## Forcer la serrure d'une porte fermée à clé, un levier en main : un effort à la fois, à la
+## cadence de l'hôte. C'est long, et chaque effort s'entend de la rue.
+func force_door(peer: int, door_id: int) -> void:
+	var pdata := _alive(peer)
+	if pdata.is_empty() or pdata["dort"] or not doors.has(door_id) or not Net.states.has(peer):
+		return
+	var d: Dictionary = doors[door_id]
+	var pos := _door_pos(door_id)
+	if (Net.states[peer]["pos"] as Vector3).distance_to(pos) > USE_RANGE + 0.6 or d["open"] or float(d["hp"]) <= 0.0:
+		return
+	var outil := _held_where(pdata["items"], func(type: String) -> bool: return Containers.levers(type))
+	if outil.is_empty():
+		return
+	var now := Time.get_ticks_msec()
+	if now - int(_ouvrage.get(peer, -9000)) < int(Containers.lever_delay(outil["type"], _nail_skill(pdata)) * 1000.0):
+		return
+	_ouvrage[peer] = now
+	if not Locks.locked(d):
+		Net.notify(peer, "Elle n'est pas fermée à clé.")
+		return
+	var r: Dictionary = Locks.force(int(_forces_portes.get(door_id, 0)))
+	_forces_portes[door_id] = int(r["efforts"])
+	noise(pos, Locks.BRUIT_FORCE * Traits.factor(pdata["profil"], "bruit"))
+	Net.broadcast_world_event("force", pos, {"porte": door_id, "cede": r["cede"]})
+	Mood.busy(pdata["corps"])
+	if r["cede"]:
+		_forces_portes.erase(door_id)
+		Net.notify(peer, "Le bois éclate autour de la serrure. La porte s'ouvre.")
+		_practice(peer, pdata, "force", float(Skills.GAIN.get("geste", 0.0)) * 6.0)
+		break_in(door_id)
+		save()
+
+
+## La serrure saute (forcée par un joueur, ou par un pillard) : la porte s'ouvre et ne se
+## fermera plus à clé. Si le lieu a une alarme et du courant, elle part.
+func break_in(door_id: int) -> void:
+	if not doors.has(door_id):
+		return
+	var d: Dictionary = doors[door_id]
+	Locks.break_lock(d)
+	if int(d["planches"]) == 0 and door_blocked(door_id) <= 0.0 and float(d["hp"]) > 0.0:
+		d["open"] = true
+		_drop_leaning(door_id)
+	_trip_alarm(door_id)
+	Net.broadcast_door(door_id, d)
+
+
+## La porte fermée à clé qu'un coup vise, droit devant et à portée : son numéro, ou -1.
+func _door_aimed(state: Dictionary, portee: float) -> int:
+	var feet: Vector3 = state["pos"]
+	var yaw: float = state["yaw"]
+	var devant := Vector3(-sin(yaw), 0, -cos(yaw))
+	var id := door_between(feet, feet + devant * minf(portee, 1.4))
+	return id if id >= 0 and Locks.locked(doors[id]) else -1
+
+
+## Défoncer une porte fermée à clé : chaque coup l'entame et s'entend de loin. Quand elle
+## cède, elle est perdue : elle ne se refermera plus.
+func _hit_door(peer: int, pdata: Dictionary, door_id: int, weapon: Dictionary) -> void:
+	var d: Dictionary = doors[door_id]
+	var pos := _door_pos(door_id)
+	var bras: Dictionary = Wounds.apply({}, pdata["corps"])
+	noise(pos, Locks.BRUIT_COUP)
+	d["hp"] = float(d["hp"]) - Locks.hit_damage(float(weapon["degats"]) * float(bras["coup"]) * Skills.factor(_skills(pdata), _weapon_skill(pdata), "coup"))
+	Mood.busy(pdata["corps"])
+	_wear_weapon(peer, pdata)
+	_fist_risk(peer, pdata)
+	if float(d["hp"]) <= 0.0:
+		d["open"] = true
+		d.erase("verrou")
+		_drop_leaning(door_id)
+		_trip_alarm(door_id)
+		Net.notify(peer, "La porte cède.")
+		_practice(peer, pdata, "force", float(Skills.GAIN.get("geste", 0.0)) * 4.0)
+		save()
+	Net.broadcast_door(door_id, d)
+
+
+## Vrai si ce bâtiment a du courant : le réseau, ou un groupe électrogène à côté.
+func _powered(building_id: int) -> bool:
+	return flags.get("courant", false) or autonomie.has_power(building_id)
+
+
+## Une effraction dans ce bâtiment (porte forcée ou enfoncée, vitre brisée) : son alarme part,
+## s'il en a une et du courant. Elle hurle jusqu'à la coupure, ou s'épuise d'elle-même.
+func _trip_alarm(building_id: int) -> void:
+	if not doors.has(building_id) or ruins.has(building_id):
+		return
+	if Locks.trip(doors[building_id], Layout.building(building_id), graine, _powered(building_id), time):
+		Net.broadcast_door(building_id, doors[building_id])
+		_sirene = 0.0
+
+
+## Les alarmes qui hurlent : les morts les entendent de très loin, et y vont.
+func _sirens(delta: float) -> void:
+	_sirene -= delta
+	if _sirene > 0.0:
+		return
+	_sirene = Locks.ALARME_CADENCE
+	for id: int in doors:
+		var d: Dictionary = doors[id]
+		if not d.has("alarme"):
+			continue
+		if ruins.has(id) or not Locks.rings(d, _powered(id), time):
+			d.erase("alarme")
+			Net.broadcast_door(id, d)
+			continue
+		var pos := _door_pos(id)
+		noise(pos, Locks.ALARME_BRUIT)
+		Net.broadcast_world_event("alarme", pos + Vector3(0, 2.4, 0), {"porte": id})
+	_car_sirens()
 
 
 # --- Fenêtres ---
@@ -1312,6 +1561,7 @@ func smash_window(window_id: int) -> bool:
 	noise(w["pos"], Windows.BRUIT_BRIS)
 	Net.broadcast_world_event("vitre", (w["pos"] as Vector3) + Vector3(0, 1.5, 0), {})
 	_window_changed(window_id)
+	_trip_alarm(int(w.get("building", -1)))
 	return true
 
 
@@ -1474,6 +1724,11 @@ func attack(peer: int) -> void:
 		return
 	# On frappe avec l'arme qu'on tient, main droite d'abord ; les mains chargées, on ne frappe pas.
 	var tenue := Grid.striking(pdata["items"])
+	if not tenue.is_empty() and Firearms.is_gun(tenue["type"]):
+		_shoot(peer, pdata, tenue)
+		return
+	if _seats.has(peer):
+		return    # assis dans une voiture, on ne frappe pas
 	var weapon: Dictionary = Items.arme(tenue["type"] if not tenue.is_empty() else "")
 	var now := Time.get_ticks_msec() / 1000.0
 	if not Grid.can_strike(pdata["items"]):
@@ -1525,6 +1780,11 @@ func attack(peer: int) -> void:
 	var voiture := _car_aimed(state, float(weapon["portee"]))
 	if voiture >= 0:
 		_smash_car(peer, pdata, voiture)
+		return
+	# Une porte fermée à clé : on la défonce.
+	var porte := _door_aimed(state, float(weapon["portee"]))
+	if porte >= 0:
+		_hit_door(peer, pdata, porte, weapon)
 		return
 	# Personne debout devant : le coup peut achever un mort avant qu'il se relève.
 	for id in pop.actors:
@@ -1623,6 +1883,7 @@ func _kill(peer: int, pdata: Dictionary) -> void:
 	pdata["hp"] = 0.0
 	pdata["dort"] = false
 	close_store(peer)
+	_unseat(peer)
 	var inv: Array = pdata["items"]
 	var reste: Dictionary = Containers.strip(inv)
 	var a_terre: Array = reste["tombe"]
@@ -1726,6 +1987,10 @@ func _loot_building(building_id: int) -> void:
 	var b := Layout.building(building_id)
 	if b.is_empty():
 		return
+	# Fermé à clé : le pillard fait sauter la serrure avant de se servir.
+	if doors.has(building_id) and Locks.locked(doors[building_id]):
+		noise(_door_pos(building_id), Locks.BRUIT_COUP)
+		break_in(building_id)
 	var dedans := []
 	for id in items:
 		if Layout.inside(b, items[id]["pos"]):
@@ -2320,6 +2585,9 @@ func _fill_stores(rangement: Dictionary) -> void:
 			e["etat"] = Items.new_state(e["type"], time)
 			if e["type"] == "livre":
 				e["etat"]["livre"] = Recipes.random_book(rng)
+			if e.has("plus"):
+				(e["etat"] as Dictionary).merge(e["plus"], true)    # une clé : ce qu'elle ouvre
+				e.erase("plus")
 			contenu.append(e)
 		stores[key] = contenu
 
@@ -2338,6 +2606,8 @@ func _store_keys(building_id: int) -> Array:
 func _meuble(key: int) -> Dictionary:
 	if key < Layout.CORPS:
 		var m := Layout.store_at(key)
+		if not m.is_empty() and autos.has(key):
+			m = {"b": {}, "f": Net.car_now(key), "genre": m["genre"]}    # elle a roulé : son coffre est là où elle est
 		if not m.is_empty() and meubles.has(key):
 			m = {"b": m["b"], "f": Net.furniture_now(key)["f"], "genre": m["genre"]}    # il a été poussé : il s'ouvre là où il est
 		return m
@@ -2359,6 +2629,44 @@ func _fill_corpse(key: int) -> void:
 	var quoi := Containers.corpse_kind(str(chez.get("kind", "")), a.get("joueur", false))
 	var contenu := {key: Containers.corpse_loot(quoi, rng)}
 	_fill_stores(contenu)
+	# Sa clé : celle de chez lui, ou du commerce où il travaillait.
+	var cle := Locks.corpse_key(a, graine)
+	if not cle.is_empty():
+		_stow(key, "cle", cle)
+
+
+## Range un objet neuf dans un meuble (ou une voiture, un corps), s'il y a de la place.
+func _stow(key: int, type: String, plus := {}) -> bool:
+	var m := _meuble(key)
+	if m.is_empty():
+		return false
+	if not stores.has(key):
+		stores[key] = []
+	var spot := Containers.find_spot(m["genre"], stores[key], type)
+	if spot.is_empty():
+		return false
+	var e := {"uid": next_id, "type": type, "etat": Items.new_state(type, time)}
+	next_id += 1
+	(e["etat"] as Dictionary).merge(plus, true)
+	e.merge(spot)
+	(stores[key] as Array).append(e)
+	return true
+
+
+## À la création du monde, après tout le reste (le butin d'avant ne change pas) : les clés
+## rangées chez les gens, celle de la maison des joueurs pendue près de leur porte, et les
+## rares armes à feu avec leurs munitions.
+func _rare_loot() -> void:
+	for plan: Dictionary in Locks.key_plan(graine):
+		for key: int in plan["meubles"]:
+			if _stow(key, "cle", plan["etat"]):
+				break
+	for plan: Dictionary in Firearms.loot_plan(graine):
+		for key: int in plan["meubles"]:
+			if _stow(key, plan["type"], plan.get("etat", {})):
+				break
+	_add_world_item(next_id, "cle", Locks.home_key_spot(), Locks.door_key(Layout.PLAYER_HOME))
+	next_id += 1
 
 
 ## Les corps disparus (pourris, relevés puis partis) n'ont plus rien à garder.
@@ -2375,7 +2683,7 @@ func _car_aimed(state: Dictionary, portee: float) -> int:
 	var yaw: float = state["yaw"]
 	var devant := Vector3(-sin(yaw), 0, -cos(yaw))
 	for key: int in Layout.vehicles():
-		var f: Dictionary = Layout.vehicles()[key]
+		var f: Dictionary = Net.car_now(key)
 		if absf((f["pos"] as Vector3).x - feet.x) > 6.0 or cars.has(key) or not Containers.car_locked(f["type"], key, graine):
 			continue
 		# Le coup porte s'il atteint le volume de la voiture, droit devant.
@@ -2388,9 +2696,12 @@ func _car_aimed(state: Dictionary, portee: float) -> int:
 ## on s'y coupe.
 func _smash_car(peer: int, pdata: Dictionary, key: int) -> void:
 	cars[key] = true
-	var ou: Vector3 = Layout.vehicles()[key]["pos"]
+	var ou: Vector3 = Net.car_now(key)["pos"]
 	noise(ou, Windows.BRUIT_BRIS)
 	Net.broadcast_world_event("vitre", ou, {"voiture": key})
+	_trip_car_alarm(key)
+	if autos.has(key):
+		_car_changed(key)
 	if Grid.striking(pdata["items"]).is_empty() and rng.randf() < 0.5 * Traits.factor(pdata["profil"], "coupure"):
 		Net.notify(peer, "La vitre cède, et t'ouvre la main.")
 		_glass_cut(peer, pdata, "main_d")
@@ -2409,7 +2720,7 @@ func force_car(peer: int, key: int) -> void:
 	var pdata := _alive(peer)
 	if pdata.is_empty() or pdata["dort"] or not Net.states.has(peer) or not Layout.vehicles().has(key):
 		return
-	var f: Dictionary = Layout.vehicles()[key]
+	var f: Dictionary = Net.car_now(key)
 	var pos: Vector3 = Net.states[peer]["pos"]
 	if Containers.distance(f, pos) > Containers.PORTEE:
 		return
@@ -2422,6 +2733,8 @@ func force_car(peer: int, key: int) -> void:
 	_ouvrage[peer] = now
 	if cars.has(key) or not Containers.car_locked(f["type"], key, graine):
 		Net.notify(peer, "Elle n'est pas fermée.")
+		if not _car(key).is_empty():
+			_car_changed(key)    # chacun le sait désormais : F y fait monter
 		return
 	var r: Dictionary = Containers.force_car(int(_forces.get(key, 0)))
 	_forces[key] = int(r["efforts"])
@@ -2433,6 +2746,9 @@ func force_car(peer: int, key: int) -> void:
 		cars[key] = true
 		Net.notify(peer, "La serrure cède. La portière s'ouvre.")
 		_practice(peer, pdata, "force", float(Skills.GAIN.get("geste", 0.0)) * 4.0)
+		_trip_car_alarm(key)
+		if not _car(key).is_empty():
+			_car_changed(key)
 		save()
 
 
@@ -3306,3 +3622,505 @@ func throw_landed(n: int, pos: Vector3) -> void:
 		noise(pos, Physique.impact_noise(vol["type"], float(vol["kg"]), 3.0))
 	Net.broadcast_world_event("lance_fin", pos, {"n": n})
 	_add_world_item(int(vol["uid"]), vol["type"], pos, vol["etat"])
+
+
+# --- Voitures (les règles sont dans sim/vehicles.gd) ---
+
+var _seats: Dictionary = {}       # id réseau -> numéro de la voiture où il est assis
+var _commandes: Dictionary = {}   # numéro de voiture -> {gaz, volant, frein, t (ms)} : ce que fait celui qui tient le volant
+var _roulent: Dictionary = {}     # numéro de voiture -> vrai tant qu'elle bouge
+var _heurts: Dictionary = {}      # id réseau ou de personnage -> heure (ms) du dernier choc avec une voiture
+var _car_sync := 0.0
+var _car_bruit := 0.0
+
+
+## La fiche d'une voiture, qu'on s'apprête à changer (elle est alors retenue), ou {}.
+func _car(key: int) -> Dictionary:
+	if not autos.has(key):
+		var f: Dictionary = Layout.vehicles().get(key, {})
+		if f.is_empty() or not Vehicles.drivable(f["type"]):
+			return {}
+		autos[key] = Vehicles.initial(key, f, graine)
+	return autos[key]
+
+
+func car_fuel(key: int) -> float:
+	return autonomie.fuel(str(key))
+
+
+## Les voitures qui ne sont plus à leur place : numéro -> {type, size, pos} (pour le siphon).
+func cars_moved() -> Dictionary:
+	var out := {}
+	for key: int in autos:
+		out[key] = Net.car_now(key)
+	return out
+
+
+## Annonce à tous l'état d'une voiture. L'aiguille d'essence se lit en mots, à bord.
+func _car_changed(key: int) -> void:
+	if not autos.has(key):
+		return
+	autos[key]["jauge"] = Vehicles.gauge(car_fuel(key))
+	autos[key]["ouverte"] = not _car_shut(key)    # qui tient un levier sait qu'il n'y a plus rien à forcer
+	Net.broadcast_car(key, autos[key])
+
+
+## Vrai si cette voiture est encore fermée à clé.
+func _car_shut(key: int) -> bool:
+	var f: Dictionary = Layout.vehicles().get(key, {})
+	return not f.is_empty() and Containers.car_locked(f["type"], key, graine) and not cars.has(key)
+
+
+## F devant une voiture garée : monter. Le premier prend le volant ; quatre places.
+func car_enter(peer: int, key: int) -> void:
+	var pdata := _alive(peer)
+	if pdata.is_empty() or pdata["dort"] or not Net.states.has(peer) or _seats.has(peer):
+		return
+	var car := _car(key)
+	if car.is_empty() or Vehicles.distance(car, Net.states[peer]["pos"]) > Vehicles.PORTEE:
+		return
+	if _car_shut(key):
+		if not Locks.has_key(pdata["items"], key, "voiture"):
+			Net.notify(peer, "Elle est fermée à clé.")
+			return
+		cars[key] = true    # la clé tourne dans la portière : aucune alarme
+	var siege := Vehicles.free_seat(car)
+	if siege < 0:
+		Net.notify(peer, "Il n'y a plus de place.")
+		return
+	close_store(peer)
+	car["occ"][siege] = peer
+	_seats[peer] = key
+	Net.states[peer]["pos"] = Vehicles.seat_pos(car, siege)
+	noise(car["pos"], 5.0)
+	Net.broadcast_world_event("portiere", car["pos"], {})
+	_car_changed(key)
+	_show(peer, pdata)
+
+
+## E à bord : descendre, du côté de sa portière. On ne saute pas d'une voiture lancée.
+func car_leave(peer: int) -> void:
+	if not _seats.has(peer):
+		return
+	var key := int(_seats[peer])
+	var car: Dictionary = autos.get(key, {})
+	if not car.is_empty() and absf(float(car.get("v", 0.0))) > 3.0:
+		Net.notify(peer, "Pas à cette allure.")
+		return
+	var siege := Vehicles.seat_of(car, peer) if not car.is_empty() else -1
+	_unseat(peer)
+	if siege < 0:
+		return
+	# Du côté de sa portière ; si un mur la bloque, par l'autre.
+	var sortie := Vehicles.exit_pos(car, siege)
+	if Net.world != null and not Net.world.line_clear((car["pos"] as Vector3) + Vector3(0, 0.6, 0), sortie + Vector3(0, 0.9, 0)):
+		var autre := Vehicles.exit_pos(car, siege + (1 if siege % 2 == 0 else -1))
+		if Net.world.line_clear((car["pos"] as Vector3) + Vector3(0, 0.6, 0), autre + Vector3(0, 0.9, 0)):
+			sortie = autre
+	Net.states[peer]["pos"] = sortie
+	Net.send_climb(peer, sortie, 0.35)
+	noise(car["pos"], 5.0)
+	Net.broadcast_world_event("portiere", car["pos"], {})
+
+
+## Retire ce joueur de son siège (il descend, meurt ou quitte la partie).
+func _unseat(peer: int) -> void:
+	if not _seats.has(peer):
+		return
+	var key := int(_seats[peer])
+	_seats.erase(peer)
+	if autos.has(key):
+		var occ: Dictionary = autos[key]["occ"]
+		for siege in occ.keys():
+			if int(occ[siege]) == peer:
+				occ.erase(siege)
+		_car_changed(key)
+	var pdata := _data_of(peer)
+	if not pdata.is_empty():
+		_show(peer, pdata)
+
+
+## F au volant : mettre ou couper le contact. Sans la clé, on cherche les fils (il faut une
+## lame) : c'est affaire de savoir-faire, et de patience.
+func car_ignite(peer: int) -> void:
+	var pdata := _alive(peer)
+	if pdata.is_empty() or not _seats.has(peer):
+		return
+	var key := int(_seats[peer])
+	var car: Dictionary = autos.get(key, {})
+	if car.is_empty() or Vehicles.seat_of(car, peer) != 0:
+		return
+	var now := Time.get_ticks_msec()
+	if car["marche"]:
+		if now - int(_ouvrage.get(peer, -9000)) < 800:
+			return    # la main qui insistait sur le démarreur ne le coupe pas aussitôt
+		car["marche"] = false
+		_car_changed(key)
+		return
+	var a_la_cle: bool = Locks.has_key(pdata["items"], key, "voiture") or car.get("fils", false)
+	if now - int(_ouvrage.get(peer, -9000)) < int((1.2 if a_la_cle else Vehicles.FILS_SECONDES) * 1000.0):
+		return
+	_ouvrage[peer] = now
+	Mood.busy(pdata["corps"])
+	if not a_la_cle:
+		var lame := _held_or_carried(pdata["items"], func(type: String) -> bool: return Items.has_tool(type, "coupe"))
+		if lame.is_empty():
+			Net.notify(peer, "Pas de clé sur le contact. Il te faudrait la clé, ou une lame pour atteindre les fils.")
+			return
+		var essai: Dictionary = Vehicles.hotwire(car, Skills.level(_skills(pdata), "mecanique"), rng)
+		noise(car["pos"], Vehicles.FILS_BRUIT)
+		_practice(peer, pdata, "mecanique", float(Skills.GAIN["fils"]) * (3.0 if essai["ok"] else 1.0))
+		Net.notify(peer, essai["mot"])
+		if essai["ok"]:
+			_car_changed(key)
+			save()
+		return
+	var r: Dictionary = Vehicles.ignite(car, car_fuel(key), rng)
+	noise(car["pos"], 18.0)
+	Net.broadcast_world_event("demarreur", car["pos"], {"ok": r["ok"]})
+	Net.notify(peer, r["mot"])
+	if r["ok"]:
+		_practice(peer, pdata, "mecanique", float(Skills.GAIN["demarrage"]))
+	_car_changed(key)
+
+
+## L'objet que ce joueur a sur lui (en main ou rangé) et qui convient, ou {}.
+func _held_or_carried(inv: Array, convient: Callable) -> Dictionary:
+	for it: Dictionary in inv:
+		if convient.call(it["type"]):
+			return it
+	return {}
+
+
+## Ce que fait celui qui tient le volant : il le redit plusieurs fois par seconde.
+func car_drive(peer: int, gaz: float, volant: float, frein: bool) -> void:
+	if not _seats.has(peer):
+		return
+	var key := int(_seats[peer])
+	if autos.has(key) and Vehicles.seat_of(autos[key], peer) == 0:
+		_commandes[key] = {"gaz": clampf(gaz, -1.0, 1.0), "volant": clampf(volant, -1.0, 1.0), "frein": frein, "t": Time.get_ticks_msec()}
+
+
+## Bidon d'essence en main, contre la carrosserie : on verse dans le réservoir.
+func car_refuel(peer: int, key: int) -> void:
+	var pdata := _alive(peer)
+	if pdata.is_empty() or pdata["dort"] or not Net.states.has(peer) or _seats.has(peer):
+		return
+	var car := _car(key)
+	if car.is_empty() or Vehicles.distance(car, Net.states[peer]["pos"]) > Vehicles.PORTEE:
+		return
+	var bidon := _held_where(pdata["items"], func(type: String) -> bool: return type == "essence")
+	if bidon.is_empty():
+		return
+	if car["marche"]:
+		Net.notify(peer, "Pas moteur tournant.")
+		return
+	var verse := int(floor(Vehicles.pour(car_fuel(key), float(Items.quantity("essence", bidon["etat"])))))
+	if verse <= 0:
+		Net.notify(peer, "Le réservoir est plein.")
+		return
+	autonomie.reservoirs[str(key)] = car_fuel(key) + float(verse)
+	for i in verse:
+		_consume(pdata["items"], bidon)
+	noise(car["pos"], 4.0)
+	Net.notify(peer, "L'essence glougloute dans le réservoir.")
+	_changed(peer, pdata)
+	_car_changed(key)
+	save()
+
+
+## Chaque image : les voitures roulent. L'hôte seul décide où elles sont ; le monde dit ce
+## qu'elles heurtent.
+func _drive(delta: float) -> void:
+	if autos.is_empty():
+		return
+	var now := Time.get_ticks_msec()
+	_car_bruit -= delta
+	var bruit := _car_bruit <= 0.0
+	if bruit:
+		_car_bruit = 0.5
+	for key: int in autos:
+		var car: Dictionary = autos[key]
+		var occ: Dictionary = car["occ"]
+		# Ceux qui ont quitté la partie ou sont morts ne tiennent plus de siège.
+		for siege in occ.keys():
+			if not Net.players.has(int(occ[siege])) or Net.players[int(occ[siege])]["dead"]:
+				_unseat(int(occ[siege]))
+		if not car["marche"] and absf(float(car.get("v", 0.0))) < 0.01:
+			if _roulent.erase(key):
+				car["v"] = 0.0
+				_car_changed(key)    # elle s'arrête : tous savent où, et les chemins la contournent
+				save()
+			continue
+		var cmd: Dictionary = _commandes.get(key, {})
+		if cmd.is_empty() or now - int(cmd["t"]) > 600 or not occ.has(0):
+			cmd = {"gaz": 0.0, "volant": 0.0, "frein": not occ.has(0)}    # personne au volant : elle s'arrête
+		var ici: Vector3 = car["pos"]
+		var etait := float(car.get("v", 0.0))
+		var r: Dictionary = Vehicles.step(car, float(cmd["gaz"]), float(cmd["volant"]), bool(cmd["frein"]), delta, not Forest.in_forest(ici), Clock.SCALE * _accel * time_factor)
+		# L'essence baisse en roulant, et moteur tournant.
+		if car["marche"]:
+			var reste := car_fuel(key) - float(r["conso"])
+			autonomie.reservoirs[str(key)] = maxf(0.0, reste)
+			if reste <= 0.0:
+				car["marche"] = false
+				for siege in occ:
+					Net.notify(int(occ[siege]), "Le moteur hoquette et s'arrête. L'aiguille d'essence est au fond.")
+				_car_changed(key)
+			elif Vehicles.gauge(reste) != int(car.get("jauge", -1)):
+				_car_changed(key)
+		var pas: Vector3 = r["pas"]
+		if pas.length() > 0.0005:
+			_roulent[key] = true
+			_roll(key, car, pas, etait)
+		# Ceux qui sont à bord vont où elle va.
+		for siege in occ:
+			if Net.states.has(int(occ[siege])):
+				Net.states[int(occ[siege])]["pos"] = Vehicles.seat_pos(car, int(siege))
+		if bruit and car["marche"]:
+			noise(car["pos"], Vehicles.noise(car))
+	_car_sync += delta
+	if _car_sync >= 0.066 and not _roulent.is_empty():
+		_car_sync = 0.0
+		var keys := PackedInt32Array()
+		var pos := PackedVector3Array()
+		var yaws := PackedFloat32Array()
+		var vs := PackedFloat32Array()
+		for key: int in _roulent:
+			keys.append(key)
+			pos.append(autos[key]["pos"])
+			yaws.append(float(autos[key]["yaw"]))
+			vs.append(float(autos[key]["v"]))
+		Net.broadcast_cars_moving(keys, pos, yaws, vs)
+
+
+## Déplace une voiture de "pas" et règle ce qu'elle heurte : le décor (mur, arbre, autre
+## voiture), un mort ou un habitant, un joueur resté sur la chaussée, l'eau de la rivière.
+func _roll(key: int, car: Dictionary, pas: Vector3, vitesse: float) -> void:
+	var ici: Vector3 = car["pos"]
+	var occ: Dictionary = car["occ"]
+	if Forest.water_depth(ici + pas) > 0.3 and Forest.water_depth(ici + pas) > Forest.water_depth(ici):
+		car["v"] = 0.0    # la rivière : elle n'ira pas plus loin
+		return
+	if Net.world == null:
+		car["pos"] = ici + pas
+		return
+	var r: Dictionary = Net.world.move_car(key, pas, float(car["yaw"]), absf(vitesse) >= Vehicles.HEURT_SEUIL)
+	car["pos"] = r["pos"]
+	var now := Time.get_ticks_msec()
+	if r.has("acteur"):
+		var id := int(r["acteur"])
+		var heurt: Dictionary = Vehicles.run_over(car, vitesse)
+		if heurt["passe"] and now - int(_heurts.get(-id - 1, -9000)) > 600:
+			_heurts[-id - 1] = now
+			_car_hits_actor(id, car, float(heurt["degats"]), float(heurt["recul"]), int(occ.get(0, 0)))
+			Net.broadcast_world_event("choc", car["pos"], {})
+			noise(car["pos"], 20.0)
+		if heurt["passe"] and not car["marche"]:
+			_car_changed(key)    # le moteur n'a pas survécu à celui-là
+	elif r.has("mur"):
+		# Seule compte la vitesse à laquelle elle arrive droit sur l'obstacle.
+		var droit := absf(vitesse) * float(r["mur"])
+		if droit > 0.6:
+			var choc: Dictionary = Vehicles.crash(car, droit)
+			if float(choc["etat"]) > 0.0:
+				noise(car["pos"], 30.0 + droit * 4.0)
+				Net.broadcast_world_event("choc", car["pos"], {"fort": droit > Vehicles.CHOC_CORPS})
+				for siege in occ:
+					var peer := int(occ[siege])
+					Net.notify(peer, "Le choc te jette contre le tableau de bord." if float(choc["blessure"]) > 0.0 else "La tôle se froisse.")
+					if float(choc["blessure"]) > 0.0:
+						var blesse := _alive(peer)
+						if not blesse.is_empty():
+							Wounds.add(blesse["corps"], ["tete", "torse", "bras_g", "bras_d"][rng.randi() % 4], "contusion", clampf(float(choc["blessure"]) / 60.0, 0.1, 1.0), blesse["profil"])
+						damage_player(peer, float(choc["blessure"]), "choc")
+				if choc["cale"]:
+					for siege in occ:
+						Net.notify(int(occ[siege]), "Le moteur s'arrête dans un bruit de ferraille.")
+				_car_changed(key)
+		else:
+			car["v"] = vitesse * (1.0 - float(r["mur"]))    # elle frotte et glisse le long
+	# Un joueur à pied sur son chemin.
+	if absf(vitesse) > 2.0:
+		for peer in Net.players:
+			if occ.values().has(peer) or not Net.states.has(peer) or Net.players[peer]["dead"] or _seats.has(peer):
+				continue
+			if Vehicles.covers(car, Net.states[peer]["pos"], 0.3) and now - int(_heurts.get(peer, -9000)) > 1000:
+				_heurts[peer] = now
+				var pieton := _alive(peer)
+				if not pieton.is_empty():
+					Wounds.add(pieton["corps"], ["jambe_g", "jambe_d", "torse"][rng.randi() % 3], "contusion" if absf(vitesse) < 7.0 else "fracture", clampf(absf(vitesse) / 14.0, 0.15, 1.0), pieton["profil"])
+				Net.notify(peer, "Une voiture te fauche.")
+				damage_player(peer, absf(vitesse) * 6.0, "choc")
+				car["v"] = vitesse * 0.6
+				Net.broadcast_world_event("choc", car["pos"], {})
+
+
+## La voiture heurte un personnage : un mort tombe, souvent pour de bon ; un habitant en meurt
+## sans se relever (il n'était pas malade pour autant).
+func _car_hits_actor(id: int, car: Dictionary, degats: float, recul: float, conducteur: int) -> void:
+	if not pop.actors.has(id):
+		return
+	var a: Dictionary = pop.actors[id]
+	var node: Node = Net.world.actor_node(id) if Net.world != null else null
+	if a["kind"] == "zombie":
+		if node != null:
+			node.hurt(degats, car["pos"], recul, conducteur, "jambes" if degats < 80.0 else "torse")
+		else:
+			pop.hit_zombie(id, "torse", degats)
+	elif a["kind"] == "civil" and a["mode"] != "dead":
+		_hurt_bystander(id, degats, "accident")
+
+
+## Un habitant blessé par un joueur (voiture, balle) : s'il en meurt, il ne se relève pas.
+func _hurt_bystander(id: int, degats: float, cause: String) -> void:
+	var a: Dictionary = pop.actors.get(id, {})
+	if a.is_empty() or a["kind"] != "civil" or a["mode"] == "dead":
+		return
+	a["hp"] = float(a["hp"]) - degats
+	Net.broadcast_actor_event(id, "blesse")
+	if float(a["hp"]) <= 0.0:
+		a["cause_mort"] = cause
+		# Déjà contaminé, il se relèvera quand même ; sain, il reste où il est tombé.
+		pop._die(a, rng.randf_range(600.0, 2400.0) if a["sante"] in ["incube", "malade"] else 0.0)
+
+
+## On vient d'ouvrir cette voiture de force : si elle a une alarme et de la batterie, elle hurle.
+func _trip_car_alarm(key: int) -> void:
+	var car := _car(key)
+	if car.is_empty():
+		return
+	if Vehicles.trip(car, key, graine, time):
+		_car_changed(key)
+		_sirene = 0.0
+
+
+## Les alarmes de voiture qui hurlent encore : les morts viennent de loin.
+func _car_sirens() -> void:
+	for key: int in autos:
+		var car: Dictionary = autos[key]
+		if not car.has("alarme"):
+			continue
+		if not Vehicles.rings(car, time, Locks.ALARME_CADENCE * Clock.SCALE * _accel * time_factor):
+			_car_changed(key)
+			continue
+		noise(car["pos"], Vehicles.ALARME_BRUIT)
+		Net.broadcast_world_event("alarme", (car["pos"] as Vector3) + Vector3(0, 0.8, 0), {"voiture": key})
+
+
+# --- Armes à feu (les règles sont dans sim/firearms.gd) ---
+
+var _recharges: Dictionary = {}   # id réseau -> heure (ms) jusqu'à laquelle son arme est occupée (rechargement)
+
+
+## Presser la détente de l'arme qu'on tient. Le coup part où l'on regarde, à peu près : la
+## main tremble avec la panique, la fatigue, la douleur, la course. Et tout le monde l'entend.
+func _shoot(peer: int, pdata: Dictionary, tenue: Dictionary) -> void:
+	var s: Dictionary = Firearms.spec(tenue["type"])
+	var now := Time.get_ticks_msec()
+	if now < int(_recharges.get(peer, 0)) or now / 1000.0 - float(_last_attack.get(peer, -10.0)) < float(s["delai"]) * 0.85:
+		return
+	_last_attack[peer] = now / 1000.0
+	var state: Dictionary = Net.states[peer]
+	var feet: Vector3 = state["pos"]
+	var niveau := Skills.level(_skills(pdata), "tir")
+	var etait_enraye: bool = tenue["etat"].get("enraye", false)
+	match Firearms.pull(tenue["etat"], s, rng, niveau):
+		"vide":
+			noise(feet, Firearms.BRUIT_CLIC)
+			Net.broadcast_world_event("clic", feet + Vector3(0, 1.4, 0), {})
+			return
+		"enraye":
+			noise(feet, Firearms.BRUIT_CLIC)
+			Net.broadcast_world_event("clic", feet + Vector3(0, 1.4, 0), {})
+			if not etait_enraye:
+				Net.notify(peer, "Le coup ne part pas : elle s'est enrayée.")
+				_changed(peer, pdata)
+			return
+	Net.broadcast_player_event(peer, "attaque")
+	var yaw: float = state["yaw"]
+	var pitch := clampf(float(state.get("pitch", 0.0)), -1.4, 1.4)
+	var assis: bool = _seats.has(peer) or state.get("crouch", false)
+	var eye := feet + Vector3(0, 1.0 if assis else 1.6, 0)
+	var devant := Vector3(-sin(yaw) * cos(pitch), sin(pitch), -cos(yaw) * cos(pitch))
+	var corps: Dictionary = pdata["corps"]
+	var ecart := Firearms.spread(s, {"panique": float(corps.get("panique", 0.0)), "fatigue": float(corps.get("fatigue", 0.0)),
+		"douleur": float(Wounds.apply({}, corps).get("douleur", 0.0)), "niveau": niveau,
+		"accroupi": state.get("crouch", false), "allure": float(state.get("speed", 0.0))})
+	# Ce qui peut être touché : les morts et les habitants qui ont un corps, les autres joueurs.
+	var cibles := []
+	if Net.world != null:
+		for kind: String in ["zombie", "civil"]:
+			for node in Net.world.actor_nodes(kind):
+				if not node.is_dead():
+					cibles.append({"id": int(node.actor_id), "pos": node.global_position, "terre": node.is_lying()})
+	for autre in Net.players:
+		if autre != peer and Net.states.has(autre) and not Net.players[autre]["dead"]:
+			cibles.append({"id": -int(autre) - 1, "pos": Net.states[autre]["pos"], "terre": false})
+	var touche := false
+	for dir: Vector3 in Firearms.directions(devant, s, ecart, rng):
+		var hit: Dictionary = Firearms.trace(eye, dir, cibles, float(s["portee"]))
+		if hit.is_empty() or (Net.world != null and not Net.world.line_clear(eye, hit["point"])):
+			continue
+		var degats := Firearms.damage(s, float(hit["dist"]))
+		var id := int(hit["id"])
+		if id < 0:
+			var victime := _alive(-id - 1)
+			if not victime.is_empty():
+				Wounds.add(victime["corps"], {"tete": "tete", "jambes": "jambe_d"}.get(hit["zone"], "torse"), "laceration", clampf(degats / 60.0, 0.2, 1.0), victime["profil"])
+				Net.notify(-id - 1, "Une balle te traverse.")
+				damage_player(-id - 1, degats * (1.6 if hit["zone"] == "tete" else 0.7), "balle")
+		elif pop.actors.has(id) and pop.actors[id]["kind"] == "zombie":
+			var node: Node = Net.world.actor_node(id)
+			if node != null:
+				node.hurt(degats, feet, 0.25, peer, hit["zone"])
+				touche = true
+		else:
+			_hurt_bystander(id, degats * (2.0 if hit["zone"] == "tete" else 1.0), "balle")
+	# Un coup de feu s'entend d'un bout à l'autre d'une ville : tout ce qui l'entend vient voir.
+	noise(feet, float(s["bruit"]))
+	pop.scare(feet, float(s["bruit"]) * 0.4)
+	Net.broadcast_world_event("tir", eye + devant * 0.6, {"arme": tenue["type"]})
+	_practice(peer, pdata, "tir", Firearms.GAIN_TIR + (Firearms.GAIN_TOUCHE if touche else 0.0))
+	_changed(peer, pdata)
+
+
+## Recharger l'arme qu'on tient, ou la dégager si elle est enrayée. Pendant ce temps, elle ne
+## tire pas. Les munitions viennent de ce qu'on a sur soi.
+func reload(peer: int) -> void:
+	var pdata := _alive(peer)
+	if pdata.is_empty() or pdata["dort"]:
+		return
+	var tenue := Grid.striking(pdata["items"])
+	if tenue.is_empty() or not Firearms.is_gun(tenue["type"]):
+		return
+	var now := Time.get_ticks_msec()
+	if now < int(_recharges.get(peer, 0)):
+		return
+	var s: Dictionary = Firearms.spec(tenue["type"])
+	var inv: Array = pdata["items"]
+	var boites := []
+	var total := 0
+	for it: Dictionary in inv:
+		if it["type"] == s["munition"]:
+			boites.append(it)
+			total += Items.quantity(it["type"], it["etat"])
+	var r: Dictionary = Firearms.refill(tenue["etat"], s, total, Skills.level(_skills(pdata), "tir"))
+	var reste := int(r["pris"])
+	for it: Dictionary in boites:
+		if reste <= 0:
+			break
+		var q := Items.quantity(it["type"], it["etat"])
+		var pris := mini(q, reste)
+		reste -= pris
+		it["etat"]["q"] = q - pris
+		if q - pris <= 0:
+			inv.erase(it)
+	Net.notify(peer, r["mot"])
+	if float(r["secondes"]) > 0.0:
+		_recharges[peer] = now + int(float(r["secondes"]) * 1000.0)
+		Mood.busy(pdata["corps"])
+		if Net.states.has(peer):
+			noise(Net.states[peer]["pos"], 3.0)
+			Net.broadcast_world_event("clic", (Net.states[peer]["pos"] as Vector3) + Vector3(0, 1.4, 0), {})
+	_changed(peer, pdata)

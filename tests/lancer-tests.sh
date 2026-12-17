@@ -179,6 +179,19 @@ demarrer_hote --host --name=Hote --save=user://test_cuisine.sav --sans-habitants
 jouer --join=127.0.0.1 --name=Ami --test=cuisine-suite
 arreter_hote
 
+echo "=== 37. Serrures : commerces et maisons fermés la nuit, la clé, le verrou, la batte, le pied-de-biche, l'alarme, le rideau à l'annonce ==="
+seul serrures --heure=5
+echo "=== 38. La voiture : les fils, le contact, rouler, l'essence, le mur, le mort fauché, le bidon, l'alarme ==="
+seul voiture --sans-habitants
+echo "=== 39. Hôte relancé : la voiture est restée où on l'a laissée, les serrures en l'état ; on repart avec ==="
+jouer --host --name=Hote --save=user://test_voiture.sav --test=voiture-suite --sans-habitants
+echo "=== 40. Hôte relancé + client : celui qui rejoint voit la voiture déplacée, y monte, démarre et roule ==="
+demarrer_hote --host --name=Hote --save=user://test_voiture.sav --sans-habitants
+jouer --join=127.0.0.1 --name=Ami --test=voiture-suite
+arreter_hote
+echo "=== 41. Les armes à feu : où l'on en trouve, tirer, le clic à vide, recharger, l'enrayement, la main qui tremble, le fusil ==="
+seul armes --sans-habitants
+
 rm -f "${XDG_DATA_HOME:-$HOME/.local/share}/godot/app_userdata/Walker Z"/test*.sav
 rm -rf "$tmp"
 echo "=== Total des échecs : $total ==="

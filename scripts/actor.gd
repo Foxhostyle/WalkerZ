@@ -6,6 +6,7 @@ extends CharacterBody3D
 
 const Population := preload("res://scripts/sim/population.gd")
 const Clock := preload("res://scripts/sim/clock.gd")
+const Locks := preload("res://scripts/sim/locks.gd")
 const Layout := preload("res://scripts/layout.gd")
 const Forest := preload("res://scripts/sim/forest.gd")
 const Personnage := preload("res://scripts/vitrine/personnage.gd")
@@ -580,6 +581,16 @@ func _civil(delta: float) -> Vector3:
 	if door >= 0:
 		if int(Net.doors[door]["planches"]) > 0:
 			return Vector3.ZERO
+		if Locks.locked(Net.doors[door]):
+			# Fermée à clé : il a la clé de chez lui, et de l'intérieur un verrou se tourne. Un
+			# pillard fait sauter la serrure. Devant celle des autres, il renonce.
+			if door == int(_data.get("home", -1)) or Layout.inside(Layout.building(door), global_position, -0.2):
+				Net.server.unlock_door(door)
+			elif _data.get("etat", "") == "pille":
+				Net.server.break_in(door)
+			else:
+				_data["but"] = global_position
+				return Vector3.ZERO
 		Net.server.set_door(door, true)
 	_face(dir, delta)
 	return dir * (Population.RUN if _data["allure"] == "course" else Population.WALK)

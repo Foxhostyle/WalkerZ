@@ -30,6 +30,7 @@ const NAMES: Array[String] = [
 	"mange", "boit", "robinet", "ramasse", "tissu",
 	"craft_frotte", "craft_frappe", "craft_tourne", "craft_taille", "craft_ok",
 	"morsure", "battement", "page",
+	"tir", "alarme", "clic", "demarreur",
 	"pluie", "vent", "feu", "moteur", "nuit",
 ]
 
@@ -37,7 +38,7 @@ const NAMES: Array[String] = [
 const QUIET := {
 	"pas": 0.5, "pas_herbe": 0.4, "pas_feuilles": 0.45, "pas_eau": 0.5, "riviere": 0.4, "ramasse": 0.35, "tissu": 0.4, "page": 0.4,
 	"frappe_air": 0.5, "craft_frotte": 0.5, "craft_tourne": 0.5, "craft_taille": 0.5,
-	"craft_ok": 0.6, "mange": 0.5, "boit": 0.5, "robinet": 0.5, "battement": 0.7,
+	"craft_ok": 0.6, "mange": 0.5, "boit": 0.5, "robinet": 0.5, "battement": 0.7, "clic": 0.4, "demarreur": 0.7,
 	"pluie": 0.5, "vent": 0.5, "feu": 0.5, "moteur": 0.6, "nuit": 0.15,
 }
 
@@ -602,6 +603,40 @@ func _build(sound: String) -> PackedFloat32Array:
 			var air := _noise(6.0, 0.0, 260.0)
 			_mix(b, air, 0.25)
 			_bump(b, 1.6)
+			return b
+		"tir":
+			# Un coup de feu : le claquement, le souffle grave, puis l'écho qui roule.
+			var b := _silence(1.3)
+			_mix(b, _click(0.05, 600.0, 7000.0, 0.8), 1.0)
+			_mix(b, _thump(0.25, 160.0, 40.0), 1.0)
+			var echo := _noise(1.2, 120.0, 1800.0)
+			_decay(echo, 0.01, 1.6)
+			_mix(b, echo, 0.45, 0.03)
+			return b
+		"alarme":
+			# Deux tons qui alternent, une seconde et demie : l'hôte la relance tant qu'elle sonne.
+			var b := _silence(1.5)
+			for i in 6:
+				var ton := _tone(0.22, [1250.0 if i % 2 == 0 else 950.0], true)
+				_fade(ton, 0.01, 0.02)
+				_mix(b, ton, 0.8, 0.25 * float(i))
+			_lowpass(b, 3500.0)
+			return b
+		"clic":
+			# Le chien qui tombe à vide, une clé qui tourne, une culasse qu'on ramène.
+			var b := _silence(0.16)
+			_mix(b, _click(0.02, 1500.0, 6000.0), 1.0)
+			_mix(b, _click(0.03, 500.0, 2500.0), 0.6, 0.07)
+			return b
+		"demarreur":
+			# Le démarreur qui entraîne le moteur : un grognement haché.
+			var b := _tone(1.0, [70.0, 78.0, 74.0, 82.0], true)
+			_rough(b, 11.0, 1.0)
+			_lowpass(b, 900.0)
+			var grince := _noise(1.0, 400.0, 2400.0)
+			_rough(grince, 11.0, 1.0)
+			_mix(b, grince, 0.15)
+			_fade(b, 0.03, 0.15)
 			return b
 		"sirene":
 			var path: Array[float] = [300.0, 500.0, 590.0, 600.0, 600.0, 560.0, 430.0, 300.0]

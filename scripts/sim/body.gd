@@ -520,5 +520,9 @@ static func death_text(cause: String) -> String:
 			return "Tu étais trop près quand la bombe est tombée."
 		"feu":
 			return "Tu as brûlé."
+		"choc":
+			return "Le choc t'a tué."
+		"balle":
+			return "Une balle t'a emporté."
 		_:
 			return "Ils t'ont eu."

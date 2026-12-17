@@ -30,6 +30,9 @@ const Mood := preload("res://scripts/sim/mood.gd")
 const Lights := preload("res://scripts/sim/lights.gd")
 const Physique := preload("res://scripts/sim/physique.gd")
 const Hygiene := preload("res://scripts/sim/hygiene.gd")
+const Locks := preload("res://scripts/sim/locks.gd")
+const Vehicles := preload("res://scripts/sim/vehicles.gd")
+const Firearms := preload("res://scripts/sim/firearms.gd")
 
 var _failed := 0
 var _checks := 0
@@ -76,7 +79,9 @@ func _initialize() -> void:
 func _extra_tests() -> Array:
 	return ["test_power_generator", "test_power_buildings", "test_power_gas", "test_garden_growth", "test_garden_harvest",
 		"test_provisions_fishing", "test_provisions_snares", "test_provisions_keeping", "test_provisions_water_wood", "test_autonomie_books",
-		"test_death_corpse", "test_crowbar", "test_hygiene_dirt", "test_hygiene_wash"]
+		"test_death_corpse", "test_crowbar", "test_hygiene_dirt", "test_hygiene_wash",
+		"test_locks_rules", "test_locks_keys", "test_locks_alarm", "test_vehicles_drive", "test_vehicles_start",
+		"test_vehicles_crash", "test_firearms_shot", "test_firearms_aim", "test_firearms_loot", "test_serrures_livres"]
 
 
 func ok(condition: bool, label: String) -> void:
@@ -6789,4 +6794,539 @@ func test_hygiene_wash() -> bool:
 	near(float(triste["peine"]), 30.0 - Mood.TOILETTE, 0.001, "se laver quand on en avait besoin : la peine recule")
 	Mood.washed(Body.new_body())
 	ok(Provisions.prompt("pompe_main", {}, 0.0).contains("Se laver") and _mots_seuls(Provisions.prompt("pompe_main", {}, 0.0).replace("[E]", "").replace("[F]", "")), "la pompe propose de s'y laver")
+	return true
+
+
+# --- Serrures, clés, alarmes (sim/locks.gd) ---
+
+## Le premier bâtiment de ce genre de serrure ("logement", "commerce", "public"…).
+func _batiment_de(genre: String) -> Dictionary:
+	for b: Dictionary in Layout.buildings():
+		if Locks.kind(b) == genre:
+			return b
+	return {}
+
+
+func test_locks_rules() -> bool:
+	var maison := _batiment_de("logement")
+	var commerce := _batiment_de("commerce")
+	var public := _batiment_de("public")
+	ok(not maison.is_empty() and not commerce.is_empty() and not public.is_empty(), "le plan a des logements, des commerces, des lieux publics")
+	ok(Locks.kind(Layout.building(Layout.PLAYER_HOME)) == "chez_soi", "la maison des joueurs est à part")
+	# La vie normale : les commerces ont des heures, les maisons une clé.
+	var jour := {"phase": "normal", "heure": 14.0, "dedans": 0, "vivants": 2, "graine": 5}
+	var nuit := {"phase": "normal", "heure": 23.0, "dedans": 2, "vivants": 2, "graine": 5}
+	ok(Locks.wanted(commerce, jour) == Locks.OUVRIR and Locks.wanted(commerce, nuit) == Locks.VERROUILLER, "un commerce : ouvert le jour, fermé à clé la nuit")
+	ok(Locks.wanted(commerce, {"phase": "normal", "heure": 7.0, "vivants": 1}) == Locks.VERROUILLER and Locks.wanted(commerce, {"phase": "normal", "heure": 19.75, "vivants": 1}) == Locks.VERROUILLER, "… ni trop tôt, ni après la fermeture")
+	ok(Locks.wanted(public, jour) == Locks.OUVRIR and Locks.wanted(public, {"phase": "normal", "heure": 18.5, "vivants": 1}) == Locks.VERROUILLER, "un lieu public ferme plus tôt")
+	ok(Locks.wanted(maison, jour) == Locks.VERROUILLER, "une maison dont les habitants sont sortis est fermée à clé")
+	ok(Locks.wanted(maison, {"phase": "normal", "heure": 14.0, "dedans": 1, "vivants": 2}) == Locks.OUVRIR, "quelqu'un y est, de jour : elle ne l'est pas")
+	ok(Locks.wanted(maison, nuit) == Locks.VERROUILLER, "la nuit, on tourne la clé même chez soi")
+	ok(Locks.wanted(maison, {"phase": "normal", "heure": 23.0, "vivants": 0}) == Locks.LAISSER and Locks.wanted(commerce, {"phase": "normal", "heure": 23.0, "vivants": 0}) == Locks.LAISSER, "un lieu sans habitant vivant : personne n'y touche")
+	ok(Locks.wanted(Layout.building(Layout.PLAYER_HOME), nuit) == Locks.LAISSER, "la maison des joueurs : c'est leur affaire")
+	for b: Dictionary in Layout.buildings():
+		if Layout.BATIMENTS_CLES.has(b["kind"]):
+			ok(Locks.wanted(b, nuit) == Locks.LAISSER, "les lieux du remède ne se ferment jamais seuls")
+	# Après l'annonce : on s'enferme, ou l'on fuit en fermant derrière soi (pas tous).
+	ok(Locks.wanted(maison, {"phase": "annonce", "heure": 14.0, "dedans": 1, "vivants": 1}) == Locks.VERROUILLER, "qui se terre chez lui s'enferme")
+	ok(Locks.wanted(maison, {"phase": "morts", "heure": 14.0, "dedans": 0, "vivants": 0}) == Locks.LAISSER, "une maison vide reste comme on l'a laissée")
+	ok(Locks.wanted(commerce, {"phase": "morts", "heure": 23.0, "vivants": 1}) == Locks.LAISSER, "plus d'horaires après l'annonce")
+	var fermees := 0
+	var total := 0
+	var rideaux := 0
+	var commerces := 0
+	for b: Dictionary in Layout.buildings():
+		if Locks.kind(b) == "logement":
+			total += 1
+			var v := Locks.wanted(b, {"phase": "annonce", "dedans": 0, "partis": true, "graine": 7})
+			ok(v != Locks.LAISSER, "ceux qui partent décident")
+			fermees += 1 if v == Locks.VERROUILLER else 0
+		elif Locks.kind(b) == "commerce":
+			commerces += 1
+			rideaux += 1 if Locks.at_announcement(b, 1, 7) == Locks.VERROUILLER else 0
+			ok(Locks.at_announcement(b, 0, 7) == Locks.LAISSER, "un commerce sans personne ne se ferme pas tout seul")
+	near(float(fermees) / float(total), Locks.MAISON_FERMEE, 0.12, "une bonne moitié des maisons quittées sont fermées à clé")
+	near(float(rideaux) / float(commerces), Locks.COMMERCE_FERME, 0.15, "une partie des commerces baissent le rideau à l'annonce")
+	ok(Locks.at_announcement(maison, 2, 7) == Locks.LAISSER, "… les maisons ne sont pas des commerces")
+	# La serrure elle-même.
+	var d := {"open": false, "hp": 100.0, "planches": 0}
+	ok(not Locks.locked(d) and Locks.can_lock(d), "une porte fermée n'est pas fermée à clé")
+	ok(Locks.turn(d, true) == "" and Locks.locked(d), "un tour de clé")
+	ok(Locks.turn(d, false) == "" and not Locks.locked(d) and not d.has("verrou"), "un tour dans l'autre sens : il n'en reste rien dans la fiche")
+	d["open"] = true
+	ok(Locks.turn(d, true) != "" and not Locks.locked(d), "une porte ouverte ne se ferme pas à clé")
+	d["open"] = false
+	Locks.turn(d, true)
+	# Le pied-de-biche : long.
+	var efforts := 0
+	var r := {"cede": false}
+	while not r["cede"] and efforts < 50:
+		r = Locks.force(efforts)
+		efforts = int(r["efforts"])
+	ok(efforts == Locks.FORCE_EFFORTS and efforts > Containers.FORCE_EFFORTS, "forcer une porte demande plus d'efforts qu'une portière (%d)" % efforts)
+	Locks.break_lock(d)
+	ok(not Locks.locked(d) and not Locks.can_lock(d) and Locks.turn(d, true) != "", "la serrure forcée ne ferme plus")
+	ok(Locks.hit_damage(40.0) < 40.0 and Locks.hit_damage(0.0) >= 1.0, "une porte encaisse mieux qu'un crâne, mais chaque coup compte")
+	# Une vieille fiche de porte (sauvegarde d'avant) se lit sans rien de plus.
+	ok(not Locks.locked({"open": false, "hp": 100.0, "planches": 0}) and Locks.work({"open": false, "hp": 100.0, "planches": 0}, [], false, 3) == "", "une ancienne fiche de porte : pas de serrure fermée, rien à y faire sans clé")
+	return true
+
+
+func test_locks_keys() -> bool:
+	var maison := _batiment_de("logement")
+	var id := int(maison["id"])
+	var cle := Locks.door_key(id)
+	ok(int(cle["porte"]) == id and Locks.key_name(cle) != "" and Items.label("cle", cle, 0.0) == Locks.key_name(cle), "une clé de maison porte son nom (%s)" % Locks.key_name(cle))
+	ok(Locks.key_name(Locks.car_key(Layout.VEHICULES + 1001)) != Locks.key_name(cle), "une clé de voiture ne se confond pas avec une clé de maison")
+	ok(Locks.key_name(Locks.door_key(Layout.PLAYER_HOME)) != Locks.key_name(cle), "la clé de chez soi se reconnaît")
+	ok(_mots_seuls(Locks.key_name(cle)) and _mots_seuls(Locks.key_name(Locks.car_key(1))), "aucun numéro sur une clé")
+	var inv := [{"uid": 1, "type": "cle", "slot": "poche", "etat": cle}]
+	ok(Locks.has_key(inv, id) and not Locks.has_key(inv, id + 1) and not Locks.has_key(inv, id, "voiture"), "la clé n'ouvre que sa porte")
+	ok(Locks.has_key([{"uid": 2, "type": "cle", "slot": "poche", "etat": Locks.car_key(77)}], 77, "voiture"), "… et celle d'une voiture, sa voiture")
+	# Ce qu'on peut faire devant une porte.
+	var d := {"open": false, "hp": 100.0, "planches": 0}
+	ok(Locks.work(d, [], false, id) == "", "dehors et sans clé : rien")
+	ok(Locks.work(d, [], true, id) == "verrouiller", "de l'intérieur, le verrou se tourne sans clé")
+	ok(Locks.work(d, inv, false, id) == "verrouiller", "dehors avec la clé : on ferme")
+	Locks.turn(d, true)
+	ok(Locks.work(d, inv, false, id) == "deverrouiller" and Locks.work(d, [], true, id) == "deverrouiller", "fermée : on ouvre")
+	var levier := [{"uid": 3, "type": "pied_de_biche", "slot": "main", "etat": {}}]
+	ok(Locks.work(d, levier, false, id) == "forcer", "un pied-de-biche en main : on force")
+	ok(Locks.work({"open": false, "hp": 100.0, "planches": 0}, levier, false, id) == "forcer", "… l'invite est la même devant une porte qui n'est pas fermée à clé : on ne le sait qu'en essayant")
+	ok(Locks.work({"open": true, "hp": 100.0}, inv, true, id) == "" and Locks.work({"open": false, "hp": 0.0}, inv, true, id) == "", "porte ouverte ou tombée : rien")
+	for g: String in ["forcer", "verrouiller", "deverrouiller"]:
+		ok(Locks.work_prompt(g).begins_with("[F]") and _mots_seuls(Locks.work_prompt(g).replace("[F]", "")), "l'invite « %s » est en mots" % g)
+	# Les clés sur les habitants.
+	var avec := 0
+	for i in 400:
+		var k := Locks.corpse_key({"id": i, "home": id}, 3)
+		if not k.is_empty():
+			avec += 1
+			ok(int(k["porte"]) == id, "c'est la clé de chez lui")
+	near(float(avec) / 400.0, Locks.CLE_SUR_SOI, 0.08, "la plupart des habitants ont leur clé en poche")
+	ok(Locks.corpse_key({"id": 1, "home": -1}, 3).is_empty() and Locks.corpse_key({"id": 1, "home": Layout.PLAYER_HOME}, 3).is_empty() and Locks.corpse_key({"id": 1, "home": id, "joueur": true}, 3).is_empty(), "un mort venu d'ailleurs, ou un joueur relevé, n'a pas de clé")
+	ok(Locks.corpse_key({"id": 12, "home": id}, 3) == Locks.corpse_key({"id": 12, "home": id}, 3), "la même partie donne les mêmes clés")
+	# Le plan des clés cachées.
+	var plan := Locks.key_plan(11)
+	var portes := {}
+	var voitures := {}
+	for e: Dictionary in plan:
+		ok(not (e["meubles"] as Array).is_empty() or e["etat"].has("voiture"), "chaque clé a un endroit où se ranger")
+		if e["etat"].has("porte"):
+			ok(not portes.has(e["etat"]["porte"]), "un seul double par porte")
+			portes[e["etat"]["porte"]] = true
+			ok(int(e["etat"]["porte"]) != Layout.PLAYER_HOME, "la clé des joueurs n'est pas dans ce plan")
+			for m: int in e["meubles"]:
+				ok(m / 100 == int(e["etat"]["porte"]), "le double d'une porte est derrière cette porte")
+		else:
+			var key := int(e["etat"]["voiture"])
+			voitures[key] = true
+			ok(Layout.vehicles().has(key) and Layout.vehicles()[key]["type"] == "voiture", "seules les voitures qui roulent ont une clé")
+			if not Containers.car_locked("voiture", key, 11):
+				ok(e["meubles"] == [key], "une voiture restée ouverte : la clé est dedans")
+			else:
+				for m: int in e["meubles"]:
+					ok(m < Layout.VEHICULES and Layout.is_home(Layout.building(m / 100)), "la clé d'une voiture fermée est dans une maison")
+	ok(portes.size() > 20 and voitures.size() > 5, "des clés de maisons et de commerces (%d), des clés de voitures (%d)" % [portes.size(), voitures.size()])
+	var conduisibles := 0
+	for key: int in Layout.vehicles():
+		conduisibles += 1 if Layout.vehicles()[key]["type"] == "voiture" else 0
+	ok(voitures.size() < conduisibles, "toutes les voitures n'ont pas leur clé quelque part (%d sur %d) : restent les fils" % [voitures.size(), conduisibles])
+	ok(Locks.key_plan(11).size() == plan.size() and Locks.key_plan(12).size() != 0, "le plan est le même pour une même partie")
+	# La clé de chez soi pend près de la porte, à l'intérieur.
+	var chez := Layout.building(Layout.PLAYER_HOME)
+	ok(Layout.inside(chez, Locks.home_key_spot()), "la clé des joueurs est dans leur maison")
+	var porte := Vector3.ZERO
+	for p: Dictionary in Layout.doors():
+		if int(p["id"]) == Layout.PLAYER_HOME:
+			porte = p["pos"]
+	ok(Vector2(Locks.home_key_spot().x - porte.x, Locks.home_key_spot().z - porte.z).length() < 1.6, "… à côté de la porte")
+	return true
+
+
+func test_locks_alarm() -> bool:
+	var avec := {}
+	var sans := {}
+	var n := 0
+	var total := 0
+	for b: Dictionary in Layout.buildings():
+		if Locks.ALARME_GENRES.has(b["kind"]):
+			total += 1
+			if Locks.has_alarm(b, 21):
+				n += 1
+				avec = b
+			else:
+				sans = b
+		else:
+			ok(not Locks.has_alarm(b, 21), "ni les maisons ni les lieux du remède n'ont d'alarme")
+	ok(total >= 6 and n > 0 and n < total, "une partie des commerces ont une alarme (%d sur %d)" % [n, total])
+	var d := {"open": false, "hp": 100.0, "planches": 0}
+	ok(not Locks.trip(d, sans, 21, true, 100.0) and not d.has("alarme"), "pas d'alarme, pas de sirène")
+	ok(not Locks.trip(d, avec, 21, false, 100.0) and not d.has("alarme"), "sans courant, elle reste muette")
+	ok(Locks.trip(d, avec, 21, true, 100.0) and Locks.rings(d, true, 101.0), "avec du courant, elle part")
+	ok(not Locks.trip(d, avec, 21, true, 200.0), "elle ne part qu'une fois")
+	ok(not Locks.rings(d, false, 101.0), "le courant coupé la fait taire")
+	ok(Locks.rings(d, true, 100.0 + Locks.ALARME_MINUTES * 60.0 - 1.0) and not Locks.rings(d, true, 100.0 + Locks.ALARME_MINUTES * 60.0 + 1.0), "elle se tait d'elle-même au bout d'un moment")
+	ok(Locks.ALARME_BRUIT >= 60.0, "elle s'entend de loin")
+	# Celle des voitures : tant qu'il y a de la batterie.
+	var cle_avec := -1
+	var cle_sans := -1
+	for key: int in Layout.vehicles():
+		if Vehicles.has_alarm(key, 21):
+			cle_avec = key
+		else:
+			cle_sans = key
+	ok(cle_avec >= 0 and cle_sans >= 0, "certaines voitures ont une alarme, d'autres non")
+	var car := {"batterie": 0.8, "marche": false}
+	ok(not Vehicles.trip(car, cle_sans, 21, 0.0), "une voiture sans alarme ne hurle pas")
+	ok(not Vehicles.trip({"batterie": 0.0, "marche": false}, cle_avec, 21, 0.0), "batterie à plat : rien")
+	ok(Vehicles.trip(car, cle_avec, 21, 0.0) and Vehicles.rings(car, 10.0, 1.0), "sinon elle hurle")
+	ok(float(car["batterie"]) < 0.8, "… et mange la batterie")
+	ok(not Vehicles.trip(car, cle_avec, 21, 50.0), "une seule fois")
+	var autre := {"batterie": 0.8, "marche": false}
+	Vehicles.trip(autre, cle_avec, 21, 0.0)
+	ok(not Vehicles.rings(autre, Vehicles.ALARME_MINUTES * 60.0 + 1.0, 1.0) and not autre.has("alarme"), "elle se tait au bout d'un moment")
+	var faible := {"batterie": Vehicles.BATTERIE_MIN + 0.0001, "marche": false}
+	Vehicles.trip(faible, cle_avec, 21, 0.0)
+	ok(not Vehicles.rings(faible, 10.0, 600.0), "… ou quand la batterie n'en peut plus")
+	var demarree := {"batterie": 0.8, "marche": false}
+	Vehicles.trip(demarree, cle_avec, 21, 0.0)
+	demarree["marche"] = true
+	ok(not Vehicles.rings(demarree, 10.0, 1.0), "mettre le contact la coupe")
+	return true
+
+
+# --- Voitures (sim/vehicles.gd) ---
+
+func _auto(etat := 1.0, batterie := 1.0) -> Dictionary:
+	return {"pos": Vector3(0, 0.7, 0), "yaw": 0.0, "v": 0.0, "etat": etat, "batterie": batterie, "marche": false, "fils": false, "occ": {}}
+
+
+func test_vehicles_drive() -> bool:
+	ok(Vehicles.drivable("voiture") and not Vehicles.drivable("epave") and not Vehicles.drivable("ambulance"), "seules les voitures garées se conduisent")
+	# La fiche de départ suit le plan, et reste la même pour une même partie.
+	var pannes := 0
+	var a_plat := 0
+	var n := 0
+	for key: int in Layout.vehicles():
+		var f: Dictionary = Layout.vehicles()[key]
+		if f["type"] != "voiture":
+			continue
+		n += 1
+		var c := Vehicles.initial(key, f, 9)
+		ok(c["pos"] == f["pos"] and is_equal_approx(float(c["yaw"]), float(f["yaw"])) and not c["marche"] and (c["occ"] as Dictionary).is_empty(), "elle est garée là où le plan la met")
+		ok(Vehicles.initial(key, f, 9)["etat"] == c["etat"] and Vehicles.initial(key, f, 9)["batterie"] == c["batterie"], "même partie, même voiture")
+		pannes += 1 if float(c["etat"]) < Vehicles.PANNE else 0
+		a_plat += 1 if float(c["batterie"]) < Vehicles.BATTERIE_MIN else 0
+		# Son volume couché sur la grille est celui du plan.
+		var vol := Vehicles.volume(c)
+		near(vol["size"].x, (f["size"] as Vector3).x, 1.1, "son emprise suit son cap (x)")
+		near(vol["size"].z, (f["size"] as Vector3).z, 1.1, "son emprise suit son cap (z)")
+	ok(n > 20 and pannes > 0 and pannes < n / 3 and a_plat > 0 and a_plat < n / 3, "quelques-unes sont en panne (%d) ou à plat (%d) sur %d" % [pannes, a_plat, n])
+	# Moteur coupé, elle ne bouge pas.
+	var car := _auto()
+	var r := Vehicles.step(car, 1.0, 0.0, false, 0.1)
+	ok((r["pas"] as Vector3).length() == 0.0 and float(r["conso"]) == 0.0, "contact coupé : ni mouvement ni essence")
+	# En marche : elle accélère vers l'avant (-z quand le cap est nul), jusqu'à sa vitesse de pointe.
+	car["marche"] = true
+	var parcouru := 0.0
+	var bu := 0.0
+	for i in 200:
+		r = Vehicles.step(car, 1.0, 0.0, false, 0.05)
+		car["pos"] += r["pas"]
+		parcouru += (r["pas"] as Vector3).length()
+		bu += float(r["conso"])
+	near(float(car["v"]), Vehicles.V_MAX, 0.01, "dix secondes pied au plancher : vitesse de pointe")
+	ok((car["pos"] as Vector3).z < -80.0 and absf((car["pos"] as Vector3).x) < 0.01, "elle a filé tout droit, vers l'avant")
+	near(bu, parcouru * Vehicles.PAR_METRE + Vehicles.RALENTI * 10.0 * 30.0, 0.0005, "l'essence baisse avec la distance, et un peu moteur tournant")
+	ok(Vehicles.RESERVOIR / Vehicles.PAR_METRE > 3000.0 and Vehicles.RESERVOIR / Vehicles.PAR_METRE < 12000.0, "un plein fait quelques allers-retours de la vallée, pas davantage")
+	ok(Vehicles.noise(car) > Vehicles.BRUIT_RALENTI and Vehicles.noise(car) > 80.0, "lancée, elle s'entend de très loin (%.0f m)" % Vehicles.noise(car))
+	# Frein, roue libre.
+	var avant := float(car["v"])
+	Vehicles.step(car, 0.0, 0.0, false, 0.5)
+	var libre := avant - float(car["v"])
+	Vehicles.step(car, 0.0, 0.0, true, 0.5)
+	ok(libre > 0.0 and float(car["v"]) < avant - libre - libre * 2.0, "le frein ralentit bien plus que la roue libre")
+	for i in 100:
+		Vehicles.step(car, 0.0, 0.0, true, 0.05)
+	ok(float(car["v"]) == 0.0, "elle s'arrête")
+	near(Vehicles.noise(car), Vehicles.BRUIT_RALENTI, 0.001, "au ralenti, elle s'entend encore")
+	car["marche"] = false
+	ok(Vehicles.noise(car) == 0.0, "moteur coupé, plus un bruit")
+	car["marche"] = true
+	# Le volant ne fait rien à l'arrêt ; en roulant, il tourne du bon côté.
+	var cap := float(car["yaw"])
+	Vehicles.step(car, 0.0, 1.0, false, 0.5)
+	ok(float(car["yaw"]) == cap, "à l'arrêt, braquer ne tourne pas la voiture")
+	car["pos"] = Vector3(0, 0.7, 0)
+	car["yaw"] = 0.0
+	for i in 60:
+		r = Vehicles.step(car, 0.5, 1.0, false, 0.05)
+		car["pos"] += r["pas"]
+	ok((car["pos"] as Vector3).x > 0.5 and float(car["yaw"]) < -0.2, "volant à droite : elle part à droite")
+	# Marche arrière : lente.
+	var recule := _auto()
+	recule["marche"] = true
+	for i in 200:
+		r = Vehicles.step(recule, -1.0, 0.0, false, 0.05)
+		recule["pos"] += r["pas"]
+	near(float(recule["v"]), -Vehicles.V_ARRIERE, 0.01, "la marche arrière est lente")
+	ok((recule["pos"] as Vector3).z > 5.0, "… et recule")
+	# Hors de la chaussée, et mécanique fatiguée : moins vite.
+	ok(Vehicles.top_speed(_auto(), false) < Vehicles.top_speed(_auto(), true) * 0.5, "dans l'herbe, elle se traîne")
+	ok(Vehicles.top_speed(_auto(0.3)) < Vehicles.top_speed(_auto(1.0)), "un moteur abîmé plafonne plus bas")
+	# Les sièges.
+	var garee := _auto()
+	garee["yaw"] = PI / 2.0
+	ok(Vehicles.free_seat(garee) == 0, "le premier monte au volant")
+	garee["occ"][0] = 5
+	ok(Vehicles.free_seat(garee) == 1 and Vehicles.seat_of(garee, 5) == 0 and Vehicles.seat_of(garee, 6) == -1, "le suivant à côté")
+	for siege in [1, 2, 3]:
+		garee["occ"][siege] = 10 + siege
+	ok(Vehicles.free_seat(garee) == -1 and Vehicles.SIEGES.size() == 4, "quatre places, pas une de plus")
+	for siege in 4:
+		ok(Vehicles.covers(garee, Vehicles.seat_pos(garee, siege)), "chaque siège est dans la voiture")
+		ok(not Vehicles.covers(garee, Vehicles.exit_pos(garee, siege), 0.2) and Vehicles.distance(garee, Vehicles.exit_pos(garee, siege)) < 1.0, "on en descend à côté de sa portière")
+	ok(Vehicles.seat_pos(garee, 0).distance_to(Vehicles.seat_pos(garee, 1)) > 0.5, "deux sièges, deux places")
+	near(Vehicles.distance(garee, Vector3(Vehicles.LONG / 2.0 + 1.0, 0, 0)), 1.0, 0.01, "la distance se compte depuis la carrosserie, tournée comme elle")
+	# L'aiguille, en mots.
+	ok(Vehicles.gauge(0.0) == 0 and Vehicles.gauge(0.1) == 1 and Vehicles.gauge(Vehicles.RESERVOIR) == 4, "l'aiguille va du fond au plein")
+	for j in Vehicles.JAUGE.size():
+		ok(_mots_seuls(Vehicles.JAUGE[j]), "l'aiguille se lit en mots")
+	ok(_mots_seuls(Vehicles.describe(car)) and Vehicles.seat_prompt(car, 0).contains("[F]") and not Vehicles.seat_prompt(car, 2).contains("[F]"), "à bord : des mots ; seul le conducteur a le contact")
+	near(Vehicles.pour(Vehicles.RESERVOIR - 1.0, 2.0), 1.0, 0.001, "on ne verse pas plus que le réservoir ne prend")
+	ok(Vehicles.pour(0.0, 2.0) == 2.0 and Vehicles.pour(Vehicles.RESERVOIR, 2.0) == 0.0, "un bidon entier dans un réservoir vide, rien dans un plein")
+	return true
+
+
+func test_vehicles_start() -> bool:
+	var rng := _rng(4)
+	# La batterie d'abord.
+	var plate := _auto(1.0, 0.0)
+	var r := Vehicles.ignite(plate, 3.0, rng)
+	ok(not r["ok"] and not plate["marche"] and r["mot"].contains("batterie"), "batterie à plat : rien")
+	var cassee := _auto(0.05, 1.0)
+	r = Vehicles.ignite(cassee, 3.0, rng)
+	ok(not r["ok"] and float(cassee["batterie"]) < 1.0, "moteur mort : le démarreur tourne, et use la batterie")
+	var seche := _auto()
+	r = Vehicles.ignite(seche, 0.0, rng)
+	ok(not r["ok"] and r["mot"].contains("essence"), "pas d'essence : il ne prend pas")
+	# Une voiture en bon état démarre presque à tous les coups ; une fatiguée, pas toujours.
+	var bons := 0
+	var fatigues := 0
+	for i in 300:
+		bons += 1 if Vehicles.ignite(_auto(1.0, 1.0), 3.0, rng)["ok"] else 0
+		fatigues += 1 if Vehicles.ignite(_auto(0.3, 0.3), 3.0, rng)["ok"] else 0
+	ok(bons > 280 and fatigues < bons - 60 and fatigues > 30, "bon état : %d sur 300 ; fatiguée : %d" % [bons, fatigues])
+	# S'acharner sur le démarreur vide la batterie.
+	var acharne := _auto(0.05, 1.0)
+	var essais := 0
+	while Vehicles.ignite(acharne, 3.0, rng)["mot"].contains("démarreur") and essais < 200:
+		essais += 1
+	ok(essais > 10 and essais < 60 and float(acharne["batterie"]) < Vehicles.BATTERIE_MIN, "à force d'insister, plus de batterie (%d essais)" % essais)
+	# Les fils : affaire de savoir-faire.
+	ok(Vehicles.hotwire_chance(0.0) < 0.08 and Vehicles.hotwire_chance(1.0) > 0.5 and Vehicles.hotwire_chance(0.5) > Vehicles.hotwire_chance(0.1), "sans rien y connaître, presque aucune chance ; un mécanicien y arrive")
+	var novice := 0
+	var expert := 0
+	for i in 400:
+		novice += 1 if Vehicles.hotwire(_auto(), 0.0, rng)["ok"] else 0
+		expert += 1 if Vehicles.hotwire(_auto(), 1.0, rng)["ok"] else 0
+	ok(novice < 40 and expert > 200, "fils dénudés : %d réussites sur 400 pour un novice, %d pour qui sait" % [novice, expert])
+	var prise := _auto()
+	while not Vehicles.hotwire(prise, 1.0, rng)["ok"]:
+		pass
+	ok(prise["fils"] and not prise["marche"], "les fils trouvés, reste à démarrer")
+	ok(Skills.ORDRE.has("mecanique") and Skills.MOTS.has("mecanique") and Skills.GAIN.has("fils") and Skills.LIVRE_SAVOIR.get("mecanique", "") == "mecanique", "la mécanique est un savoir-faire, qu'un livre fait avancer")
+	return true
+
+
+func test_vehicles_crash() -> bool:
+	# Un frottement : rien. Un vrai choc : la tôle, puis les corps.
+	var car := _auto()
+	car["marche"] = true
+	car["v"] = 2.0
+	var r := Vehicles.crash(car, 2.0)
+	ok(float(r["etat"]) == 0.0 and float(r["blessure"]) == 0.0 and float(car["etat"]) == 1.0 and float(car["v"]) == 0.0, "toucher un mur au pas : elle s'arrête, sans mal")
+	r = Vehicles.crash(car, 5.0)
+	ok(float(r["etat"]) > 0.0 and float(r["blessure"]) == 0.0 and float(car["etat"]) < 1.0, "à petite vitesse : la tôle, pas les os")
+	var avant := float(car["etat"])
+	r = Vehicles.crash(car, Vehicles.V_MAX)
+	ok(float(r["blessure"]) > 20.0 and float(car["etat"]) < avant - 0.3, "à pleine vitesse : on est blessé (%.0f) et la voiture est bonne pour la casse" % float(r["blessure"]))
+	var chocs := 1
+	while car["marche"] and chocs < 10:
+		Vehicles.crash(car, Vehicles.V_MAX)
+		chocs += 1
+	ok(not car["marche"] and chocs <= 4 and float(car["etat"]) < Vehicles.PANNE, "deux ou trois chocs pareils, et le moteur ne tourne plus")
+	ok(not Vehicles.ignite(car, 3.0, _rng(2))["ok"], "… et ne repartira pas")
+	# Renverser un mort : il faut de l'élan, et la voiture en garde la trace.
+	var lente := _auto()
+	lente["marche"] = true
+	lente["v"] = 1.5
+	r = Vehicles.run_over(lente, 1.5)
+	ok(not r["passe"] and float(lente["v"]) == 0.0 and float(lente["etat"]) == 1.0, "au pas, un corps l'arrête")
+	var lancee := _auto()
+	lancee["marche"] = true
+	lancee["v"] = 12.0
+	r = Vehicles.run_over(lancee, 12.0)
+	ok(r["passe"] and float(r["degats"]) > 100.0 and float(lancee["v"]) < 12.0 and float(lancee["v"]) > 6.0 and float(lancee["etat"]) < 1.0, "lancée, elle le fauche, ralentit et s'abîme un peu")
+	var n := 1
+	while lancee["marche"] and n < 500:
+		lancee["v"] = 12.0
+		Vehicles.run_over(lancee, 12.0)
+		n += 1
+	ok(n > 40 and n < 120, "on ne traverse pas une horde : le moteur lâche après %d corps" % n)
+	ok(Body.death_text("choc") != Body.death_text("") and Body.death_text("choc") != "", "mourir d'un choc a ses mots")
+	return true
+
+
+# --- Armes à feu (sim/firearms.gd) ---
+
+func test_firearms_shot() -> bool:
+	ok(Firearms.is_gun("pistolet") and Firearms.is_gun("fusil") and not Firearms.is_gun("batte") and not Firearms.is_gun("balles") and not Firearms.is_gun("rien"), "pistolet et fusil sont des armes à feu")
+	ok(Items.is_weapon("pistolet") and Items.is_weapon("fusil"), "… qu'on tient comme une arme")
+	var p := Firearms.spec("pistolet")
+	var f := Firearms.spec("fusil")
+	ok(Items.TYPES.has(p["munition"]) and Items.TYPES.has(f["munition"]) and p["munition"] != f["munition"], "chacune a ses munitions")
+	ok(float(p["bruit"]) > 150.0 and float(f["bruit"]) > float(p["bruit"]) and float(p["bruit"]) > Locks.ALARME_BRUIT, "un coup de feu s'entend plus loin que tout le reste")
+	# Neuve trouvée par terre : vide.
+	ok(int(Items.new_state("pistolet", 0.0).get("charge", -1)) == 0, "une arme n'est pas chargée d'office")
+	var etat := Firearms.new_state("pistolet", 3)
+	var sure := p.duplicate()
+	sure["enraye"] = 0.0
+	var rng := _rng(8)
+	for i in 3:
+		ok(Firearms.pull(etat, sure, rng) == "tir", "un coup part")
+	ok(int(etat["charge"]) == 0 and float(etat["usure"]) > 0.0, "les munitions sont comptées, l'arme s'encrasse")
+	ok(Firearms.pull(etat, sure, rng) == "vide" and int(etat["charge"]) == 0, "vide : le chien claque")
+	# Recharger.
+	var r := Firearms.refill(etat, p, 0)
+	ok(int(r["pris"]) == 0 and float(r["secondes"]) == 0.0, "sans munitions, on ne recharge pas")
+	r = Firearms.refill(etat, p, 5)
+	ok(int(r["pris"]) == 5 and int(etat["charge"]) == 5 and float(r["secondes"]) > 1.0, "on charge ce qu'on a")
+	r = Firearms.refill(etat, p, 50)
+	ok(int(r["pris"]) == int(p["chargeur"]) - 5 and int(etat["charge"]) == int(p["chargeur"]), "… jamais plus que le chargeur")
+	r = Firearms.refill(etat, p, 50)
+	ok(int(r["pris"]) == 0 and float(r["secondes"]) == 0.0, "pleine : rien à faire")
+	var vide := Firearms.new_state("fusil", 0)
+	var un := Firearms.refill(Firearms.new_state("fusil", 1), f, 10)
+	var deux := Firearms.refill(vide, f, 10)
+	ok(int(deux["pris"]) == 2 and float(deux["secondes"]) > float(un["secondes"]) * 1.9, "un fusil se charge cartouche par cartouche")
+	ok(float(Firearms.refill(Firearms.new_state("pistolet", 0), p, 8, 1.0)["secondes"]) < float(Firearms.refill(Firearms.new_state("pistolet", 0), p, 8, 0.0)["secondes"]), "qui sait recharge plus vite")
+	# L'enrayement.
+	ok(Firearms.jam_chance(p, 0.0) > 0.0 and Firearms.jam_chance(p, 0.0) < 0.03, "une arme propre s'enraye rarement")
+	ok(Firearms.jam_chance(p, 1.0) > Firearms.jam_chance(p, 0.0) * 3.0 and Firearms.jam_chance(p, 1.0, 1.0) < Firearms.jam_chance(p, 1.0, 0.0), "encrassée, bien plus souvent ; moins entre de bonnes mains")
+	var capricieuse := p.duplicate()
+	capricieuse["enraye"] = 1.0
+	var e2 := Firearms.new_state("pistolet", 4)
+	ok(Firearms.pull(e2, capricieuse, rng) == "enraye" and e2["enraye"] and int(e2["charge"]) == 4, "enrayée : le coup ne part pas")
+	ok(Firearms.pull(e2, sure, rng) == "enraye", "… et ne partira pas tant qu'on ne l'a pas dégagée")
+	r = Firearms.refill(e2, p, 0)
+	ok(not e2.has("enraye") and int(e2["charge"]) == 3 and float(r["secondes"]) >= float(p["recharge"]), "la dégager prend du temps et coûte la munition coincée")
+	ok(Firearms.pull(e2, sure, rng) == "tir", "après quoi elle tire")
+	var jams := 0
+	var tirs := 0
+	var usee := Firearms.new_state("pistolet", 8)
+	for i in 4000:
+		usee["charge"] = 8
+		usee.erase("enraye")
+		usee["usure"] = 0.0
+		tirs += 1
+		jams += 1 if Firearms.pull(usee, p, rng) == "enraye" else 0
+	near(float(jams) / float(tirs), float(p["enraye"]), 0.008, "l'enrayement d'une arme propre suit sa fiche")
+	# L'étiquette : en mots, avec ce qu'on sait du chargeur.
+	ok(Items.label("pistolet", {"charge": 0, "usure": 0.0}, 0.0) != Items.label("pistolet", {"charge": 5, "usure": 0.0}, 0.0), "on voit si elle est chargée")
+	ok(Items.label("pistolet", {"charge": 5, "usure": 0.0, "enraye": true}, 0.0).contains("enray"), "… et si elle est enrayée")
+	ok(Skills.ORDRE.has("tir") and Skills.LIVRE_SAVOIR.get("tir", "") == "tir" and Body.death_text("balle") != "", "le tir est un savoir-faire ; une balle tue avec ses mots")
+	return true
+
+
+func test_firearms_aim() -> bool:
+	var p := Firearms.spec("pistolet")
+	var f := Firearms.spec("fusil")
+	var calme := Firearms.spread(p, {})
+	ok(calme > float(p["ecart"]), "une main qui n'a jamais tiré tremble")
+	ok(Firearms.spread(p, {"niveau": 1.0}) < calme * 0.6, "l'habitude resserre le tir")
+	ok(Firearms.spread(p, {"panique": 100.0}) > calme * 2.0, "la panique l'ouvre grand")
+	ok(Firearms.spread(p, {"fatigue": 100.0}) > calme * 1.4 and Firearms.spread(p, {"fatigue": 30.0}) == calme, "l'épuisement aussi, pas la simple lassitude")
+	ok(Firearms.spread(p, {"douleur": 1.0}) > calme * 1.5 and Firearms.spread(p, {"allure": 6.0}) > calme * 1.3, "la douleur, la course")
+	ok(Firearms.spread(p, {"accroupi": true}) < calme, "accroupi, on tient mieux")
+	# À dix mètres, calme et exercé, on touche ; paniqué et novice, guère.
+	var rng := _rng(13)
+	var cible := [{"id": 7, "pos": Vector3(0, 0, -10), "terre": false}]
+	var oeil := Vector3(0, 1.6, 0)
+	var vise := (Vector3(0, 1.2, -10) - oeil).normalized()
+	var sur := 0
+	var affole := 0
+	for i in 400:
+		for d: Vector3 in Firearms.directions(vise, p, Firearms.spread(p, {"niveau": 1.0}), rng):
+			sur += 1 if not Firearms.trace(oeil, d, cible, 45.0).is_empty() else 0
+		for d: Vector3 in Firearms.directions(vise, p, Firearms.spread(p, {"panique": 100.0, "fatigue": 100.0}), rng):
+			affole += 1 if not Firearms.trace(oeil, d, cible, 45.0).is_empty() else 0
+	ok(sur > 340 and affole < sur - 150 and affole > 3, "à dix mètres : %d touches sur 400 pour un tireur calme, %d pour un novice affolé" % [sur, affole])
+	# Où ça touche.
+	var tete: Dictionary = Firearms.trace(oeil, (Vector3(0, 1.75, -10) - oeil).normalized(), cible, 45.0)
+	var torse: Dictionary = Firearms.trace(oeil, (Vector3(0, 1.2, -10) - oeil).normalized(), cible, 45.0)
+	var jambes: Dictionary = Firearms.trace(oeil, (Vector3(0, 0.3, -10) - oeil).normalized(), cible, 45.0)
+	ok(tete.get("zone", "") == "tete" and torse.get("zone", "") == "torse" and jambes.get("zone", "") == "jambes", "tête, torse, jambes : selon la hauteur")
+	near(float(torse["dist"]), 10.0, 0.1, "la distance est celle du tir")
+	ok(Firearms.trace(oeil, (Vector3(0, 2.3, -10) - oeil).normalized(), cible, 45.0).is_empty() and Firearms.trace(oeil, (Vector3(0.8, 1.2, -10) - oeil).normalized(), cible, 45.0).is_empty(), "au-dessus ou à côté : manqué")
+	ok(Firearms.trace(oeil, -vise, cible, 45.0).is_empty() and Firearms.trace(oeil, vise, cible, 5.0).is_empty(), "ni dans le dos, ni hors de portée")
+	var deux := [{"id": 1, "pos": Vector3(0, 0, -20), "terre": false}, {"id": 2, "pos": Vector3(0, 0, -6), "terre": false}]
+	ok(int(Firearms.trace(oeil, Vector3(0, 0, -1), deux, 45.0)["id"]) == 2, "le premier sur la trajectoire prend la balle")
+	var couche := [{"id": 3, "pos": Vector3(0, 0, -4), "terre": true}]
+	ok(Firearms.trace(oeil, Vector3(0, 0, -1), couche, 45.0).is_empty() and Firearms.trace(oeil, (Vector3(0, 0.2, -4) - oeil).normalized(), couche, 45.0).get("zone", "") == "sol", "un mort à terre se vise à terre")
+	# Le fusil : une gerbe, terrible de près, perdue de loin.
+	var plombs := Firearms.directions(vise, f, 0.0, rng)
+	ok(plombs.size() == int(f["plombs"]) and Firearms.directions(vise, p, 0.0, rng).size() == 1, "une cartouche, plusieurs plombs ; une balle, une seule")
+	var pres := 0
+	var loin := 0
+	for i in 200:
+		for d: Vector3 in Firearms.directions(Vector3(0, -0.1, -1).normalized(), f, 0.01, rng):
+			pres += 1 if not Firearms.trace(oeil, d, [{"id": 1, "pos": Vector3(0, 0, -4), "terre": false}], float(f["portee"])).is_empty() else 0
+		for d: Vector3 in Firearms.directions((Vector3(0, 1.2, -25) - oeil).normalized(), f, 0.01, rng):
+			loin += 1 if not Firearms.trace(oeil, d, [{"id": 1, "pos": Vector3(0, 0, -25), "terre": false}], float(f["portee"])).is_empty() else 0
+	ok(pres > 1300 and loin < pres / 2, "à quatre mètres presque toute la gerbe porte (%d sur 1600), à vingt-cinq bien moins (%d)" % [pres, loin])
+	ok(Firearms.damage(f, 3.0) * float(f["plombs"]) > Firearms.damage(p, 3.0) * 2.0, "de près, le fusil fait bien plus de mal")
+	ok(Firearms.damage(p, 40.0) < Firearms.damage(p, 2.0) and Firearms.damage(p, 40.0) > Firearms.damage(p, 2.0) * 0.4, "une balle perd de sa force avec la distance, pas tout")
+	ok(Firearms.damage(p, 5.0) * Horde.HEAD >= 100.0, "une balle dans la tête couche un mort ordinaire")
+	return true
+
+
+func test_firearms_loot() -> bool:
+	var plan := Firearms.loot_plan(17)
+	var armes := 0
+	var police := 0
+	var caserne := 0
+	var maisons := {}
+	var total_maisons := 0
+	for b: Dictionary in Layout.buildings():
+		total_maisons += 1 if b["kind"] == "maison" else 0
+	for e: Dictionary in plan:
+		ok(Items.TYPES.has(e["type"]) and not (e["meubles"] as Array).is_empty(), "chaque arme a un meuble où être rangée")
+		var b := Layout.building(int(e["meubles"][0]) / 100)
+		ok(b["kind"] in ["police", "caserne", "maison"] and int(b["id"]) != Layout.PLAYER_HOME, "au poste de police, à la caserne, chez quelques habitants : nulle part ailleurs")
+		if Firearms.is_gun(e["type"]):
+			armes += 1
+			ok(e.has("etat") and int(e["etat"]["charge"]) <= int(Firearms.spec(e["type"])["chargeur"]), "une arme vient avec ce qu'il reste dans son chargeur")
+			police += 1 if b["kind"] == "police" else 0
+			caserne += 1 if b["kind"] == "caserne" else 0
+			if b["kind"] == "maison":
+				maisons[int(b["id"])] = true
+	ok(caserne >= 2 and police >= 2, "la caserne et les postes de police en ont (%d, %d)" % [caserne, police])
+	ok(maisons.size() >= 1 and maisons.size() < total_maisons / 5, "de rares maisons aussi (%d sur %d)" % [maisons.size(), total_maisons])
+	ok(armes < 40, "les armes restent rares (%d dans toute la vallée)" % armes)
+	ok(Firearms.loot_plan(17).size() == plan.size(), "même partie, mêmes armes")
+	ok(int(Items.TYPES["balles"]["q"]) <= 15 and int(Items.TYPES["cartouches"]["q"]) <= 10, "une boîte ne fait pas un arsenal")
+	return true
+
+
+func test_serrures_livres() -> bool:
+	# Chaque geste à découvrir est décrit dans un livre du jeu, pas à l'écran.
+	var bricolage: String = Recipes.LIVRES["bricolage"]["texte"]
+	ok(bricolage.contains("FERMÉE À CLÉ") and bricolage.contains("pied-de-biche"), "le livre de bricolage dit comment forcer une porte fermée à clé")
+	var meca: String = (Recipes.LIVRES["mecanique"]["texte"] as String).to_lower()
+	ok(meca.contains("fils") and meca.contains("batterie") and meca.contains("essence"), "le livre de mécanique parle des fils, de la batterie, de l'essence")
+	var tir: String = (Recipes.LIVRES["tir"]["texte"] as String).to_lower()
+	ok(tir.contains("enray") and tir.contains("recharg") and tir.contains("bruit"), "le livre de tir parle de l'enrayement, du rechargement, du bruit")
+	ok(Recipes.LIVRES_COURANTS.has("mecanique") and Recipes.LIVRES_COURANTS.has("tir"), "ces livres se trouvent")
 	return true

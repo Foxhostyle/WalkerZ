@@ -339,6 +339,8 @@ func press_right(pos: Vector2) -> void:
 			_menu.append({"label": "Boire une rasade", "action": "sip"})
 		if info.has("fume"):
 			_menu.append({"label": "Fumer", "action": "use"})
+		if info.has("feu") and Grid.striking(Net.inventory).get("uid", -1) == it["uid"]:
+			_menu.append({"label": "Dégager" if it["etat"].get("enraye", false) else "Recharger", "action": "reload"})
 		if Items.is_wearable(type):
 			var mettre := "Mettre"
 			if Items.is_bag(type):
@@ -382,6 +384,8 @@ func _run(action: String, it: Dictionary) -> void:
 			Net.request("read", [uid, true])   # lire prend du temps : l'hôte fait avancer les pages
 			if Net.world != null:
 				Net.world.sound("page")
+		"reload":
+			Net.request("reload")
 		"sip":
 			Net.request("sip", [uid])
 			if Net.world != null:
@@ -1514,6 +1518,8 @@ func savoir_lines() -> Dictionary:
 		var texte: String = mots[i]
 		if Skills.studied(savoir, id):
 			texte += " Ce que tu as lu ne demande qu'à servir."
+		elif id in ["mecanique", "tir"] and Skills.rank(Skills.level(savoir, id)) == 0:
+			continue    # ni capot ouvert ni arme tenue : rien à en dire, et l'encart n'a pas la place
 		mains.append([texte, Skills.rank(Skills.level(savoir, id)) > 0])
 	var tete := []
 	for ligne: String in Mood.summary(Net.status.get("corps", {}), Net.status.get("profil", {})):

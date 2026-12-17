@@ -73,6 +73,9 @@ func _ville(z: Dictionary) -> void:
 	for c: Dictionary in plan["clotures"]:
 		_cloture(g, c)
 	for o: Dictionary in plan["objets"]:
+		# Une voiture garée se conduit : world.gd la dessine à part, sur son volume.
+		if o["t"] == "voiture" and not o.get("epave", false) and not o.get("ambulance", false):
+			continue
 		_objet(g, o)
 	for b: Dictionary in Layout.buildings():
 		if b["zone"] == id:

@@ -232,12 +232,13 @@ const SIPHON_BRUIT := 4.0
 
 ## La voiture garée la plus proche dont on peut atteindre le réservoir : {cle, pos} ou {}.
 ## Les épaves ont brûlé : il n'y a rien à en tirer. Les voitures sont celles de Layout.vehicles.
-static func car_near(pos: Vector3, portee := SIPHON_PORTEE) -> Dictionary:
+## "ailleurs" : celles qui ont roulé, là où elles sont maintenant (numéro -> {type, size, pos}).
+static func car_near(pos: Vector3, portee := SIPHON_PORTEE, ailleurs: Dictionary = {}) -> Dictionary:
 	var best := {}
 	var dmin := portee
 	var autos: Dictionary = Layout.vehicles()
 	for key: int in autos:
-		var f: Dictionary = autos[key]
+		var f: Dictionary = ailleurs.get(key, autos[key])
 		if f["type"] == "epave" or absf((f["pos"] as Vector3).x - pos.x) > 8.0:
 			continue
 		var size: Vector3 = f["size"]

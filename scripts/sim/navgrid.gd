@@ -121,6 +121,14 @@ func move_furniture(key: int, size: Vector3, pos: Vector3, cout: float) -> void:
 	_meubles[key] = {"cells": cells, "cout": maxf(cout, 1.0), "bouge": true}
 
 
+## Un mobile vient se poser là, qu'il ait été déclaré ici ou non (une voiture arrivée d'une
+## autre zone) : il y devient un obstacle, au prix "cout" pour les morts.
+func place_mobile(key: int, size: Vector3, pos: Vector3, cout: float) -> void:
+	if not _meubles.has(key):
+		_meubles[key] = {"cells": [] as Array[Vector2i], "cout": 1.0, "bouge": false}
+	move_furniture(key, size, pos, cout)
+
+
 ## Un meuble mobile n'arrête plus personne (brisé par les morts).
 func remove_furniture(key: int) -> void:
 	if not _meubles.has(key):
