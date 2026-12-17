@@ -192,6 +192,9 @@ arreter_hote
 echo "=== 41. Les armes à feu : où l'on en trouve, tirer, le clic à vide, recharger, l'enrayement, la main qui tremble, le fusil ==="
 seul armes --sans-habitants
 
+echo "=== 42. Ce qui se croise : tirer endormi, porte à clé et barricadée, groupe emporté en marche, objet en vol sauvegardé, siphon et voiture partie, choc avec un passager ==="
+seul interactions --sans-habitants
+
 rm -f "${XDG_DATA_HOME:-$HOME/.local/share}/godot/app_userdata/Walker Z"/test*.sav
 rm -rf "$tmp"
 echo "=== Total des échecs : $total ==="

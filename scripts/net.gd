@@ -463,6 +463,8 @@ func _players(all_players: Dictionary) -> void:
 
 @rpc("any_peer", "call_remote", "unreliable_ordered")
 func _state(pos: Vector3, yaw: float, pitch: float, speed: float, crouch: bool) -> void:
+	if not pos.is_finite() or not is_finite(yaw) or not is_finite(pitch) or not is_finite(speed):
+		return    # une place qui n'en est pas une fausserait toutes les distances
 	states[multiplayer.get_remote_sender_id()] = {"pos": pos, "yaw": yaw, "pitch": pitch, "speed": speed, "crouch": crouch}
 
 
@@ -474,9 +476,51 @@ func _request(methode: String, args: Array) -> void:
 		return
 	var callable := Callable(server, methode)
 	# Le nombre et le genre des arguments viennent d'un autre joueur : on ne fait rien s'ils ne collent pas.
-	if args.size() != callable.get_argument_count() - 1:
+	if args.size() != callable.get_argument_count() - 1 or not args_fit(_types_of(methode), args):
 		return
 	callable.callv([multiplayer.get_remote_sender_id()] + args)
+
+
+var _genres: Dictionary = {}   # demande -> genres (TYPE_…) de ses arguments, après l'id du joueur
+
+## Les genres des arguments qu'attend cette demande, lus une fois dans server.gd.
+func _types_of(methode: String) -> Array:
+	if _genres.is_empty():
+		for m: Dictionary in (server.get_script() as Script).get_script_method_list():
+			if REQUESTS.has(m["name"]):
+				var genres := []
+				for a: Dictionary in (m["args"] as Array).slice(1):
+					genres.append(int(a["type"]))
+				_genres[m["name"]] = genres
+	return _genres.get(methode, [])
+
+
+## Vrai si ces arguments, venus d'un autre joueur, ont le genre attendu ("genres" : un TYPE_…
+## par argument ; TYPE_NIL : n'importe lequel). Un nombre vaut pour un autre nombre ; un nombre
+## ou un vecteur qui n'est pas fini (inf, nan) est refusé, comme un texte démesuré.
+static func args_fit(genres: Array, args: Array) -> bool:
+	if genres.size() != args.size():
+		return false
+	const NOMBRES := [TYPE_BOOL, TYPE_INT, TYPE_FLOAT]
+	for i in args.size():
+		var recu := typeof(args[i])
+		var voulu := int(genres[i])
+		if voulu != TYPE_NIL and recu != voulu and not (NOMBRES.has(voulu) and NOMBRES.has(recu)):
+			return false
+		match recu:
+			TYPE_FLOAT:
+				if not is_finite(args[i]):
+					return false
+			TYPE_VECTOR3:
+				if not (args[i] as Vector3).is_finite():
+					return false
+			TYPE_STRING:
+				if (args[i] as String).length() > 64:
+					return false
+			TYPE_ARRAY:
+				if (args[i] as Array).size() > 64:
+					return false
+	return true
 
 
 # --- Annonces reçues par les joueurs ---

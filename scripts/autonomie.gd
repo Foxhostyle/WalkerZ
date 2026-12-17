@@ -408,6 +408,11 @@ func _finish(peer: int, pdata: Dictionary, t: Dictionary) -> void:
 			srv.noise(t["pos"], float(Provisions.COUPE_BRUIT[t["outil"]]) * Traits.factor(pdata["profil"], "bruit"))
 			Net.notify(peer, "La souche est débitée : trois bûches.")
 		"siphon":
+			# La voiture est partie pendant ce temps (quelqu'un a démarré) : plus rien ne coule.
+			var auto := Provisions.car_near(t["pos"], Provisions.SIPHON_PORTEE, srv.cars_moved())
+			if auto.is_empty() or str(auto["cle"]) != str(t["cle"]):
+				Net.notify(peer, "Le tuyau se désamorce.")
+				return
 			var bidon := _fuel_can(inv)
 			if bidon.is_empty() or fuel_left(t["cle"]) <= 0:
 				return

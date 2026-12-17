@@ -4,6 +4,7 @@ extends RefCounted
 ## voitures) vient de layout.gd et towns.gd, et les collisions sont posées par world.gd.
 ## Une ville = un seul maillage par matière (Geo.poser), plus les arbres et les enseignes.
 
+const DecorMeubles := preload("res://scripts/decor_meubles.gd")
 const Layout := preload("res://scripts/layout.gd")
 const Physique := preload("res://scripts/sim/physique.gd")
 const Towns := preload("res://scripts/towns.gd")
@@ -490,6 +491,7 @@ func _meuble(g: Geo, f: Dictionary, b: Dictionary) -> void:
 			g.cylindre(sol + Vector3(s.x * 0.25, s.y * 0.6, 0), sol + Vector3(s.x * 0.25, s.y * 0.95, 0), 0.25, 10, "fer", Color(2.0, 2.0, 2.0))
 		_:
 			g.boite(s, xf, "bois_meuble", bois)
+	DecorMeubles.details(g, f["var"], sol, s, DecorMeubles.face(p, s, b))
 
 
 # --- Clôtures ---

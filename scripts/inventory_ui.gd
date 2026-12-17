@@ -1152,7 +1152,188 @@ func _draw_icon(type: String, r: Rect2, a: float) -> void:
 			draw_rect(_part(r, h, 0.15, 0.12, 0.65, 0.88), c)
 			draw_rect(_part(r, h, 0.15, 0.12, 0.65, 0.3), red)
 		_:
-			draw_rect(_part(r, h, 0.15, 0.2, 0.7, 0.8), c)
+			if not _draw_family(type, r, h, c, a):
+				draw_rect(_part(r, h, 0.15, 0.2, 0.7, 0.8), c)
+
+
+## Polygone donné en (u, v) de la tuile : u le long de l'objet, v en travers.
+func _poly(r: Rect2, h: bool, uv: Array, c: Color) -> void:
+	var pts := PackedVector2Array()
+	for i in range(0, uv.size(), 2):
+		pts.append(_pt(r, h, float(uv[i]), float(uv[i + 1])))
+	draw_colored_polygon(pts, c)
+
+
+func _rond(r: Rect2, h: bool, u: float, v: float, rayon: float, c: Color) -> void:
+	draw_circle(_pt(r, h, u, v), rayon * minf(r.size.x, r.size.y), c)
+
+
+## Les silhouettes par famille : une bouteille a un goulot, un outil un manche et une tête, un
+## vêtement des manches… Renvoie faux si le genre n'a pas de famille (un simple pavé le dessine).
+func _draw_family(type: String, r: Rect2, h: bool, c: Color, a: float) -> bool:
+	var bois := Color(0.56, 0.4, 0.22, a)
+	var fer := Color(0.62, 0.63, 0.66, a)
+	var noir := Color(0.1, 0.1, 0.11, a)
+	var white := Color(0.93, 0.93, 0.93, a)
+	match type:
+		"bouteille", "alcool", "filtre", "huile", "desinfectant", "reactif", "remede":
+			draw_rect(_part(r, h, 0.05, 0.27, 0.6, 0.73), c)
+			_poly(r, h, [0.6, 0.27, 0.74, 0.42, 0.74, 0.58, 0.6, 0.73], c.lightened(0.15))
+			draw_rect(_part(r, h, 0.74, 0.42, 0.88, 0.58), c.lightened(0.15))
+			draw_rect(_part(r, h, 0.88, 0.39, 0.97, 0.61), noir if type in ["alcool", "reactif", "huile"] else white)
+			if type in ["alcool", "desinfectant", "reactif", "huile"]:
+				draw_rect(_part(r, h, 0.2, 0.27, 0.45, 0.73), white)
+		"conserve_ouverte", "boite_vide", "soda", "bocal", "bocal_legumes":
+			draw_rect(_part(r, h, 0.12, 0.22, 0.78, 0.78), c)
+			if type in ["bocal", "bocal_legumes"]:
+				draw_rect(_part(r, h, 0.78, 0.2, 0.9, 0.8), Color(0.78, 0.6, 0.22, a))
+			elif type == "soda":
+				draw_rect(_part(r, h, 0.35, 0.22, 0.55, 0.78), white)
+			else:
+				draw_rect(_part(r, h, 0.7, 0.22, 0.78, 0.78), noir)
+		"marteau", "hache", "pelle", "pied_de_biche":
+			draw_rect(_part(r, h, 0.04, 0.45, 0.82, 0.55), c if type == "pied_de_biche" else bois)
+			match type:
+				"marteau":
+					draw_rect(_part(r, h, 0.76, 0.22, 0.95, 0.78), fer.darkened(0.4))
+				"hache":
+					_poly(r, h, [0.72, 0.55, 0.74, 0.12, 0.97, 0.05, 0.94, 0.55], fer.darkened(0.3))
+				"pelle":
+					_poly(r, h, [0.68, 0.2, 0.9, 0.2, 0.98, 0.5, 0.9, 0.8, 0.68, 0.8], fer.darkened(0.25))
+					draw_rect(_part(r, h, 0.0, 0.34, 0.07, 0.66), bois.darkened(0.3))
+				_:
+					_poly(r, h, [0.8, 0.45, 0.93, 0.45, 0.97, 0.75, 0.9, 0.78, 0.88, 0.55, 0.8, 0.55], c)
+		"couteau", "scie", "lance_couteau":
+			draw_rect(_part(r, h, 0.04, 0.4, 0.34 if type != "lance_couteau" else 0.7, 0.6), noir if type == "couteau" else bois)
+			if type == "scie":
+				_poly(r, h, [0.3, 0.2, 0.97, 0.36, 0.97, 0.62, 0.3, 0.8], fer)
+			else:
+				var u0 := 0.34 if type == "couteau" else 0.7
+				_poly(r, h, [u0, 0.36, 0.86, 0.36, 0.98, 0.56, u0, 0.64], fer)
+		"baton", "lance", "canne", "torche", "batte_cloutee":
+			draw_rect(_part(r, h, 0.03, 0.46, 0.97, 0.54), c)
+			if type == "lance":
+				_poly(r, h, [0.86, 0.42, 0.99, 0.5, 0.86, 0.58], Color(0.85, 0.75, 0.55, a))
+			elif type == "torche":
+				draw_rect(_part(r, h, 0.74, 0.34, 0.97, 0.66), noir)
+			elif type == "batte_cloutee":
+				_poly(r, h, [0.4, 0.44, 0.97, 0.32, 0.97, 0.68, 0.4, 0.56], c)
+				for u: float in [0.62, 0.74, 0.86]:
+					draw_rect(_part(r, h, u, 0.2, u + 0.03, 0.8), fer)
+			elif type == "canne":
+				_rond(r, h, 0.16, 0.6, 0.09, fer.darkened(0.4))
+		"planche":
+			draw_rect(_part(r, h, 0.03, 0.3, 0.97, 0.7), c)
+			draw_rect(_part(r, h, 0.08, 0.44, 0.92, 0.47), c.darkened(0.2))
+		"fusil":
+			_poly(r, h, [0.03, 0.3, 0.3, 0.42, 0.42, 0.42, 0.42, 0.6, 0.3, 0.62, 0.03, 0.72], Color(0.4, 0.24, 0.12, a))
+			draw_rect(_part(r, h, 0.4, 0.42, 0.98, 0.52), noir.lightened(0.12))
+			draw_rect(_part(r, h, 0.4, 0.52, 0.68, 0.6), Color(0.4, 0.24, 0.12, a))
+		"pistolet":
+			draw_rect(_part(r, h, 0.12, 0.25, 0.9, 0.5), noir.lightened(0.15))
+			_poly(r, h, [0.14, 0.5, 0.4, 0.5, 0.32, 0.9, 0.08, 0.9], Color(0.3, 0.2, 0.12, a))
+		"lampe":
+			draw_rect(_part(r, h, 0.06, 0.38, 0.66, 0.62), noir.lightened(0.15))
+			_poly(r, h, [0.66, 0.38, 0.8, 0.26, 0.94, 0.26, 0.94, 0.74, 0.8, 0.74, 0.66, 0.62], noir.lightened(0.15))
+			draw_rect(_part(r, h, 0.9, 0.28, 0.96, 0.72), Color(1.0, 0.95, 0.7, a))
+		"veste", "pull", "blouson_cuir", "impermeable":
+			_poly(r, false, [0.1, 0.3, 0.72, 0.3, 0.9, 0.08, 1.0, 0.24, 0.8, 0.42, 0.8, 0.58, 1.0, 0.76, 0.9, 0.92, 0.72, 0.7, 0.1, 0.7], c.lightened(0.12))
+			draw_rect(_part(r, false, 0.1, 0.485, 0.8, 0.515), c.darkened(0.3) if type != "pull" else c.lightened(0.12))
+		"jean_epais":
+			_poly(r, false, [0.05, 0.22, 0.95, 0.22, 0.95, 0.78, 0.05, 0.78, 0.05, 0.54, 0.7, 0.5, 0.05, 0.46], c.lightened(0.15))
+		"bottes":
+			for v: float in [0.08, 0.54]:
+				_poly(r, false, [0.05, v, 0.9, v, 0.9, v + 0.2, 0.3, v + 0.22, 0.28, v + 0.38, 0.05, v + 0.38], c.lightened(0.15))
+		"bonnet", "casque":
+			_rond(r, h, 0.5, 0.5, 0.36, c.lightened(0.1))
+			draw_rect(_part(r, false, 0.14, 0.12, 0.32, 0.88) if type == "bonnet" else _part(r, false, 0.34, 0.5, 0.56, 0.9), c.lightened(0.3) if type == "bonnet" else noir)
+		"lunettes":
+			for v: float in [0.3, 0.7]:
+				draw_arc(_pt(r, false, 0.5, v), 0.16 * minf(r.size.x, r.size.y), 0.0, TAU, 14, white, 1.5)
+		"gants":
+			for v: float in [0.1, 0.55]:
+				draw_rect(_part(r, false, 0.12, v, 0.85, v + 0.34), c)
+				draw_rect(_part(r, false, 0.12, v, 0.3, v + 0.34), c.darkened(0.3))
+		"pomme", "tomate", "chou", "pomme_de_terre", "pdt_cuite":
+			_rond(r, h, 0.5, 0.5, 0.33 if type != "chou" else 0.4, c.lightened(0.08))
+			if type in ["pomme", "tomate"]:
+				draw_rect(_part(r, false, 0.82, 0.46, 0.95, 0.54), Color(0.25, 0.45, 0.18, a))
+		"baies", "noisettes", "chataignes", "chataignes_grillees", "haricots", "charbon", "legumes":
+			for p: Vector2 in [Vector2(0.3, 0.35), Vector2(0.6, 0.3), Vector2(0.45, 0.6), Vector2(0.72, 0.62), Vector2(0.25, 0.7)]:
+				_rond(r, h, p.x, p.y, 0.14, c.lightened(0.18))
+		"cepe", "amanite":
+			draw_rect(_part(r, false, 0.1, 0.4, 0.55, 0.6), white.darkened(0.1))
+			_poly(r, false, [0.5, 0.1, 0.78, 0.2, 0.9, 0.5, 0.78, 0.8, 0.5, 0.9], c.lightened(0.1))
+		"carotte":
+			_poly(r, h, [0.05, 0.5, 0.75, 0.34, 0.75, 0.66], c)
+			draw_rect(_part(r, h, 0.75, 0.42, 0.97, 0.58), Color(0.25, 0.45, 0.18, a))
+		"cle":
+			draw_arc(_pt(r, h, 0.28, 0.5), 0.16 * minf(r.size.x, r.size.y), 0.0, TAU, 12, c, 2.0)
+			draw_rect(_part(r, h, 0.42, 0.46, 0.92, 0.54), c)
+			draw_rect(_part(r, h, 0.74, 0.54, 0.8, 0.7), c)
+			draw_rect(_part(r, h, 0.86, 0.54, 0.92, 0.66), c)
+		"livre", "notes":
+			draw_rect(_part(r, h, 0.12, 0.15, 0.88, 0.85), c)
+			if type == "livre":
+				draw_rect(_part(r, h, 0.12, 0.15, 0.88, 0.24), c.darkened(0.3))
+				draw_rect(_part(r, h, 0.55, 0.4, 0.75, 0.7), Color(0.78, 0.6, 0.22, a))
+			else:
+				for u: float in [0.3, 0.45, 0.6, 0.75]:
+					draw_rect(_part(r, false, u, 0.25, u + 0.04, 0.75), Color(0.2, 0.2, 0.3, a))
+		"corde", "tuyau", "fil_fer", "ruban", "collet":
+			draw_arc(r.get_center(), 0.3 * minf(r.size.x, r.size.y), 0.0, TAU, 20, c.lightened(0.15), 1.5 if type in ["fil_fer", "collet"] else 5.0)
+		"viande", "viande_cuite", "viande_salee", "viande_sechee":
+			_poly(r, h, [0.12, 0.4, 0.35, 0.2, 0.7, 0.22, 0.9, 0.45, 0.8, 0.75, 0.4, 0.82, 0.15, 0.65], c.lightened(0.1))
+			_rond(r, h, 0.6, 0.48, 0.07, white)
+		"poisson", "poisson_cuit", "poisson_fume":
+			_poly(r, h, [0.22, 0.5, 0.4, 0.3, 0.75, 0.3, 0.95, 0.5, 0.75, 0.7, 0.4, 0.7], c.lightened(0.12))
+			_poly(r, h, [0.24, 0.5, 0.04, 0.25, 0.04, 0.75], c.darkened(0.1))
+		"seau", "casserole", "casserole_eau", "soupe", "ragout", "riz_cuit":
+			_poly(r, false, [0.12, 0.22, 0.7, 0.14, 0.7, 0.72 if type != "seau" else 0.86, 0.12, 0.64 if type != "seau" else 0.78], Color(0.4, 0.4, 0.42, a) if type != "seau" else c)
+			if type != "seau":
+				draw_rect(_part(r, false, 0.56, 0.72, 0.64, 1.0), noir)
+				draw_rect(_part(r, false, 0.7, 0.14, 0.78, 0.72), c)
+		"essence", "bidon", "jerrican", "jerrican_eau":
+			draw_rect(_part(r, false, 0.08, 0.18, 0.74, 0.82), c)
+			draw_rect(_part(r, false, 0.74, 0.22, 0.9, 0.3), c)
+			draw_rect(_part(r, false, 0.84, 0.22, 0.92, 0.6), c)
+			draw_rect(_part(r, false, 0.74, 0.52, 0.9, 0.6), c)
+			draw_rect(_part(r, false, 0.74, 0.7, 0.86, 0.82), noir)
+		"radio":
+			draw_rect(_part(r, h, 0.1, 0.25, 0.9, 0.8), c.lightened(0.12))
+			_rond(r, h, 0.32, 0.52, 0.16, noir)
+			draw_rect(_part(r, h, 0.55, 0.34, 0.82, 0.46), white.darkened(0.15))
+		"montre":
+			draw_rect(_part(r, h, 0.05, 0.42, 0.95, 0.58), Color(0.3, 0.2, 0.12, a))
+			_rond(r, h, 0.5, 0.5, 0.22, c)
+			_rond(r, h, 0.5, 0.5, 0.15, white)
+		"pain":
+			_poly(r, h, [0.08, 0.5, 0.2, 0.3, 0.8, 0.3, 0.92, 0.5, 0.8, 0.7, 0.2, 0.7], c)
+			for u: float in [0.32, 0.5, 0.68]:
+				draw_rect(_part(r, h, u, 0.36, u + 0.04, 0.64), c.lightened(0.4))
+		"groupe":
+			# Un moteur noir et son réservoir dans un cadre de tubes.
+			draw_rect(_part(r, true, 0.12, 0.3, 0.88, 0.86), c, false, 3.0)
+			draw_rect(_part(r, true, 0.22, 0.42, 0.56, 0.8), noir)
+			draw_rect(_part(r, true, 0.6, 0.5, 0.8, 0.8), fer)
+			draw_rect(_part(r, true, 0.28, 0.34, 0.5, 0.42), Color(0.7, 0.12, 0.1, a))
+		"alarme":
+			# Trois boîtes pendues à une ficelle.
+			draw_rect(_part(r, true, 0.06, 0.32, 0.94, 0.36), Color(0.72, 0.63, 0.42, a))
+			for i in 3:
+				draw_rect(_part(r, true, 0.16 + 0.26 * float(i), 0.36, 0.32 + 0.26 * float(i), 0.82), fer.darkened(0.12 * float(i)))
+		"bache", "tissu":
+			# Plié en quatre : un pli au milieu, un coin rabattu.
+			draw_rect(_part(r, true, 0.14, 0.34, 0.86, 0.8), c)
+			draw_rect(_part(r, true, 0.14, 0.55, 0.86, 0.59), c.darkened(0.35))
+			_poly(r, true, [0.66, 0.34, 0.86, 0.34, 0.86, 0.5], c.lightened(0.3))
+		"centrifugeuse":
+			draw_rect(_part(r, true, 0.16, 0.4, 0.84, 0.86), c)
+			draw_rect(_part(r, true, 0.22, 0.3, 0.78, 0.42), noir)
+			_rond(r, true, 0.7, 0.68, 0.05, Color(0.2, 0.8, 0.3, a))
+		_:
+			return false
+	return true
 
 
 ## Point de la tuile : u le long de l'objet (0 = bas ou gauche), v en travers.

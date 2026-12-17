@@ -598,48 +598,7 @@ static func wear(type: String, etat: Dictionary, qualite := 1.0) -> bool:
 	return float(etat["usure"]) >= 1.0
 
 
-## Modèle 3D de l'objet. Les objets longs sont créés debout, la poignée en bas.
-static func make_mesh(type: String) -> MeshInstance3D:
-	var info: Dictionary = TYPES[type]
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = info["couleur"]
-	mat.roughness = 0.8
-	if info.has("foret"):
-		return (load("res://scripts/forest_view.gd") as Script).item_mesh(type, info)
-	var visual := MeshInstance3D.new()
-	var taille: Vector3 = info["taille"]
-	if type == "batte" or type == "batte_cloutee":
-		var bat := CylinderMesh.new()
-		bat.height = 0.85
-		bat.top_radius = 0.036
-		bat.bottom_radius = 0.017
-		bat.radial_segments = 12
-		bat.material = mat
-		visual.mesh = bat
-	elif type in ["baton", "lance", "lance_couteau", "torche"]:
-		var tige := CylinderMesh.new()
-		tige.height = taille.z
-		tige.top_radius = 0.008 if type == "lance" else 0.02
-		tige.bottom_radius = 0.02
-		tige.radial_segments = 8
-		tige.material = mat
-		visual.mesh = tige
-	elif info.has("allonge"):
-		var box := BoxMesh.new()
-		box.size = Vector3(taille.x, taille.z, taille.y)   # debout : la longueur vers le haut
-		box.material = mat
-		visual.mesh = box
-	elif type in ["eau", "bouteille", "alcool", "soda", "conserve", "conserve_ouverte", "boite_vide", "desinfectant", "reactif", "remede", "seau", "casserole", "casserole_eau", "soupe", "ragout", "riz_cuit"]:
-		var cyl := CylinderMesh.new()
-		cyl.height = taille.y
-		cyl.top_radius = taille.x * (0.3 if type in ["eau", "bouteille", "alcool"] else 0.5)
-		cyl.bottom_radius = taille.x * 0.5
-		cyl.radial_segments = 12
-		cyl.material = mat
-		visual.mesh = cyl
-	else:
-		var box := BoxMesh.new()
-		box.size = taille
-		box.material = mat
-		visual.mesh = box
-	return visual
+## Modèle 3D de l'objet (scripts/decor_objets.gd : un maillage par genre, partagé). Les objets
+## longs sont créés debout, la poignée en bas. "en_main" : tourné pour être tenu.
+static func make_mesh(type: String, en_main := false) -> MeshInstance3D:
+	return (load("res://scripts/decor_objets.gd") as Script).creer(type, TYPES[type], en_main)

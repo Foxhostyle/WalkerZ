@@ -119,6 +119,7 @@ var _crafts: Array = []
 var _death_text := ""
 var _notices: Array = []
 var _attaques := 0
+var _climbs := 0
 
 
 func _ready() -> void:
@@ -129,6 +130,7 @@ func _ready() -> void:
 	Net.crafted.connect(func(ok: bool, rid: String) -> void: _crafts.append([ok, rid]))
 	Net.died.connect(func(text: String) -> void: _death_text = text)
 	Net.notice.connect(func(text: String) -> void: _notices.append(text))
+	Net.climbed.connect(func(_to: Vector3, _seconds: float) -> void: _climbs += 1)
 	Net.player_event.connect(func(_peer: int, what: String) -> void:
 		if what == "attaque":
 			_attaques += 1)
@@ -236,10 +238,18 @@ func _ready() -> void:
 			await _voiture_suite()
 		"armes":
 			await _armes()
+		"interactions":
+			await _interactions()
 		"vue-chute":
 			await _vue_chute()
 		"vue-barrage":
 			await _vue_barrage()
+		"vue-objets":
+			await _vues().vue_objets()
+		"vue-equipements":
+			await _vues().vue_equipements()
+		"vue-scenes":
+			await _vues().vue_scenes()
 		_:
 			_check("scenario connu", false)
 	print("TEST termine : %d echec(s)" % _failed)
@@ -547,6 +557,10 @@ func _mort() -> void:
 	_goto(Vector3(3.0, 0.2, 4.0))
 	await _wait(0.3)
 	var moi: Dictionary = server.players[Net.my_name]
+	# « Sans morsure » : l'ancien corps, relevé tout près, a pu mordre ou griffer avant d'être abattu
+	# (une fois sur quelques dizaines) ; on efface ce qu'il aurait laissé, sinon ce corps-ci se relève.
+	(moi["corps"]["expo"] as Array).clear()
+	moi["corps"]["infection"] = -1.0
 	Wounds.add(moi["corps"], "cou", "laceration", 1.0, moi["profil"])
 	moi["hp"] = 0.4
 	server.time_factor = 240.0
@@ -994,6 +1008,8 @@ func _reseau() -> void:
 	_check("on n'est pas l'hote", Net.server == null)
 	_check("l'heure est recue (%s)" % Clock.text(Net.time), Net.time > 0.0 and Net.phase == "normal")
 	_check("les portes sont recues", Net.doors.size() == Layout.doors().size())
+	# Les habitants proches arrivent un instant après le reste : sur une machine chargée, on attend un peu.
+	await _jusqua(func() -> bool: return Net.actors.size() >= 1, 6.0)
 	_check("des habitants sont recus", Net.actors.size() >= 1)
 	var home := Layout.building(Layout.PLAYER_HOME)
 	var seuil := Layout.doorstep(home, -1.2)
@@ -1039,6 +1055,26 @@ func _reseau() -> void:
 	Net.request("craft", [[eau], "tourner"])
 	await _wait(0.6)
 	_check("un geste sans recette est refuse proprement", _crafts.size() >= 1 and _crafts[-1][0] == false)
+	# Des demandes mal formées (un autre programme, une version différente) : l'hôte les écarte
+	# sans rien faire ni rien écrire dans son journal (le lanceur vérifie qu'il n'a aucune erreur).
+	ouverte = Net.doors[Layout.PLAYER_HOME]["open"]
+	Net.request("toggle_door", ["la porte"])
+	Net.request("toggle_door", [{"id": Layout.PLAYER_HOME}])
+	Net.request("craft", [[{"uid": eau}, "x", null], "tourner"])
+	Net.request("craft", ["pas une liste", "tourner"])
+	Net.request("put_on", [0, Vector3(NAN, 0.0, INF)])
+	Net.request("car_drive", [NAN, INF, false])
+	Net.request("move_item", [eau, "poche", "zero", 0, false, -1, 0])
+	Net.request("read", [eau, "oui"])
+	Net.request("save")
+	Net.request("_kill", [1, {}])
+	await _wait(0.6)
+	_check("des demandes mal formees ne font rien", Net.doors[Layout.PLAYER_HOME]["open"] == ouverte and not _item("eau").is_empty())
+	Net.request("sleep", [true])
+	await _wait(0.6)
+	_check("l'hote repond toujours ensuite", Net.status.get("dort", false) == true)
+	Net.request("sleep", [false])
+	await _wait(0.4)
 
 
 # --- Blessures et soins ---
@@ -4749,7 +4785,10 @@ func _finitions() -> void:
 		for key: int in Layout.vehicles():
 			if key != fermee and Layout.vehicles()[key]["type"] == "voiture" and Containers.car_locked("voiture", key, server.graine):
 				autre = key
-				break
+				# Sans alarme, pour juger le bruit du levier seul (une voiture sur quelques-unes en a
+				# une, selon la partie : elle hurlerait au moment où la serrure cède).
+				if not Vehicles.has_alarm(key, server.graine):
+					break
 		_check("une seconde voiture fermee", autre >= 0)
 		if autre >= 0:
 			var auto2: Dictionary = Layout.vehicles()[autre]
@@ -6185,6 +6224,22 @@ func _tirer(attente := 0.75) -> void:
 	await _wait(attente)
 
 
+## Presse la détente pour un coup qui doit partir : une arme, même neuve et bien tenue,
+## s'enraye de loin en loin (Firearms.jam_chance) ; si le sort en décide ici, on la dégage sans
+## perdre de munition et l'on recommence. L'enrayement, lui, est vérifié à part.
+func _tirer_net(attente := 0.75) -> void:
+	for essai in 4:
+		var etat: Dictionary = _arme_tenue().get("etat", {})
+		var avait: bool = etat.get("enraye", false)
+		Net.request_attack()
+		await _wait(attente)
+		if avait or not etat.get("enraye", false):
+			return
+		etat.erase("enraye")
+		_events.erase("clic")
+		print("TEST (enrayement tire au sort : on recommence le coup)")
+
+
 ## L'arme tenue, telle que l'hôte la connaît.
 func _arme_tenue() -> Dictionary:
 	return Grid.striking(Net.server.players[Net.my_name]["items"])
@@ -6234,7 +6289,7 @@ func _armes() -> void:
 	await _aim(ici + Vector3(5.0, 1.68, 0.0))
 	_events.clear()
 	_attaques = 0
-	await _tirer()
+	await _tirer_net()
 	_check("le coup part", _events.has("tir") and _attaques == 1)
 	_check("une balle de moins", int(_arme_tenue()["etat"]["charge"]) == 2)
 	_check("une balle dans la tete couche le mort", cible["mode"] == "dead")
@@ -6248,8 +6303,8 @@ func _armes() -> void:
 	_check("tirer apprend a tirer", float(server._skills(pdata)["xp"]["tir"]) > 100000.0)
 	# Vider le chargeur : le clic.
 	await _aim(ici + Vector3(5.0, 8.0, 0.0))
-	await _tirer()
-	await _tirer()
+	await _tirer_net()
+	await _tirer_net()
 	_check("le chargeur est vide", int(_arme_tenue()["etat"]["charge"]) == 0)
 	_events.clear()
 	await _tirer()
@@ -6265,7 +6320,7 @@ func _armes() -> void:
 	await _wait(0.4)
 	_check("pendant qu'on recharge, on ne tire pas", not _events.has("tir") and int(_arme_tenue()["etat"]["charge"]) == 8)
 	await _wait(2.0)
-	await _tirer()
+	await _tirer_net()
 	_check("apres, si", _events.has("tir") and int(_arme_tenue()["etat"]["charge"]) == 7)
 	_me().throw_held()
 	await _wait(2.2)
@@ -6284,7 +6339,7 @@ func _armes() -> void:
 	_check("le meme geste la degage, et la munition coincee est perdue", not _arme_tenue()["etat"].has("enraye") and int(_arme_tenue()["etat"]["charge"]) == 7 and _noticed("dégages"))
 	await _wait(2.2)
 	_events.clear()
-	await _tirer()
+	await _tirer_net()
 	_check("elle tire de nouveau", _events.has("tir"))
 
 	# La main qui tremble : calme et exercé, on touche à quinze mètres ; novice et affolé, guère.
@@ -6338,14 +6393,14 @@ func _armes() -> void:
 		n_gros.set_physics_process(false)
 	await _aim(ici + Vector3(4.0, 1.15, 0.0))
 	_events.clear()
-	await _tirer(1.0)
+	await _tirer_net(1.0)
 	_check("a quatre metres, la gerbe couche un mort solide (%s, %.0f)" % [gros["mode"], float(gros["hp"])], _events.has("tir") and (gros["mode"] in ["dead", "down"] or float(gros["hp"]) < 60.0))
 	_check("une cartouche de moins", int(_arme_tenue()["etat"]["charge"]) == 1)
 	if n_gros != null and not n_gros.is_dead():
 		n_gros.set_physics_process(true)
 		n_gros.hurt(9999.0, ici, 0.0, moi, "tete")
 	await _aim(ici + Vector3(4.0, 8.0, 0.0))
-	await _tirer(1.0)
+	await _tirer_net(1.0)
 	_events.clear()
 	await _tirer(1.0)
 	_check("deux coups, pas trois", int(_arme_tenue()["etat"]["charge"]) == 0 and _events.has("clic") and not _events.has("tir"))
@@ -6355,3 +6410,237 @@ func _armes() -> void:
 	_check("les balles du pistolet ne vont pas dans le fusil", Items.quantity("balles", _item("balles")["etat"]) == 3)
 	server.save()
 	await _wait(0.3)
+
+
+# --- Ce qui se croise entre deux systèmes ---
+
+## Une maison contre laquelle lancer une voiture, d'une place d'où rien ne gêne l'élan :
+## {mur (le bâtiment), elan (où poser la voiture), vers (direction du mur)}, ou {}.
+func _mur_devant() -> Dictionary:
+	for b: Dictionary in Layout.buildings():
+		if b["kind"] != "maison" or int(b["id"]) == Layout.PLAYER_HOME or b["zone"] != Layout.building(Layout.PLAYER_HOME)["zone"]:
+			continue
+		var bc: Vector3 = b["c"]
+		for d: Vector3 in [Vector3(0, 0, 1), Vector3(0, 0, -1), Vector3(1, 0, 0), Vector3(-1, 0, 0)]:
+			var demi: float = (float(b["w"]) if d.x != 0.0 else float(b["d"])) / 2.0
+			var place := Vector3(bc.x, 0.0, bc.z) + d * (demi + 13.0)
+			var travers := d.cross(Vector3.UP)
+			var libre := true
+			for ecart: float in [-1.1, 0.0, 1.1]:
+				for haut: float in [0.35, 1.0]:
+					var a := place + travers * ecart + Vector3(0, haut, 0)
+					if not Net.world.line_clear(a + d * 2.3, a - d * 12.0) or Net.world.line_clear(a, a - d * 15.0):
+						libre = false
+			if libre:
+				return {"mur": b, "elan": place, "vers": -d}
+	return {}
+
+
+## Les croisements que les scénarios d'un seul système ne voient pas : presser la détente en
+## dormant, défoncer une porte à la fois fermée à clé et barricadée, ramasser un groupe
+## électrogène qui tourne, sauvegarder pendant qu'un objet lancé vole encore, siphonner une
+## voiture qui s'en va, sauvegarder assis dans une voiture, et le choc qui tue le conducteur
+## à côté d'un passager.
+func _interactions() -> void:
+	if not _host_only():
+		return
+	var server: Node = Net.server
+	var moi := Net.my_id()
+	var pdata: Dictionary = server.players[Net.my_name]
+	var home := Layout.building(Layout.PLAYER_HOME)
+	_goto(Vector3((home["c"] as Vector3).x, 0.2, 0.0))
+	await _wait(0.3)
+
+	# Endormi, on ne tire pas.
+	_donner("pistolet", {"charge": 3})
+	await _wait(0.3)
+	await _prendre_en_main("pistolet")
+	pdata["dort"] = true
+	_events.clear()
+	Net.request_attack()
+	await _wait(0.5)
+	_check("endormi, on ne presse pas la detente", not _events.has("tir") and int(_arme_tenue()["etat"]["charge"]) == 3)
+	pdata["dort"] = false
+	server._send_status(moi)
+	_check("le pistolet range", await _ranger("pistolet"))
+
+	# Une porte fermée à clé ET barricadée : les coups font d'abord sauter les planches.
+	var voisine := -1
+	for b: Dictionary in Layout.buildings():
+		if b["kind"] == "maison" and int(b["id"]) != Layout.PLAYER_HOME and b["zone"] == home["zone"]:
+			voisine = int(b["id"])
+			break
+	var porte: Dictionary = server.doors[voisine]
+	porte.merge({"open": false, "verrou": true, "planches": 2, "arrache": 2, "hp": server.DOOR_HP}, true)
+	server._hit_door(moi, pdata, voisine, {"degats": 30.0})
+	_check("porte fermee a cle et barricadee : le premier coup ne touche pas au battant", float(porte["hp"]) == server.DOOR_HP and not porte["open"])
+	for i in 60:
+		if int(porte["planches"]) < 2:
+			break
+		server._hit_door(moi, pdata, voisine, {"degats": 30.0})
+	_check("une planche saute sous les coups ; ses clous deja arraches ne comptent pas pour la suivante", int(porte["planches"]) == 1 and int(porte.get("arrache", 0)) == 0 and float(porte["hp"]) == server.DOOR_HP)
+	for i in 60:
+		if int(porte["planches"]) == 0:
+			break
+		server._hit_door(moi, pdata, voisine, {"degats": 30.0})
+	server._hit_door(moi, pdata, voisine, {"degats": 30.0})
+	_check("les planches tombees, c'est la porte qui encaisse", int(porte["planches"]) == 0 and float(porte["hp"]) < server.DOOR_HP)
+	porte.merge({"hp": server.DOOR_HP}, true)
+	porte.erase("verrou")
+	Net.broadcast_door(voisine, porte)
+	pdata["corps"]["plaies"] = []
+	pdata["hp"] = 100.0
+
+	# Un groupe électrogène qui tourne, ramassé : il cale, et la maison n'a plus son courant.
+	var seuil := Layout.doorstep(home, 2.0)
+	var etat_groupe: Dictionary = Power.repair(Items.new_state("groupe", server.time))
+	etat_groupe["q"] = 2.0
+	etat_groupe["marche"] = true
+	var gid: int = server.next_id
+	server.next_id += 1
+	server._add_world_item(gid, "groupe", Vector3(seuil.x, float(Items.TYPES["groupe"]["taille"].y) / 2.0, seuil.z), etat_groupe)
+	server.autonomie._survey()
+	_check("le groupe pose devant la maison l'alimente", (server.flags.get("alimentes", []) as Array).has(Layout.PLAYER_HOME))
+	_goto(Vector3(seuil.x + 0.9, 0.2, seuil.z))
+	await _wait(0.4)
+	Net.request_pickup(gid)
+	await _wait(0.5)
+	var porte_groupe := _item("groupe")
+	_check("on l'emporte", not porte_groupe.is_empty() and not server.items.has(gid))
+	_check("ramasse en marche, il a cale", not porte_groupe.is_empty() and not porte_groupe["etat"].get("marche", false))
+	_check("la maison n'a plus son courant", not (server.flags.get("alimentes", []) as Array).has(Layout.PLAYER_HOME))
+	if not porte_groupe.is_empty():
+		Net.request_drop(int(porte_groupe["uid"]))
+		await _wait(0.4)
+
+	# Un objet lancé vole encore quand la partie se sauvegarde : il n'est pas perdu.
+	_donner("conserve")
+	await _wait(0.3)
+	await _prendre_en_main("conserve")
+	var lance := int(_item("conserve").get("uid", -1))
+	await _aim(_me().global_position + Vector3(0.0, 4.0, 8.0))
+	await _wait(0.3)
+	Net.request("throw_item", [lance])
+	await get_tree().physics_frame
+	_check("lance : il n'est plus en main, pas encore pose", server._find(pdata["items"], lance).is_empty() and not server.items.has(lance))
+	_check("la sauvegarde le retient pendant qu'il vole", (server._items_to_save() as Dictionary).has(lance) and not server.items.has(lance))
+	server.save()
+	_check("retombe, il est pose", await _jusqua(func() -> bool: return server.items.has(lance), 8.0))
+
+	# La voiture : une ouverte, la rue libre devant.
+	var key := _voiture_libre(false)
+	_check("une voiture ouverte, la rue libre devant elle", key >= 0)
+	if key < 0:
+		return
+	var f: Dictionary = Layout.vehicles()[key]
+	var depart: Vector3 = f["pos"]
+	var car: Dictionary = server._car(key)
+	car["etat"] = 1.0
+	car["batterie"] = 1.0
+	car["fils"] = true
+	server.autonomie.reservoirs[str(key)] = 3.0
+	_goto(_contre(f))
+	await _wait(0.4)
+
+	# Le siphon : la voiture s'en va pendant que le tuyau est amorcé. Rien ne coule de loin.
+	_donner("tuyau")
+	_donner("bidon")
+	await _wait(0.3)
+	_notices.clear()
+	Net.request_use(int(_item("tuyau")["uid"]))
+	await _wait(0.3)
+	_check("le tuyau est amorce", server.autonomie.busy(moi))
+	car["pos"] = depart + Vehicles.forward(float(car["yaw"])) * 30.0
+	server._car_changed(key)
+	await _wait(Provisions.SIPHON_SECONDES + 0.8)
+	_check("la voiture partie, rien n'est venu dans le bidon", server.car_fuel(key) == 3.0 and _item("essence").is_empty() and not _item("bidon").is_empty() and _noticed("désamorce"))
+	car["pos"] = depart
+	server._car_changed(key)
+	await _wait(0.3)
+
+	# Assis au moment où la partie se sauvegarde (ou quand on la quitte) : la place retenue est
+	# à côté de la portière, pas dans la carrosserie.
+	Net.request("car_enter", [key])
+	await _wait(0.6)
+	_check("on est au volant", int(Net.seat_of(moi).get("siege", -1)) == 0)
+	server.save()
+	var retenue: Vector3 = pdata["pos"]
+	_check("assis : la sauvegarde retient une place a cote de la portiere (%.1f m de la carrosserie)" % Vehicles.distance(car, retenue), not Vehicles.covers(car, retenue, 0.15) and Vehicles.distance(car, retenue) < 1.5)
+	# Assis sous une fenêtre, on ne l'enjambe pas sans descendre.
+	var fen: Dictionary = Windows.near(car["pos"], 400.0)[0] if not Windows.near(car["pos"], 400.0).is_empty() else {}
+	if not fen.is_empty():
+		var etat_fen: Dictionary = server._window_state(int(fen["id"]))
+		var etait: String = etat_fen["etat"]
+		etat_fen["etat"] = "ouverte"
+		var vraie: Vector3 = Net.states[moi]["pos"]
+		_climbs = 0
+		Net.states[moi]["pos"] = Windows.landing(fen, 1.0)
+		server.climb_window(moi, int(fen["id"]))
+		Net.states[moi]["pos"] = vraie
+		etat_fen["etat"] = etait
+		await _wait(0.3)
+		_check("assis, on n'enjambe pas une fenetre", _climbs == 0 and int(Net.seat_of(moi).get("siege", -1)) == 0)
+
+	# Un passager monte. Le choc contre un mur tue le conducteur : le passager est blessé lui
+	# aussi, le mort quitte son siège, la voiture s'arrête, son corps reste là.
+	var fantome := 77
+	Net.players[fantome] = {"name": "Passager", "weapon": "", "dead": false, "vu": {}}
+	var fdata: Dictionary = server.player_data("Passager")
+	Net.states[fantome] = {"pos": Vehicles.exit_pos(car, 1), "yaw": 0.0, "pitch": 0.0, "speed": 0.0, "crouch": false}
+	server.car_enter(fantome, key)
+	_check("un passager est monte a cote", Vehicles.seat_of(car, fantome) == 1 and int(server.look_of(fantome, fdata).get("voiture", -1)) == key)
+	var ou := _mur_devant()
+	_check("une maison devant laquelle prendre de l'elan", not ou.is_empty())
+	if ou.is_empty():
+		return
+	var vers: Vector3 = ou["vers"]
+	car["pos"] = Vector3((ou["elan"] as Vector3).x, Vehicles.HAUT / 2.0, (ou["elan"] as Vector3).z)
+	car["yaw"] = atan2(-vers.x, -vers.z)
+	car["v"] = 0.0
+	car["marche"] = true
+	server._car_changed(key)
+	await _wait(0.3)
+	pdata["hp"] = 1.0
+	fdata["hp"] = 100.0
+	_events.clear()
+	var t := 0.0
+	Input.action_press("avancer")
+	while t < 6.0 and not _events.has("choc"):
+		await _wait(0.05)
+		t += 0.05
+	Input.action_release("avancer")
+	await _wait(0.5)
+	_check("le choc tue le conducteur", _events.has("choc") and Net.players[moi]["dead"] and float(pdata["hp"]) <= 0.0)
+	_check("le passager est blesse lui aussi (%.0f)" % float(fdata["hp"]), float(fdata["hp"]) < 100.0 and float(fdata["hp"]) > 0.0)
+	_check("le mort a quitte son siege, le passager y est toujours", Vehicles.seat_of(car, moi) < 0 and Net.seat_of(moi).is_empty() and Vehicles.seat_of(car, fantome) == 1 and not server.look_of(moi, pdata).has("voiture"))
+	var depouille := -1
+	for id in server.pop.actors:
+		var a: Dictionary = server.pop.actors[id]
+		if a.get("joueur", false) and a.get("nom", "") == Net.my_name:
+			depouille = int(id)
+	_check("son corps est reste, avec ce qu'il avait en poche", depouille >= 0 and server.stores.has(Layout.CORPS + depouille)
+		and (server.stores.get(Layout.CORPS + depouille, []) as Array).any(func(e: Dictionary) -> bool: return e["type"] == "pistolet"))
+	await _wait(2.5)
+	_check("sans personne au volant, la voiture s'arrete", absf(float(car["v"])) < 0.05)
+	server.car_leave(fantome)
+	_check("le passager descend a cote", Vehicles.seat_of(car, fantome) < 0 and not Vehicles.covers(car, Net.states[fantome]["pos"]))
+	Net.players.erase(fantome)
+	Net.states.erase(fantome)
+	Net.broadcast_players()
+	Net.request_respawn()
+	await _wait(0.8)
+	_check("on revient, les mains vides, hors de la voiture", not Net.players[moi]["dead"] and Net.health == 100 and Net.inventory.is_empty() and Net.seat_of(moi).is_empty()
+		and not Vehicles.covers(car, _me().global_position, 1.0))
+	server.save()
+	await _wait(0.3)
+
+
+# --- Planches-contact des formes (scripts/autotest_vues.gd) ---
+
+var _vues_outil: RefCounted
+
+func _vues() -> RefCounted:
+	if _vues_outil == null:
+		_vues_outil = (load("res://scripts/autotest_vues.gd") as Script).new()
+		_vues_outil.test = self
+	return _vues_outil

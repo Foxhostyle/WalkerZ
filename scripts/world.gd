@@ -18,6 +18,8 @@ const ForestView := preload("res://scripts/forest_view.gd")
 const Windows := preload("res://scripts/sim/windows.gd")
 const Containers := preload("res://scripts/sim/containers.gd")
 const AutonomieView := preload("res://scripts/autonomie_view.gd")
+const DecorObjets := preload("res://scripts/decor_objets.gd")
+const DecorMeubles := preload("res://scripts/decor_meubles.gd")
 const Eclairage := preload("res://scripts/eclairage.gd")
 const Lights := preload("res://scripts/sim/lights.gd")
 const Physique := preload("res://scripts/sim/physique.gd")
@@ -687,11 +689,8 @@ func _build_doors() -> void:
 		var col := CollisionShape3D.new()
 		col.shape = shape
 		leaf.add_child(col)
-		var box := BoxMesh.new()
-		box.size = Vector3(Layout.DOOR_W - 0.04, Layout.DOOR_H - 0.03, 0.05)
-		box.material = _flat_mat(Color(0.3, 0.22, 0.16), 0.0)
 		var mesh := MeshInstance3D.new()
-		mesh.mesh = box
+		mesh.mesh = DecorObjets.porte(Layout.DOOR_W - 0.04, Layout.DOOR_H - 0.03)    # le même battant pour toutes
 		leaf.add_child(mesh)
 		pivot.add_child(leaf)
 		var planks := Node3D.new()
@@ -746,11 +745,9 @@ func _refresh_door(id: int, silent := false) -> void:
 		last.queue_free()
 	while planks.get_child_count() < voulu:
 		var k := planks.get_child_count()
-		var box := BoxMesh.new()
-		box.size = Vector3(Layout.DOOR_W + 0.5, 0.16, 0.04)
-		box.material = _flat_mat(Color(0.6, 0.47, 0.3), 0.0)
 		var mi := MeshInstance3D.new()
-		mi.mesh = box
+		mi.mesh = DecorObjets.planche(true)
+		mi.scale.x = Layout.DOOR_W + 0.5
 		mi.position = Vector3(0.0, 0.5 + 0.55 * k, -0.09 * float(n["dir"]))
 		mi.rotation.z = [0.08, -0.06, 0.04][k % 3]
 		planks.add_child(mi)
@@ -763,11 +760,9 @@ func _refresh_door(id: int, silent := false) -> void:
 		last.queue_free()
 	while posees.get_child_count() < appuyees:
 		var k := posees.get_child_count()
-		var box := BoxMesh.new()
-		box.size = Vector3(0.16, Layout.DOOR_W + 0.5, 0.04)
-		box.material = _flat_mat(Color(0.6, 0.47, 0.3), 0.0)
 		var mi := MeshInstance3D.new()
-		mi.mesh = box
+		mi.mesh = DecorObjets.planche(false)
+		mi.scale.y = Layout.DOOR_W + 0.5
 		mi.position = Vector3(-0.3 + 0.3 * k, (Layout.DOOR_W + 0.5) / 2.0 - 0.02, -0.2 * float(n["dir"]))
 		mi.rotation.x = 0.14 * float(n["dir"])
 		mi.rotation.z = [0.05, -0.04, 0.03][k % 3]
@@ -848,19 +843,28 @@ func _window_visual(id: int, s: Dictionary) -> void:
 					var bas := k < 6
 					var x := rng.randf_range(-l / 2.0 + 0.08, l / 2.0 - 0.08)
 					var haut := rng.randf_range(0.08, 0.3)
-					var dent := _window_part(vue, Vector3(rng.randf_range(0.06, 0.16), haut, 0.012), Vector3(x, (-h / 2.0 + haut / 2.0) if bas else (h / 2.0 - haut / 2.0), 0.0), _glass_mat())
-					dent.rotation.z = rng.randf_range(-0.5, 0.5)
+					# Une pointe de verre, la base prise dans le cadre : celles du haut pendent.
+					var dent := MeshInstance3D.new()
+					dent.mesh = DecorObjets.dent()
+					dent.scale = Vector3(rng.randf_range(0.1, 0.26) * (1.0 if k % 2 == 0 else -1.0), haut * 1.5, 1.0)
+					dent.position = Vector3(x, (-h / 2.0 + 0.03) if bas else (h / 2.0 - 0.03), 0.0)
+					dent.rotation.z = rng.randf_range(-0.25, 0.25) + (0.0 if bas else PI)
+					vue.add_child(dent)
 	# Les planches clouées en travers, côté intérieur.
 	for k in int(s["planches"]):
-		var planche := _window_part(vue, Vector3(l + 0.5, 0.17, 0.035), Vector3(0.0, -h / 2.0 + h * (float(k) + 0.5) / 3.0, -0.13 - 0.01 * float(k % 2)), _flat_mat(Color(0.6, 0.47, 0.3), 0.0))
+		var planche := _window_plank(vue, true, l + 0.5, Vector3(0.0, -h / 2.0 + h * (float(k) + 0.5) / 3.0, -0.13 - 0.01 * float(k % 2)))
 		planche.rotation.z = [0.07, -0.05, 0.04][k % 3]
 	# Celles qui ne sont que posées : debout sur l'appui, penchées contre le cadre.
 	for k in Windows.leaning(s):
-		var posee := _window_part(vue, Vector3(0.17, l + 0.5, 0.035), Vector3(-l / 4.0 + l / 4.0 * float(k), (l + 0.5 - h) / 2.0, -0.2 - 0.02 * float(k)), _flat_mat(Color(0.6, 0.47, 0.3), 0.0))
+		var posee := _window_plank(vue, false, l + 0.5, Vector3(-l / 4.0 + l / 4.0 * float(k), (l + 0.5 - h) / 2.0, -0.2 - 0.02 * float(k)))
 		posee.rotation.x = -0.1
 		posee.rotation.z = [0.2, -0.15, 0.1][k % 3]
 	if s["rideau"]:
-		_window_part(vue, Vector3(l + 0.2, h + 0.2, 0.02), Vector3(0.0, 0.0, -0.17), _flat_mat(Color(0.42, 0.36, 0.3), 0.0))
+		var rideau := MeshInstance3D.new()
+		rideau.mesh = DecorObjets.rideau()
+		rideau.scale = Vector3(l + 0.2, h + 0.2, 1.0)
+		rideau.position = Vector3(0.0, 0.0, -0.17)
+		vue.add_child(rideau)
 
 
 func _window_part(parent: Node3D, size: Vector3, pos: Vector3, mat: Material) -> MeshInstance3D:
@@ -869,6 +873,20 @@ func _window_part(parent: Node3D, size: Vector3, pos: Vector3, mat: Material) ->
 	box.material = mat
 	var mi := MeshInstance3D.new()
 	mi.mesh = box
+	mi.position = pos
+	parent.add_child(mi)
+	return mi
+
+
+## Une planche clouée en travers (couchée) ou simplement posée (debout) : le même maillage
+## pour toutes, étiré à la longueur.
+func _window_plank(parent: Node3D, clouee: bool, longueur: float, pos: Vector3) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.mesh = DecorObjets.planche(clouee)
+	if clouee:
+		mi.scale.x = longueur
+	else:
+		mi.scale.y = longueur
 	mi.position = pos
 	parent.add_child(mi)
 	return mi
@@ -973,6 +991,7 @@ func _build_valley() -> void:
 			if Physique.movable(f):
 				continue    # dessiné à part, avec son volume (_furniture_dress)
 			_furniture_visual(g, f)
+			DecorMeubles.details(g, f["type"], Vector3((f["pos"] as Vector3).x, 0.0, (f["pos"] as Vector3).z), f["size"], DecorMeubles.face(f["pos"], f["size"], b))
 	g.poser(self, "Vallee")
 	DecorVille.new().construire(self, decor)
 	# Un panneau à l'entrée de chaque lieu.
@@ -1124,6 +1143,7 @@ func _furniture_dress(key: int, b: Dictionary, f: Dictionary, body: StaticBody3D
 		MaisonJeu.new().table_seule(g)
 	else:
 		_furniture_visual(g, ici)
+		DecorMeubles.details(g, f["type"], Vector3.ZERO, f["size"], DecorMeubles.face(pos, f["size"], b))
 	var vue := g.poser(body, "Vue")
 	vue.position.y = -pos.y
 	for mi in vue.get_children():
@@ -1332,11 +1352,10 @@ func _shards(pos: Vector3, elan: Vector3, combien: int) -> void:
 	for i in combien:
 		var taille := Vector3(rng.randf_range(0.03, 0.09), 0.006, rng.randf_range(0.03, 0.08))
 		var body := _loose_body(taille, 0.02, LAYER_DECOR)
-		var box := BoxMesh.new()
-		box.size = taille
-		box.material = _glass_mat()
 		var mi := MeshInstance3D.new()
-		mi.mesh = box
+		mi.mesh = DecorObjets.eclat()
+		mi.scale = taille * 1.3
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		body.add_child(mi)
 		body.position = pos + Vector3(rng.randf_range(-0.3, 0.3), rng.randf_range(-0.3, 0.3), rng.randf_range(-0.3, 0.3))
 		body.linear_velocity = elan + Vector3(rng.randf_range(-1.5, 1.5), rng.randf_range(0.0, 1.5), rng.randf_range(-1.5, 1.5))

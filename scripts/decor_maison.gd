@@ -205,16 +205,7 @@ func _porte(w: Transform3D, o: Dictionary) -> void:
 	for side: float in [-1.0, 1.0]:
 		_g.boite(Vector3(0.05, haut, E + 0.03), w * Transform3D(Basis.IDENTITY, Vector3(cu + side * (larg / 2.0 - 0.025), haut / 2.0, 0.0)), "bois_charpente", Color.WHITE, 0.006)
 	_g.boite(Vector3(larg, 0.05, E + 0.03), w * Transform3D(Basis.IDENTITY, Vector3(cu, haut - 0.025, 0.0)), "bois_charpente", Color.WHITE, 0.006)
-	# Battant grand ouvert vers l'intérieur, contre le tableau de gauche : le passage reste libre.
-	var gond := w * Transform3D(Basis(Vector3.UP, _rng.randf_range(1.42, 1.52)), Vector3(cu - larg / 2.0 + 0.03, 0.0, -E / 2.0 - 0.03))
-	var lb := larg - 0.12
-	var n := 5
-	for i in n:
-		var lp := lb / float(n)
-		_g.boite(Vector3(lp - 0.004, haut - 0.08, 0.04), gond * Transform3D(Basis.IDENTITY, Vector3(lp * (float(i) + 0.5), (haut - 0.08) / 2.0 + 0.02, 0.0)), "bois_volet", _volets * Color(0.9, 0.9, 0.9) * (0.85 + _rng.randf() * 0.3), 0.004)
-	for v: float in [0.25, 1.0, 1.75]:
-		_g.boite(Vector3(lb, 0.11, 0.025), gond * Transform3D(Basis.IDENTITY, Vector3(lb / 2.0, v, -0.03)), "bois_volet", _volets * 0.8, 0.004)
-	_g.boite(Vector3(0.13, 0.025, 0.05), gond * Transform3D(Basis.IDENTITY, Vector3(lb - 0.1, 1.02, 0.045)), "fer", Color.WHITE, 0.006)
+	# Pas de battant ici : c'est celui du jeu (scripts/world.gd) qui s'ouvre, se ferme et se barricade.
 
 
 ## Pignon (est ou ouest) : triangle de maçonnerie couvert d'un bardage de planches verticales.

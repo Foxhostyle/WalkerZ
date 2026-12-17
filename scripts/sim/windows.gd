@@ -250,6 +250,16 @@ static func pull_nail(s: Dictionary, rng: RandomNumberGenerator) -> Dictionary:
 	return out
 
 
+## Un coup (d'un mort, d'un joueur) fait sauter une planche clouée. Les clous déjà arrachés
+## l'étaient de celle-là : la suivante a encore tous les siens. Renvoie faux s'il n'y en a pas.
+static func knock_plank(s: Dictionary) -> bool:
+	if int(s.get("planches", 0)) <= 0:
+		return false
+	s["planches"] = int(s["planches"]) - 1
+	s.erase("arrache")
+	return true
+
+
 ## Ce que fait la touche d'ouvrage devant une porte fermée ou une fenêtre, d'après son état et
 ## ce qu'on tient dans les mains ("inv" : l'inventaire, on n'y regarde que les mains) :
 ##   "poser"     une planche en main, et de la place : on l'appuie contre

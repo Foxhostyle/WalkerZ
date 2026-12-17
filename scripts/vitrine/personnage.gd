@@ -38,6 +38,7 @@ var batte_visible := true
 var avec_sac := true      # à régler avant d'entrer dans la scène : faux, le survivant n'a rien sur le dos
 var boiterie := 0.0       # de 0 à 1 : il boite, le corps plonge à chaque appui sur la jambe droite
 var penche := 0.0         # de 0 à 1 : penché en avant, les genoux fléchis (il fouille)
+var assis := 0.0          # de 0 à 1 : assis (dans une voiture) : le bassin bas et en arrière des pieds, sans faire de pas
 ## Vrai : le corps tombe pour de bon (scripts/chute.gd), sa pose vient du moteur physique et
 ## le personnage ne calcule plus rien, jusqu'à relever().
 var desarticule := false
@@ -454,6 +455,23 @@ var _dir := Vector3.ZERO     # sens du déplacement (mode piloté : pas forcéme
 
 
 func _maj_pilote(dt: float) -> void:
+	if assis > 0.0:
+		# Assis : il est emporté tel quel, les pieds posés devant lui. Aucun pas, quelle que soit la vitesse.
+		_r_main.x += _suivi_pos - _pos
+		_y_pilote = _suivi_pos.y
+		_pos = _suivi_pos
+		_cap = _suivi_cap
+		_cap_voulu = _cap
+		_vel = Vector3.ZERO
+		_vitesse = 0.0
+		_accel = 0.0
+		_marche = false
+		for p in _pieds:
+			p.pos = _repos_pied(p)
+			p.lacet = _cap - p.cote * float(_dem["ouv"])
+			p.tangage = 0.0
+			p.en_vol = false
+		return
 	var dep := _suivi_pos - _pos
 	var dy := dep.y
 	dep.y = 0.0
@@ -824,6 +842,11 @@ func _maj_corps(dt: float) -> void:
 		a_poit.y += 0.55 * penche
 		a_tete.y += 0.2 * penche
 		d_bassin.y -= 0.14 * penche
+	if assis > 0.0:
+		# Les fesses au niveau du siège, en arrière des pieds ; le dos contre le dossier.
+		d_bassin.y -= 0.47 * assis
+		d_bassin.z -= 0.3 * assis
+		a_poit.y -= 0.1 * assis
 	if boiterie > 0.0 and _marche:
 		# La jambe droite ne porte pas : dès qu'elle est seule au sol, le corps s'affaisse dessus.
 		var appui := pd * (1.0 - pg) * boiterie

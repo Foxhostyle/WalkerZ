@@ -296,15 +296,39 @@ func _migrate_stores(data: Dictionary) -> void:
 ## Un joueur quitte la partie : on retient où il était, il y reviendra.
 func player_left(peer: int) -> void:
 	_sessions.erase(peer)
-	_unseat(peer)
 	var pdata := _data_of(peer)
 	if pdata.is_empty():
+		_unseat(peer)
 		return
 	pdata["dort"] = false
 	pdata.erase("lit")
 	if Net.states.has(peer) and float(pdata["hp"]) > 0.0:
-		pdata["pos"] = Net.states[peer]["pos"]
+		pdata["pos"] = _standing_pos(peer)    # avant de le retirer de son siège : il reviendra à côté de sa portière
+	_unseat(peer)
 	save()
+
+
+## Là où ce joueur se tient debout : où il est, ou, s'il est assis dans une voiture, à côté de
+## sa portière. C'est la place qu'on retient pour lui : revenu dans la carrosserie, il y
+## resterait pris.
+func _standing_pos(peer: int) -> Vector3:
+	var ici: Vector3 = Net.states[peer]["pos"]
+	if not _seats.has(peer) or not autos.has(int(_seats[peer])):
+		return ici
+	var car: Dictionary = autos[int(_seats[peer])]
+	var siege := Vehicles.seat_of(car, peer)
+	return _exit_spot(car, siege) if siege >= 0 else ici
+
+
+## Où l'on pose le pied en descendant de ce siège : du côté de sa portière ; si un mur la
+## bloque, par l'autre.
+func _exit_spot(car: Dictionary, siege: int) -> Vector3:
+	var sortie := Vehicles.exit_pos(car, siege)
+	if Net.world != null and not Net.world.line_clear((car["pos"] as Vector3) + Vector3(0, 0.6, 0), sortie + Vector3(0, 0.9, 0)):
+		var autre := Vehicles.exit_pos(car, siege + (1 if siege % 2 == 0 else -1))
+		if Net.world.line_clear((car["pos"] as Vector3) + Vector3(0, 0.6, 0), autre + Vector3(0, 0.9, 0)):
+			sortie = autre
+	return sortie
 
 
 func save() -> void:
@@ -312,18 +336,34 @@ func save() -> void:
 	for peer in Net.players:
 		var pd := _data_of(peer)
 		if not pd.is_empty() and Net.states.has(peer) and float(pd["hp"]) > 0.0:
-			pd["pos"] = Net.states[peer]["pos"]
+			pd["pos"] = _standing_pos(peer)
 	var f := FileAccess.open(save_file, FileAccess.WRITE)
 	if f == null:
 		push_error("Sauvegarde impossible : %s" % save_file)
 		return
 	f.store_string(var_to_str({
-		"version": SAVE_VERSION, "next_id": next_id, "items": items, "stores": stores, "fouilles": fouilles, "voitures": cars, "autos": autos, "players": players,
+		"version": SAVE_VERSION, "next_id": next_id, "items": _items_to_save(), "stores": stores, "fouilles": fouilles, "voitures": cars, "autos": autos, "players": players,
 		"doors": doors, "fenetres": windows, "meubles": meubles, "ruins": ruins, "time": time, "phase": phase, "normal_hours": normal_hours,
 		"meteo": meteo, "flags": flags, "graine": graine,
 		"actors": pop.actors, "next_actor": pop.next_id, "foret": foret.save_data(),
 		"autonomie": autonomie.save_data(),
 	}))
+
+
+## Les objets posés, tels qu'on les sauvegarde. Un objet lancé qui vole encore n'est plus dans
+## la main et pas encore posé : on l'écrit là où il en est, sinon quitter à cet instant le perd.
+func _items_to_save() -> Dictionary:
+	if _vols.is_empty():
+		return items
+	var out := items.duplicate()
+	for n: int in _vols:
+		var vol: Dictionary = _vols[n]
+		var ou: Vector3 = vol["de"]
+		if Net.world != null and Net.world.throw_pos(n) != Vector3.INF:
+			var p: Vector3 = Net.world.throw_pos(n)
+			ou = Vector3(p.x, maxf(p.y, 0.0), p.z)
+		out[int(vol["uid"])] = {"type": vol["type"], "pos": ou, "etat": vol["etat"]}
+	return out
 
 
 # --- Le temps et le déroulé ---
@@ -796,6 +836,10 @@ func pickup(peer: int, item_id: int) -> void:
 			Net.notify(peer, "Plus de place : ni poche, ni main libre.")
 		return
 	etat.erase("contenu")
+	if type == "groupe" and etat.get("marche", false):
+		# On ne l'emporte pas moteur tournant : il cale, et ce qu'il alimentait n'a plus de courant.
+		etat["marche"] = false
+		autonomie._survey()
 	if foret.poses.values().has(item_id):
 		_practice(peer, pdata, "cueillette", float(Skills.GAIN["cueillette"]))   # cueilli là où ça pousse
 	items.erase(item_id)
@@ -1190,7 +1234,8 @@ func bash_door(door_id: int, damage: float) -> bool:
 	if cale > 0.0:
 		damage *= Physique.door_hold(cale)
 	if int(d["planches"]) > 0:
-		d["planches"] = int(d["planches"]) - (1 if rng.randf() < damage / 60.0 else 0)
+		if rng.randf() < damage / 60.0:
+			Windows.knock_plank(d)
 		Net.broadcast_door(door_id, d)
 		return false
 	d["hp"] = float(d["hp"]) - damage
@@ -1412,6 +1457,14 @@ func _hit_door(peer: int, pdata: Dictionary, door_id: int, weapon: Dictionary) -
 	var pos := _door_pos(door_id)
 	var bras: Dictionary = Wounds.apply({}, pdata["corps"])
 	noise(pos, Locks.BRUIT_COUP)
+	if int(d["planches"]) > 0:
+		# Barricadée en plus : les planches encaissent d'abord, comme sous les coups des morts.
+		if rng.randf() < float(weapon["degats"]) / 60.0:
+			Windows.knock_plank(d)
+		_wear_weapon(peer, pdata)
+		_fist_risk(peer, pdata)
+		Net.broadcast_door(door_id, d)
+		return
 	d["hp"] = float(d["hp"]) - Locks.hit_damage(float(weapon["degats"]) * float(bras["coup"]) * Skills.factor(_skills(pdata), _weapon_skill(pdata), "coup"))
 	Mood.busy(pdata["corps"])
 	_wear_weapon(peer, pdata)
@@ -1526,8 +1579,8 @@ func toggle_window(peer: int, window_id: int, quoi: String) -> void:
 func climb_window(peer: int, window_id: int) -> void:
 	var pdata := _alive(peer)
 	var w := Windows.get_window(window_id)
-	if pdata.is_empty() or w.is_empty() or not Net.states.has(peer):
-		return
+	if pdata.is_empty() or w.is_empty() or not Net.states.has(peer) or pdata["dort"] or _seats.has(peer):
+		return    # assis dans une voiture garée sous la fenêtre : il faut d'abord descendre
 	var pos: Vector3 = Net.states[peer]["pos"]
 	var wpos: Vector3 = w["pos"]
 	if Vector2(pos.x - wpos.x, pos.z - wpos.z).length() > USE_RANGE:
@@ -1576,7 +1629,8 @@ func bash_window(window_id: int, damage: float) -> bool:
 	s = _window_state(window_id)
 	noise(w["pos"], 14.0)
 	if int(s["planches"]) > 0:
-		s["planches"] = int(s["planches"]) - (1 if rng.randf() < damage / 60.0 else 0)
+		if rng.randf() < damage / 60.0:
+			Windows.knock_plank(s)
 		_window_changed(window_id)
 		return false
 	s["vitre"] = float(s.get("vitre", Windows.VITRE_HP)) - damage
@@ -1600,7 +1654,7 @@ func _hit_window(peer: int, pdata: Dictionary, w: Dictionary, weapon: Dictionary
 	if int(s["planches"]) > 0:
 		noise(w["pos"], 14.0)
 		if rng.randf() < float(weapon["degats"]) / 60.0:
-			s["planches"] = int(s["planches"]) - 1
+			Windows.knock_plank(s)
 		_window_changed(id)
 		return
 	if not smash_window(id):
@@ -1720,7 +1774,7 @@ func _line_clear(a: Vector3, b: Vector3) -> bool:
 
 func attack(peer: int) -> void:
 	var pdata := _alive(peer)
-	if pdata.is_empty() or not Net.states.has(peer) or Net.world == null:
+	if pdata.is_empty() or not Net.states.has(peer) or Net.world == null or pdata["dort"]:
 		return
 	# On frappe avec l'arme qu'on tient, main droite d'abord ; les mains chargées, on ne frappe pas.
 	var tenue := Grid.striking(pdata["items"])
@@ -2048,6 +2102,8 @@ func strike(pos: Vector3, building_id: int) -> void:
 		if doors.has(building_id):
 			doors[building_id]["hp"] = 0.0
 			doors[building_id]["open"] = true
+			doors[building_id]["planches"] = 0          # ses planches aussi
+			doors[building_id].erase("arrache")
 			Windows.drop_leaning(doors[building_id])    # ce qui était posé contre elle est sous les gravats
 			Net.broadcast_door(building_id, doors[building_id])
 		for id in items.keys():
@@ -2096,6 +2152,8 @@ func craft(peer: int, uids: Array, geste: String) -> void:
 	var its := []
 	var types := []
 	for uid in uids:
+		if not typeof(uid) in [TYPE_INT, TYPE_FLOAT]:
+			return    # la liste vient d'un autre joueur
 		var it := _find(inv, int(uid))
 		if it.is_empty() or its.has(it):
 			return
@@ -3461,6 +3519,12 @@ func _move_furniture(key: int, delta: Vector3) -> float:
 		var ap: Vector3 = a["pos"]
 		if a["mode"] != "dead" and a["kind"] in ["zombie", "civil"] and absf(ap.x - pos.x) < 6.0 and absf(ap.z - pos.z) < 6.0:
 			obstacles.append([Vector3(0.6, 1.8, 0.6), Vector3(ap.x, 0.9, ap.z)])
+	# Un poêle, une pompe : scellés, ils arrêtent le meuble comme ils arrêtent les pieds.
+	for id in items:
+		if Provisions.SCELLES.has(items[id]["type"]):
+			var ip: Vector3 = items[id]["pos"]
+			if absf(ip.x - pos.x) < 6.0 and absf(ip.z - pos.z) < 6.0:
+				obstacles.append([Items.TYPES[items[id]["type"]]["taille"], ip])
 	var c: Vector3 = b["c"]
 	var npos := Physique.slide(size, pos, delta, obstacles, Physique.bounds(c, float(b["w"]), float(b["d"]), Layout.WALL, size))
 	var fait := (npos - pos).length()
@@ -3711,12 +3775,7 @@ func car_leave(peer: int) -> void:
 	_unseat(peer)
 	if siege < 0:
 		return
-	# Du côté de sa portière ; si un mur la bloque, par l'autre.
-	var sortie := Vehicles.exit_pos(car, siege)
-	if Net.world != null and not Net.world.line_clear((car["pos"] as Vector3) + Vector3(0, 0.6, 0), sortie + Vector3(0, 0.9, 0)):
-		var autre := Vehicles.exit_pos(car, siege + (1 if siege % 2 == 0 else -1))
-		if Net.world.line_clear((car["pos"] as Vector3) + Vector3(0, 0.6, 0), autre + Vector3(0, 0.9, 0)):
-			sortie = autre
+	var sortie := _exit_spot(car, siege)
 	Net.states[peer]["pos"] = sortie
 	Net.send_climb(peer, sortie, 0.35)
 	noise(car["pos"], 5.0)
@@ -3926,7 +3985,8 @@ func _roll(key: int, car: Dictionary, pas: Vector3, vitesse: float) -> void:
 			if float(choc["etat"]) > 0.0:
 				noise(car["pos"], 30.0 + droit * 4.0)
 				Net.broadcast_world_event("choc", car["pos"], {"fort": droit > Vehicles.CHOC_CORPS})
-				for siege in occ:
+				# Une copie : celui que le choc tue quitte son siège (_kill, _unseat) pendant le parcours.
+				for siege in occ.keys():
 					var peer := int(occ[siege])
 					Net.notify(peer, "Le choc te jette contre le tableau de bord." if float(choc["blessure"]) > 0.0 else "La tôle se froisse.")
 					if float(choc["blessure"]) > 0.0:

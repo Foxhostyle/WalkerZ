@@ -7,6 +7,7 @@ const Items := preload("res://scripts/items.gd")
 const Layout := preload("res://scripts/layout.gd")
 const Garden := preload("res://scripts/sim/garden.gd")
 const Power := preload("res://scripts/sim/power.gd")
+const DecorObjets := preload("res://scripts/decor_objets.gd")
 
 const DESSINES := ["parcelle", "groupe", "collet_pose", "pompe_main", "poele"]
 const MOTEUR_PORTEE := 34.0
@@ -37,57 +38,30 @@ static func build(def: Dictionary) -> MeshInstance3D:
 	return Items.make_mesh(def["type"])
 
 
-static func _mat(couleur: Color, rugosite := 0.9, lueur := 0.0) -> StandardMaterial3D:
-	var m := StandardMaterial3D.new()
-	m.albedo_color = couleur
-	m.roughness = rugosite
-	if lueur > 0.0:
-		m.emission_enabled = true
-		m.emission = couleur
-		m.emission_energy_multiplier = lueur
-	return m
+# Chaque équipement est un seul maillage, aux matières communes à tous les objets
+# (scripts/decor_objets.gd) : une parcelle de seize choux ne coûte qu'un dessin.
+
+## Une teinte et la matière qui la porte : [couleur, "mat" | "lisse" | "lueur"].
+static func _mat(couleur: Color, rugosite := 0.9, lueur := 0.0) -> Array:
+	return [couleur, "lueur" if lueur > 0.0 else ("lisse" if rugosite < 0.55 else "mat")]
 
 
-static func _box(parent: Node3D, taille: Vector3, pos: Vector3, mat: Material, rot := Vector3.ZERO) -> MeshInstance3D:
+static func _box(f: DecorObjets.Forme, taille: Vector3, pos: Vector3, mat: Array, rot := Vector3.ZERO) -> void:
+	f.b(taille, pos, mat[0], mat[1], rot, 0.003)
+
+
+static func _cyl(f: DecorObjets.Forme, rayon: float, hauteur: float, pos: Vector3, mat: Array, rot := Vector3.ZERO, haut := -1.0) -> void:
+	f.t([-hauteur / 2.0, rayon, hauteur / 2.0, rayon if haut < 0.0 else haut], mat[0], mat[1], 8, Transform3D(Basis.from_euler(rot), pos))
+
+
+static func _ball(f: DecorObjets.Forme, rayon: float, pos: Vector3, mat: Array, aplati := 1.0) -> void:
+	f.s(pos, Vector3(rayon, rayon * aplati, rayon), mat[0], mat[1], 8)
+
+
+## Le modèle fini. "cle" : s'il ne dépend pas de l'état, il est fabriqué une fois et partagé.
+static func _fini(f: DecorObjets.Forme, cle := "") -> MeshInstance3D:
 	var n := MeshInstance3D.new()
-	var b := BoxMesh.new()
-	b.size = taille
-	b.material = mat
-	n.mesh = b
-	n.position = pos
-	n.rotation = rot
-	if parent != null:
-		parent.add_child(n)
-	return n
-
-
-static func _cyl(parent: Node3D, rayon: float, hauteur: float, pos: Vector3, mat: Material, rot := Vector3.ZERO, haut := -1.0) -> MeshInstance3D:
-	var n := MeshInstance3D.new()
-	var c := CylinderMesh.new()
-	c.bottom_radius = rayon
-	c.top_radius = rayon if haut < 0.0 else haut
-	c.height = hauteur
-	c.radial_segments = 10
-	c.rings = 1
-	c.material = mat
-	n.mesh = c
-	n.position = pos
-	n.rotation = rot
-	parent.add_child(n)
-	return n
-
-
-static func _ball(parent: Node3D, rayon: float, pos: Vector3, mat: Material, aplati := 1.0) -> MeshInstance3D:
-	var n := MeshInstance3D.new()
-	var s := SphereMesh.new()
-	s.radius = rayon
-	s.height = rayon * 2.0 * aplati
-	s.radial_segments = 10
-	s.rings = 5
-	s.material = mat
-	n.mesh = s
-	n.position = pos
-	parent.add_child(n)
+	n.mesh = DecorObjets.maillage_de(f, cle)
 	return n
 
 
@@ -96,7 +70,8 @@ static func _ball(parent: Node3D, rayon: float, pos: Vector3, mat: Material, apl
 static func _plot(etat: Dictionary) -> MeshInstance3D:
 	var eau := float(etat.get("eau", 0.3))
 	var terre := Color(0.3, 0.22, 0.14).lerp(Color(0.13, 0.09, 0.06), clampf(eau, 0.0, 1.0))
-	var racine := _box(null, Vector3(1.2, 0.08, 1.2), Vector3.ZERO, _mat(terre))
+	var racine := DecorObjets.Forme.new()
+	_box(racine, Vector3(1.2, 0.08, 1.2), Vector3.ZERO, _mat(terre))
 	# Les billons : quatre rangs de terre relevée.
 	var mat_billon := _mat(terre.lightened(0.06))
 	for i in 4:
@@ -104,7 +79,7 @@ static func _plot(etat: Dictionary) -> MeshInstance3D:
 	var plante: String = etat.get("plante", "")
 	var stade := Garden.stage(etat)
 	if plante == "" or stade == "nue":
-		return racine
+		return _fini(racine)
 	var pousse := clampf(float(etat.get("pousse", 0.0)), 0.0, 1.0)
 	var morte := stade == "morte"
 	var feuille := FANE if morte else VERT.lerp(FANE, 0.45 if etat.get("malade", false) else 0.0)
@@ -116,10 +91,10 @@ static func _plot(etat: Dictionary) -> MeshInstance3D:
 			if morte and r.randf() < 0.4:
 				continue
 			_plant(racine, plante, stade, pousse, p, feuille, r, morte)
-	return racine
+	return _fini(racine)
 
 
-static func _plant(racine: Node3D, plante: String, stade: String, pousse: float, p: Vector3, feuille: Color, r: RandomNumberGenerator, morte: bool) -> void:
+static func _plant(racine: DecorObjets.Forme, plante: String, stade: String, pousse: float, p: Vector3, feuille: Color, r: RandomNumberGenerator, morte: bool) -> void:
 	var m := _mat(feuille)
 	if stade == "semis":
 		# Deux petites feuilles qui sortent à peine.
@@ -163,7 +138,11 @@ static func _generator(etat: Dictionary) -> MeshInstance3D:
 	var noir := _mat(Color(0.08, 0.08, 0.09), 0.6)
 	var cadre := _mat(Color(0.75, 0.4, 0.08), 0.5)
 	# Le bloc moteur, au centre de la boîte de l'objet (0,62 × 0,50 × 0,44).
-	var racine := _box(null, Vector3(0.3, 0.26, 0.3), Vector3(0.08, -0.07, 0.0), noir)
+	var marche: bool = etat.get("marche", false)
+	if DecorObjets.connu("groupe:marche" if marche else "groupe:arret"):
+		return _fini(null, "groupe:marche" if marche else "groupe:arret")
+	var racine := DecorObjets.Forme.new()
+	_box(racine, Vector3(0.3, 0.26, 0.3), Vector3(0.08, -0.07, 0.0), noir)
 	_box(racine, Vector3(0.2, 0.2, 0.26), Vector3(-0.26, 0.0, 0.0), _mat(Color(0.25, 0.25, 0.27), 0.5))      # l'alternateur
 	_box(racine, Vector3(0.5, 0.1, 0.3), Vector3(-0.08, 0.2, 0.0), _mat(Color(0.8, 0.12, 0.08), 0.4))          # le réservoir
 	_cyl(racine, 0.03, 0.02, Vector3(-0.2, 0.26, 0.0), noir)                                                   # son bouchon
@@ -181,61 +160,71 @@ static func _generator(etat: Dictionary) -> MeshInstance3D:
 		_cyl(racine, 0.09, 0.04, Vector3(0.18, -0.09, sz), noir, Vector3(PI / 2.0, 0.0, 0.0))
 	_box(racine, Vector3(0.2, 0.02, 0.02), Vector3(-0.47, 0.2, 0.0), cadre)
 	# Le voyant : vert s'il tourne.
-	if etat.get("marche", false):
+	if marche:
 		_ball(racine, 0.018, Vector3(-0.26, 0.06, 0.135), _mat(Color(0.2, 1.0, 0.3), 0.3, 4.0))
-	return racine
+	return _fini(racine, "groupe:marche" if marche else "groupe:arret")
 
 
 # --- Le collet, la pompe, le poêle ---
 
 static func _snare() -> MeshInstance3D:
-	var bois := _mat(Color(0.4, 0.3, 0.18))
-	var racine := _box(null, Vector3(0.02, 0.3, 0.02), Vector3(-0.12, 0.0, 0.0), bois)
-	_box(racine, Vector3(0.02, 0.3, 0.02), Vector3(0.24, 0.0, 0.0), bois)
-	var boucle := MeshInstance3D.new()
-	var tore := TorusMesh.new()
-	tore.inner_radius = 0.075
-	tore.outer_radius = 0.082
-	tore.rings = 12
-	tore.ring_segments = 4
-	tore.material = _mat(Color(0.55, 0.55, 0.52), 0.4)
-	boucle.mesh = tore
-	boucle.rotation.z = PI / 2.0
-	boucle.position = Vector3(0.12, -0.04, 0.0)
-	racine.add_child(boucle)
-	return racine
+	if DecorObjets.connu("collet_pose"):
+		return _fini(null, "collet_pose")
+	var f := DecorObjets.Forme.new()
+	# Deux piquets plantés de biais, la ficelle tendue entre eux, la boucle de fil de fer dessous.
+	for sx: float in [-1.0, 1.0]:
+		f.c(Vector3(0.06 + sx * 0.14, -0.15, 0.0), Vector3(0.06 + sx * 0.11, 0.15, 0.0), 0.012, Color(0.4, 0.3, 0.18), "mat", 5, 0.007)
+	f.c(Vector3(-0.045, 0.12, 0.0), Vector3(0.165, 0.12, 0.0), 0.003, Color(0.72, 0.63, 0.42), "mat", 3)
+	f.c(Vector3(0.06, 0.12, 0.0), Vector3(0.06, 0.035, 0.0), 0.002, Color(0.6, 0.6, 0.58), "metal", 3)
+	f.o(Vector3(0.06, -0.04, 0.0), 0.075, 0.003, Color(0.6, 0.6, 0.58), "metal", Vector3.BACK, 14, 4)
+	return _fini(f, "collet_pose")
 
 
 static func _pump() -> MeshInstance3D:
-	var fonte := _mat(Color(0.12, 0.28, 0.18), 0.6)
-	# La boîte de l'objet fait 1,3 m de haut : le socle est en bas.
-	var racine := _box(null, Vector3(0.5, 0.12, 0.6), Vector3(0.0, -0.59, 0.0), _mat(Color(0.5, 0.5, 0.48)))
-	_cyl(racine, 0.07, 1.0, Vector3(0.0, 0.03, 0.0), fonte)
-	_cyl(racine, 0.09, 0.14, Vector3(0.0, 0.56, 0.0), fonte, Vector3.ZERO, 0.05)
-	_box(racine, Vector3(0.05, 0.05, 0.3), Vector3(0.0, 0.3, 0.2), fonte)                       # le bec
-	_box(racine, Vector3(0.03, 0.03, 0.7), Vector3(0.0, 0.5, -0.3), fonte, Vector3(-0.6, 0.0, 0.0))   # le bras
-	return racine
+	if DecorObjets.connu("pompe_main"):
+		return _fini(null, "pompe_main")
+	var fonte := Color(0.12, 0.3, 0.19)
+	var f := DecorObjets.Forme.new()
+	# La boîte de l'objet fait 1,3 m de haut : la dalle est en bas (y = -0,65).
+	f.b(Vector3(0.5, 0.12, 0.6), Vector3(0.0, -0.59, 0.0), Color(0.55, 0.55, 0.52), "mat", Vector3.ZERO, 0.015)
+	# Le corps : un pied évasé, le fût, la tête plus large et son chapeau.
+	f.t([-0.53, 0.11, -0.47, 0.075, 0.2, 0.065, 0.22, 0.1, 0.46, 0.1, 0.5, 0.07, 0.56, 0.03], fonte, "lisse", 10)
+	# Le bec, qui retombe vers l'avant, et le crochet où l'on pend le seau.
+	f.fil([Vector3(0.0, 0.3, 0.08), Vector3(0.0, 0.31, 0.24), Vector3(0.0, 0.25, 0.32), Vector3(0.0, 0.16, 0.33)], 0.035, fonte, "lisse", 7)
+	f.c(Vector3(0.0, 0.2, 0.33), Vector3(0.0, 0.2, 0.37), 0.008, Color(0.1, 0.1, 0.1), "metal", 4)
+	# Le bras : articulé sur la tête, la tige qui plonge dans le fût, la poignée loin derrière.
+	f.b(Vector3(0.03, 0.16, 0.06), Vector3(0.0, 0.58, -0.07), fonte, "lisse", Vector3.ZERO, 0.004)
+	f.fil([Vector3(0.0, 0.6, 0.05), Vector3(0.0, 0.64, -0.08), Vector3(0.0, 0.5, -0.42), Vector3(0.0, 0.34, -0.6)], 0.018, fonte, "lisse", 6)
+	f.c(Vector3(0.0, 0.6, 0.05), Vector3(0.0, 0.5, 0.05), 0.012, Color(0.3, 0.31, 0.33), "metal", 5)
+	f.s(Vector3(0.0, 0.33, -0.62), Vector3(0.035, 0.035, 0.035), fonte.darkened(0.3), "lisse", 6)
+	return _fini(f, "pompe_main")
 
 
 static func _stove(etat: Dictionary) -> MeshInstance3D:
 	var fonte := _mat(Color(0.07, 0.07, 0.08), 0.55)
 	var allume := float(etat.get("q", 0.0)) > 0.0
 	# La boîte de l'objet fait 0,85 m de haut : le corps du poêle est posé sur quatre pieds.
-	var racine := _box(null, Vector3(0.56, 0.62, 0.46), Vector3(0.0, 0.03, 0.0), fonte)
+	var racine := DecorObjets.Forme.new()
+	_box(racine, Vector3(0.56, 0.62, 0.46), Vector3(0.0, 0.03, 0.0), fonte)
 	for sx: float in [-0.23, 0.23]:
 		for sz: float in [-0.18, 0.18]:
 			_box(racine, Vector3(0.05, 0.12, 0.05), Vector3(sx, -0.34, sz), fonte)
 	_box(racine, Vector3(0.62, 0.04, 0.52), Vector3(0.0, 0.36, 0.0), fonte)
 	_cyl(racine, 0.07, 1.75, Vector3(0.0, 1.25, -0.1), _mat(Color(0.15, 0.15, 0.16), 0.5))       # le tuyau, jusqu'au plafond
-	_box(racine, Vector3(0.3, 0.24, 0.02), Vector3(0.0, 0.02, 0.235), _mat(Color(1.0, 0.45, 0.1), 0.5, 3.0) if allume else _mat(Color(0.02, 0.02, 0.02), 0.3))
+	_box(racine, Vector3(0.3, 0.24, 0.02), Vector3(0.0, 0.02, 0.24), _mat(Color(1.0, 0.45, 0.1), 0.5, 3.0) if allume else _mat(Color(0.02, 0.02, 0.02), 0.3))
+	# La porte : son cadre, sa poignée, la trappe du cendrier dessous.
+	_box(racine, Vector3(0.36, 0.3, 0.012), Vector3(0.0, 0.02, 0.232), _mat(Color(0.12, 0.12, 0.13), 0.5))
+	_box(racine, Vector3(0.02, 0.1, 0.03), Vector3(0.2, 0.02, 0.245), _mat(Color(0.45, 0.45, 0.46), 0.4))
+	_box(racine, Vector3(0.3, 0.06, 0.012), Vector3(0.0, -0.2, 0.232), _mat(Color(0.12, 0.12, 0.13), 0.5))
+	var poele := _fini(racine, "poele:allume" if allume else "poele:eteint")
 	if allume:
 		var lueur := OmniLight3D.new()
 		lueur.light_color = Color(1.0, 0.55, 0.25)
 		lueur.light_energy = 1.4
 		lueur.omni_range = 5.0
 		lueur.position = Vector3(0.0, 0.1, 0.5)
-		racine.add_child(lueur)
-	return racine
+		poele.add_child(lueur)
+	return poele
 
 
 # --- La maison branchée sur un groupe ---
@@ -276,8 +265,30 @@ static func sync_power(monde: Node3D, flags: Dictionary) -> void:
 			lampe.position = p
 			porte.add_child(lampe)
 			# L'ampoule elle-même, qu'on voit par la fenêtre.
-			var ampoule := _ball(porte, 0.06, p + Vector3(0.0, 0.2, 0.0), _mat(Color(1.0, 0.85, 0.6), 0.3, 6.0))
+			var ampoule := MeshInstance3D.new()
+			ampoule.mesh = _ampoule()
+			ampoule.position = p + Vector3(0.0, 0.2, 0.0)
 			ampoule.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			porte.add_child(ampoule)
+
+
+static var _boule: SphereMesh
+
+## L'ampoule nue d'une pièce éclairée : la même pour toutes.
+static func _ampoule() -> SphereMesh:
+	if _boule == null:
+		_boule = SphereMesh.new()
+		_boule.radius = 0.06
+		_boule.height = 0.12
+		_boule.radial_segments = 10
+		_boule.rings = 5
+		var m := StandardMaterial3D.new()
+		m.albedo_color = Color(1.0, 0.85, 0.6)
+		m.emission_enabled = true
+		m.emission = Color(1.0, 0.85, 0.6)
+		m.emission_energy_multiplier = 6.0
+		_boule.material = m
+	return _boule
 
 
 ## Vrai si un groupe tourne assez près de ce point pour qu'on l'entende.

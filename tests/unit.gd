@@ -81,7 +81,8 @@ func _extra_tests() -> Array:
 		"test_provisions_fishing", "test_provisions_snares", "test_provisions_keeping", "test_provisions_water_wood", "test_autonomie_books",
 		"test_death_corpse", "test_crowbar", "test_hygiene_dirt", "test_hygiene_wash",
 		"test_locks_rules", "test_locks_keys", "test_locks_alarm", "test_vehicles_drive", "test_vehicles_start",
-		"test_vehicles_crash", "test_firearms_shot", "test_firearms_aim", "test_firearms_loot", "test_serrures_livres"]
+		"test_vehicles_crash", "test_firearms_shot", "test_firearms_aim", "test_firearms_loot", "test_serrures_livres",
+		"test_interactions_planches", "test_interactions_demandes"]
 
 
 func ok(condition: bool, label: String) -> void:
@@ -7289,6 +7290,47 @@ func test_firearms_aim() -> bool:
 	ok(Firearms.damage(f, 3.0) * float(f["plombs"]) > Firearms.damage(p, 3.0) * 2.0, "de près, le fusil fait bien plus de mal")
 	ok(Firearms.damage(p, 40.0) < Firearms.damage(p, 2.0) and Firearms.damage(p, 40.0) > Firearms.damage(p, 2.0) * 0.4, "une balle perd de sa force avec la distance, pas tout")
 	ok(Firearms.damage(p, 5.0) * Horde.HEAD >= 100.0, "une balle dans la tête couche un mort ordinaire")
+	return true
+
+
+func test_interactions_planches() -> bool:
+	# Une planche que les coups font sauter emporte ses clous à demi arrachés : la suivante a les siens.
+	var s := {"planches": 2, "arrache": 2, "posees": 0}
+	ok(Windows.knock_plank(s) and int(s["planches"]) == 1, "un coup fait sauter une planche clouée")
+	ok(int(s.get("arrache", 0)) == 0, "les clous déjà arrachés étaient ceux de la planche tombée")
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5
+	var r := Windows.pull_nail(s, rng)
+	ok(not r["vient"] and int(s["planches"]) == 1, "la planche suivante ne vient pas au premier clou")
+	Windows.pull_nail(s, rng)
+	r = Windows.pull_nail(s, rng)
+	ok(r["vient"] and int(s["planches"]) == 0, "… mais au dernier de ses clous (%d)" % Windows.CLOUS_PAR_PLANCHE)
+	ok(not Windows.knock_plank(s) and int(s["planches"]) == 0, "rien à faire sauter quand il n'y a plus de planche")
+	ok(not Windows.knock_plank({}), "ni sur une porte qui n'a jamais été barricadée")
+	return true
+
+
+func test_interactions_demandes() -> bool:
+	# Les arguments d'une demande viennent d'un autre joueur : leur genre est vérifié avant l'appel.
+	var NetScript: Script = load("res://scripts/net.gd")
+	ok(NetScript.args_fit([TYPE_INT], [12]), "un entier pour un entier")
+	ok(NetScript.args_fit([TYPE_FLOAT, TYPE_FLOAT, TYPE_BOOL], [1, -0.5, true]), "un nombre vaut pour un autre nombre")
+	ok(not NetScript.args_fit([TYPE_INT], ["12"]), "un texte n'est pas un numéro")
+	ok(not NetScript.args_fit([TYPE_INT], [{"id": 12}]), "un dictionnaire non plus")
+	ok(not NetScript.args_fit([TYPE_INT, TYPE_STRING], [12]), "il faut tous les arguments")
+	ok(not NetScript.args_fit([TYPE_INT], [12, 13]), "et pas un de plus")
+	ok(not NetScript.args_fit([TYPE_ARRAY, TYPE_STRING], ["liste", "tourner"]), "une liste est une liste")
+	ok(NetScript.args_fit([TYPE_ARRAY, TYPE_STRING], [[1, 2], "tourner"]), "la fabrication : une liste et un geste")
+	ok(not NetScript.args_fit([TYPE_FLOAT, TYPE_FLOAT, TYPE_BOOL], [NAN, 0.0, false]), "un nombre qui n'en est pas un est refusé")
+	ok(not NetScript.args_fit([TYPE_FLOAT], [INF]), "l'infini aussi")
+	ok(not NetScript.args_fit([TYPE_INT, TYPE_VECTOR3], [3, Vector3(0, NAN, 0)]), "et une place qui n'en est pas une")
+	ok(NetScript.args_fit([TYPE_INT, TYPE_VECTOR3], [3, Vector3(1, 2, 3)]), "une vraie place passe")
+	ok(not NetScript.args_fit([TYPE_STRING], ["x".repeat(500)]), "un texte démesuré est refusé")
+	var beaucoup := []
+	beaucoup.resize(500)
+	ok(not NetScript.args_fit([TYPE_ARRAY], [beaucoup]), "une liste démesurée aussi")
+	ok(NetScript.args_fit([TYPE_NIL], ["n'importe quoi"]), "un argument sans genre accepte tout")
+	ok(NetScript.args_fit([], []), "une demande sans argument")
 	return true
 
 

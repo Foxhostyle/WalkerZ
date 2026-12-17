@@ -187,6 +187,9 @@ Stop-TestHost $h
 "=== 41. Les armes a feu : ou l'on en trouve, tirer, le clic a vide, recharger, l'enrayement, la main qui tremble, le fusil ==="
 Invoke-Solo 'armes' @('--sans-habitants')
 
+"=== 42. Ce qui se croise : tirer endormi, porte a cle et barricadee, groupe emporte en marche, objet en vol sauvegarde, siphon et voiture partie, choc avec un passager ==="
+Invoke-Solo 'interactions' @('--sans-habitants')
+
 Remove-Item "$env:APPDATA\Godot\app_userdata\Walker Z\test*.sav" -ErrorAction SilentlyContinue
 "=== Total des echecs : $total ==="
 exit $total

@@ -27,8 +27,10 @@ const STAMINA_GAIN := 7.0
 const HIT_DELAY := 0.15  # temps entre le début du geste et l'impact
 const BAT_REST := Vector3(-60, 0, 8)     # batte tenue au repos (degrés)
 const BAT_STRIKE := Vector3(-95, 55, 20)  # batte en fin de coup : elle balaie l'écran vers la gauche
+const GUN_REST := Vector3(-86, 0, 3)     # arme à feu : le canon vers l'avant
 const FIST_VIEW := Vector3(0.3, -0.36, -0.55)    # position du poing à l'écran
 const WEAPON_VIEW := Vector3(0.45, -0.55, -0.55)  # position de la main qui tient une arme
+const GUN_VIEW := Vector3(0.27, -0.3, -0.5)      # une arme à feu se tient plus haut : on la voit devant soi
 const SKIN := Color(0.85, 0.68, 0.55)
 const Personnage := preload("res://scripts/vitrine/personnage.gd")
 
@@ -43,6 +45,7 @@ var _model: Node3D  # corps visible des autres joueurs (personnage animé, pilot
 var _label: Label3D
 var _hand: Node3D   # ce que le joueur tient
 var _hand_rest := Vector3.ZERO
+var _hand_rot := BAT_REST
 var _weapon := "?"  # valeur impossible : force le premier affichage
 var _dead := false
 var _chute: Node3D        # la chute du corps d'un autre joueur qui vient de mourir
@@ -136,9 +139,18 @@ func set_weapon(type: String) -> void:
 		fist.position.z = 0.1
 		_hand.add_child(fist)
 	else:
-		_hand.rotation_degrees = BAT_REST
-		var visual := Items.make_mesh(type)
-		visual.position.y = 0.28  # tenue par le bas du manche
+		# Une arme à feu se tient par la poignée, le canon vers l'avant ; le reste par le bas du manche.
+		var info: Dictionary = Items.TYPES.get(type, {})
+		_hand_rot = GUN_REST if info.has("feu") else BAT_REST
+		_hand.rotation_degrees = _hand_rot
+		if info.has("feu"):
+			_hand_rest = GUN_VIEW
+			_hand.position = _hand_rest
+		var visual := Items.make_mesh(type, true)
+		if info.has("feu"):
+			visual.position.y = 0.16 if info.has("allonge") else 0.03
+		else:
+			visual.position.y = 0.28
 		_hand.add_child(visual)
 
 
@@ -173,12 +185,15 @@ func set_look(vu: Dictionary) -> void:
 		var pivot := Node3D.new()
 		pivot.set_meta("type", type)
 		pivot.top_level = true
-		var visual := Items.make_mesh(type)
+		var visual := Items.make_mesh(type, quoi != "sac")
 		var taille: Vector3 = Items.TYPES[type]["taille"]
 		if quoi == "sac":
 			visual.position = Vector3(0.0, 0.02, 0.13 + taille.z / 2.0)    # contre le dos
 			if taille.x > 0.5:
 				visual.rotation.z = 0.5    # un sac de sport se porte en travers
+		elif Items.TYPES[type].has("feu"):
+			pivot.set_meta("feu", true)
+			visual.position.y = 0.16 if Items.TYPES[type].has("allonge") else 0.03    # tenue par la poignée
 		elif Items.TYPES[type].has("allonge"):
 			visual.position.y = maxf(taille.x, maxf(taille.y, taille.z)) / 2.0 - 0.1    # tenu par le bas du manche
 		add_child(pivot)
@@ -228,11 +243,22 @@ func shows(quoi: String) -> String:
 
 
 ## Les objets portés suivent la main ou le dos du personnage.
+## Où se tient ce qu'on a en main, d'après l'os de la main. Une arme à feu ne se porte pas
+## dressée comme une batte : le canon part vers l'avant et vers le sol.
+static func held_pose(os: Transform3D, avant: Vector3, feu: bool) -> Transform3D:
+	if not feu:
+		return Transform3D(os.basis.orthonormalized(), os.origin)
+	var canon := (avant * 0.8 + Vector3.DOWN * 0.6).normalized()
+	var cote := avant.cross(Vector3.UP).normalized()
+	return Transform3D(Basis(cote, canon, cote.cross(canon)), os.origin)
+
+
 func _carry() -> void:
 	for quoi: String in _porte:
 		var os: String = {"main": "batte", "main2": "main_g", "sac": "poitrine"}[quoi]
 		var t: Transform3D = _model.os_monde(os)
-		(_porte[quoi] as Node3D).global_transform = Transform3D(t.basis.orthonormalized(), t.origin)
+		(_porte[quoi] as Node3D).global_transform = held_pose(t, -global_transform.basis.z, (_porte[quoi] as Node3D).has_meta("feu"))
+		(_porte[quoi] as Node3D).visible = quoi == "sac" or _model.assis <= 0.0    # assis, ce qu'on tient ne traverse pas le toit
 
 
 func set_dead(dead: bool) -> void:
@@ -274,7 +300,7 @@ func play_attack() -> void:
 		_swing.tween_property(_hand, "position", _hand_rest, 0.25)
 	else:
 		_swing.tween_property(_hand, "rotation_degrees", BAT_STRIKE, 0.13)
-		_swing.tween_property(_hand, "rotation_degrees", BAT_REST, 0.35)
+		_swing.tween_property(_hand, "rotation_degrees", _hand_rot, 0.35)
 
 
 ## Une explosion proche secoue la vue.
@@ -291,9 +317,14 @@ func apply_state(state: Dictionary, delta: float) -> void:
 		global_position = global_position.lerp(target, minf(1.0, 15.0 * delta))
 	rotation.y = lerp_angle(rotation.y, state["yaw"], minf(1.0, 15.0 * delta))
 	_head.rotation.x = state["pitch"]
-	# Assis dans une voiture : on ne voit dépasser que le buste.
-	_model.position.y = -0.45 if int(_look.get("voiture", -1)) >= 0 else 0.0
-	_model.suivre(global_position + Vector3(0, _model.position.y, 0), rotation.y)
+	# Assis dans une voiture : le corps est tourné comme elle, les pieds devant le siège, quel
+	# que soit le côté où l'on regarde.
+	var auto: Node3D = Net.world.car_node(int(_look.get("voiture", -1))) if Net.world != null and int(_look.get("voiture", -1)) >= 0 else null
+	_model.assis = 1.0 if auto != null else 0.0
+	if auto != null:
+		_model.suivre(global_position - auto.global_transform.basis.z * 0.3, auto.rotation.y)
+	else:
+		_model.suivre(global_position, rotation.y)
 	var pitch: float = state["pitch"]
 	var devant := -global_transform.basis.z
 	_model.regarder(global_position + Vector3(0, EYE_HEIGHT, 0) + (devant * cos(pitch) + Vector3.UP * sin(pitch)) * 6.0)
@@ -683,6 +714,9 @@ func _seated(delta: float, siege: Dictionary) -> void:
 	if Input.is_action_just_pressed("interagir"):
 		Net.request("car_leave")
 		return
+	# Passager ou conducteur : le geste qui lance recharge l'arme qu'on tient (on tire de son siège).
+	if Input.is_action_just_pressed("lancer"):
+		throw_held()
 	if int(siege["siege"]) != 0:
 		return
 	if Input.is_action_just_pressed("interagir2"):
@@ -691,8 +725,6 @@ func _seated(delta: float, siege: Dictionary) -> void:
 	elif Input.is_action_pressed("interagir2") and _ouvrage <= 0.0 and not car.get("marche", false):
 		_ouvrage = 0.4
 		Net.request("car_ignite")
-	if Input.is_action_just_pressed("lancer"):
-		throw_held()
 	if _seat_send <= 0.0:
 		_seat_send = 0.1
 		var input := Input.get_vector("gauche", "droite", "avancer", "reculer")
