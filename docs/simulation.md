@@ -152,7 +152,7 @@ Les 131 types d'objets ont chacun leur forme (planches `simulation/planche-objet
 
 Mesures (scénario `--test=perf`, sans carte graphique) : avec soixante-dix morts incarnés, le calcul des personnages chez l'hôte passe d'environ 59 ms à 4,3 ms par image ; les triangles dessinés par image baissent de 20 à 85 % selon la vue (rue du lotissement en qualité haute : 50 millions → 7,4) ; 7 000 nœuds et 15 Mo de moins ; la sauvegarde automatique passe de 29–38 ms à 13–20 ms. Le temps de chargement n'a pas bougé. Les images avant et après ont été comparées sur quatre vues.
 
-La série entière finale est en cours de vérification.
+Série entière du 17 décembre sur l'état final (174 681 vérifications unitaires, quarante-deux étapes) : passée sans échec, deux fois (une fois par l'agent d'optimisation, une fois après la dernière retouche). Entre les deux, une série a échoué sur l'étape du joueur qui rejoint et pose une boîte sur la table : la casserole, élargie pour son manche, gênait la visée du test, corrigé depuis. Trois avertissements « ObjectDB instances leaked at exit » restent à la fermeture, sans cause trouvée.
 
 Avec écran, en rendu logiciel : des images fixes de la maison, des rues des quatre villes, d'intérieurs, de la forêt, de la rivière, de l'inventaire et de la fiche de personnage.
 
