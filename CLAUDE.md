@@ -11,6 +11,7 @@ Simulation d'épidémie de zombies en coopération (jusqu'à 6 joueurs), à la p
 - **Rien n'est chiffré à l'écran, rien n'est expliqué.** L'état du corps se lit en mots (`Body.describe`), les recettes ne s'affichent nulle part : ce sont les livres du jeu qui les décrivent. Ne pas ajouter de jauge, de tutoriel ni de liste de recettes.
 - **La logique pure vit dans `scripts/sim/` et quelques fichiers sans nœud** (`traits.gd`, `recipes.gd`, `gestes.gd`, `items.gd`, `layout.gd`) : elle se teste sans scène dans `tests/unit.gd`. Y mettre les règles, pas dans `server.gd`.
 - **Le moteur physique est Jolt.** Ce qui a une conséquence (place d'un meuble, d'un objet lancé, d'un corps) est simulé ou fixé par l'hôte ; la physique locale n'est qu'un habillage. La place d'un meuble se lit avec `Net.furniture_now(clé)`, jamais dans le cache de `layout.gd`.
+- **Ce qu'un joueur peut demander selon son état** (mort, endormi, assis en voiture) se décide dans la table `Net.allowed` ; toute nouvelle demande doit y figurer. Les arguments des demandes sont vérifiés par `Net.args_fit`.
 - Les commits de travail non vérifié le disent dans leur titre (« En cours : … — non vérifié »).
 - Ne pas committer les fichiers que Godot fabrique en ouvrant le projet (`*.uid` nouveaux, `*.import`) sans le décider avec l'utilisateur : ils existent peut-être déjà, non suivis, sur son PC.
 
@@ -46,7 +47,9 @@ Simulation d'épidémie de zombies en coopération (jusqu'à 6 joueurs), à la p
 | `scripts/grid.gd`, `inventory_ui.gd`, `items.gd`, `hud.gd` | Inventaire à contenants (poches, sacs, deux mains), poids, établi, objets, affichage |
 | `scripts/decor.gd`, `decor_maison.gd` | Habillage du jeu, qualité automatique (F2 lumière, F3 qualité, F4 lampe) |
 | `scripts/vitrine/` | Décor, matières, personnages animés ; partagés par la vitrine et le jeu |
+| `scripts/decor_objets.gd`, `decor_meubles.gd` | Forme de chaque objet (un maillage par type, mis en cache, cinq matières en tout) ; détails des meubles |
 | `scripts/autotest.gd` | Scénarios de test joués à la place du joueur |
+| `scripts/autotest_vues.gd`, `autotest_perf.gd` | Planches d'images (`--test=vue-objets`, `vue-equipements`, `vue-scenes`) ; mesures (`--test=perf`, lignes `PERF`) |
 | `docs/etude-design.md` | Direction du jeu, piliers, étapes à venir, décisions en attente |
 | `docs/simulation.md` | **Dernier état du jeu** : ce qui est simulé, touches, vérifié ou non, recettes |
 | `docs/jeu-habille.md` | État du décor et des personnages (avant la simulation) |
@@ -55,7 +58,7 @@ Simulation d'épidémie de zombies en coopération (jusqu'à 6 joueurs), à la p
 
 Les options du jeu se passent après `--` (liste en tête de `scripts/main.gd`) ; celles de la vitrine sont en tête de `scripts/vitrine/vitrine.gd`.
 
-**Tests** (tests unitaires puis quarante et une étapes de scénarios, sans fenêtre, cinquante minutes) :
+**Tests** (tests unitaires puis quarante-deux étapes de scénarios, sans fenêtre, quarante minutes) :
 
 - Windows : `powershell -ExecutionPolicy Bypass -File tests\lancer-tests.ps1`
 - Linux : `GODOT=/chemin/vers/godot tests/lancer-tests.sh` (ajouter `--tout` pour voir aussi les réussites)

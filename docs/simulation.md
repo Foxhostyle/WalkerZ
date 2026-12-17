@@ -1,6 +1,6 @@
 # Walker Z — la simulation d'épidémie
 
-*État du jeu au 16 décembre 2026. Ce document dit ce que le jeu simule, comment on y joue, ce qui a été vérifié et ce qui ne l'a pas été. La dernière partie contient les recettes : ne pas la lire si tu veux les découvrir en jouant.*
+*État du jeu au 17 décembre 2026. Ce document dit ce que le jeu simule, comment on y joue, ce qui a été vérifié et ce qui ne l'a pas été. La dernière partie contient les recettes : ne pas la lire si tu veux les découvrir en jouant.*
 
 | | |
 |---|---|
@@ -82,6 +82,8 @@ La vallée fait un peu plus de deux kilomètres de long et 240 mètres de large,
 - **Les objets.** Nourriture qui se gâte, quantités (gorgées, parts, allumettes), armes qui s'usent et cassent, pile de lampe qui se vide, torche qui se consume.
 - **Ce qu'on porte.** On ne range que dans ce qu'on a sur soi : les deux poches du pantalon, celles de la veste, les compartiments d'un sac. Sans sac, il reste deux mains et ses poches. Cinq modèles de sacs traînent dans la vallée (banane, sac d'écolier, sac de sport, sac de randonnée, sac militaire à la caserne), chacun avec ses compartiments. Les objets longs (batte, hache, planche, lance) se tiennent en main, se glissent sous les sangles d'un grand sac, ou, pour les plus courts, dans un sac de sport. Un sac posé garde ce qu'il contient : un autre peut le reprendre tel quel. Retirer sa veste emporte ce qu'elle a dans les poches. À la mort, le sac tombe plein. On frappe avec l'arme qu'on tient, de l'une ou l'autre main. La hache, une planche, un grand sac tenu à la main et tout ce qui pèse cinq kilos ou plus prennent les deux mains ; deux planches se portent en fagot, les bras pleins. Les autres joueurs voient ton sac, ce que tu tiens, ta lampe allumée, ta boiterie.
 - **Le poids.** Chaque objet pèse son poids, une bouteille s'allège à mesure qu'on la boit. Ce qu'on porte ralentit et coupe le souffle peu à peu, sans jamais bloquer net ; un bon sac à dos soulage, ce qu'on tient à bout de bras pèse davantage. Le jeu le dit en mots (« Ton sac te scie les épaules »), l'infobulle d'un objet aussi (« léger », « lourd »).
+- **Les morts contre une voiture.** Assis dedans, on n'est pas à l'abri : un mort contre la carrosserie cogne les vitres, qui cèdent, puis atteint l'occupant. Une voiture qui roule le laisse sur place.
+- **Ce qu'on ne peut pas faire.** Mort, endormi ou assis en voiture, l'hôte refuse ce qui est impossible dans cet état. La main ne passe ni un mur, ni une porte close, ni une vitre entière : on ne ramasse, ne soigne et ne pose qu'à portée réelle.
 - **La météo.** Clair, couvert, pluie, brouillard : elle change la température, la visibilité, le bruit des pas et remplit les collecteurs.
 
 ## Le personnage
@@ -144,6 +146,14 @@ Deux étapes de plus (17 décembre) : la bouteille de gaz restée vide après re
 
 Cinq étapes de plus (17 décembre) : « serrures » (commerce fermé la nuit, clé, pied-de-biche, alarme), « voiture » (contact, fils, essence, choc, mort fauché, alarme) puis la voiture retrouvée après relance de l'hôte et vue par un joueur qui rejoint, « armes » (tir, rechargement, enrayement, bruit). Série entière (174 343 vérifications unitaires, quarante et une étapes) : un seul échec, dans « armes » (un tireur exercé ne touchait que deux fois sur huit à quinze mètres). Le pistolet a été resserré depuis ; « armes » rejoué seul onze fois : dix sans échec, un avec un échec que je n'ai pas su retrouver. La série entière n'a pas été rejouée après ce réglage.
 
+**Chasse aux bugs, formes des objets, optimisation (17 décembre).** Trente bugs corrigés en deux passes, chacun couvert par un test quand c'était possible : passagers épargnés quand le conducteur meurt dans un choc, joueur sauvegardé dans la carrosserie, objet en vol perdu à la sauvegarde, groupe électrogène ramassé en marche, porte barricadée cassée à travers ses planches, demandes mal formées qui faisaient une erreur chez l'hôte, joueur intouchable en voiture, actions acceptées mort ou endormi, main à travers les murs, objet lâché à travers une vitre, contenant vidé ou contenu d'un meuble brisé perdus, pansement perdu sur un refus. Une étape de plus, « interactions ».
+
+Les 131 types d'objets ont chacun leur forme (planches `simulation/planche-objets-1.jpg` à `7`, `planche-equipements.jpg`, `planche-portes-fenetres.jpg`, `planche-scenes.jpg`, `planche-icones.jpg`), les meubles de cuisine, les portes, les planches et les rideaux aussi ; les occupants d'une voiture sont assis ; chaque maison n'affiche plus deux battants de porte.
+
+Mesures (scénario `--test=perf`, sans carte graphique) : avec soixante-dix morts incarnés, le calcul des personnages chez l'hôte passe d'environ 59 ms à 4,3 ms par image ; les triangles dessinés par image baissent de 20 à 85 % selon la vue (rue du lotissement en qualité haute : 50 millions → 7,4) ; 7 000 nœuds et 15 Mo de moins ; la sauvegarde automatique passe de 29–38 ms à 13–20 ms. Le temps de chargement n'a pas bougé. Les images avant et après ont été comparées sur quatre vues.
+
+La série entière finale est en cours de vérification.
+
 Avec écran, en rendu logiciel : des images fixes de la maison, des rues des quatre villes, d'intérieurs, de la forêt, de la rivière, de l'inventaire et de la fiche de personnage.
 
 ## Ce qui n'a pas été vérifié
@@ -162,6 +172,7 @@ Avec écran, en rendu logiciel : des images fixes de la maison, des rues des qua
 - **Du 16 décembre, dans la nuit** : le rythme du marteau, la foule devant une porte, l'allure des planches posées et de la cuisinière (aucune image) ; la touche F tenue au vrai clavier ; poser, clouer et poser sur une table depuis un joueur qui a rejoint ; les bouteilles de gaz après une vraie relance de l'hôte.
 - **Du 17 décembre** : se laver, forcer une portière et fouiller le corps d'un joueur depuis un joueur qui a rejoint ; le dosage de la propreté sur une longue partie.
 - **Serrures, voitures, armes** : aucune image (voiture qui roule, joueur assis) ; les sons du tir, de l'alarme et du démarreur ; le ressenti de la conduite ; deux joueurs dans la même voiture, un joueur à pied fauché ; l'alarme déclenchée par une vitre brisée ; le verrouillage par les fuyards après l'annonce (règle testée, pas jouée).
+- **Du 17 décembre** : la fluidité réelle après optimisation (rien ne la mesure ici) ; l'ombre des lanternes qui s'efface au-delà de 35 à 45 m ; les petits objets qui ne sont plus dessinés de très loin ; les morts qui cognent une voiture, vus à l'écran ; la foule devant une porte, les corps au sol, le sac sur le dos et tout ce qui se voit de nuit n'ont pas été regardés pendant la revue des formes.
 - **Le lanceur de tests Windows** (`tests\lancer-tests.ps1`) a été réécrit sans pouvoir être lancé.
 
 ## Défauts connus
@@ -178,6 +189,9 @@ Avec écran, en rendu logiciel : des images fixes de la maison, des rues des qua
 - Pour boire à la rivière il faut viser l'eau de près, donc regarder vers le bas depuis la berge.
 - Dans une ancienne sauvegarde, cinq poêles sont au milieu du passage et les fours sont vides. Se laver à l'eau contaminée du robinet est sans conséquence.
 - Une clé de maison ne dit pas quelle maison elle ouvre. L'ambulance ne se conduit pas. Les passagers sont vus debout et abaissés, pas assis ; ni portière qui s'ouvre ni roues qui tournent. Les balles ne brisent pas les vitres. Entre deux lieux, personne ne contourne une voiture garée. Les employés qui dorment dans un commerce repoussent la porte qu'on vient de forcer.
+- Aucune main ne tient l'objet à la première personne ; le conducteur ne tient pas le volant. Les éclats d'une vitre brisée prennent une teinte orangée vus de l'intérieur. Veste et blouson ne se distinguent que par la couleur. La boîte du pistolet et du fusil est encore debout alors qu'ils se posent à plat.
+- À décider : une plaie profonde non recousue tue avant de guérir ; un groupe électrogène entre dans un sac militaire ; les tomates ne redonnent pas de graines. Sous 33 °C le texte dit qu'on ne tremble plus alors que la main tremble au plus fort. De l'eau de rivière complétée au robinet devient de l'eau du robinet. La viande cuite par un cuisinier compte deux parts sans l'afficher.
+- L'occlusion ambiante reste active en qualité basse ; les distances d'affichage de la forêt ne dépendent pas de la qualité ; le chargement avec fenêtre prend une vingtaine de secondes sur la machine du cloud.
 - Le corps d'un joueur qui ne se relève pas ne disparaît jamais. Le contenu d'un mort ordinaire fouillé disparaît quand il pourrit. Un avertissement « ObjectDB instances leaked at exit » apparaît parfois à la fermeture.
 - Les ruines sont des tas sommaires.
 - Les habitants n'ont ni voix ni conversation : ils disent une phrase quand on leur parle.

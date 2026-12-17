@@ -175,28 +175,19 @@ const SOL_PAVE := 48    # cases de côté pour un pavé du sol (29 m au centre, 
 func _ready() -> void:
 	name = "Habillage"
 	Matieres.regler("sol_y", 0.0)
-	var tt := Time.get_ticks_msec()
 	ambiance = Ambiance.new()
 	add_child(ambiance)
 	_veg = Vegetation.new()
-	print("CHRONO   ambiance ", Time.get_ticks_msec() - tt); tt = Time.get_ticks_msec()
 	_sol()
-	print("CHRONO   sol ", Time.get_ticks_msec() - tt); tt = Time.get_ticks_msec()
 	_maisons()
-	print("CHRONO   maisons ", Time.get_ticks_msec() - tt); tt = Time.get_ticks_msec()
 	_voitures()
 	_poteaux()
-	print("CHRONO   voitures poteaux ", Time.get_ticks_msec() - tt); tt = Time.get_ticks_msec()
 	_arbres()
-	print("CHRONO   arbres ", Time.get_ticks_msec() - tt); tt = Time.get_ticks_msec()
 	_foret()
-	print("CHRONO   foret ", Time.get_ticks_msec() - tt); tt = Time.get_ticks_msec()
 	_herbe()
-	print("CHRONO   herbe ", Time.get_ticks_msec() - tt); tt = Time.get_ticks_msec()
 	_feuilles()
 	_voile()
 	_charger_reglages()
-	print("CHRONO   feuilles reglages ", Time.get_ticks_msec() - tt); tt = Time.get_ticks_msec()
 	_camera_de_prise()
 
 

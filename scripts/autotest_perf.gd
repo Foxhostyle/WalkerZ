@@ -1,17 +1,25 @@
 extends RefCounted
 ## Mesures de coût : rien n'est vérifié, on imprime des chiffres à comparer d'une version à l'autre.
-## Appelé par scripts/autotest.gd (scénario « perf »), chez l'hôte.
+## Appelé par scripts/autotest.gd (scénario « perf »), chez l'hôte. Chaque ligne commence par « PERF ».
 ##
-## Sans fenêtre (--headless) : temps de chargement, mémoire, nœuds, corps physiques, puis le
-## temps par image de la logique (server.gd, population, acteurs, monde) au repos et avec
-## soixante-dix morts incarnés, puis les pics (sauvegarde, grilles de chemins, accueil d'un joueur).
-## Avec une fenêtre : en plus, objets, primitives et appels de dessin par image depuis quatre
-## points de vue. Sans carte graphique, le temps d'une image rendue ne dit rien de la fluidité :
-## il n'est pas imprimé.
+## Sans fenêtre (--headless) : temps de chargement, mémoire, nœuds, puis le temps par image de la
+## logique (server.gd, population, personnages incarnés, monde) au repos et avec soixante-dix
+## morts incarnés qui poursuivent le joueur, puis les pics (sauvegarde, grilles de chemins, un
+## chemin, accueil d'un joueur).
+## Avec une fenêtre : objets, primitives et appels de dessin par image depuis cinq points de vue
+## (cuisine de la maison, rue du lotissement, rue d'une ville, forêt, vue lointaine), ombres à
+## part, lumières, et la qualité d'image du moment. Sans carte graphique, le temps d'une image
+## rendue ne dit rien de la fluidité : il n'est pas imprimé.
 ##
 ##   godot --headless --path . -- --host --new --save=user://o_perf.sav --port=24300 --graine=7 --test=perf
-##   … et la même ligne sans --headless (sous xvfb et lavapipe dans le cloud) pour les vues.
-## Chaque ligne de résultat commence par « PERF ».
+##   godot --path . -- --host --new --save=user://o_perf.sav --port=24300 --graine=7 --heure=12 --test=perf --qualite=3
+## (dans le cloud : sous xvfb et lavapipe, voir CLAUDE.md ; --resolution 960x540 avant « -- » va plus vite)
+##   --qualite=1, 2 ou 3 fixe la qualité d'image ; sans elle, la qualité automatique s'ajuste (et
+##     tombe au plus bas sans carte graphique : on vérifie ainsi ce qu'elle coupe)
+##   --detail       ajoute, par vue, d'où viennent les triangles (familles de nœuds)
+##   --screenshot=CHEMIN.png  enregistre aussi une image par vue (CHEMIN-vue.png), pour comparer
+## Les durées dépendent de la machine et de sa charge : comparer deux versions sur la même
+## machine, l'une après l'autre.
 
 const Layout := preload("res://scripts/layout.gd")
 const Clock := preload("res://scripts/sim/clock.gd")
@@ -90,7 +98,7 @@ func _stats(ms: PackedFloat64Array) -> String:
 
 ## Le temps de la logique par image, sur `combien` images. La logique de l'hôte, du monde et des
 ## personnages incarnés est appelée d'ici, à la place du moteur, pour être chronométrée à part.
-func _images(nom: String, combien: int) -> void:
+func _images(nom: String, combien: int, garder_en_vie := false) -> void:
 	var tree := test.get_tree()
 	var server: Node = Net.server
 	var world: Node = Net.world
@@ -106,8 +114,11 @@ func _images(nom: String, combien: int) -> void:
 	var t_physique := PackedFloat64Array()
 	var incarnes := 0
 	var dernier := Time.get_ticks_usec()
+	var fiche: Dictionary = server.player_data(Net.my_name)
 	for i in combien:
 		await tree.physics_frame
+		if garder_en_vie:
+			fiche["hp"] = 100.0    # que la poursuite dure le temps de la mesure
 		# Les personnages : leur _physics_process, appelé d'ici.
 		var dp := test.get_physics_process_delta_time()
 		var t0 := Time.get_ticks_usec()
@@ -169,14 +180,16 @@ func _charge() -> void:
 		z["hp"] = 100000.0
 		z["hp_max"] = 100000.0
 		nes.append(int(z["id"]))
-	_moi().set("invincible", true)
-	server.set("_perf_immortel", true)
 	await _wait(3.0)
 	_etat("charge")
-	await _images("charge-70", 300)
+	await _images("charge-70", 300, true)
 	for id: int in nes:
 		server.pop.actors.erase(id)
 	await _wait(1.0)
+	if Net.players[Net.my_id()]["dead"]:
+		print("PERF attention : le joueur est mort pendant la mesure en charge")
+		Net.request_respawn()
+		await _wait(1.0)
 
 
 ## Les pics : ce qui arrive d'un coup, de temps en temps.
@@ -209,7 +222,7 @@ func _pics() -> void:
 		var texte := f.get_as_text()
 		var relu: Variant = str_to_var(texte)
 		print("PERF verif[sauvegarde] relue=%s texte_identique_a_var_to_str=%s personnages=%s" % [relu is Dictionary,
-			relu is Dictionary and server._save_text(relu) == var_to_str(relu),
+			relu is Dictionary and server.has_method("_save_text") and server._save_text(relu) == var_to_str(relu),
 			relu is Dictionary and (relu["actors"] as Dictionary).size() == (server.pop.actors as Dictionary).size()])
 	# Les grilles de chemins : refaites comme au lancement.
 	var grilles: Array = world.get("_grids")
@@ -296,7 +309,15 @@ func _vues() -> void:
 			if (l as Light3D).is_visible_in_tree():
 				lumieres += 1
 				ombres += 1 if (l as Light3D).shadow_enabled else 0
-		print("PERF vue[%s] lumieres_visibles=%d avec_ombre=%d" % [v[0], lumieres, ombres])
+		# La qualité d'image du moment (scripts/decor.gd, F3) : en automatique, elle baisse d'elle-même
+		# quand l'image coûte trop cher. C'est le cas ici, sans carte graphique.
+		var decor: Node = Net.world.get("decor")
+		var qualite: int = decor.ambiance.qualite() if decor != null else 0
+		var env: Environment = decor.ambiance.env if decor != null else null
+		print("PERF vue[%s] lumieres_visibles=%d avec_ombre=%d | qualite=%d echelle_3d=%.2f sdfgi=%s brume_volume=%s ssil=%s reflets=%s msaa=%d ombre_soleil_m=%.0f" % [v[0], lumieres, ombres,
+			qualite, test.get_viewport().scaling_3d_scale, env != null and env.sdfgi_enabled, env != null and env.volumetric_fog_enabled,
+			env != null and env.ssil_enabled, env != null and env.ssr_enabled, test.get_viewport().msaa_3d,
+			decor.ambiance.soleil.directional_shadow_max_distance if decor != null else 0.0])
 		# Plus tard, sans que rien ait bougé : ce qui reste est redessiné à chaque image (les
 		# ombres des lampes fixes, elles, ne sont refaites que si quelque chose bouge près d'elles).
 		for i in 6:
@@ -307,12 +328,48 @@ func _vues() -> void:
 			RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME),
 			RenderingServer.viewport_get_render_info(vp, RenderingServer.VIEWPORT_RENDER_INFO_TYPE_SHADOW, RenderingServer.VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME),
 			RenderingServer.viewport_get_render_info(vp, RenderingServer.VIEWPORT_RENDER_INFO_TYPE_SHADOW, RenderingServer.VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME)])
+		await _cadence(str(v[0]))
 		if Net.options.has("detail"):
 			_detail(str(v[0]), cam)
 		if str(test.screenshot) != "":
 			var chemin := "%s-%s.png" % [str(test.screenshot).get_basename(), v[0]]
 			test.get_viewport().get_texture().get_image().save_png(chemin)
 			print("PERF image ", chemin)
+
+
+## Le temps d'une image, synchronisation verticale coupée : ce que la carte graphique tient
+## vraiment. Avec un rendu logiciel (pas de carte graphique), ce chiffre ne vaut rien : on le dit.
+func _cadence(nom: String) -> void:
+	var carte := RenderingServer.get_video_adapter_name()
+	var logiciel := carte.to_lower().contains("llvmpipe") or carte.to_lower().contains("swiftshader") or carte.to_lower().contains("software")
+	var avant := DisplayServer.window_get_vsync_mode()
+	var plafond := Engine.max_fps
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	Engine.max_fps = 0
+	var vp := test.get_viewport().get_viewport_rid()
+	var ms := PackedFloat64Array()
+	var cpu := 0.0
+	var gpu := 0.0
+	var combien := 4 if logiciel else 120
+	await RenderingServer.frame_post_draw
+	var dernier := Time.get_ticks_usec()
+	for i in combien:
+		await RenderingServer.frame_post_draw
+		var maintenant := Time.get_ticks_usec()
+		ms.append(float(maintenant - dernier) / 1000.0)
+		dernier = maintenant
+		cpu += RenderingServer.viewport_get_measured_render_time_cpu(vp) / float(combien)
+		gpu += RenderingServer.viewport_get_measured_render_time_gpu(vp) / float(combien)
+	DisplayServer.window_set_vsync_mode(avant)
+	Engine.max_fps = plafond
+	var tri := ms.duplicate()
+	tri.sort()
+	var somme := 0.0
+	for v in tri:
+		somme += v
+	var moy := somme / float(tri.size())
+	print("PERF cadence[%s] %s image_ms moy=%.2f p95=%.2f max=%.2f soit %.0f images/s | rendu : processeur %.2f ms, carte %.2f ms | carte=\"%s\"" % [
+		nom, "RENDU LOGICIEL, CHIFFRES SANS VALEUR :" if logiciel else "", moy, tri[int(tri.size() * 0.95)], tri[-1], 1000.0 / maxf(moy, 0.001), cpu, gpu, carte])
 
 
 ## Avec --detail : d'où viennent les triangles et les objets d'une vue, par famille de nœuds.

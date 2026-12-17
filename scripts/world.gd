@@ -65,17 +65,12 @@ func _ready() -> void:
 	if ResourceLoader.exists("res://scripts/sounds.gd"):
 		_sounds = (load("res://scripts/sounds.gd") as Script).new()
 		add_child(_sounds)
-	var tt := Time.get_ticks_msec()
 	_build_environment()
-	print("CHRONO environment ", Time.get_ticks_msec() - tt); tt = Time.get_ticks_msec()
 	_build_collisions()
-	print("CHRONO collisions ", Time.get_ticks_msec() - tt); tt = Time.get_ticks_msec()
 	_build_doors()
 	_build_windows()
-	print("CHRONO doors+windows ", Time.get_ticks_msec() - tt); tt = Time.get_ticks_msec()
 	if Net.server != null:
 		_build_grids()
-	print("CHRONO grids ", Time.get_ticks_msec() - tt, " total depuis lancement ", Time.get_ticks_msec())
 
 	hud = Hud.new()
 	add_child(hud)
@@ -533,12 +528,9 @@ func _build_environment() -> void:
 	add_child(eclairage)
 	if DisplayServer.get_name() == "headless":
 		return
-	var tt := Time.get_ticks_msec()
 	decor = Decor.new()
 	add_child(decor)
-	print("CHRONO  decor ", Time.get_ticks_msec() - tt); tt = Time.get_ticks_msec()
 	_build_valley()
-	print("CHRONO  valley ", Time.get_ticks_msec() - tt); tt = Time.get_ticks_msec()
 	_build_rain()
 
 
@@ -553,30 +545,37 @@ func _build_collisions() -> void:
 	_box(Vector3(lx, 6, 1), Vector3(0, 3, -Forest.LIMIT_Z))
 	_box(Vector3(1, 6, Forest.LIMIT_Z * 2.0 + 4.0), Vector3(Layout.WORLD_X + 15.0, 3, 0))
 	_box(Vector3(1, 6, Forest.LIMIT_Z * 2.0 + 4.0), Vector3(-Layout.WORLD_X - 15.0, 3, 0))
+	# Ce qui ne se vise ni ne se déplace (murs, clôtures, poteaux) tient en un seul corps par
+	# bâtiment ou par centaine de mètres de rue, sans nœud par volume : il y en a des milliers.
+	var rues := {}
 	for s: Array in _loose_solids():
 		var auto := _car_of(s)
 		if auto >= 0 and Vehicles.drivable(Layout.vehicles()[auto]["type"]):
 			_car_body(auto)    # elle se conduit : son volume est le sien, et la suit
 			continue
-		var volume := _box(s[0], s[1])
 		# Une voiture se fouille (coffre, boîte à gants) : on la vise comme un meuble.
 		if auto >= 0:
-			var cle := auto
-			if cle >= 0:
-				volume.set_meta("furniture", Layout.vehicles()[cle]["type"])
-				volume.set_meta("building", -1)
-				volume.set_meta("store", cle)
+			var volume := _box(s[0], s[1])
+			volume.set_meta("furniture", Layout.vehicles()[auto]["type"])
+			volume.set_meta("building", -1)
+			volume.set_meta("store", auto)
+			continue
+		var troncon := floori((s[1] as Vector3).x / 100.0)
+		if not rues.has(troncon):
+			rues[troncon] = _fixed_body()
+		_fixed_box(rues[troncon], s[0], s[1])
 	for b: Dictionary in Layout.buildings():
 		var meubles := Layout.furniture(b)
 		var boites := Layout.building_boxes(b)
 		var fenetres := Windows.of_building(int(b["id"]))
+		var murs := _fixed_body()
 		for i in boites.size() - meubles.size():
 			# Les cinq premiers volumes sont les murs : on les perce là où il y a une fenêtre.
 			if i < 5 and not fenetres.is_empty():
 				for piece: Array in Windows.split_wall(boites[i][0], boites[i][1], fenetres):
-					_box(piece[0], piece[1])
+					_fixed_box(murs, piece[0], piece[1])
 			else:
-				_box(boites[i][0], boites[i][1])
+				_fixed_box(murs, boites[i][0], boites[i][1])
 		for i in meubles.size():
 			var f: Dictionary = meubles[i]
 			var body := _box(f["size"], f["pos"])
@@ -625,6 +624,22 @@ func _box(size: Vector3, pos: Vector3) -> StaticBody3D:
 	body.add_child(col)
 	_solid.add_child(body)
 	return body
+
+
+## Un corps qui réunit des volumes fixes du décor (_fixed_box).
+func _fixed_body() -> StaticBody3D:
+	var body := StaticBody3D.new()
+	_solid.add_child(body)
+	return body
+
+
+## Un volume de plus dans un corps fixe : une forme, sans nœud à elle.
+func _fixed_box(body: StaticBody3D, size: Vector3, pos: Vector3) -> void:
+	var shape := BoxShape3D.new()
+	shape.size = size
+	var proprio := body.create_shape_owner(body)
+	body.shape_owner_set_transform(proprio, Transform3D(Basis.IDENTITY, pos))
+	body.shape_owner_add_shape(proprio, shape)
 
 
 ## Hôte : une grille de déplacement par zone, calculée à partir des murs et des meubles.

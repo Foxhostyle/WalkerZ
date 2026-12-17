@@ -4040,6 +4040,9 @@ func _cuisine_suite() -> void:
 	await _wait(0.8)
 	_check("la bouteille de gaz est restee vide : l'eau ne bout pas", _item("casserole_eau").get("etat", {}).get("eau", "") == "riviere")
 	_check("et l'hote dit pourquoi", _noticed("bouteille de gaz est vide"))
+	# La casserole se lâche le dos tourné à la table, pour ne pas gêner la visée ensuite.
+	var dos: Vector3 = _me().global_position * 2.0 - (table["pos"] as Vector3)
+	await _aim(Vector3(dos.x, _me().global_position.y, dos.z))
 	Net.request_drop(int(_item("casserole_eau")["uid"]))
 	await _wait(0.4)
 
