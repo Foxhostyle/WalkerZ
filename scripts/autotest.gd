@@ -6309,6 +6309,7 @@ func _armes() -> void:
 			pdata["corps"]["panique"] = 0.0 if serie == 0 else 100.0
 			pdata["corps"]["fatigue"] = 0.0 if serie == 0 else 100.0
 			await _aim(ici + Vector3(15.0, 1.1, 0.0))
+			await _wait(0.3)    # le temps que l'hôte connaisse la visée
 			var hp := float(mannequin["hp"])
 			await _tirer(0.6)
 			if float(mannequin["hp"]) < hp or mannequin["mode"] in ["dead", "down"]:

@@ -165,7 +165,7 @@ const TYPES := {
 	"pistolet": {"nom": "Pistolet", "court": "Pistolet", "couleur": Color(0.14, 0.14, 0.16),
 		"taille": Vector3(0.04, 0.14, 0.2), "cases": Vector2i(2, 1),
 		"arme": {"degats": 9, "portee": 1.5, "delai": 0.55, "recul": 0.1},
-		"feu": {"munition": "balles", "chargeur": 8, "degats": 60.0, "plombs": 1, "portee": 45.0, "ecart": 0.012, "gerbe": 0.0,
+		"feu": {"munition": "balles", "chargeur": 8, "degats": 60.0, "plombs": 1, "portee": 45.0, "ecart": 0.006, "gerbe": 0.0,
 			"bruit": 220.0, "delai": 0.5, "recharge": 2.6, "enraye": 0.012}},
 	"fusil": {"nom": "Fusil de chasse", "court": "Fusil", "couleur": Color(0.3, 0.2, 0.12),
 		"taille": Vector3(0.06, 0.14, 1.15), "cases": Vector2i(1, 4), "allonge": true, "deux_mains": true,

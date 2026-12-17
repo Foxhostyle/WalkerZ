@@ -142,7 +142,7 @@ Deux étapes de plus (16 décembre, dans la nuit) : « foule » (douze morts né
 
 Deux étapes de plus (17 décembre) : la bouteille de gaz restée vide après relance de l'hôte, et un joueur qui a rejoint pose sur la table, pose une planche, la cloue et l'arrache. Le scénario « mort » joue maintenant deux morts (infecté : se relève ; hémorragie : reste, se fouille). Série entière : 172 578 vérifications unitaires et trente-six étapes, passée sans échec, une fois.
 
-Cinq étapes de plus (17 décembre) : « serrures » (commerce fermé la nuit, clé, pied-de-biche, alarme), « voiture » (contact, fils, essence, choc, mort fauché, alarme) puis la voiture retrouvée après relance de l'hôte et vue par un joueur qui rejoint, « armes » (tir, rechargement, enrayement, bruit). La série entière de ces quarante et une étapes est en cours de vérification.
+Cinq étapes de plus (17 décembre) : « serrures » (commerce fermé la nuit, clé, pied-de-biche, alarme), « voiture » (contact, fils, essence, choc, mort fauché, alarme) puis la voiture retrouvée après relance de l'hôte et vue par un joueur qui rejoint, « armes » (tir, rechargement, enrayement, bruit). Série entière (174 343 vérifications unitaires, quarante et une étapes) : un seul échec, dans « armes » (un tireur exercé ne touchait que deux fois sur huit à quinze mètres). Le pistolet a été resserré depuis ; « armes » rejoué seul onze fois : dix sans échec, un avec un échec que je n'ai pas su retrouver. La série entière n'a pas été rejouée après ce réglage.
 
 Avec écran, en rendu logiciel : des images fixes de la maison, des rues des quatre villes, d'intérieurs, de la forêt, de la rivière, de l'inventaire et de la fiche de personnage.
 
