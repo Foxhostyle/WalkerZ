@@ -29,10 +29,12 @@ var _pour_morts := false        # vrai si les poids des portes sont posés sur l
 ## le repousser : pour eux ses cases se paient, d'autant plus qu'il est lourd.
 var _meubles: Dictionary = {}   # numéro du meuble -> {cells, cout, bouge}
 var _compte: Dictionary = {}    # case -> nombre de meubles mobiles qui l'occupent
+var _fixes: Dictionary = {}     # case -> nombre de ceux-là qui n'ont pas bougé : un mur pour tout le monde, morts compris
 var _sauve: Dictionary = {}     # pendant le calcul du chemin d'un mort : poids d'origine des cases ouvertes
 
 
-## "solids" : [taille, centre] ; "doors" : positions au sol des portes, toujours franchissables.
+## "solids" : [taille, centre] ; "doors" : positions au sol des portes, toujours franchissables
+## (une porte percée dans un mur qui longe z se donne avec sa normale : [position, Vector3(1, 0, 0)]).
 ## "mobiles" : les meubles qui se poussent, [numéro, taille, centre] (ils ne sont pas dans "solids").
 func build(zone_rect: Rect2, solids: Array, doors: Array, mobiles: Array = []) -> void:
 	rect = zone_rect
@@ -65,16 +67,20 @@ func build(zone_rect: Rect2, solids: Array, doors: Array, mobiles: Array = []) -
 				libres[c] = true
 				cells.append(c)
 				_compte[c] = int(_compte.get(c, 0)) + 1
+				_fixes[c] = int(_fixes.get(c, 0)) + 1
 		_meubles[int(m[0])] = {"cells": cells, "cout": 1.0, "bouge": false}
 	for c: Vector2i in libres:
 		grid.set_point_solid(c, true)
 	# Une porte est un passage : on rouvre les cases de part et d'autre du mur.
-	for d: Vector3 in doors:
+	for porte: Variant in doors:
 		# On compte en cases à partir de celle de la porte : ajouter des mètres puis arrondir
-		# sautait une case quand la porte tombe juste sur une limite de case.
+		# sautait une case quand la porte tombe juste sur une limite de case. On traverse le mur
+		# dans le sens de la porte : le long de z, ou de x si sa normale le dit.
+		var d: Vector3 = porte[0] if typeof(porte) == TYPE_ARRAY else porte
+		var le_long_x: bool = typeof(porte) == TYPE_ARRAY and absf((porte[1] as Vector3).x) > absf((porte[1] as Vector3).z)
 		var seuil := _cell(d)
 		for k in range(-2, 3):
-			var c := Vector2i(seuil.x, seuil.y + k)
+			var c := Vector2i(seuil.x + k, seuil.y) if le_long_x else Vector2i(seuil.x, seuil.y + k)
 			if grid.is_in_boundsv(c):
 				grid.set_point_solid(c, false)
 
@@ -138,7 +144,14 @@ func remove_furniture(key: int) -> void:
 
 
 func _release(key: int) -> void:
+	var fixe: bool = not _meubles[key]["bouge"]
 	for c: Vector2i in _meubles[key]["cells"]:
+		if fixe:
+			var f := int(_fixes.get(c, 0)) - 1
+			if f <= 0:
+				_fixes.erase(c)
+			else:
+				_fixes[c] = f
 		var n := int(_compte.get(c, 0)) - 1
 		if n <= 0:
 			_compte.erase(c)
@@ -155,6 +168,8 @@ func _carve_furniture(on: bool) -> void:
 			if not m["bouge"]:
 				continue
 			for c: Vector2i in m["cells"]:
+				if _fixes.has(c):
+					continue    # un meuble resté à sa place occupe aussi cette case : elle reste un mur
 				if not _sauve.has(c):
 					_sauve[c] = grid.get_point_weight_scale(c)
 				grid.set_point_solid(c, false)
@@ -213,14 +228,17 @@ static func door_cost(open: bool, hp: float, planches: int) -> float:
 
 
 ## Déclare une porte (après build) : "pos" au sol, au milieu du passage. "large" : sa largeur.
-func add_door(id: int, pos: Vector3, large := 1.2) -> void:
+## "n" : sa normale (par défaut le long de z, comme toutes les portes d'entrée du plan).
+func add_door(id: int, pos: Vector3, large := 1.2, n := Vector3(0, 0, 1)) -> void:
 	var cells: Array[Vector2i] = []
 	var seuil := _cell(pos)
 	var demi := int(ceil(large / 2.0 / CELL))
+	var le_long_x := absf(n.x) > absf(n.z)
 	for dy in range(-1, 2):
 		for dx in range(-demi, demi + 1):
-			var c := Vector2i(seuil.x + dx, seuil.y + dy)
-			if grid.is_in_boundsv(c) and not grid.is_point_solid(c) and absf(_center(c).x - pos.x) <= large / 2.0:
+			var c := Vector2i(seuil.x + dy, seuil.y + dx) if le_long_x else Vector2i(seuil.x + dx, seuil.y + dy)
+			var ecart := absf(_center(c).y - pos.z) if le_long_x else absf(_center(c).x - pos.x)
+			if grid.is_in_boundsv(c) and not grid.is_point_solid(c) and ecart <= large / 2.0:
 				cells.append(c)
 	_doors[id] = cells
 

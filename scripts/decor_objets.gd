@@ -74,12 +74,17 @@ static func forme(type: String, info: Dictionary, en_main := false) -> ArrayMesh
 	_dessiner(f, type, info)
 	var debout: bool = info.has("allonge")
 	var xf := Transform3D(Basis.IDENTITY, Vector3(0.0, -(taille.z if debout else taille.y) / 2.0, 0.0))
-	if info.has("feu") and not en_main:
-		# Une arme posée repose sur le flanc, au fond de sa boîte.
+	if info.has("feu") and en_main and not debout:
+		# Tenu : le dessin tel quel, la crosse à la hauteur de la main (la boîte, elle, est couchée).
+		xf = Transform3D(Basis.IDENTITY, Vector3(0.0, -0.07, 0.0))
+	elif info.has("feu") and not en_main:
+		# Une arme posée repose sur le flanc, au fond de sa boîte (couchée elle aussi).
 		if debout:
-			xf = Transform3D(Basis(Vector3.UP, PI / 2.0), Vector3(0.0, -taille.z / 2.0, taille.y / 2.0 - 0.02))
+			# Le monde couche ce qui est long : l'épaisseur du dessin va sur z, le profil sur x.
+			xf = Transform3D(Basis(Vector3.UP, PI / 2.0), Vector3(0.0175, -taille.z / 2.0, taille.y / 2.0 - 0.02))
 		else:
-			xf = Transform3D(Basis(Vector3.BACK, PI / 2.0) * Basis(Vector3.RIGHT, -PI / 2.0), Vector3(0.0, -taille.y / 2.0 + 0.016, -taille.z / 2.0 + 0.02))
+			# Le canon (y du dessin) le long de z, la crosse (z du dessin) le long de x, à plat.
+			xf = Transform3D(Basis(Vector3.UP, Vector3.BACK, Vector3.RIGHT), Vector3(0.053, -taille.y / 2.0 + 0.016, -taille.z / 2.0))
 	var fait := f.maillage(xf)
 	var mesh: ArrayMesh = fait[0]
 	for i in (fait[1] as Array).size():
@@ -177,6 +182,17 @@ static func eclat() -> ArrayMesh:
 	var f := Forme.new()
 	f.e([Vector2(-0.5, -0.4), Vector2(0.5, -0.25), Vector2(-0.1, 0.5)], 1.0, Color(0.6, 0.72, 0.76), "verre", Transform3D(Basis(Vector3.RIGHT, PI / 2.0), Vector3.ZERO))
 	return _piece("eclat", f)
+
+
+## L'éclair de bouche d'une arme à feu : un cœur clair et six pointes, sans ombre ni éclairage.
+static func eclair_de_bouche() -> ArrayMesh:
+	if _formes.has("eclair"):
+		return _formes["eclair"]
+	var f := Forme.new()
+	f.s(Vector3.ZERO, Vector3(0.045, 0.045, 0.045), Color(1.0, 0.97, 0.8), "lueur", 6)
+	for axe: Vector3 in [Vector3.RIGHT, Vector3.UP, Vector3.BACK]:
+		f.s(Vector3.ZERO, Vector3(0.022, 0.022, 0.022) + axe * 0.12, Color(1.0, 0.78, 0.3), "lueur", 5)
+	return _piece("eclair", f)
 
 
 ## Une dent de verre restée dans le cadre d'une vitre brisée : un triangle d'un mètre de base
@@ -779,11 +795,25 @@ static func _dessiner(f: Forme, type: String, info: Dictionary) -> void:
 				f.b(Vector3(T.x * 0.3, T.y * 0.4, T.z * 0.82), Vector3(s * T.x * 0.3, T.y * 0.75, T.z * 0.04), k.darkened(0.1), mat, Vector3(0.0, s * 0.16, 0.0), 0.012)
 			if type == "impermeable":
 				f.s(Vector3(0.0, T.y * 0.7, -T.z * 0.38), Vector3(T.x * 0.2, T.y * 0.55, T.z * 0.16), k.darkened(0.06), mat, 8)
+			elif type == "veste":
+				# Une veste chaude : la capuche bordée de fourrure, une patte boutonnée, des poignets de tricot.
+				f.s(Vector3(0.0, T.y * 0.66, -T.z * 0.36), Vector3(T.x * 0.25, T.y * 0.42, T.z * 0.15), k.darkened(0.1), mat, 8)
+				f.o(Vector3(0.0, T.y * 0.8, -T.z * 0.3), T.x * 0.2, 0.016, Color(0.84, 0.78, 0.64), "mat", Vector3.UP, 12, 5, 0.5, PI / 2.0)
+				f.b(Vector3(0.03, 0.005, T.z * 0.66), Vector3(0.0, T.y * 0.61, T.z * 0.12), k.lightened(0.12), "mat", Vector3.ZERO, 0.0)
+				for i in 4:
+					f.d(T.y * 0.645, 0.008, Color(0.16, 0.13, 0.1), "lisse", true, 6, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.0, -T.z * 0.14 + T.z * 0.17 * float(i))))
+				for s: float in [-1.0, 1.0]:
+					f.b(Vector3(T.x * 0.27, T.y * 0.36, T.z * 0.09), Vector3(s * T.x * 0.235, T.y * 0.75, T.z * 0.43), Color(0.2, 0.2, 0.18), "mat", Vector3(0.0, s * 0.16, 0.0), 0.008)
+			elif type == "blouson_cuir":
+				# Un blouson court : deux revers en pointe, une fermeture en biais, la taille resserrée par un bord-côte.
+				for s: float in [-1.0, 1.0]:
+					f.e([Vector2(s * 0.008, -T.z * 0.46), Vector2(s * T.x * 0.15, -T.z * 0.46), Vector2(s * T.x * 0.13, -T.z * 0.3), Vector2(s * 0.012, -T.z * 0.08)], 0.012, k.lightened(0.1), "lisse", Transform3D(Basis(Vector3.RIGHT, PI / 2.0), Vector3(0.0, T.y * 0.63, 0.0)))
+					f.b(Vector3(T.x * 0.2, 0.008, 0.012), Vector3(s * T.x * 0.3, T.y * 0.955, T.z * 0.3), ACIER, "metal", Vector3(0.0, s * 0.16, 0.0), 0.0)
+				f.b(Vector3(0.008, 0.006, T.z * 0.5), Vector3(T.x * 0.03, T.y * 0.615, T.z * 0.17), ACIER, "metal", Vector3(0.0, 0.22, 0.0), 0.0)
+				f.b(Vector3(T.x * 0.34, T.y * 0.64, T.z * 0.07), Vector3(0.0, T.y * 0.32, T.z * 0.47), Color(0.07, 0.06, 0.06), "mat", Vector3.ZERO, 0.006)
 			else:
-				f.o(Vector3(0.0, T.y * 0.72, -T.z * 0.4), T.x * 0.12, T.y * 0.2, k.lightened(0.12) if type == "pull" else k.darkened(0.25), mat, Vector3.UP, 10, 4)
-			if type in ["veste", "blouson_cuir"]:
-				f.b(Vector3(0.006, 0.004, T.z * 0.8), Vector3(0.0, T.y * 0.61, 0.03), ACIER if type == "blouson_cuir" else k.lightened(0.3), "metal" if type == "blouson_cuir" else "mat", Vector3.ZERO, 0.0)
-			elif type == "pull":
+				f.o(Vector3(0.0, T.y * 0.72, -T.z * 0.4), T.x * 0.12, T.y * 0.2, k.lightened(0.12), mat, Vector3.UP, 10, 4)
+			if type == "pull":
 				f.b(Vector3(T.x * 0.36, 0.004, T.z * 0.1), Vector3(0.0, T.y * 0.61, T.z * 0.42), k.lightened(0.14), mat, Vector3.ZERO, 0.0)
 		"bonnet":
 			f.t([0.0, 0.08, 0.02, 0.082, 0.045, 0.072, 0.068, 0.045, 0.078, 0.0], k, "mat", 10)

@@ -195,6 +195,15 @@ seul armes --sans-habitants
 echo "=== 42. Ce qui se croise : tirer endormi, porte à clé et barricadée, groupe emporté en marche, objet en vol sauvegardé, siphon et voiture partie, choc avec un passager ==="
 seul interactions --sans-habitants
 
+echo "=== 43. Les survivants : manger ses réserves, clouer, sortir chercher, se regrouper, mourir de faim, la lumière ; frapper, parler, tendre, faire signe, voler, les coups ==="
+seul survivants --sans-habitants
+echo "=== 44. Hôte relancé : planches, tempéraments, confiance, deuil et foyers sont restés ; un corps qui ne se relève pas pourrit ==="
+jouer --host --name=Hote --save=user://test_survivants.sav --test=survivants-suite --sans-habitants
+echo "=== 45. Hôte relancé + client : celui qui rejoint voit les planches et les gens, leur parle et leur fait signe ==="
+demarrer_hote --host --name=Hote --save=user://test_survivants.sav --sans-habitants
+jouer --join=127.0.0.1 --name=Ami --test=survivants-suite
+arreter_hote
+
 rm -f "${XDG_DATA_HOME:-$HOME/.local/share}/godot/app_userdata/Walker Z"/test*.sav
 rm -rf "$tmp"
 echo "=== Total des échecs : $total ==="

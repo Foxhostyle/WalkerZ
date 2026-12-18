@@ -12,7 +12,9 @@ extends RefCounted
 ## Civil :
 ##   nom, caractere ("casanier", "fuyard", "pillard"), sante ("sain", "incube", "malade", "mort")
 ##   inf       : secondes avant le stade suivant ; leve : secondes avant de se relever
-##   etat      : ce qu'il fait ("maison", "dehors", "retour", "dort", "cache", "part", "pille")
+##   etat      : ce qu'il fait ("maison", "dehors", "retour", "dort", "cache", "part", "pille" ;
+##               après la chute : "cherche", "rentre", "suit", "garde", "agresse", voir sim/survivors.gd)
+##   temp      : tempérament, tiré à la naissance ; faim, soif, sac, conf… (sim/survivors.gd)
 ## Zombie :
 ##   age       : secondes depuis qu'il s'est relevé (il se dégrade en vieillissant)
 ##   genre, hp_max, vue, ouie, jambes, rapide : ce qui le distingue des autres (sim/horde.gd)
@@ -24,6 +26,7 @@ const Towns := preload("res://scripts/towns.gd")
 const Clock := preload("res://scripts/sim/clock.gd")
 const Forest := preload("res://scripts/sim/forest.gd")
 const Horde := preload("res://scripts/sim/horde.gd")
+const Survivors := preload("res://scripts/sim/survivors.gd")
 
 const KINDS := ["zombie", "civil", "chien", "chat"]
 const MODES := ["idle", "walk", "chase", "attack", "stagger", "dead", "flee", "hide", "sleep", "sick", "sit", "follow", "down", "climb"]
@@ -57,6 +60,7 @@ var next_id := 0
 var rng := RandomNumberGenerator.new()
 var events: Array = []        # ce qui vient de se passer, à annoncer par l'hôte : [{type, id, ...}]
 var annonce_t := 0.0          # instant de l'annonce (les malades du début sont calés dessus)
+var graine := 0               # celle de la partie : le tempérament de chacun en découle, sans toucher au hasard commun
 
 var _t := 0.0
 var _phase := "normal"
@@ -70,8 +74,9 @@ var _grille_t := -INF
 
 ## Installe les habitants dans les maisons (sauf celle des joueurs). Une partie est déjà
 ## contaminée par l'eau : ils tomberont malades dans la journée et se relèveront vers l'annonce.
-func populate(graine: int, annonce: float) -> void:
-	rng.seed = graine
+func populate(graine_partie: int, annonce: float) -> void:
+	rng.seed = graine_partie
+	graine = graine_partie
 	annonce_t = annonce
 	actors = {}
 	next_id = 0
@@ -118,6 +123,9 @@ func _new_actor(kind: String, pos: Vector3) -> Dictionary:
 	if kind == "civil":
 		a.merge({"nom": "", "caractere": "casanier", "sante": "sain", "inf": 0.0, "leve": 0.0,
 			"etat": "maison", "attente": 0.0, "fuite": 0.0, "toux": rng.randf_range(600.0, 2400.0), "cri": 0.0})
+		# Son tempérament est tiré maintenant, pas le jour où on le rencontre (sans rien prendre
+		# au hasard commun : la vallée reste la même d'une version à l'autre).
+		Survivors.born(a, graine)
 	elif kind == "zombie":
 		a.merge({"age": 0.0, "rapide": rng.randf_range(0.85, 1.15)})
 		a.merge(Horde.profile(rng, "route"), true)
@@ -245,6 +253,8 @@ func _step_civil(a: Dictionary, dt: float, ctx: Dictionary) -> void:
 			a["leve"] = float(a["leve"]) - dt
 			if float(a["leve"]) <= 0.0:
 				_rise(a)
+		else:
+			_rot(a, dt)    # il ne se relèvera pas : il pourrit, à la même règle qu'un mort abattu
 		return
 	a["cri"] = maxf(0.0, float(a["cri"]) - dt)
 	match a["sante"]:
@@ -284,6 +294,8 @@ func _think_civil(a: Dictionary, ctx: Dictionary) -> void:
 	var pos: Vector3 = a["pos"]
 	# D'abord le danger : un zombie en vue.
 	var menace := _threat(a, ctx)
+	if not menace.is_empty() and _holds(a, menace):
+		menace = {}    # terré derrière sa porte : il se tait et ne bouge pas
 	if not menace.is_empty():
 		var zpos: Vector3 = menace["pos"]
 		if float(a["cri"]) <= 0.0:
@@ -403,13 +415,25 @@ func _panic(a: Dictionary) -> void:
 			else:
 				a["mode"] = "walk"
 				a["allure"] = "course"
-		_:
-			# Terré chez lui. La faim finit par le faire sortir.
+		"cherche":
+			# Il va chercher de quoi tenir, là où l'hôte lui a dit qu'il en restait.
+			a["mode"] = "walk"
+			if _arrived(pos, but):
+				a["etat"] = "rentre"
+				events.append({"type": "sv_arrive", "id": a["id"], "building": int(a.get("cible", -1))})
+		"rentre":
 			_go_home(a, "hide")
+			if a["etat"] == "maison":
+				a["etat"] = "cache"
+				events.append({"type": "sv_rentre", "id": a["id"]})
+			else:
+				a["etat"] = "rentre"
+		"suit", "garde", "agresse":
+			pass    # l'hôte le mène (scripts/habitants.gd) : il suit quelqu'un, garde un lieu, ou frappe
+		_:
+			# Terré chez lui. La faim finit par le faire sortir (sim/survivors.gd) ; la nuit, il dort.
+			_go_home(a, "sleep" if a.get("dort", false) else "hide")
 			a["etat"] = "cache"
-			a["attente"] = float(a["attente"]) - THINK
-			if float(a["attente"]) <= -10.0 * Clock.HOUR and rng.randf() < 0.02:
-				_start_loot(a)
 
 
 func _start_loot(a: Dictionary) -> void:
@@ -484,6 +508,7 @@ func hurt_civil(id: int, damage: float) -> void:
 		_die(a, rng.randf_range(900.0, 3000.0))
 	elif a["sante"] == "sain":
 		# Mordu mais vivant : il se relèvera plus tard, souvent caché chez lui.
+		a["mordu"] = true
 		a["sante"] = "incube"
 		a["inf"] = rng.randf_range(1.0, 5.0) * Clock.HOUR
 		a["mort_dans"] = rng.randf_range(0.5, 2.0) * Clock.HOUR
@@ -497,7 +522,48 @@ func _die(a: Dictionary, leve_dans: float) -> void:
 		a["cause_mort"] = "maladie"
 	a["corps_hp"] = 40.0
 	a["but"] = a["pos"]
+	# Ceux qui vivaient avec lui le savent, et le portent.
+	var chez := int(a.get("home", -1))
+	if chez >= 0:
+		for id in actors:
+			var b: Dictionary = actors[id]
+			if b["kind"] == "civil" and b["mode"] != "dead" and int(b.get("home", -1)) == chez and int(b["id"]) != int(a["id"]):
+				b["deuil"] = _t
 	events.append({"type": "meurt", "id": a["id"]})
+
+
+## Un joueur frappe cet habitant. Renvoie vrai s'il en meurt. Sain, il ne se relèvera pas.
+func hurt_by_player(id: int, damage: float) -> bool:
+	if not actors.has(id):
+		return false
+	var a: Dictionary = actors[id]
+	if a["kind"] != "civil" or a["mode"] == "dead":
+		return false
+	a["hp"] = float(a["hp"]) - damage
+	events.append({"type": "blesse", "id": id})
+	if float(a["hp"]) > 0.0:
+		return false
+	a["cause_mort"] = "coups"
+	_die(a, rng.randf_range(600.0, 2400.0) if a["sante"] in ["incube", "malade"] else 0.0)
+	return true
+
+
+## Vrai si cet habitant, terré chez lui, n'a pas à fuir ce mort : il est dedans, l'autre dehors.
+func _holds(a: Dictionary, z: Dictionary) -> bool:
+	if _phase == "normal" or not a.get("etat", "") in ["cache", "garde", "alerte", "maison"]:
+		return false
+	var home := Layout.building(int(a.get("home", -1)))
+	return not home.is_empty() and Layout.inside(home, a["pos"]) and not Layout.inside(home, z["pos"], -0.2)
+
+
+## Un corps qui ne se relèvera plus pourrit, quel qu'il soit (mort abattu, habitant achevé,
+## joueur mort sans le mal) : au bout de CORPSE_DAYS il disparaît, et l'hôte laisse par terre
+## ce qu'il avait sur lui.
+func _rot(a: Dictionary, dt: float) -> void:
+	a["pourrit"] = float(a.get("pourrit", CORPSE_DAYS * Clock.DAY)) - dt
+	if float(a["pourrit"]) <= 0.0:
+		events.append({"type": "disparait", "id": a["id"], "pos": a["pos"], "joueur": a.get("joueur", false), "fiche": a})
+		actors.erase(a["id"])
 
 
 ## Le mort se relève : même personne, autre chose.
@@ -520,10 +586,7 @@ func _rise(a: Dictionary) -> void:
 
 func _step_zombie(a: Dictionary, dt: float, ctx: Dictionary) -> void:
 	if a["mode"] == "dead":
-		a["pourrit"] = float(a.get("pourrit", CORPSE_DAYS * Clock.DAY)) - dt
-		if float(a["pourrit"]) <= 0.0:
-			events.append({"type": "disparait", "id": a["id"], "pos": a["pos"], "joueur": a.get("joueur", false)})
-			actors.erase(a["id"])
+		_rot(a, dt)
 		return
 	a["age"] = float(a["age"]) + dt
 	# À terre (sonné, jambes fauchées) : il se relève au bout d'un moment, avec ou sans corps.

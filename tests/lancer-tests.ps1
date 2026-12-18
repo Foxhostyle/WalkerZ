@@ -190,6 +190,15 @@ Invoke-Solo 'armes' @('--sans-habitants')
 "=== 42. Ce qui se croise : tirer endormi, porte a cle et barricadee, groupe emporte en marche, objet en vol sauvegarde, siphon et voiture partie, choc avec un passager ==="
 Invoke-Solo 'interactions' @('--sans-habitants')
 
+"=== 43. Les survivants : manger ses reserves, clouer, sortir chercher, se regrouper, mourir de faim, la lumiere ; frapper, parler, tendre, faire signe, voler, les coups ==="
+Invoke-Solo 'survivants' @('--sans-habitants')
+"=== 44. Hote relance : planches, temperaments, confiance, deuil et foyers sont restes ; un corps qui ne se releve pas pourrit ==="
+Invoke-Game @('--host', '--name=Hote', '--save=user://test_survivants.sav', '--test=survivants-suite', '--sans-habitants')
+"=== 45. Hote relance + client : celui qui rejoint voit les planches et les gens, leur parle et leur fait signe ==="
+$h = Start-TestHost @('--host', '--name=Hote', '--save=user://test_survivants.sav', '--sans-habitants')
+Invoke-Game @('--join=127.0.0.1', '--name=Ami', '--test=survivants-suite')
+Stop-TestHost $h
+
 Remove-Item "$env:APPDATA\Godot\app_userdata\Walker Z\test*.sav" -ErrorAction SilentlyContinue
 "=== Total des echecs : $total ==="
 exit $total

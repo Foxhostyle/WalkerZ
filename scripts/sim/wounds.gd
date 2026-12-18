@@ -17,6 +17,8 @@ extends RefCounted
 ##   pans_tenue : soin mis à le poser (1 = normal) ; bien posé, il se salit moins vite
 ##   recousu, attelle, eclat : points de suture, attelle posée, éclat de verre resté dedans
 ##   age        : secondes depuis la blessure
+##   ferme      : (plaie profonde pas recousue) de 0 à 1, ce que ses lèvres ont repris d'elles-mêmes
+##                sous un pansement propre et au repos ; à 1 elle ne suinte plus
 ##
 ## L'infection ordinaire (plaie sale) n'a rien à voir avec celle des morts (body["infection"]) :
 ## elle se nettoie, se soigne aux antibiotiques, et ne fait relever personne.
@@ -63,11 +65,16 @@ const GENRES := {
 	"contusion": {"nom": "bleu", "sang": 0.0, "caillot": 1.0, "douleur": 0.2, "sale": 0.0, "heures": 36.0, "ouverte": false, "gene": 0.25},
 	"entorse": {"nom": "entorse", "sang": 0.0, "caillot": 1.0, "douleur": 0.45, "sale": 0.0, "heures": 72.0, "ouverte": false, "gene": 0.7},
 	"fracture": {"nom": "os cassé", "sang": 0.0, "caillot": 1.0, "douleur": 0.8, "sale": 0.0, "heures": 240.0, "ouverte": false, "gene": 1.0},
+	# Ce que laisse une plaie profonde refermée sans points : le membre reste faible des jours.
+	"cicatrice": {"nom": "cicatrice qui tire", "sang": 0.0, "caillot": 1.0, "douleur": 0.12, "sale": 0.0, "heures": 192.0, "ouverte": false, "gene": 0.35},
 }
 
 const SEUIL_CAILLOT := 4.0        # au-delà, une plaie nue ne s'arrête pas de saigner seule
 const PROFONDE := 0.6             # gravité à partir de laquelle une plaie ouverte veut des points
 const SUINTE := 0.8               # ce que perd encore, sous le pansement, une plaie profonde pas recousue
+const FERME_HEURES := 36.0        # sous un pansement propre et au repos, elle cesse de suinter en un jour et demi
+const EFFORT_ROUVRE := 0.7        # effort (Body.update) à partir duquel une plaie pas recousue se rouvre : la course
+const ROUVRE_SANG := 2.5          # ce qu'elle saigne de nouveau, rouverte
 const INFECTION_PAR_HEURE := 0.012  # chance par heure qu'une plaie tout à fait sale s'infecte
 const INFECTION_HEURES := 60.0    # d'une plaie qui rougit à l'empoisonnement du sang, sans soin
 const ANTIBIO_HEURES := 24.0      # temps qu'il faut aux antibiotiques pour venir à bout d'une plaie infectée
@@ -232,12 +239,27 @@ static func update(body: Dictionary, dt: float, ctx: Dictionary) -> Dictionary:
 		var s := float(w["sang"])
 		if s > 0.0:
 			sang += s
-			var plancher := SUINTE if (is_deep(w) and w["genre"] != "coupure") else 0.0
+			var plancher := SUINTE * (1.0 - float(w.get("ferme", 0.0))) if (is_deep(w) and w["genre"] != "coupure") else 0.0
 			if w["pans"] != "":
 				s = maxf(plancher, s - float(g["caillot"]) * 3.0 * h)
 			elif s <= SEUIL_CAILLOT and plancher == 0.0 and not w["eclat"]:
 				s = maxf(0.0, s - float(g["caillot"]) * h)
 			w["sang"] = s
+
+		# Une plaie profonde pas recousue : sous un pansement propre et au repos, ses lèvres
+		# finissent par tenir et elle cesse de suinter. Nue ou sous un pansement sale, rien ne
+		# tient ; à forcer (courir), elle se rouvre.
+		if is_deep(w) and not w["eclat"]:
+			var ferme := float(w.get("ferme", 0.0))
+			if float(ctx.get("effort", 0.0)) >= EFFORT_ROUVRE:
+				if reopen(w):
+					events.append("plaie_rouverte:" + str(w["part"]))
+			elif w["pans"] != "" and float(w["pans_sale"]) < 1.0 and float(w["inf"]) < 0.0:
+				w["ferme"] = minf(1.0, ferme + h / FERME_HEURES * (1.5 if dort else 1.0))
+			elif ferme > 0.0:
+				w["ferme"] = maxf(0.0, ferme - h / FERME_HEURES * 2.0)
+				if w["genre"] != "coupure":
+					w["sang"] = maxf(float(w["sang"]), SUINTE * (1.0 - float(w["ferme"])))
 
 		# Le pansement se salit : plus vite sur une plaie qui saigne, sous la pluie, sur du pus.
 		if w["pans"] != "":
@@ -300,8 +322,39 @@ static func update(body: Dictionary, dt: float, ctx: Dictionary) -> Dictionary:
 			w["soin"] = float(w["soin"]) + v * h
 			if float(w["soin"]) >= 1.0:
 				events.append("plaie_guerie:" + str(w["part"]))
-				plaies.remove_at(i)
+				if is_deep(w):
+					# Refermée sans points : la peau a repris de travers, le membre reste faible.
+					plaies[i] = {"id": w["id"], "part": w["part"], "genre": "cicatrice", "grav": w["grav"], "sang": 0.0, "soin": 0.0,
+						"sale": 0.0, "inf": -1.0, "pans": "", "pans_sale": 0.0, "pans_tenue": 1.0,
+						"recousu": false, "attelle": false, "eclat": false, "age": w["age"]}
+				else:
+					plaies.remove_at(i)
 	return {"sang": sang, "poison": poison, "fievre": fievre, "events": events}
+
+
+## Rouvre une plaie profonde pas recousue qui avait commencé à tenir : elle saigne de nouveau
+## et tout est à reprendre. Renvoie vrai si elle s'est rouverte.
+static func reopen(w: Dictionary) -> bool:
+	if not is_deep(w) or float(w.get("ferme", 0.0)) <= 0.0:
+		return false
+	w["ferme"] = 0.0
+	w["soin"] = float(w["soin"]) * 0.5
+	w["sang"] = maxf(float(w["sang"]), ROUVRE_SANG)
+	if w["pans"] != "":
+		w["pans_sale"] = maxf(float(w["pans_sale"]), 0.6)
+	return true
+
+
+## Un effort brusque (un coup porté) : les plaies profondes pas recousues des bras, des mains
+## et du torse qui commençaient à tenir se rouvrent une fois sur deux. Renvoie les parties
+## rouvertes.
+static func strain(body: Dictionary, rng: RandomNumberGenerator, chance := 0.5) -> Array:
+	var out := []
+	for w: Dictionary in body.get("plaies", []):
+		if w["part"] in ["bras_g", "bras_d", "main_g", "main_d", "torse"] and float(w.get("ferme", 0.0)) > 0.0 \
+				and (rng == null or rng.randf() < chance) and reopen(w):
+			out.append(w["part"])
+	return out
 
 
 ## Saleté qui compte pour l'infection : celle de la plaie, moins sous un pansement propre,
@@ -513,6 +566,12 @@ static func options(body: Dictionary, part: String) -> Dictionary:
 	return o
 
 
+## Vrai si ce pansement tiendrait sur cette blessure (mêmes refus que treat).
+static func holds(w: Dictionary, soin: Dictionary) -> bool:
+	return (is_open(w) or w["genre"] == "entorse") and not w["eclat"] \
+		and not (soin.get("pans", "") == "plantain" and float(w["sang"]) > 3.0)
+
+
 ## La partie du corps qui a le plus besoin de ce soin ("" si aucune) : pour « Utiliser »
 ## sans dire où.
 static func best_part(body: Dictionary, soin: Dictionary) -> String:
@@ -524,7 +583,9 @@ static func best_part(body: Dictionary, soin: Dictionary) -> String:
 		for w: Dictionary in on(body, part):
 			match soin.get("action", ""):
 				"panser":
-					if o["panser"] and w["pans"] == "" and is_open(w):
+					if not holds(w, soin):
+						pass      # un éclat dedans, ou trop de sang pour des feuilles : rien n'y tiendrait
+					elif o["panser"] and w["pans"] == "" and is_open(w):
 						s = maxf(s, 1.0 + float(w["sang"]) + float(w["grav"]))
 					elif o["panser"] and w["pans"] == "" and w["genre"] == "entorse" and not w["attelle"]:
 						s = maxf(s, 0.3 + 0.5 * float(w["grav"]))     # une cheville à bander : ça presse moins
@@ -534,7 +595,7 @@ static func best_part(body: Dictionary, soin: Dictionary) -> String:
 					if o["nettoyer"] and is_open(w) and w["pans"] == "" and float(w["sale"]) >= 0.15:
 						s = maxf(s, 1.0 + float(w["sale"]) + (1.0 if w["genre"] in ["morsure", "griffure"] and float(w["age"]) < HOUR else 0.0))
 				"recoudre":
-					if o["recoudre"] and is_deep(w) and w["pans"] == "":
+					if o["recoudre"] and is_deep(w) and w["pans"] == "" and not w["eclat"]:
 						s = maxf(s, 1.0 + float(w["grav"]))
 				"attelle":
 					if o["attelle"] and not w["attelle"]:
@@ -778,6 +839,8 @@ static func words(w: Dictionary, precis := false) -> String:
 		mots.append("attelle posée")
 	elif w["genre"] == "fracture" and not w["part"] in ["tete", "cou", "torse"]:
 		mots.append("le membre ballotte")
+	if is_deep(w) and float(w.get("ferme", 0.0)) >= 1.0:
+		mots.append("elle tient, sans points")
 	if w["pans"] == "plantain":
 		mots.append("feuilles flétries, à changer" if float(w["pans_sale"]) >= 1.0 else "feuilles de plantain")
 	elif w["pans"] != "":

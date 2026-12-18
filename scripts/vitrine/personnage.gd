@@ -38,7 +38,9 @@ var batte_visible := true
 var avec_sac := true      # à régler avant d'entrer dans la scène : faux, le survivant n'a rien sur le dos
 var boiterie := 0.0       # de 0 à 1 : il boite, le corps plonge à chaque appui sur la jambe droite
 var penche := 0.0         # de 0 à 1 : penché en avant, les genoux fléchis (il fouille)
-var assis := 0.0          # de 0 à 1 : assis (dans une voiture) : le bassin bas et en arrière des pieds, sans faire de pas
+var assis := 0.0          # de 0 à 1 : assis (dans une voiture) : le bassin bas, un demi-mètre en arrière des pieds, sans faire de pas
+var mains := ""           # assis : "cuisses" (les mains posées sur les cuisses) ou "volant" (elles le tiennent) ; "" : sur la batte
+var volant := Transform3D.IDENTITY    # … le repère du volant dans le monde (x à droite, y vers le haut du cercle)
 ## Vrai : le corps tombe pour de bon (scripts/chute.gd), sa pose vient du moteur physique et
 ## le personnage ne calcule plus rien, jusqu'à relever().
 var desarticule := false
@@ -844,8 +846,8 @@ func _maj_corps(dt: float) -> void:
 		d_bassin.y -= 0.14 * penche
 	if assis > 0.0:
 		# Les fesses au niveau du siège, en arrière des pieds ; le dos contre le dossier.
-		d_bassin.y -= 0.47 * assis
-		d_bassin.z -= 0.3 * assis
+		d_bassin.y -= 0.6 * assis
+		d_bassin.z -= 0.5 * assis
 		a_poit.y -= 0.1 * assis
 	if boiterie > 0.0 and _marche:
 		# La jambe droite ne porte pas : dès qu'elle est seule au sol, le corps s'affaisse dessus.
@@ -1071,6 +1073,35 @@ func _maj_bras(dt: float, b_poit: Basis, poitrine: Vector3) -> void:
 	var lb: float = _m["bras"]
 	var la: float = _m["avant"]
 	var epaules: Array[Vector3] = [poitrine + b_poit * Vector3(-ep.x, ep.y, 0), poitrine + b_poit * Vector3(ep.x, ep.y, 0)]
+	if type == "survivant" and not _chute and assis > 0.0 and mains != "":
+		# Assis : les mains sur le volant, ou posées sur les cuisses.
+		_mou_pret = false
+		_os[M.BATTE] = Transform3D(b_poit, poitrine + b_poit * Vector3(0.0, -0.2, -0.2))
+		for k in 2:
+			var cote := -1.0 if k == 0 else 1.0
+			var prise: Vector3
+			var doigts: Vector3
+			var paume: Vector3
+			if mains == "volant":
+				prise = volant * Vector3(cote * 0.155, 0.07, 0.0)
+				doigts = (volant.basis * Vector3(-cote * 0.6, 0.8, -0.3)).normalized()
+				paume = volant.basis.z
+			else:
+				var hanche := _os[M.CUISSE_G + k].origin
+				var genou := _os[M.TIBIA_G + k].origin
+				doigts = (genou - hanche).normalized()
+				prise = hanche.lerp(genou, 0.62) + Vector3.UP * 0.085 + b_poit.x * cote * 0.01
+				paume = Vector3.UP
+			var poignet := prise - doigts * 0.06
+			var portee := epaules[k].distance_to(poignet)
+			if portee > lb + la - 0.001:
+				poignet = epaules[k] + (poignet - epaules[k]) / portee * (lb + la - 0.001)
+			var pole: Vector3 = b_poit * Vector3(cote * 0.8, -1.0, 0.5)
+			var coude := _ik(epaules[k], poignet, lb, la, pole)
+			_os[M.BRAS_G + k] = Transform3D(M.base(coude - epaules[k], pole), epaules[k])
+			_os[M.AVANT_G + k] = Transform3D(M.base(poignet - coude, pole), coude)
+			_os[M.MAIN_G + k] = Transform3D(M.base(doigts, paume), poignet)
+		return
 	if type == "survivant" and not _chute:
 		# Les deux mains tiennent la batte ; elle suit le buste avec un léger retard.
 		var cap_course := clampf((_vitesse - 1.25) / 2.1, 0.0, 1.0)

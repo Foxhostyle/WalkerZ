@@ -539,7 +539,7 @@ func _objet(g: Geo, o: Dictionary) -> void:
 			g.boite(Vector3(0.22, 0.03, 0.5), Transform3D(Basis.IDENTITY, p + Vector3(0, 4.24, vers_route * 0.7)), "email", Color(0.9, 0.9, 0.8), 0.0)
 		"voiture":
 			if _decor != null and _decor.has_method("_voiture"):
-				_decor._voiture(g, Transform3D(Basis(Vector3.UP, PI / 2.0 + rot * PI / 2.0 + float(o.get("cap", 0.0))), p), CARROSSERIES[int(o.get("teinte", 0)) % CARROSSERIES.size()])
+				_decor._voiture(g, Transform3D(Basis(Vector3.UP, PI / 2.0 + rot * PI / 2.0 + float(o.get("cap", 0.0))), p), CARROSSERIES[int(o.get("teinte", 0)) % CARROSSERIES.size()], bool(o.get("epave", false)))
 			if o.get("ambulance", false):
 				var a := Transform3D(Basis(Vector3.UP, float(o.get("cap", 0.0))), p)
 				g.boite(Vector3(2.3, 0.75, 1.62), a * Transform3D(Basis.IDENTITY, Vector3(-0.85, 1.4, 0)), "carrosserie", CARROSSERIES[8], 0.06)

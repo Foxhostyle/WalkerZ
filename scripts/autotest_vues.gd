@@ -137,7 +137,11 @@ func vue_objets() -> void:
 		if seule != "" and seule != str(n):
 			continue
 		var cote := maxf(0.17, float(grandeur.call(lot[lot.size() - 1])) * 1.3)
-		await planche(lot, 6, Vector2(cote, cote * 1.35), str(n))
+		# Un objet haut cache l'étiquette du rang de derrière : les rangs s'écartent d'autant.
+		var haut := 0.0
+		for type: String in lot:
+			haut = maxf(haut, float((Items.TYPES[type]["taille"] as Vector3).y))
+		await planche(lot, 6, Vector2(cote, maxf(cote * 1.35, cote * 0.85 + haut * 1.5)), str(n))
 	n += 1
 	if seule == "" or seule == str(n):
 		await planche(longs.slice(0, 8), 8, Vector2(0.3, 1.0), str(n))
@@ -154,6 +158,9 @@ const Geo := preload("res://scripts/vitrine/geo.gd")
 const Vehicles := preload("res://scripts/sim/vehicles.gd")
 const Joueur := preload("res://scripts/player.gd")
 const Windows := preload("res://scripts/sim/windows.gd")
+
+const Mains := preload("res://scripts/decor_mains.gd")
+const Physique := preload("res://scripts/sim/physique.gd")
 
 var _gens: Array = []       # [personnage, place, cap] : ils sont tenus à leur place à chaque image
 var _portes: Array = []     # [personnage, os, objet] : ce qu'ils tiennent suit leur main
@@ -175,6 +182,7 @@ func _personnage(pos: Vector3, cap: float, assis: bool, tient := "") -> void:
 	p.batte_visible = false
 	Net.world.add_child(p)
 	p.assis = 1.0 if assis else 0.0
+	p.mains = "cuisses" if assis else ""
 	p.suivre(pos, cap)
 	_gens.append([p, pos, cap])
 	if tient != "":
@@ -243,7 +251,11 @@ func vue_equipements() -> void:
 		g.poser(Net.world, "VoitureDeLaPlanche")
 	for siege in 2:
 		var place: Vector3 = Vehicles.seat_pos(auto, siege)
-		_personnage(place - Basis(Vector3.UP, float(auto["yaw"])) * Vector3(0.0, 0.0, 1.0) * 0.3, float(auto["yaw"]), true)
+		_personnage(place - Basis(Vector3.UP, float(auto["yaw"])) * Vector3(0.0, 0.0, 1.0) * 0.5, float(auto["yaw"]), true)
+		if siege == 0:
+			var conducteur: Node3D = _gens[_gens.size() - 1][0]
+			conducteur.mains = "volant"
+			conducteur.volant = Transform3D(Basis(Vector3.UP, float(auto["yaw"])), d + Vector3(5.0, 0.0, 0.0)) * Mains.volant()
 	_tenir_les_gens()
 	await _wait(4.0)
 	await prise(d + Vector3(0.6, 2.6, 8.6), d + Vector3(0.9, 0.9, 0.0), 40.0, "pieces")
@@ -380,3 +392,353 @@ func _draw() -> void:
 		test.get_viewport().get_texture().get_image().save_png(chemin)
 		print("VUE ", chemin)
 	toile.queue_free()
+
+
+# --- Mains, voiture, nuit, personnages : ce qui n'avait jamais été regardé ---
+
+## L'image de l'écran telle qu'elle est (par les yeux du joueur), sous ce nom.
+func _cliche(nom: String) -> void:
+	for i in 6:
+		await RenderingServer.frame_post_draw
+	if str(test.screenshot) != "":
+		var chemin := "%s-%s.png" % [str(test.screenshot).get_basename(), nom]
+		test.get_viewport().get_texture().get_image().save_png(chemin)
+		print("VUE ", chemin)
+
+
+## Rend la main à la caméra du joueur après des prises de vue libres.
+func _mes_yeux() -> void:
+	if _cam != null:
+		_cam.clear_current()
+		_cam.queue_free()
+		_cam = null
+	var moi: Node3D = test.get_tree().get_first_node_in_group("local_player")
+	(moi._camera as Camera3D).make_current()
+
+
+## Un autre joueur, tel que le jeu le montre (scripts/player.gd, marionnette) : planté là, avec
+## ce que les autres voient de lui ("vu" : main, main2, sac, lampe, voiture).
+var _factices: Array = []      # [joueur, {pos, yaw, pitch}]
+
+func _joueur(numero: int, pos: Vector3, cap: float, vu: Dictionary, nom := "") -> Node3D:
+	var p: CharacterBody3D = Joueur.new()
+	p.peer_id = numero
+	p.is_local = false
+	p.position = pos
+	p.rotation.y = cap
+	Net.world.add_child(p)
+	p.set_display_name(nom)
+	p.set_look(vu)
+	_factices.append([p, {"pos": pos, "yaw": cap, "pitch": 0.0}])
+	return p
+
+
+func _tenir_les_joueurs() -> void:
+	while test.is_inside_tree():
+		for f: Array in _factices:
+			if is_instance_valid(f[0]):
+				(f[0] as Node3D).apply_state(f[1], 0.016)
+		await test.get_tree().process_frame
+
+
+## Ce qu'on voit de ses mains, par ses yeux : poings, outils, armes, charges, manches ; et les
+## armes à feu posées au sol et sur la table.
+func vue_mains() -> void:
+	if Net.server == null:
+		return
+	var chez: Dictionary = Layout.building(Layout.PLAYER_HOME)
+	var c: Vector3 = chez["c"]
+	var dir := float(chez["dir"])
+	await _wait(12.0)
+	var moi: Node3D = test.get_tree().get_first_node_in_group("local_player")
+	_cacher_hud()
+	# Pistolet et fusil posés : sur la table de la cuisine et au sol, à côté d'une conserve.
+	for f: Dictionary in Layout.furniture(chez):
+		if str(f["type"]) == "table":
+			var dessus: Vector3 = (f["pos"] as Vector3) + Vector3(0.0, float((f["size"] as Vector3).y) / 2.0, 0.0)
+			poser("pistolet", dessus + Vector3(-0.3, 0.0, 0.1))
+			poser("fusil", dessus + Vector3(0.25, 0.0, 0.0))
+			poser("conserve", dessus + Vector3(-0.05, 0.0, -0.2))
+			var sol := Vector3(dessus.x + 0.2, 0.0, dessus.z + dir * 1.3)
+			poser("pistolet", sol + Vector3(-0.35, 0.0, 0.0))
+			poser("fusil", sol + Vector3(0.2, 0.0, 0.0))
+			poser("conserve", sol + Vector3(-0.1, 0.0, 0.25))
+			await _wait(1.0)
+			await prise(dessus + Vector3(0.9, 0.75, dir * 1.3), dessus + Vector3(0.0, 0.0, dir * 0.1), 50.0, "armes-table")
+			await prise(sol + Vector3(0.8, 1.0, dir * 1.1), sol, 50.0, "armes-sol")
+			break
+	_mes_yeux()
+	test._goto(Layout.doorstep(chez, 4.0))
+	moi.rotation.y = PI if dir > 0.0 else 0.0
+	var charge := "caisse"
+	for type: String in Items.TYPES:
+		var info: Dictionary = Items.TYPES[type]
+		if Items.two_handed(type) and not info.has("allonge") and not info.has("fixe") and not Items.is_bag(type):
+			charge = type
+			break
+	var vues := [["poings", "", "", ""], ["poings-pull", "", "", "pull "], ["hache", "hache", "", ""], ["couteau-lampe", "couteau", "lampe", "veste "],
+		["marteau-gants", "marteau", "", "blouson_cuir gants "], ["pistolet", "pistolet", "", ""], ["fusil", "fusil", "", "veste "],
+		["conserve-bouteille", "conserve", "eau", ""], ["batte-gauche", "radio", "batte", "impermeable "], ["charge", charge, "", ""], ["pelle", "pelle", "", ""]]
+	moi.set_meta("mains_figees", true)
+	for v: Array in vues:
+		moi._weapon = str(v[1])
+		moi._fists = 60.0 if str(v[0]).begins_with("poings") else 0.0
+		moi._show_hands(str(v[1]), str(v[2]), str(v[3]))
+		moi._raise_fists(moi._fists > 0.0)
+		await _wait(0.4)
+		await _cliche("main-" + str(v[0]))
+	# Le coup qui part : la hache à mi-course, puis le poing.
+	moi._fists = 0.0
+	moi._show_hands("hache", "", "")
+	moi._hand.rotation_degrees = (moi.BAT_REST as Vector3).lerp(moi.BAT_STRIKE, 0.6)
+	await _cliche("main-coup-hache")
+	moi._weapon = ""
+	moi._fists = 60.0
+	moi._show_hands("", "", "")
+	moi._raise_fists(true)
+	moi._hand.position += Vector3(-0.08, 0.06, -0.3)
+	await _cliche("main-coup-poing")
+	moi._fists = 0.0
+	moi._raise_fists(false)
+	moi.remove_meta("mains_figees")
+
+
+## Une vraie voiture de ville : le conducteur par ses yeux (volant, tableau de bord, capot,
+## passager), puis la voiture vue de dehors avec ses occupants.
+func vue_voiture() -> void:
+	if Net.server == null:
+		return
+	var server: Node = Net.server
+	await _wait(8.0)
+	var moi: Node3D = test.get_tree().get_first_node_in_group("local_player")
+	var hud_vu: bool = moi.hud.visible
+	_cacher_hud()
+	var cle := -1
+	for k: int in Layout.vehicles():
+		if str(Layout.vehicles()[k]["type"]) == "voiture":
+			cle = k
+			break
+	if cle < 0:
+		return
+	var car: Dictionary = server._car(cle)
+	var ou: Vector3 = car["pos"]
+	var cap := float(car["yaw"])
+	var b := Basis(Vector3.UP, cap)
+	test._goto(Vehicles.exit_pos(car, 0))
+	await _wait(14.0)    # le quartier s'habille autour
+	# Dehors, vide : les vitres laissent voir les sièges.
+	await prise(ou + b * Vector3(-3.2, 1.0, -3.4), ou + Vector3(0.0, 0.25, 0.0), 45.0, "voiture-vide")
+	_mes_yeux()
+	# Deux passagers (avant droit, arrière gauche), puis moi au volant.
+	for siege: int in [1, 2]:
+		car["occ"][siege] = 90 + siege
+		_joueur(90 + siege, Vehicles.seat_pos(car, siege), cap, {"voiture": cle, "main": "", "main2": "", "sac": "sac_ecole" if siege == 2 else ""})
+	_tenir_les_joueurs()
+	car["occ"][0] = Net.my_id()
+	server._seats[Net.my_id()] = cle
+	server._car_changed(cle)
+	await _wait(1.5)
+	moi.rotation.y = cap
+	moi._head.rotation.x = -0.12
+	await _wait(0.5)
+	await _cliche("volant")
+	moi._head.rotation.x = -0.45
+	await _wait(0.3)
+	await _cliche("volant-bas")
+	moi.rotation.y = cap - 0.95
+	moi._head.rotation.x = -0.15
+	await _wait(0.3)
+	await _cliche("volant-passager")
+	moi.rotation.y = cap + 1.2
+	await _wait(0.3)
+	await _cliche("volant-portiere")
+	moi.rotation.y = cap
+	moi.set_meta("mains_figees", true)
+	moi._weapon = "pistolet"
+	moi._show_hands("pistolet", "", "")
+	await _wait(0.3)
+	await _cliche("volant-pistolet")
+	moi._weapon = ""
+	moi._show_hands("", "", "")
+	moi.remove_meta("mains_figees")
+	# Je laisse le volant à un autre : la voiture vue de dehors, quatre côtés.
+	server._seats.erase(Net.my_id())
+	car["occ"][0] = 90
+	_joueur(90, Vehicles.seat_pos(car, 0), cap, {"voiture": cle, "main": "", "main2": "", "sac": ""})
+	server._car_changed(cle)
+	test._goto(ou + b * Vector3(-6.0, 0.0, 0.0))
+	await _wait(1.5)
+	await prise(ou + b * Vector3(-2.6, 1.25, -3.6), ou + Vector3(0.0, 0.45, 0.0), 42.0, "voiture-avant")
+	await prise(ou + b * Vector3(-4.2, 1.15, 0.1), ou + Vector3(0.0, 0.45, 0.0), 42.0, "voiture-cote")
+	await prise(ou + b * Vector3(3.0, 1.5, 3.4), ou + Vector3(0.0, 0.4, 0.0), 42.0, "voiture-arriere")
+	await prise(ou + b * Vector3(-1.4, 1.2, -1.9), ou + b * Vector3(-0.3, 0.6, -0.3) + Vector3(0.0, 0.5, 0.0), 50.0, "voiture-conducteur")
+	_mes_yeux()
+	moi.hud.visible = hud_vu
+
+
+## La nuit : une rue de ville sous ses lampadaires, l'intérieur de la maison à la lampe, un
+## coup de feu. À lancer avec --heure=22.
+func vue_nuit() -> void:
+	if Net.server == null:
+		return
+	var server: Node = Net.server
+	var chez: Dictionary = Layout.building(Layout.PLAYER_HOME)
+	var c: Vector3 = chez["c"]
+	var dir := float(chez["dir"])
+	await _wait(10.0)
+	var moi: Node3D = test.get_tree().get_first_node_in_group("local_player")
+	_cacher_hud()
+	# Dans la maison, à la lampe tenue de la main gauche (F4).
+	var pdata: Dictionary = server.players[Net.my_name]
+	server._give(pdata, "lampe", {}, Net.my_id())
+	server._changed(Net.my_id(), pdata)
+	await _wait(0.6)
+	for it: Dictionary in Net.inventory:
+		if it["type"] == "lampe":
+			Net.request_move(int(it["uid"]), "main2", 0, 0, false)
+	await _wait(0.6)
+	test._goto(Vector3(c.x + 0.8, 0.2, c.z - dir * 0.2))
+	moi.rotation.y = (PI if dir < 0.0 else 0.0) + 0.9
+	moi._head.rotation.x = -0.12
+	await _wait(1.0)
+	await _cliche("interieur-noir")
+	if Net.world.decor != null:
+		Net.world.decor._torche_voulue = true
+	await _wait(1.5)
+	await _cliche("interieur-lampe")
+	moi.rotation.y = (PI if dir < 0.0 else 0.0) - 0.7
+	await _wait(0.6)
+	await _cliche("interieur-lampe-2")
+	# Devant la maison : la route, la lampe, puis un coup de feu (l'éclair, figé pour l'image).
+	test._goto(Layout.doorstep(chez, 4.0))
+	moi.rotation.y = PI if dir > 0.0 else 0.0
+	moi._head.rotation.x = 0.0
+	await _wait(1.0)
+	await _cliche("dehors-lampe")
+	moi.set_meta("mains_figees", true)
+	moi._weapon = "pistolet"
+	moi._show_hands("pistolet", "lampe", "")
+	await _wait(0.4)
+	var oeil: Vector3 = (moi._camera as Camera3D).global_position
+	var eclair := OmniLight3D.new()
+	eclair.position = oeil - (moi._camera as Camera3D).global_transform.basis.z * 0.6
+	eclair.light_color = Color(1.0, 0.85, 0.5)
+	eclair.light_energy = 6.0
+	eclair.omni_range = 9.0
+	Net.world.add_child(eclair)
+	Net.world.muzzle_flash(eclair.position, 60.0)
+	await _cliche("tir")
+	eclair.queue_free()
+	# Le tir d'un autre, vu de côté, à huit mètres.
+	var ami_pos := Layout.doorstep(chez, 4.0) + Vector3(5.0, 0.0, dir * 5.0)
+	_joueur(95, ami_pos, PI / 2.0, {"main": "fusil", "main2": "", "sac": "sac_rando", "lampe": false}, "Ami")
+	_tenir_les_joueurs()
+	moi._weapon = ""
+	moi._show_hands("", "lampe", "")
+	await test._aim(ami_pos + Vector3(0.0, 1.3, 0.0))
+	await _wait(1.0)
+	var e2 := OmniLight3D.new()
+	e2.position = ami_pos + Vector3(-0.6, 1.5, 0.0)
+	e2.light_color = Color(1.0, 0.85, 0.5)
+	e2.light_energy = 6.0
+	e2.omni_range = 9.0
+	Net.world.add_child(e2)
+	Net.world.muzzle_flash(e2.position, 60.0)
+	await _cliche("tir-autre")
+	e2.queue_free()
+	if Net.world.decor != null:
+		Net.world.decor._torche_voulue = false
+	# Une rue de ville : lampadaires, fenêtres éclairées, voitures garées.
+	for k: int in Layout.vehicles():
+		if str(Layout.vehicles()[k]["type"]) == "voiture":
+			var f: Dictionary = Layout.vehicles()[k]
+			var ou: Vector3 = f["pos"]
+			var b := Basis(Vector3.UP, float(f["yaw"]))
+			test._goto(ou + b * Vector3(2.5, 0.0, 0.0))
+			await _wait(16.0)
+			await prise(ou + b * Vector3(2.6, 1.7, 9.0), ou + b * Vector3(0.5, 1.0, -8.0), 62.0, "rue")
+			await prise(ou + b * Vector3(-2.6, 1.7, -9.0), ou + b * Vector3(0.0, 1.2, 8.0), 62.0, "rue-2")
+			await prise(ou + b * Vector3(4.0, 14.0, 16.0), ou + b * Vector3(0.0, 0.0, -10.0), 62.0, "rue-haut")
+			break
+	_mes_yeux()
+
+
+## Ceux qu'on croise : un autre joueur (sac au dos, hache ; fusil ; lampe), un habitant, un
+## chien, un chat, une épave ; puis la foule devant la porte de la maison, et les corps au sol.
+## À lancer avec --sans-habitants.
+func vue_personnages() -> void:
+	if Net.server == null:
+		return
+	var server: Node = Net.server
+	var chez: Dictionary = Layout.building(Layout.PLAYER_HOME)
+	var c: Vector3 = chez["c"]
+	var dir := float(chez["dir"])
+	await _wait(10.0)
+	var moi: Node3D = test.get_tree().get_first_node_in_group("local_player")
+	_cacher_hud()
+	var pop = server.pop
+	# La foule devant la porte fermée : je suis dedans, rideaux tirés ; ils n'ont que le bruit.
+	server.set_door(Layout.PLAYER_HOME, false)
+	server.doors[Layout.PLAYER_HOME]["hp"] = 100000.0
+	for w: Dictionary in Windows.of_building(Layout.PLAYER_HOME):
+		server._window_state(int(w["id"]))["rideau"] = true
+		server._window_changed(int(w["id"]))
+	var seuil := Layout.doorstep(chez, 0.0)
+	var dedans: Vector3 = Layout.standing_spot(chez, 1) + Vector3(0, 0.2, 0)
+	test._goto(dedans)
+	await _wait(0.5)
+	var morts := []
+	var parvis := Layout.doorstep(chez, 7.0)
+	for i in 9:
+		var z: Dictionary = pop.spawn_zombie(parvis + Vector3(-4.0 + float(i), 0.0, float(i % 2) * 1.5), float(10 + i * 9) * 3600.0, "traine")
+		z["vue"] = 1.0
+		z["ouie"] = 1.0
+		morts.append(z)
+	for k in 22:
+		server.noise(dedans, 30.0)
+		await _wait(1.0)
+	await prise(seuil + Vector3(3.6, 2.3, dir * 6.4), seuil + Vector3(0.0, 0.9, dir * 0.6), 50.0, "foule")
+	server.noise(dedans, 30.0)
+	await prise(seuil + Vector3(-0.4, 5.5, dir * 3.4), seuil + Vector3(0.0, 0.0, dir * 0.9), 55.0, "foule-haut")
+	server.noise(dedans, 30.0)
+	await prise(seuil + Vector3(-2.6, 1.5, dir * 1.2), seuil + Vector3(0.6, 1.1, dir * 0.9), 55.0, "foule-pres")
+	# Ils tombent, frappés de divers côtés : les corps au sol.
+	for i in morts.size():
+		var z: Dictionary = morts[i]
+		var n: Node = Net.world.actor_node(int(z["id"]))
+		z["sonne"] = true
+		if n != null:
+			n.hurt(1000.0, (z["pos"] as Vector3) + Vector3([-2.0, 0.0, 2.0][i % 3], 0.0, dir * (2.0 if i % 2 == 0 else -2.0)), 0.0, 1, ["tete", "torse", "jambes"][i % 3])
+	await _wait(Physique.CHUTE_SECONDES + 2.0)
+	await prise(seuil + Vector3(3.2, 2.6, dir * 6.0), seuil + Vector3(0.0, 0.2, dir * 1.6), 50.0, "corps")
+	await prise(seuil + Vector3(-1.5, 1.2, dir * 3.4), seuil + Vector3(0.3, 0.2, dir * 1.2), 55.0, "corps-pres")
+	# Cinq joueurs sur la route, un peu plus loin, de face et de dos.
+	var d := Layout.doorstep(chez, 5.0) + Vector3(-17.0, 0.0, 0.0)
+	var face := PI if dir > 0.0 else 0.0          # tournés vers la caméra, qui est côté route
+	_joueur(91, d + Vector3(-1.6, 0.0, 0.0), face, {"main": "hache", "main2": "", "sac": "sac_rando", "lampe": false}, "Hache")
+	_joueur(92, d + Vector3(-0.5, 0.0, 0.0), face + PI + 0.5, {"main": "hache", "main2": "", "sac": "sac_rando", "lampe": false}, "De dos")
+	_joueur(93, d + Vector3(0.6, 0.0, 0.0), face, {"main": "fusil", "main2": "", "sac": "sac_ecole", "lampe": false}, "Fusil")
+	_joueur(94, d + Vector3(1.7, 0.0, 0.0), face - 0.4, {"main": "pistolet", "main2": "lampe", "sac": "sac_militaire", "lampe": false}, "Pistolet")
+	_joueur(96, d + Vector3(2.8, 0.0, 0.0), face + PI - 0.4, {"main": "batte", "main2": "", "sac": "sac_sport", "lampe": false}, "Sac de sport")
+	_tenir_les_joueurs()
+	# Un habitant, un chien, un chat.
+	var civil: Dictionary = pop._new_actor("civil", d + Vector3(4.2, 0.0, 0.0))
+	var chien: Dictionary = pop.add_pet("chien", "", d + Vector3(5.4, 0.0, 0.3))
+	var chat: Dictionary = pop.add_pet("chat", "", d + Vector3(6.3, 0.0, 0.3))
+	var chien2: Dictionary = pop.add_pet("chien", "", d + Vector3(7.2, 0.0, 0.3))
+	for a: Dictionary in [civil, chien, chat, chien2]:
+		a["yaw"] = face
+		pop.events.append({"type": "apparait", "id": a["id"]})
+	await _wait(5.0)
+	await prise(d + Vector3(0.6, 1.5, dir * 5.2), d + Vector3(0.6, 1.0, 0.0), 44.0, "joueurs")
+	await prise(d + Vector3(0.6, 1.6, -dir * 4.6), d + Vector3(0.6, 1.0, 0.0), 44.0, "joueurs-dos")
+	await prise(d + Vector3(0.4, 1.5, dir * 2.4), d + Vector3(0.4, 1.2, 0.0), 44.0, "joueurs-pres")
+	for a: Dictionary in [civil, chien, chat, chien2]:
+		var n: Node3D = Net.world.actor_node(int(a["id"]))
+		if n != null:
+			var p := n.global_position
+			await prise(p + Vector3(0.9, 0.9 if a != civil else 1.5, dir * (1.9 if a != civil else 2.8)), p + Vector3(0.0, 0.3 if a != civil else 1.0, 0.0), 44.0, "proche-%s-%d" % [str(a["kind"]), int(a["id"])])
+	# L'épave sur la route.
+	await prise(Vector3(-9.6, 1.5, 4.6), Vector3(-6.0, 0.6, 1.6), 50.0, "epave")
+	await prise(Vector3(-5.2, 1.3, 4.4), Vector3(-6.0, 0.8, 1.6), 50.0, "epave-pres")
+	_mes_yeux()

@@ -76,6 +76,22 @@ static func lit_windows(heure: float, courant: bool, etats := {}, ruines := {}) 
 	return out
 
 
+## Les fenêtres où veille un survivant (bougie, lampe : pas besoin de courant) : une par maison
+## de "maisons", la première que rien ne masque. Barricadée ou rideau tiré, on ne voit rien.
+static func glow_windows(maisons: Array, heure: float, etats := {}) -> Array:
+	var out := []
+	if not is_evening(heure):
+		return out
+	for b in maisons:
+		for w: Dictionary in Windows.of_building(int(b)):
+			var id := int(w["id"])
+			if etats.has(id) and Windows.blocks_sight(etats[id]):
+				continue
+			out.append(id)
+			break
+	return out
+
+
 ## Le clair de lune selon le temps : facteur appliqué à la lumière de la nuit (voir LUNE).
 static func moonlight(meteo: String) -> float:
 	return float(LUNE.get(meteo, 1.0))

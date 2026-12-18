@@ -37,6 +37,8 @@ const SCRATCH_CHANCE := 0.07       # une griffure, bien plus rarement
 const DISINFECT_FACTOR := 0.25     # désinfectée à temps : 4 fois moins (même valeur dans wounds.gd)
 const ANTIBIO_HOURS := 12.0        # une dose bloque l'infection une demi-journée
 const COMFORT := 16.0              # en dessous de cette température ressentie, le corps se refroidit
+const HYPOTHERMIE := 33.0          # sous cette température du corps on ne frissonne plus : mains gourdes, tête embrouillée
+const GESTES_GOURDS := 1.6         # les gestes de fabrication sont allongés d'autant
 
 
 static func new_body() -> Dictionary:
@@ -75,7 +77,7 @@ static func update(body: Dictionary, hp: float, dt: float, ctx: Dictionary) -> D
 	# Les blessures : elles saignent, s'infectent, guérissent ; la douleur use et gâche le sommeil.
 	var douleur := Wounds.pain(body)
 	var plaies: Dictionary = Wounds.update(body, dt, {
-		"dort": dort, "profile": profile, "rng": rng, "mouille": body["mouille"],
+		"dort": dort, "profile": profile, "rng": rng, "mouille": body["mouille"], "effort": effort,
 		"affaibli": float(body["faim"]) < 20.0 or float(body["soif"]) < 20.0,
 		"antibio": float(body["antibio"]) > 0.0, "salete": Hygiene.infection_factor(body)})
 	events.append_array(plaies["events"])
@@ -374,8 +376,13 @@ static func effects(body: Dictionary, hp: float, profile: Dictionary) -> Diction
 	if fatigue > 70.0:
 		endurance *= lerpf(1.0, 0.4, (fatigue - 70.0) / 30.0)
 		flou = maxf(flou, (fatigue - 70.0) / 30.0 * 0.5)
-	if temp < 36.0:
+	# Le frisson monte avec le froid, puis cesse : en hypothermie profonde le corps ne lutte
+	# plus. Restent des mains gourdes et une tête qui s'embrouille (voir plus bas).
+	var engourdi := temp < HYPOTHERMIE
+	if temp < 36.0 and not engourdi:
 		tremble = maxf(tremble, clampf((36.0 - temp) / 2.0, 0.0, 1.0))
+	if engourdi:
+		flou = maxf(flou, 0.5)
 	if temp < 35.0:
 		vitesse *= 0.85
 		endurance *= 0.7
@@ -393,7 +400,11 @@ static func effects(body: Dictionary, hp: float, profile: Dictionary) -> Diction
 		vitesse *= 0.85
 		flou = maxf(flou, 0.3)
 	# Les blessures : boiterie, bras qui lâche, vue trouble, douleur.
-	return Mood.apply(Wounds.apply({"vitesse": vitesse, "endurance": endurance, "flou": flou, "tremble": tremble}, body), body)
+	var effets := Mood.apply(Wounds.apply({"vitesse": vitesse, "endurance": endurance, "flou": flou, "tremble": tremble}, body), body)
+	if engourdi:
+		effets["gestes"] = float(effets.get("gestes", 1.0)) * GESTES_GOURDS
+		effets["engourdi"] = true
+	return effets
 
 
 # --- La charge : ce qu'on porte pèse sur les jambes et sur le souffle ---
@@ -471,7 +482,7 @@ static func describe(body: Dictionary, hp: float, precis: bool, profile: Diction
 	elif fatigue > 50.0:
 		out.append("Tu es fatigué.")
 	var temp: float = body["temp"]
-	if temp < 33.0:
+	if temp < HYPOTHERMIE:
 		out.append("Tu ne sens plus tes doigts. Tu ne trembles même plus.")
 	elif temp < 35.0:
 		out.append("Tu grelottes sans pouvoir t'arrêter.")
@@ -494,10 +505,10 @@ static func describe(body: Dictionary, hp: float, precis: bool, profile: Diction
 	out.append_array(Mood.words(body, profile))
 	if stage(body) >= 2:
 		out.append("Ta vue se trouble. Quelque chose ne va vraiment pas.")
-	if precis:
-		out.append("Température : %.1f °C." % temp)
 	if out.is_empty():
 		out.append("Tu te sens bien.")
+	if precis:
+		out.append("Température : %.1f °C." % temp)
 	return out
 
 
@@ -524,5 +535,7 @@ static func death_text(cause: String) -> String:
 			return "Le choc t'a tué."
 		"balle":
 			return "Une balle t'a emporté."
+		"coups":
+			return "Les coups t'ont tué."
 		_:
 			return "Ils t'ont eu."

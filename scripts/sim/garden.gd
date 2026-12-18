@@ -26,7 +26,7 @@ const PLANTES := {
 	"carotte": {"nom": "carottes", "jours": 5.0, "semence": "graines_carotte", "recolte": [3, 5], "gel": 0.01, "graines": "graines_carotte"},
 	"chou": {"nom": "choux", "jours": 7.0, "semence": "graines_chou", "recolte": [1, 2], "gel": 0.005, "graines": "graines_chou"},
 	"haricot": {"nom": "haricots", "jours": 4.0, "semence": "haricots", "recolte": [2, 4], "gel": 0.3, "graines": ""},
-	"tomate": {"nom": "tomates", "jours": 6.0, "semence": "graines_tomate", "recolte": [3, 5], "gel": 0.3, "graines": ""},
+	"tomate": {"nom": "tomates", "jours": 6.0, "semence": "graines_tomate", "recolte": [3, 5], "gel": 0.3, "graines": "graines_tomate"},
 }
 ## Le légume que donne chaque plante.
 const LEGUMES := {"pomme_de_terre": "pomme_de_terre", "carotte": "carotte", "chou": "chou", "haricot": "haricots", "tomate": "tomate"}

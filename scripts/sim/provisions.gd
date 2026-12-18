@@ -305,3 +305,22 @@ static func stove_word(etat: Dictionary) -> String:
 	if q < 45.0:
 		return "des braises"
 	return "il ronfle" if q > 240.0 else "il brûle"
+
+
+# --- Mélanger deux eaux ---
+
+## Du moins sûr au plus douteux, pour le ventre. L'eau du robinet est à part : son mal est
+## celui des morts, il s'ajoute au reste (voir tap_in_mix).
+const EAUX := ["sure", "robinet", "pluie", "filtree", "puits", "riviere"]
+
+
+## Ce que devient une eau "avant" qu'on complète avec "source" : la plus douteuse des deux.
+## De l'eau de rivière complétée au robinet reste de l'eau de rivière.
+static func mix_water(avant: String, source: String) -> String:
+	return avant if EAUX.find(avant) > EAUX.find(source) else source
+
+
+## Vrai si ce mélange contient de l'eau du robinet sans en porter le nom : elle garde son
+## risque propre, en plus de celui de l'autre eau.
+static func tap_in_mix(avant: String, source: String, deja := false) -> bool:
+	return mix_water(avant, source) != "robinet" and (deja or avant == "robinet" or source == "robinet")

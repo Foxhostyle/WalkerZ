@@ -444,6 +444,7 @@ func _on_world_event(what: String, pos: Vector3, _data: Dictionary) -> void:
 			var te := create_tween()
 			te.tween_property(eclair, "light_energy", 0.0, 0.08)
 			te.tween_callback(eclair.queue_free)
+			muzzle_flash(pos, 0.07)
 		"clic", "serrure":
 			sound("clic", pos, 0.0)
 		"poignee":
@@ -501,7 +502,7 @@ func _update_light() -> void:
 			_rain.global_position = cam.global_position + Vector3(0, 9, 0)
 	var h := Clock.hour(Net.time)
 	if eclairage != null:
-		eclairage.regler(h, Net.flags.get("courant", true), Net.windows, Net.ruins)
+		eclairage.regler(h, Net.flags.get("courant", true), Net.windows, Net.ruins, Net.flags.get("lueurs", []))
 	if decor == null:
 		return
 	var voulu := "nuit"
@@ -876,6 +877,7 @@ func _window_visual(id: int, s: Dictionary) -> void:
 					# Une pointe de verre, la base prise dans le cadre : celles du haut pendent.
 					var dent := MeshInstance3D.new()
 					dent.mesh = DecorObjets.dent()
+					dent.material_override = _shard_mat()
 					dent.scale = Vector3(rng.randf_range(0.1, 0.26) * (1.0 if k % 2 == 0 else -1.0), haut * 1.5, 1.0)
 					dent.position = Vector3(x, (-h / 2.0 + 0.03) if bas else (h / 2.0 - 0.03), 0.0)
 					dent.rotation.z = rng.randf_range(-0.25, 0.25) + (0.0 if bas else PI)
@@ -923,6 +925,21 @@ func _window_plank(parent: Node3D, clouee: bool, longueur: float, pos: Vector3) 
 
 
 var _verre: StandardMaterial3D
+var _eclat: StandardMaterial3D
+
+## Les dents de verre d'une vitre brisée : presque incolores. Sous la lumière chaude d'une
+## pièce, un verre laiteux virait à l'orangé ; celui-ci est plus froid et plus transparent,
+## et se voit surtout par ses reflets.
+func _shard_mat() -> StandardMaterial3D:
+	if _eclat == null:
+		_eclat = StandardMaterial3D.new()
+		_eclat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_eclat.albedo_color = Color(0.45, 0.7, 0.78, 0.34)
+		_eclat.roughness = 0.06
+		_eclat.metallic_specular = 0.9
+		_eclat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	return _eclat
+
 
 func _glass_mat() -> StandardMaterial3D:
 	if _verre == null:
@@ -1140,6 +1157,24 @@ func _build_rain() -> void:
 	_rain.draw_pass_1 = goutte
 	_rain.emitting = false
 	add_child(_rain)
+
+
+## L'éclair au bout du canon : une étoile de feu qui ne dure qu'un instant. Le tireur local la
+## voit au bout de son arme, les autres à hauteur de ses mains.
+func muzzle_flash(pos: Vector3, seconds: float) -> void:
+	var ici := pos + Vector3(0.0, -0.22, 0.0)
+	var cam := get_viewport().get_camera_3d()
+	var moi: Node = _players.get(Net.my_id())
+	if cam != null and moi != null and cam.global_position.distance_to(pos) < 0.8 and moi.has_method("muzzle"):
+		ici = moi.muzzle()
+	var feu := MeshInstance3D.new()
+	feu.mesh = DecorObjets.eclair_de_bouche()
+	feu.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	feu.position = ici
+	feu.rotation = Vector3(randf() * TAU, randf() * TAU, randf() * TAU)
+	feu.scale = Vector3.ONE * randf_range(0.6, 0.9)
+	add_child(feu)
+	get_tree().create_timer(seconds).timeout.connect(feu.queue_free)
 
 
 func _flat_mat(color: Color, emission: float) -> StandardMaterial3D:
@@ -1384,6 +1419,7 @@ func _shards(pos: Vector3, elan: Vector3, combien: int) -> void:
 		var body := _loose_body(taille, 0.02, LAYER_DECOR)
 		var mi := MeshInstance3D.new()
 		mi.mesh = DecorObjets.eclat()
+		mi.material_override = _shard_mat()
 		mi.scale = taille * 1.3
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		body.add_child(mi)

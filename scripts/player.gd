@@ -33,6 +33,10 @@ const WEAPON_VIEW := Vector3(0.45, -0.55, -0.55)  # position de la main qui tien
 const GUN_VIEW := Vector3(0.27, -0.3, -0.5)      # une arme à feu se tient plus haut : on la voit devant soi
 const SKIN := Color(0.85, 0.68, 0.55)
 const Personnage := preload("res://scripts/vitrine/personnage.gd")
+const Hands := preload("res://scripts/decor_mains.gd")
+const FIST_REST := Vector3(0.2, -0.21, -0.46)    # le poing levé, à l'écran (celui de gauche : x opposé)
+const FISTS_UP := 2.5                            # secondes pendant lesquelles les poings restent levés après un coup
+const ELBOW_VIEW := Vector3(0.44, -0.72, 0.22)   # d'où vient l'avant-bras, hors de l'écran
 
 var peer_id := 1
 var is_local := false
@@ -43,7 +47,14 @@ var _head: Node3D
 var _camera: Camera3D
 var _model: Node3D  # corps visible des autres joueurs (personnage animé, piloté par le réseau)
 var _label: Label3D
-var _hand: Node3D   # ce que le joueur tient
+var _hand: Node3D   # ce que le joueur tient (main droite)
+var _hand2: Node3D  # … et dans la main gauche (joueur local)
+var _arms: Array = []           # joueur local : [[main, avant-bras] de droite, [main, avant-bras] de gauche]
+var _grips: Array = [{}, {}]    # où chaque main se pose : {node, pos, axis, r, flat} ; {} : main baissée, hors de vue
+var _rests: Array = [[Vector3.ZERO, Vector3.ZERO], [Vector3.ZERO, Vector3.ZERO]]    # place et angles de repos de ce que tient chaque main
+var _shown: Array = ["?", "?", "?"]    # ce que montrent les mains : objet de droite, de gauche, manche et gant
+var _fists := 0.0               # temps pendant lequel les poings restent levés
+var _punch_left := false        # le prochain coup de poing part de la gauche
 var _hand_rest := Vector3.ZERO
 var _hand_rot := BAT_REST
 var _weapon := "?"  # valeur impossible : force le premier affichage
@@ -82,6 +93,16 @@ func _ready() -> void:
 		_head.add_child(_camera)
 		_camera.make_current()
 		_camera.add_child(_hand)
+		_hand2 = Node3D.new()
+		_camera.add_child(_hand2)
+		for k in 2:
+			var paire := [MeshInstance3D.new(), MeshInstance3D.new()]
+			for mi: MeshInstance3D in paire:
+				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				mi.visible = false
+				_camera.add_child(mi)
+			_arms.append(paire)
+		Net.inventory_changed.connect(_refresh_hands)
 		Net.respawned.connect(_on_respawned)
 		Net.climbed.connect(_on_climbed)
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
@@ -121,37 +142,215 @@ func set_weapon(type: String) -> void:
 		return    # ce que tient une marionnette vient de set_look
 	if Net.world != null and Net.world.decor != null:
 		Net.world.decor.lampe_permise = Items.TYPES.get(type, {}).has("lumiere")
+	_refresh_hands()
+
+
+## Joueur local : ce qu'on voit de ses propres mains, d'après ce qu'elles tiennent
+## (Net.inventory), la manche du vêtement porté et les gants.
+func _refresh_hands() -> void:
+	if not is_local or _hand2 == null or has_meta("mains_figees"):
+		return    # (une image de test fige ce qu'on montre)
+	var right := str(Grid.held(Net.inventory, "main").get("type", ""))
+	var left := str(Grid.held(Net.inventory, "main2").get("type", ""))
+	if _weapon != "" and _weapon != "?" and _weapon != right and _weapon != left:
+		# Une image de test impose ce qu'on tient sans passer par l'inventaire.
+		right = _weapon
+		left = ""
+	var dress := ""
+	for it: Dictionary in Net.inventory:
+		if it["slot"] == "porte" and it["type"] in ["impermeable", "blouson_cuir", "veste", "pull", "gants"]:
+			dress += str(it["type"]) + " "
+	_show_hands(right, left, dress)
+
+
+## … "dress" : les vêtements portés qui se voient sur le bras, chacun suivi d'une espace.
+func _show_hands(right: String, left: String, dress: String) -> void:
+	if [right, left, dress] == _shown:
+		return
+	_shown = [right, left, dress]
 	if _swing != null:
 		_swing.kill()
-	for child in _hand.get_children():
+	# La manche : le vêtement du dessus ; la main : nue ou gantée.
+	var sleeve := Color(0, 0, 0, 0)
+	for type: String in ["pull", "veste", "blouson_cuir", "impermeable"]:
+		if dress.contains(type + " "):
+			sleeve = Items.TYPES[type]["couleur"]
+	var skin: Color = Items.TYPES["gants"]["couleur"] if dress.contains("gants ") else Hands.PEAU
+	for k in 2:
+		(_arms[k][0] as MeshInstance3D).set_meta("skin", skin)
+		(_arms[k][1] as MeshInstance3D).mesh = Hands.avant_bras(sleeve)
+	_grips = [{}, {}]
+	_hold(0, right)
+	_hold(1, left)
+	# Ce qui se tient à deux mains : la gauche vient se poser plus loin sur l'objet de droite.
+	if right != "" and left == "" and _grips[0].has("second"):
+		_grips[1] = _grips[0]["second"]
+	elif left != "" and right == "" and _grips[1].has("second"):
+		_grips[0] = _grips[1]["second"]
+	_hand_rest = _rests[0][0]
+	_hand_rot = _rests[0][1]
+	_raise_fists(_fists > 0.0)
+
+
+## Met dans cette main (0 : droite, 1 : gauche) le modèle de ce qu'elle tient, à sa place de
+## repos à l'écran, et note où les doigts se referment.
+func _hold(k: int, type: String) -> void:
+	var holder: Node3D = _hand if k == 0 else _hand2
+	var side := 1.0 if k == 0 else -1.0
+	for child in holder.get_children():
 		child.queue_free()
-	_hand_rest = FIST_VIEW if type == "" else WEAPON_VIEW
-	_hand.position = _hand_rest
-	if type == "":
-		_hand.rotation_degrees = Vector3.ZERO
-		var mat := StandardMaterial3D.new()
-		mat.albedo_color = SKIN
-		var forearm := BoxMesh.new()
-		forearm.size = Vector3(0.09, 0.09, 0.45)
-		forearm.material = mat
-		var fist := MeshInstance3D.new()
-		fist.mesh = forearm
-		fist.position.z = 0.1
-		_hand.add_child(fist)
-	else:
-		# Une arme à feu se tient par la poignée, le canon vers l'avant ; le reste par le bas du manche.
-		var info: Dictionary = Items.TYPES.get(type, {})
-		_hand_rot = GUN_REST if info.has("feu") else BAT_REST
-		_hand.rotation_degrees = _hand_rot
-		if info.has("feu"):
-			_hand_rest = GUN_VIEW
-			_hand.position = _hand_rest
+	var pos := FIST_REST
+	var rot := Vector3(-25.0, 0.0, 22.0)
+	if type != "" and Items.TYPES.has(type):
+		var info: Dictionary = Items.TYPES[type]
+		var size: Vector3 = info["taille"]
 		var visual := Items.make_mesh(type, true)
-		if info.has("feu"):
-			visual.position.y = 0.16 if info.has("allonge") else 0.03
+		var grip := {"node": holder, "pos": Vector3.ZERO, "axis": Vector3.UP, "r": 0.018}
+		if info.has("feu") and info.has("allonge"):
+			# Un fusil : la main forte au col de la crosse, l'autre sous le fût.
+			pos = GUN_VIEW
+			rot = GUN_REST
+			visual.position.y = 0.16
+			grip["pos"] = Vector3(0.0, -0.065, -0.004)
+			grip["r"] = 0.022
+			grip["second"] = {"node": holder, "pos": Vector3(0.0, 0.27, 0.0), "axis": Vector3.UP, "r": 0.024}
+		elif info.has("feu"):
+			# Un pistolet : la main sur la crosse, qui descend sous le canon.
+			pos = GUN_VIEW
+			rot = GUN_REST
+			visual.position.y = 0.03
+			grip["pos"] = Vector3(0.0, 0.004, -0.078)
+			grip["axis"] = Vector3(0.0, 0.2, 1.0).normalized()
+			grip["r"] = 0.016
+		elif info.has("lumiere") and size.z < 0.3:
+			# Une lampe : tenue par le corps, le verre vers l'avant.
+			pos = Vector3(0.3, -0.3, -0.48)
+			rot = Vector3(-80.0, 0.0, 6.0)
+			visual.position.y = size.z / 2.0 - 0.07
+			grip["r"] = 0.02
+		elif info.has("allonge"):
+			# Un manche : tenu par le bas ; à deux mains s'il est lourd.
+			var long := maxf(size.x, maxf(size.y, size.z))
+			# Plus l'objet est court, plus la main monte : on doit voir ce qu'on tient.
+			pos = WEAPON_VIEW.lerp(Vector3(0.34, -0.33, -0.5), clampf((0.9 - long) / 0.6, 0.0, 1.0))
+			rot = BAT_REST
+			visual.position.y = long / 2.0 - clampf(long * 0.17, 0.05, 0.14)
+			if Items.two_handed(type):
+				grip["second"] = {"node": holder, "pos": Vector3(0.0, 0.15, 0.0), "axis": Vector3.UP, "r": 0.018}
+		elif Items.two_handed(type):
+			# Une charge : portée devant soi, les deux mains dessous.
+			# (au milieu de l'écran, quelle que soit la main qui la tient ; une main sur chaque flanc)
+			pos = Vector3(0.0, -0.22 - size.y / 2.0, -0.58 - size.z / 2.0)
+			rot = Vector3(6.0, 0.0, 0.0)
+			var flanc := Vector3(side * size.x / 2.0, -size.y * 0.15, size.z * 0.2)
+			grip = {"node": holder, "pos": flanc, "axis": Vector3(-side, 0.0, 0.0), "flat": true}
+			grip["second"] = {"node": holder, "pos": flanc * Vector3(-1.0, 1.0, 1.0), "axis": Vector3(side, 0.0, 0.0), "flat": true}
+		elif minf(size.x, size.z) > 0.11:
+			# Trop large pour être empoigné : posé sur la main.
+			pos = Vector3(0.3, -0.34 - size.y / 2.0, -0.52)
+			rot = Vector3(4.0, 0.0, 0.0)
+			grip = {"node": holder, "pos": Vector3(0.0, -size.y / 2.0, 0.0), "axis": Vector3.UP, "flat": true}
 		else:
-			visual.position.y = 0.28
-		_hand.add_child(visual)
+			# Un petit objet : debout dans la main fermée.
+			pos = Vector3(0.3, -0.31, -0.5)
+			rot = Vector3(-12.0, 0.0, -6.0)
+			grip["r"] = maxf(minf(size.x, size.z) / 2.0, 0.015)
+			if size.y < 0.05:
+				grip["pos"] = Vector3(0.0, -0.02, 0.0)    # une chose plate dépasse du poing
+			else:
+				visual.position.y = maxf(0.0, size.y / 2.0 - 0.07)    # tenu par le bas (une bouteille, une radio et son antenne)
+		holder.add_child(visual)
+		_grips[k] = grip
+	if k == 1 and not (type != "" and _grips[k].has("second") and _grips[k].get("flat", false)):
+		pos.x = -pos.x
+		rot = Vector3(rot.x, -rot.y, -rot.z)
+	_rests[k] = [pos, rot]
+	holder.position = pos
+	holder.rotation_degrees = rot
+
+
+## Les poings nus : levés devant soi quand on frappe, baissés hors de vue sinon. Une main qui
+## tient quelque chose ne bouge pas.
+func _raise_fists(up: bool) -> void:
+	for k in 2:
+		if _shown[k] != "" or (_grips[k].has("node") and not _grips[k].has("fist")):
+			continue
+		var holder: Node3D = _hand if k == 0 else _hand2
+		_grips[k] = {"node": holder, "pos": Vector3.ZERO, "axis": Vector3.UP, "r": 0.015, "fist": true} if up else {}
+		holder.position = _rests[k][0]
+
+
+## L'endroit d'où part le coup de feu, à l'écran : le bout du canon de l'arme tenue.
+func muzzle() -> Vector3:
+	if not is_local or _camera == null:
+		return global_position + Vector3(0, 1.4, 0)
+	for k in 2:
+		if Firearms.is_gun(str(_shown[k])):
+			var long: bool = Items.TYPES[_shown[k]].has("allonge")
+			return (_hand if k == 0 else _hand2).global_transform * Vector3(0.0, 0.78 if long else 0.18, 0.0)
+	return _camera.global_transform * Vector3(0.0, -0.1, -0.7)
+
+
+func _process(delta: float) -> void:
+	if not is_local:
+		return
+	if _fists > 0.0:
+		_fists -= delta
+		if _fists <= 0.0:
+			_raise_fists(false)
+	_pose_arms()
+
+
+## Pose chaque main là où elle tient (un manche, le volant) et tire l'avant-bras vers le coude.
+func _pose_arms() -> void:
+	var cam := _camera.global_transform
+	var car: Node3D = null
+	var seat: Dictionary = Net.seat_of(peer_id)
+	if not seat.is_empty() and int(seat["siege"]) == 0 and Net.world != null:
+		car = Net.world.car_node(int(seat["key"]))
+	# Au volant, les mains quittent ce qu'elles tenaient, sauf une arme à feu dans la droite.
+	var armed := Firearms.is_gun(str(_shown[0]))
+	_hand.visible = not _dead and (car == null or armed)
+	_hand2.visible = not _dead and car == null
+	for k in 2:
+		var side := 1.0 if k == 0 else -1.0
+		var hand: MeshInstance3D = _arms[k][0]
+		var fore: MeshInstance3D = _arms[k][1]
+		var grip: Dictionary = _grips[k]
+		var at := Vector3.ZERO
+		var axis := Vector3.UP
+		var elbow := cam * (ELBOW_VIEW * Vector3(side, 1.0, 1.0))
+		var r := 0.016
+		var flat := false
+		if car != null and not (armed and (k == 0 or grip.get("node") == _hand)):
+			var wheel := Hands.volant_de(car)
+			at = wheel * Vector3(side * 0.15, 0.075, 0.0)
+			axis = wheel.basis * Vector3(-side * 0.45, 0.89, 0.0).normalized()
+			elbow = wheel * Hands.volant().affine_inverse() * (Vehicles.SIEGES[0] + Vector3(side * 0.36, 0.74, 0.0))
+		elif grip.is_empty() or _dead or not is_instance_valid(grip["node"]):
+			hand.visible = false
+			fore.visible = false
+			continue
+		else:
+			var xf: Transform3D = (grip["node"] as Node3D).global_transform
+			at = xf * (grip["pos"] as Vector3)
+			axis = (xf.basis * (grip["axis"] as Vector3)).normalized()
+			r = float(grip.get("r", 0.016))
+			flat = grip.get("flat", false)
+		var z := elbow - at
+		z -= axis * z.dot(axis)
+		if z.length() < 0.001:
+			z = cam.basis.z
+		z = z.normalized()
+		var skin: Color = hand.get_meta("skin", Hands.PEAU)
+		hand.mesh = Hands.plate(skin) if flat else (Hands.poing(skin) if grip.has("fist") else Hands.fermee(r, skin))
+		hand.global_transform = Transform3D(Basis(axis.cross(z) * side, axis, z), at)
+		var wrist: Vector3 = hand.global_transform * (Hands.poignet_plat() if flat else Hands.poignet_ferme(Hands.RAYON_POING if grip.has("fist") else snappedf(clampf(r, 0.015, 0.05), 0.005)))
+		var along := (elbow - wrist).normalized()
+		var across := Vector3.UP.cross(along).normalized()
+		fore.global_transform = Transform3D(Basis(across, along.cross(across), along), wrist)
+		hand.visible = true
+		fore.visible = true
 
 
 ## Marionnette : ce que les autres voient de ce joueur (voir server.look_of) : ce qu'il tient
@@ -267,7 +466,6 @@ func set_dead(dead: bool) -> void:
 	_dead = dead
 	if is_local:
 		# La vue tombe au sol.
-		_hand.visible = not dead
 		var fall := create_tween().set_parallel()
 		fall.tween_property(_head, "position:y", 0.3 if dead else EYE_HEIGHT, 0.4)
 		fall.tween_property(_head, "rotation:z", 1.1 if dead else 0.0, 0.4)
@@ -294,13 +492,31 @@ func play_attack() -> void:
 		return
 	if _swing != null:
 		_swing.kill()
+		for k in 2:
+			# Un geste coupé repart de sa place de repos.
+			(_hand if k == 0 else _hand2).position = _rests[k][0]
+			(_hand if k == 0 else _hand2).rotation_degrees = _rests[k][1]
 	_swing = create_tween()
 	if _weapon == "":
-		_swing.tween_property(_hand, "position", _hand_rest + Vector3(-0.08, 0.06, -0.35), 0.1)
-		_swing.tween_property(_hand, "position", _hand_rest, 0.25)
+		# Les poings se lèvent, et l'un part : la main libre d'abord, l'une puis l'autre si les deux le sont.
+		_fists = FISTS_UP
+		_raise_fists(true)
+		var k := 0
+		if _shown[0] == "" and _shown[1] == "":
+			k = 1 if _punch_left else 0
+			_punch_left = not _punch_left
+		elif _shown[0] != "" and _shown[1] == "":
+			k = 1
+		var holder: Node3D = _hand if k == 0 else _hand2
+		var rest: Vector3 = _rests[k][0]
+		_swing.tween_property(holder, "position", rest + Vector3(-0.08 if k == 0 else 0.08, 0.06, -0.35), 0.1)
+		_swing.tween_property(holder, "position", rest, 0.25)
 	else:
-		_swing.tween_property(_hand, "rotation_degrees", BAT_STRIKE, 0.13)
-		_swing.tween_property(_hand, "rotation_degrees", _hand_rot, 0.35)
+		# L'arme est dans la main droite, ou dans la gauche si la droite tient autre chose.
+		var k := 1 if _shown[0] != _weapon and _shown[1] == _weapon else 0
+		var holder: Node3D = _hand if k == 0 else _hand2
+		_swing.tween_property(holder, "rotation_degrees", BAT_STRIKE if k == 0 else Vector3(BAT_STRIKE.x, -BAT_STRIKE.y, -BAT_STRIKE.z), 0.13)
+		_swing.tween_property(holder, "rotation_degrees", _rests[k][1], 0.35)
 
 
 ## Une explosion proche secoue la vue.
@@ -321,8 +537,15 @@ func apply_state(state: Dictionary, delta: float) -> void:
 	# que soit le côté où l'on regarde.
 	var auto: Node3D = Net.world.car_node(int(_look.get("voiture", -1))) if Net.world != null and int(_look.get("voiture", -1)) >= 0 else null
 	_model.assis = 1.0 if auto != null else 0.0
+	_model.mains = ""
 	if auto != null:
-		_model.suivre(global_position - auto.global_transform.basis.z * 0.3, auto.rotation.y)
+		# Le conducteur tient le volant (sauf la main qui tient une arme à feu : elle est
+		# cachée avec elle) ; les passagers ont les mains sur les cuisses.
+		var seat: Dictionary = Net.seat_of(peer_id)
+		_model.mains = "volant" if not seat.is_empty() and int(seat["siege"]) == 0 else "cuisses"
+		_model.volant = Hands.volant_de(auto)
+		_model.batte_visible = false
+		_model.suivre(global_position - auto.global_transform.basis.z * 0.5, auto.rotation.y)
 	else:
 		_model.suivre(global_position, rotation.y)
 	var pitch: float = state["pitch"]
@@ -825,6 +1048,8 @@ func _interact(target: Dictionary, second: bool) -> void:
 			if perso.get("mode", "") == "dead":
 				if not second:
 					Net.request("open_store", [Layout.CORPS + int(target["id"])])    # fouiller le corps
+			elif second and perso.get("kind", "") == "civil":
+				Net.request("offer", [target["id"]])    # lui tendre ce qu'on tient ; les mains vides, lui faire signe
 			elif second:
 				Net.request("pet_stay")
 			else:

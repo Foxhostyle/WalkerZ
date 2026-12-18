@@ -360,10 +360,26 @@ func _etagere(c: Vector3) -> void:
 		for i in nb:
 			var x := _rng.randf_range(-0.85, 0.85)
 			var hb := _rng.randf_range(0.1, 0.2)
-			if _rng.randf() < 0.5:
-				_g.cylindre(_monde(c + Vector3(x, y, 0.02)), _monde(c + Vector3(x, y + hb, 0.02)), 0.045, 8, "verre_sale", Color(0.8, 0.9, 0.8))
+			var genre := _rng.randf()
+			var pied := c + Vector3(x, y, 0.02)
+			if genre < 0.45:
+				# Un bocal : ce qu'il contient se voit (confiture, cornichons, miel, tomates), l'épaule, le couvercle.
+				var dedans: Color = [Color(0.5, 0.08, 0.1), Color(0.3, 0.42, 0.14), Color(0.85, 0.58, 0.12), Color(0.7, 0.2, 0.1), Color(0.75, 0.7, 0.5)][_rng.randi() % 5]
+				_g.tube(PackedVector3Array([_monde(pied), _monde(pied + Vector3(0, hb * 0.72, 0)), _monde(pied + Vector3(0, hb * 0.84, 0)), _monde(pied + Vector3(0, hb * 0.9, 0))]),
+					PackedFloat32Array([0.043, 0.045, 0.034, 0.034]), 9, "email", dedans)
+				_g.cylindre(_monde(pied + Vector3(0, hb * 0.9, 0)), _monde(pied + Vector3(0, hb, 0)), 0.038, 9, "fer_blanc", [Color(0.75, 0.6, 0.25), Color(0.6, 0.15, 0.12), Color(0.7, 0.7, 0.68)][_rng.randi() % 3])
+			elif genre < 0.75:
+				# Une boîte de conserve : le fer-blanc, et son étiquette de couleur.
+				var etiquette: Color = [Color(0.7, 0.16, 0.12), Color(0.2, 0.4, 0.2), Color(0.85, 0.7, 0.2), Color(0.2, 0.3, 0.55)][_rng.randi() % 4]
+				var hc := minf(hb, 0.13)
+				_g.cylindre(_monde(pied), _monde(pied + Vector3(0, hc, 0)), 0.04, 9, "fer_blanc", Color(0.75, 0.74, 0.72))
+				_g.tube(PackedVector3Array([_monde(pied + Vector3(0, hc * 0.14, 0)), _monde(pied + Vector3(0, hc * 0.86, 0))]), PackedFloat32Array([0.0412, 0.0412]), 9, "peint", etiquette, false)
 			else:
-				_box(Vector3(0.12, hb * 0.7, 0.1), c + Vector3(x, y + hb * 0.35, 0.02), "fer_blanc", Color(0.6, 0.58, 0.55), Basis(Vector3.UP, _rng.randf()), 0.006)
+				# Une boîte de carton (biscuits, pâtes, lessive), un bandeau clair en travers.
+				var carton: Color = [Color(0.75, 0.55, 0.3), Color(0.25, 0.4, 0.6), Color(0.7, 0.25, 0.2), Color(0.8, 0.78, 0.7)][_rng.randi() % 4]
+				var tourne := Basis(Vector3.UP, _rng.randf_range(-0.4, 0.4))
+				_box(Vector3(0.13, hb, 0.07), pied + Vector3(0, hb * 0.5, 0), "peint", carton, tourne, 0.004)
+				_box(Vector3(0.134, hb * 0.3, 0.074), pied + Vector3(0, hb * 0.6, 0), "peint", carton.lightened(0.45), tourne, 0.002)
 
 
 ## Lanterne pendue à une solive, au milieu de la pièce.

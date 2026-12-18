@@ -372,6 +372,15 @@ static func get_mat(nom: String) -> Material:
 		m.metallic_specular = 0.9
 		m.cull_mode = BaseMaterial3D.CULL_DISABLED
 		mat = m
+	elif nom == "verre_auto":
+		# Les vitres d'une voiture : teintées, mais on voit qui est assis dedans.
+		var m := StandardMaterial3D.new()
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		m.albedo_color = Color(0.05, 0.07, 0.07, 0.42)
+		m.roughness = 0.08
+		m.metallic_specular = 0.8
+		m.cull_mode = BaseMaterial3D.CULL_DISABLED
+		mat = m
 	else:
 		var def: Array = TABLE[nom]
 		var code: String = def[0]

@@ -1332,6 +1332,174 @@ func _draw_family(type: String, r: Rect2, h: bool, c: Color, a: float) -> bool:
 			draw_rect(_part(r, true, 0.22, 0.3, 0.78, 0.42), noir)
 			_rond(r, true, 0.7, 0.68, 0.05, Color(0.2, 0.8, 0.3, a))
 		_:
+			return _draw_small(type, r, c, a)
+	return true
+
+
+## Les petits objets : chacun sa silhouette, dessinée droite dans la tuile (u de gauche à
+## droite, v de haut en bas). Renvoie faux si le genre n'en a pas.
+func _draw_small(type: String, r: Rect2, c: Color, a: float) -> bool:
+	var bois := Color(0.56, 0.4, 0.22, a)
+	var fer := Color(0.62, 0.63, 0.66, a)
+	var noir := Color(0.1, 0.1, 0.11, a)
+	var white := Color(0.93, 0.93, 0.93, a)
+	var rouge := Color(0.75, 0.2, 0.15, a)
+	var laiton := Color(0.8, 0.62, 0.25, a)
+	var vert := Color(0.3, 0.55, 0.22, a)
+	var epais := maxf(1.5, minf(r.size.x, r.size.y) * 0.07)
+	match type:
+		"barre":
+			draw_rect(_part(r, true, 0.1, 0.36, 0.9, 0.66), c)
+			draw_rect(_part(r, true, 0.1, 0.36, 0.2, 0.66), c.darkened(0.35))
+			draw_rect(_part(r, true, 0.8, 0.36, 0.9, 0.66), c.darkened(0.35))
+			draw_rect(_part(r, true, 0.3, 0.45, 0.7, 0.57), c.lightened(0.45))
+		"riz", "croquettes":
+			# Un sac : le haut replié, une étiquette.
+			_poly(r, true, [0.22, 0.22, 0.78, 0.22, 0.84, 0.92, 0.16, 0.92], c)
+			draw_rect(_part(r, true, 0.2, 0.12, 0.8, 0.24), c.darkened(0.3))
+			if type == "riz":
+				draw_rect(_part(r, true, 0.3, 0.45, 0.7, 0.72), rouge)
+				draw_rect(_part(r, true, 0.36, 0.55, 0.64, 0.6), white)
+			else:
+				# Un os.
+				draw_rect(_part(r, true, 0.34, 0.54, 0.66, 0.62), white)
+				for u: float in [0.32, 0.68]:
+					for v: float in [0.52, 0.64]:
+						_rond(r, true, u, v, 0.06, white)
+		"plantain":
+			for f: Array in [[0.3, -0.5], [0.5, 0.0], [0.7, 0.5]]:
+				var u := float(f[0])
+				var p := float(f[1]) * 0.16
+				_poly(r, true, [0.5, 0.92, u - 0.13 + p, 0.5, u + p * 1.6, 0.1, u + 0.13 + p, 0.5], vert.darkened(absf(float(f[1])) * 0.3))
+				draw_line(_pt(r, true, 0.5, 0.92), _pt(r, true, u + p * 1.6, 0.16), vert.lightened(0.35), 1.0)
+		"bandes", "bandes_sales":
+			for i in 3:
+				var v := 0.24 + 0.2 * float(i)
+				draw_rect(_part(r, true, 0.1 + 0.05 * float(i), v, 0.82 + 0.05 * float(i), v + 0.15), c.darkened(0.12 * float(i)))
+			if type == "bandes_sales":
+				_rond(r, true, 0.45, 0.42, 0.11, Color(0.4, 0.1, 0.08, a))
+				_rond(r, true, 0.62, 0.66, 0.07, Color(0.4, 0.1, 0.08, a))
+		"thermometre":
+			draw_line(_pt(r, true, 0.22, 0.8), _pt(r, true, 0.82, 0.18), white, epais * 1.4)
+			draw_line(_pt(r, true, 0.22, 0.8), _pt(r, true, 0.5, 0.51), rouge, epais * 0.6)
+			_rond(r, true, 0.2, 0.82, 0.09, rouge)
+		"antidouleur":
+			draw_rect(_part(r, true, 0.14, 0.24, 0.86, 0.78), fer)
+			for i in 3:
+				for j in 2:
+					_rond(r, true, 0.3 + 0.2 * float(i), 0.39 + 0.24 * float(j), 0.075, white)
+		"attelle":
+			for u: float in [0.3, 0.58]:
+				draw_rect(_part(r, true, u, 0.08, u + 0.14, 0.94), bois)
+			for v: float in [0.24, 0.5, 0.76]:
+				draw_rect(_part(r, true, 0.22, v - 0.03, 0.8, v + 0.03), white)
+		"ouvre_boite":
+			draw_line(_pt(r, true, 0.3, 0.38), _pt(r, true, 0.86, 0.2), noir, epais * 1.6)
+			draw_line(_pt(r, true, 0.3, 0.5), _pt(r, true, 0.86, 0.72), noir, epais * 1.6)
+			_rond(r, true, 0.28, 0.44, 0.17, fer)
+			_rond(r, true, 0.28, 0.44, 0.07, noir)
+			draw_rect(_part(r, true, 0.1, 0.62, 0.3, 0.8), fer.darkened(0.2))
+		"cigarettes":
+			for u: float in [0.4, 0.54]:
+				draw_rect(_part(r, true, u, 0.1, u + 0.1, 0.4), white)
+				draw_rect(_part(r, true, u, 0.1, u + 0.1, 0.18), Color(0.85, 0.55, 0.25, a))
+			draw_rect(_part(r, true, 0.26, 0.3, 0.74, 0.92), c)
+			draw_rect(_part(r, true, 0.26, 0.3, 0.74, 0.44), white)
+		"briquet":
+			draw_rect(_part(r, true, 0.36, 0.42, 0.66, 0.92), c)
+			draw_rect(_part(r, true, 0.36, 0.3, 0.66, 0.42), fer)
+			_rond(r, true, 0.58, 0.3, 0.06, noir)
+			_poly(r, true, [0.44, 0.3, 0.38, 0.17, 0.46, 0.04, 0.54, 0.18], Color(1.0, 0.75, 0.2, a))
+		"telephone":
+			draw_rect(_part(r, true, 0.3, 0.08, 0.7, 0.92), noir.lightened(0.12))
+			draw_rect(_part(r, true, 0.34, 0.16, 0.66, 0.74), Color(0.35, 0.45, 0.55, a))
+			_rond(r, true, 0.5, 0.83, 0.04, fer)
+		"clous":
+			draw_rect(_part(r, true, 0.12, 0.42, 0.62, 0.86), c)
+			draw_rect(_part(r, true, 0.12, 0.42, 0.62, 0.52), c.darkened(0.3))
+			for i in 3:
+				var de := _pt(r, true, 0.5 + 0.12 * float(i), 0.84 - 0.06 * float(i))
+				var vers := _pt(r, true, 0.72 + 0.08 * float(i), 0.2 + 0.05 * float(i))
+				draw_line(de, vers, fer, epais)
+				draw_circle(vers, epais * 1.1, fer.lightened(0.2))
+		"fil":
+			draw_rect(_part(r, true, 0.24, 0.3, 0.62, 0.74), c.lightened(0.1))
+			for v: float in [0.38, 0.5, 0.62]:
+				draw_line(_pt(r, true, 0.24, v), _pt(r, true, 0.62, v + 0.05), c.darkened(0.3), 1.0)
+			draw_rect(_part(r, true, 0.18, 0.22, 0.68, 0.3), bois)
+			draw_rect(_part(r, true, 0.18, 0.74, 0.68, 0.82), bois)
+			draw_line(_pt(r, true, 0.6, 0.92), _pt(r, true, 0.9, 0.12), fer.lightened(0.2), epais * 0.7)
+		"balles", "cartouches":
+			draw_rect(_part(r, true, 0.1, 0.4, 0.58, 0.88), c)
+			draw_rect(_part(r, true, 0.1, 0.4, 0.58, 0.52), c.darkened(0.3))
+			for i in 2:
+				var u := 0.66 + 0.15 * float(i)
+				if type == "balles":
+					draw_rect(_part(r, true, u, 0.48, u + 0.1, 0.88), laiton)
+					_poly(r, true, [u, 0.48, u + 0.05, 0.3, u + 0.1, 0.48], Color(0.72, 0.45, 0.3, a))
+				else:
+					draw_rect(_part(r, true, u, 0.36, u + 0.11, 0.76), rouge)
+					draw_rect(_part(r, true, u, 0.76, u + 0.11, 0.88), laiton)
+		"echantillon":
+			for i in 3:
+				var u := 0.22 + 0.21 * float(i)
+				draw_rect(_part(r, true, u, 0.2, u + 0.13, 0.9), Color(0.75, 0.85, 0.9, a * 0.7))
+				draw_rect(_part(r, true, u, 0.5, u + 0.13, 0.9), Color(0.55, 0.06, 0.08, a))
+				draw_rect(_part(r, true, u - 0.015, 0.12, u + 0.145, 0.22), c)
+		"graines_carotte", "graines_chou", "graines_tomate":
+			# Un sachet de papier, le légume dessiné dessus.
+			draw_rect(_part(r, true, 0.22, 0.12, 0.78, 0.9), Color(0.86, 0.82, 0.7, a))
+			draw_rect(_part(r, true, 0.22, 0.12, 0.78, 0.24), Color(0.6, 0.55, 0.42, a))
+			if type == "graines_carotte":
+				_poly(r, true, [0.4, 0.44, 0.6, 0.44, 0.5, 0.82], Color(0.9, 0.5, 0.12, a))
+				_poly(r, true, [0.42, 0.44, 0.5, 0.3, 0.58, 0.44], vert)
+			elif type == "graines_chou":
+				_rond(r, true, 0.5, 0.58, 0.19, vert)
+				_rond(r, true, 0.5, 0.58, 0.1, vert.lightened(0.3))
+			else:
+				_rond(r, true, 0.5, 0.6, 0.17, rouge)
+				_poly(r, true, [0.4, 0.42, 0.5, 0.5, 0.6, 0.42, 0.5, 0.38], vert)
+		"sel":
+			draw_rect(_part(r, true, 0.28, 0.26, 0.72, 0.92), white)
+			draw_rect(_part(r, true, 0.28, 0.48, 0.72, 0.72), Color(0.2, 0.35, 0.6, a))
+			draw_rect(_part(r, true, 0.26, 0.18, 0.74, 0.28), Color(0.2, 0.35, 0.6, a))
+			_poly(r, true, [0.6, 0.18, 0.72, 0.06, 0.74, 0.18], fer)
+		"lapin":
+			# Couché sur le flanc : le corps, la tête, les longues oreilles, les pattes.
+			_poly(r, true, [0.12, 0.62, 0.2, 0.44, 0.45, 0.36, 0.66, 0.42, 0.74, 0.6, 0.6, 0.74, 0.25, 0.76], c)
+			_rond(r, true, 0.78, 0.48, 0.12, c.lightened(0.06))
+			_poly(r, true, [0.74, 0.4, 0.6, 0.14, 0.68, 0.12, 0.8, 0.38], c.darkened(0.15))
+			_poly(r, true, [0.8, 0.38, 0.76, 0.1, 0.84, 0.1, 0.86, 0.4], c)
+			draw_rect(_part(r, true, 0.24, 0.72, 0.5, 0.82), c.darkened(0.15))
+			_rond(r, true, 0.12, 0.6, 0.05, white)
+			_rond(r, true, 0.83, 0.46, 0.018, noir)
+		"hamecon":
+			draw_line(_pt(r, true, 0.62, 0.14), _pt(r, true, 0.62, 0.62), fer, epais)
+			draw_arc(_pt(r, true, 0.45, 0.62), 0.17 * minf(r.size.x, r.size.y), 0.0, PI, 10, fer, epais)
+			draw_line(_pt(r, true, 0.28, 0.62), _pt(r, true, 0.28, 0.46), fer, epais)
+			draw_line(_pt(r, true, 0.28, 0.46), _pt(r, true, 0.37, 0.56), fer, epais)
+			draw_arc(_pt(r, true, 0.62, 0.11), epais * 1.2, 0.0, TAU, 8, fer, epais * 0.7)
+		"vers":
+			for i in 3:
+				var pts := PackedVector2Array()
+				for k in 9:
+					var u := 0.12 + 0.76 * float(k) / 8.0
+					pts.append(_pt(r, true, u, 0.3 + 0.2 * float(i) + 0.07 * sin(float(k) * 1.5 + float(i) * 2.0)))
+				draw_polyline(pts, c.darkened(0.12 * float(i)), epais * 1.2)
+		"savon":
+			draw_rect(_part(r, true, 0.16, 0.42, 0.8, 0.82), c)
+			draw_rect(_part(r, true, 0.24, 0.5, 0.72, 0.74), c.lightened(0.25))
+			_rond(r, true, 0.7, 0.3, 0.08, Color(0.85, 0.92, 0.98, a * 0.8))
+			_rond(r, true, 0.55, 0.2, 0.05, Color(0.85, 0.92, 0.98, a * 0.8))
+			_rond(r, true, 0.84, 0.2, 0.035, Color(0.85, 0.92, 0.98, a * 0.8))
+		"buche":
+			draw_rect(_part(r, true, 0.24, 0.14, 0.76, 0.92), c)
+			for u: float in [0.36, 0.52, 0.66]:
+				draw_line(_pt(r, true, u, 0.3), _pt(r, true, u + 0.02, 0.88), c.darkened(0.35), 1.0)
+			_rond(r, true, 0.5, 0.17, 0.26, Color(0.8, 0.66, 0.42, a))
+			draw_arc(_pt(r, true, 0.5, 0.17), 0.14 * minf(r.size.x, r.size.y), 0.0, TAU, 12, bois.darkened(0.2), 1.0)
+			_rond(r, true, 0.5, 0.17, 0.04, bois.darkened(0.3))
+		_:
 			return false
 	return true
 

@@ -56,7 +56,42 @@ func mesurer() -> void:
 		await _images("repos", 240)
 		await _charge()
 		_pics()
+		await _survivants()
 	_etat("fin")
+
+
+## Après la chute, toute la vallée terrée : ce que coûtent les survivants (scripts/habitants.gd).
+## Un tour : chacun fait le point une fois, l'un après l'autre, en dix minutes de jeu (vingt secondes réelles).
+func _survivants() -> void:
+	var server: Node = Net.server
+	var Timeline: Script = load("res://scripts/sim/timeline.gd")
+	server.time = float(Timeline.times(server.normal_hours)["survie"]) + Clock.HOUR
+	await _wait(0.5)
+	for id in server.pop.actors:
+		var a: Dictionary = server.pop.actors[id]
+		if a["kind"] == "civil" and a["mode"] != "dead":
+			a["etat"] = "cache"
+	var h: RefCounted = server.habitants
+	var t0 := Time.get_ticks_usec()
+	h._refill()
+	var refill := float(Time.get_ticks_usec() - t0) / 1000.0
+	var n: int = h._file.size()
+	var pas := PackedFloat64Array()
+	while not h._file.is_empty():
+		t0 = Time.get_ticks_usec()
+		h.step(1.0 / h._rythme)    # juste de quoi en faire passer un
+		pas.append(float(Time.get_ticks_usec() - t0) / 1000.0)
+	var total := refill
+	for ms: float in pas:
+		total += ms
+	print("PERF survivants[tour] survivants=%d points=%d passage_sur_tous_ms=%.3f un_point_ms %s tour_entier_ms=%.2f (un tour toutes les 20 s reelles, un point par image au plus en temps normal)" % [n, pas.size(), refill, _stats(pas), total])
+	var ticks := PackedFloat64Array()
+	for i in 100:
+		t0 = Time.get_ticks_usec()
+		h.tick()
+		ticks.append(float(Time.get_ticks_usec() - t0) / 1000.0)
+	print("PERF survivants[devant_un_joueur] ms %s (deux fois par seconde)" % _stats(ticks))
+	await _images("survie", 240, true)
 
 
 ## Mémoire, nombre de nœuds et de corps physiques.

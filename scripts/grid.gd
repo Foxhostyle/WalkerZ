@@ -105,6 +105,8 @@ static func container_type(inv: Array, dans: int) -> String:
 
 ## Vrai si ce genre d'objet a le droit d'aller dans ce compartiment, quelle que soit la place libre.
 static func fits_kind(type: String, compartiment: Dictionary) -> bool:
+	if not Items.stowable(type):
+		return false    # trop lourd pour une main : ni poche, ni sac, ni sangle
 	if is_long(type):
 		return float(compartiment.get("long", 0.0)) >= length(type)
 	return not compartiment.get("sangle", false)

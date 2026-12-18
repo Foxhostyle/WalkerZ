@@ -255,17 +255,20 @@ static func practice(savoir: Dictionary, id: String, quantite: float, profile: D
 ## Le temps passe : ce qu'on ne pratique plus pendant des jours s'érode très lentement, sans
 ## jamais descendre sous ce que le métier et les traits donnaient au départ.
 static func erode(savoir: Dictionary, dt: float, profile: Dictionary = {}) -> void:
-	if not savoir.has("xp"):
-		return
-	var repos: Dictionary = savoir["repos"]
-	for id: String in ORDRE:
-		repos[id] = float(repos.get(id, 0.0)) + dt
-		if float(repos[id]) <= EROSION_APRES:
-			continue
-		var plancher := start_xp(profile, id)
-		var xp := float(savoir["xp"].get(id, 0.0))
-		if xp > plancher:
-			savoir["xp"][id] = maxf(plancher, xp - xp * EROSION_PAR_JOUR * dt / DAY)
+	# Un savoir réduit à la lecture (new_reading) n'a rien à éroder, mais sa pause compte :
+	# sans elle, la séance de lecture ne se refermait jamais.
+	if savoir.has("xp"):
+		if not savoir.has("repos"):
+			savoir["repos"] = {}
+		var repos: Dictionary = savoir["repos"]
+		for id: String in ORDRE:
+			repos[id] = float(repos.get(id, 0.0)) + dt
+			if float(repos[id]) <= EROSION_APRES:
+				continue
+			var plancher := start_xp(profile, id)
+			var xp := float(savoir["xp"].get(id, 0.0))
+			if xp > plancher:
+				savoir["xp"][id] = maxf(plancher, xp - xp * EROSION_PAR_JOUR * dt / DAY)
 	savoir["pause"] = float(savoir.get("pause", 0.0)) + dt
 	if float(savoir["pause"]) >= PAUSE_SECONDES:
 		savoir["seance"] = 0.0

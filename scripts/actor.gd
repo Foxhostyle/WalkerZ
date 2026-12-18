@@ -9,6 +9,7 @@ const Clock := preload("res://scripts/sim/clock.gd")
 const Locks := preload("res://scripts/sim/locks.gd")
 const Layout := preload("res://scripts/layout.gd")
 const Forest := preload("res://scripts/sim/forest.gd")
+const DecorObjets := preload("res://scripts/decor_objets.gd")
 const Personnage := preload("res://scripts/vitrine/personnage.gd")
 const Horde := preload("res://scripts/sim/horde.gd")
 const Windows := preload("res://scripts/sim/windows.gd")
@@ -614,7 +615,7 @@ func _close_home_door() -> void:
 	var home := int(_data.get("home", -1))
 	if home < 0 or home == Layout.PLAYER_HOME or not Net.doors.has(home) or not Net.doors[home]["open"]:
 		return
-	if mode in ["sleep", "hide", "sick"] and Layout.inside(Layout.building(home), global_position, -0.5):
+	if mode in ["sleep", "hide", "sick"] and Layout.inside(Layout.building(home), global_position, -0.5) and not Net.server.habitants.welcoming(home):
 		Net.server.set_door(home, false)
 
 
@@ -858,34 +859,79 @@ func _build_pet() -> void:
 	_animal = Node3D.new()
 	add_child(_animal)
 	var chien := kind == "chien"
-	var robes := [Color(0.45, 0.3, 0.18), Color(0.15, 0.13, 0.12), Color(0.75, 0.68, 0.55), Color(0.5, 0.5, 0.52)]
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = robes[actor_id % robes.size()]
-	mat.roughness = 0.95
+	var robe := actor_id % ROBES.size()
 	var l := 0.7 if chien else 0.42
 	var h := 0.5 if chien else 0.26
 	var e := 0.24 if chien else 0.14
-	_bloc(Vector3(e, e * 0.95, l), Vector3(0, h, 0), mat)                                # tronc
-	_bloc(Vector3(e * 0.8, e * 0.8, e * 0.95), Vector3(0, h + e * 0.55, -l * 0.55), mat)  # tête
-	_bloc(Vector3(e * 0.45, e * 0.4, e * 0.6), Vector3(0, h + e * 0.4, -l * 0.55 - e * 0.7), mat)  # museau
+	var corps := MeshInstance3D.new()
+	corps.mesh = _pet_mesh("corps", chien, robe)
+	_animal.add_child(corps)
 	for cote: float in [-1.0, 1.0]:
-		_bloc(Vector3(e * 0.2, e * 0.4, e * 0.12), Vector3(cote * e * 0.28, h + e * 1.1, -l * 0.5), mat)  # oreilles
 		for bout: float in [-1.0, 1.0]:
-			var patte := _bloc(Vector3(e * 0.28, h - e * 0.3, e * 0.28), Vector3(cote * e * 0.33, (h - e * 0.3) / 2.0, bout * l * 0.38), mat)
+			# Chaque patte tourne autour de sa hanche.
+			var patte := MeshInstance3D.new()
+			patte.mesh = _pet_mesh("patte", chien, robe)
+			patte.position = Vector3(cote * e * 0.3, h - e * 0.1, bout * l * 0.34 - l * 0.03)
+			_animal.add_child(patte)
 			_pattes.append(patte)
-	_queue = _bloc(Vector3(e * 0.18, e * 0.18, l * 0.5), Vector3(0, h + e * 0.3, l * 0.7), mat)
+	_queue = MeshInstance3D.new()
+	_queue.mesh = _pet_mesh("queue", chien, robe)
+	_queue.position = Vector3(0, h + e * 0.22, l * 0.46)
+	_animal.add_child(_queue)
 	_prev = global_position
 
 
-func _bloc(size: Vector3, pos: Vector3, mat: Material) -> MeshInstance3D:
-	var box := BoxMesh.new()
-	box.size = size
-	box.material = mat
-	var mi := MeshInstance3D.new()
-	mi.mesh = box
-	mi.position = pos
-	_animal.add_child(mi)
-	return mi
+const ROBES := [Color(0.45, 0.3, 0.18), Color(0.15, 0.13, 0.12), Color(0.75, 0.68, 0.55), Color(0.5, 0.5, 0.52)]
+static var _pet_meshes: Dictionary = {}    # "piece:chien:robe" -> ArrayMesh, partagé par tous les animaux pareils
+
+## Une pièce du corps d'un chien ou d'un chat ("corps", "patte", "queue") : des volumes ronds
+## (tronc, poitrail, cou, tête, museau, oreilles en pointe), l'avant vers -z. Un seul maillage
+## par pièce, par espèce et par robe ; la matière est celle des objets.
+static func _pet_mesh(piece: String, chien: bool, robe: int) -> ArrayMesh:
+	var cle := "%s:%s:%d" % [piece, chien, robe]
+	if _pet_meshes.has(cle):
+		return _pet_meshes[cle]
+	var k: Color = ROBES[robe]
+	var clair := k.lightened(0.25)
+	var noir := Color(0.06, 0.05, 0.05)
+	var l := 0.7 if chien else 0.42
+	var h := 0.5 if chien else 0.26
+	var e := 0.24 if chien else 0.14
+	var f := DecorObjets.Forme.new()
+	match piece:
+		"corps":
+			f.s(Vector3(0, h - e * 0.08, l * 0.04), Vector3(e * 0.6, e * 0.58, l * 0.5), k, "mat", 9)
+			f.s(Vector3(0, h - e * 0.04, -l * 0.25), Vector3(e * 0.64, e * 0.68, l * 0.27), k, "mat", 9)
+			f.s(Vector3(0, h - e * 0.42, -l * 0.3), Vector3(e * 0.4, e * 0.32, l * 0.16), clair, "mat", 7)    # le poitrail
+			# Le cou part vers l'avant plus que vers le haut ; la tête au bout.
+			var nuque := Vector3(0, h + e * (0.62 if chien else 0.45), -l * (0.6 if chien else 0.56))
+			f.c(Vector3(0, h + e * 0.05, -l * 0.36), nuque, e * 0.46, k, "mat", 8, e * 0.36)
+			f.s(nuque + Vector3(0, e * 0.06, -e * 0.14), Vector3(e * 0.46, e * 0.43, e * 0.5), k, "mat", 8)
+			# Le museau : long chez le chien, court chez le chat ; la truffe, les yeux.
+			var nez := nuque + Vector3(0, -e * 0.1, -e * (1.1 if chien else 0.66))
+			f.c(nuque + Vector3(0, -e * 0.04, -e * 0.4), nez, e * 0.27, clair if chien else k, "mat", 7, e * 0.16)
+			f.s(nez + Vector3(0, e * 0.03, -e * 0.02), Vector3(e * 0.09, e * 0.08, e * 0.08), noir, "lisse", 5)
+			for cote: float in [-1.0, 1.0]:
+				f.s(nuque + Vector3(cote * e * 0.25, e * 0.18, -e * 0.5), Vector3(e * 0.06, e * 0.065, e * 0.05), noir if chien else Color(0.55, 0.6, 0.2), "lisse", 5)
+				# L'oreille : une pointe, un peu couchée chez le chien.
+				var pied := nuque + Vector3(cote * e * 0.28, e * 0.34, e * 0.04)
+				f.c(pied, pied + Vector3(cote * e * (0.16 if chien else 0.06), e * (0.34 if chien else 0.46), e * 0.06), e * 0.18, k.darkened(0.15), "mat", 5, e * 0.02)
+		"patte":
+			var long := h - e * 0.1
+			f.c(Vector3.ZERO, Vector3(0, -long * 0.55, e * 0.03), e * 0.25, k, "mat", 6, e * 0.16)
+			f.c(Vector3(0, -long * 0.55, e * 0.03), Vector3(0, -long + e * 0.08, 0), e * 0.16, k, "mat", 6, e * 0.13)
+			f.s(Vector3(0, -long + e * 0.09, -e * 0.07), Vector3(e * 0.17, e * 0.1, e * 0.24), clair, "mat", 6)
+		"queue":
+			if chien:
+				f.fil([Vector3.ZERO, Vector3(0, e * 0.25, l * 0.16), Vector3(0, e * 0.7, l * 0.24), Vector3(0, e * 1.05, l * 0.24)], e * 0.09, k, "mat", 5)
+			else:
+				f.fil([Vector3.ZERO, Vector3(0, -e * 0.1, l * 0.25), Vector3(0, e * 0.2, l * 0.5), Vector3(0, e * 0.9, l * 0.6), Vector3(0, e * 1.3, l * 0.55)], e * 0.1, k, "mat", 5)
+	var fait := f.maillage(Transform3D.IDENTITY)
+	var mesh: ArrayMesh = fait[0]
+	for i in (fait[1] as Array).size():
+		mesh.surface_set_material(i, DecorObjets.matiere(fait[1][i]))
+	_pet_meshes[cle] = mesh
+	return mesh
 
 
 func _animate_pet(delta: float) -> void:

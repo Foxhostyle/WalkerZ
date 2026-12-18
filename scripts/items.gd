@@ -163,12 +163,12 @@ const TYPES := {
 		"coups": 45, "casse": "couteau", "arme": {"degats": 34, "portee": 2.9, "delai": 0.9, "recul": 0.25}},
 	# Armes à feu (sim/firearms.gd). "arme" : le coup de crosse, quand elle est vide ou enrayée.
 	"pistolet": {"nom": "Pistolet", "court": "Pistolet", "couleur": Color(0.14, 0.14, 0.16),
-		"taille": Vector3(0.04, 0.14, 0.2), "cases": Vector2i(2, 1),
+		"taille": Vector3(0.14, 0.04, 0.2), "cases": Vector2i(2, 1),
 		"arme": {"degats": 9, "portee": 1.5, "delai": 0.55, "recul": 0.1},
 		"feu": {"munition": "balles", "chargeur": 8, "degats": 60.0, "plombs": 1, "portee": 45.0, "ecart": 0.006, "gerbe": 0.0,
 			"bruit": 220.0, "delai": 0.5, "recharge": 2.6, "enraye": 0.012}},
 	"fusil": {"nom": "Fusil de chasse", "court": "Fusil", "couleur": Color(0.3, 0.2, 0.12),
-		"taille": Vector3(0.06, 0.14, 1.15), "cases": Vector2i(1, 4), "allonge": true, "deux_mains": true,
+		"taille": Vector3(0.1, 0.05, 1.15), "cases": Vector2i(1, 4), "allonge": true, "deux_mains": true,
 		"arme": {"degats": 16, "portee": 1.8, "delai": 0.9, "recul": 0.3},
 		"feu": {"munition": "cartouches", "chargeur": 2, "degats": 24.0, "plombs": 8, "portee": 28.0, "ecart": 0.008, "gerbe": 0.045,
 			"bruit": 300.0, "delai": 0.8, "recharge": 1.5, "par_coup": true, "enraye": 0.006}},
@@ -431,6 +431,17 @@ static func two_handed(type: String) -> bool:
 	return is_bag(type) and CONTENANTS[type]["place"] == "dos" and cases.x * cases.y >= 6
 
 
+## Vrai si l'objet peut se ranger dans une poche ou un sac, ou se glisser sous ses sangles. Ce
+## qui est trop lourd pour une main (groupe électrogène, centrifugeuse, jerrican plein) ne se
+## porte qu'à bout de bras, sauf ce qui est marqué "pliable". Un sac vide se plie ; ce qui est
+## long mais léger (hache, planche) passe sous les sangles d'un grand sac.
+static func stowable(type: String) -> bool:
+	if not TYPES.has(type):
+		return false
+	var info: Dictionary = TYPES[type]
+	return bool(info.get("pliable", false)) or is_bag(type) or not (two_handed(type) and weight(type) >= DEUX_MAINS_KG)
+
+
 ## Vrai si ces deux objets se portent ensemble à pleins bras : deux pareils, longs (deux
 ## planches, en fagot). Ce qui est vraiment lourd, ou un grand sac, ne se double pas.
 static func bundles(a: String, b: String) -> bool:
@@ -499,7 +510,8 @@ static func label(type: String, etat: Dictionary, t := 0.0, titre := "") -> Stri
 		elif float(etat.get("usure", 0.0)) > 0.6:
 			texte += ", encrassé"
 		return texte
-	if info.has("q") and etat.has("q"):
+	# Ce qui se compte d'ordinaire, et ce qu'un bon cuisinier a tiré en plus d'une seule pièce.
+	if etat.has("q") and (info.has("q") or int(etat["q"]) > 1):
 		var q := int(etat["q"])
 		if info.has("boit"):
 			texte += " (%s)" % ["vide", "presque vide", "à moitié", "presque pleine", "pleine"][clampi(int(ceil(q * 4.0 / float(info["q"]))), 0, 4)]

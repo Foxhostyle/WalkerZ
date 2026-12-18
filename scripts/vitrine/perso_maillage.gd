@@ -151,7 +151,7 @@ func _corps_survivant() -> void:
 	var veste := Color(0.2, 0.205, 0.155)
 	var pantalon := Color(0.125, 0.135, 0.16)
 	var cuir := Color(0.085, 0.07, 0.058)
-	var peau := Color(0.3, 0.235, 0.2)
+	var peau := Color(0.52, 0.39, 0.32)    # assez claire pour qu'on lise un visage sous la capuche, même par temps gris
 	var toile := Color(0.29, 0.25, 0.18)
 	_jambes(pantalon, pantalon.darkened(0.25), 1.12, 0.0)
 	_chaussure(0, cuir, false)

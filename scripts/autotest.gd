@@ -80,6 +80,15 @@ extends Node
 ##   armes        : les armes de la caserne et du poste de police ; tirer, compter ses coups, le clic
 ##                  à vide, recharger, l'enrayement, la panique qui écarte le tir, le fusil de près,
 ##                  le bruit qui fait venir les morts de loin
+##   survivants   : après la chute, des habitants qui tiennent : l'une mange ce qu'il y a dans ses
+##                  meubles et cloue ses fenêtres, un autre sort chercher et rapporte, un troisième
+##                  rejoint des voisins, un quatrième meurt de faim ; la lumière du soir attire un
+##                  mort ; frapper à une porte, parler, tendre de l'eau (elle rend un objet et dit
+##                  une chose vraie), faire signe (elle suit, garde, rentre) ; entrer chez un
+##                  méfiant, s'y servir, les coups, le deuil de celle qui reste (--sans-habitants)
+##   survivants-suite : après "survivants" et relance de l'hôte (ou chez un joueur qui rejoint) :
+##                  planches, tempéraments, confiance, deuil, foyers sont restés ; un corps qui ne
+##                  se relève pas pourrit et laisse ce qu'il portait ; on parle, on fait signe
 ## Les scénarios qui s'appuient sur la logique de l'hôte (tous sauf objets et persistance)
 ## ne se lancent que chez l'hôte.
 
@@ -240,6 +249,10 @@ func _ready() -> void:
 			await _armes()
 		"interactions":
 			await _interactions()
+		"survivants":
+			await _survivants()
+		"survivants-suite":
+			await _survivants_suite()
 		"vue-chute":
 			await _vue_chute()
 		"vue-barrage":
@@ -250,6 +263,14 @@ func _ready() -> void:
 			await _vues().vue_equipements()
 		"vue-scenes":
 			await _vues().vue_scenes()
+		"vue-mains":
+			await _vues().vue_mains()
+		"vue-voiture":
+			await _vues().vue_voiture()
+		"vue-nuit":
+			await _vues().vue_nuit()
+		"vue-personnages":
+			await _vues().vue_personnages()
 		"perf":
 			# Mesures de coût (scripts/autotest_perf.gd) : rien n'est vérifié, on lit les chiffres.
 			var mesures: RefCounted = (load("res://scripts/autotest_perf.gd") as Script).new()
@@ -783,19 +804,21 @@ func _corps() -> void:
 	# Le poids : un sac militaire chargé à bloc ralentit et coupe le souffle, sans arrêter net.
 	var leger: Dictionary = (Net.status["effets"] as Dictionary).duplicate()
 	Net.server._give(moi, "sac_militaire", {}, 1)
-	for type: String in ["centrifugeuse", "essence", "essence", "essence", "casserole_eau", "croquettes"]:
+	for type: String in ["essence", "essence", "essence", "essence", "casserole_eau", "croquettes"]:
 		Net.server._give(moi, type, {}, 1)
 	Net.server._send_status(1)
 	await _wait(0.2)
 	var lourd: Dictionary = Net.status["effets"]
-	_check("sac militaire sur le dos, charge dedans", Grid.has_backpack(Net.inventory) and int(_item("centrifugeuse").get("dans", -9)) == int(_item("sac_militaire")["uid"]))
+	_check("sac militaire sur le dos, charge dedans", Grid.has_backpack(Net.inventory) and int(_item("essence").get("dans", -9)) == int(_item("sac_militaire")["uid"]))
+	# Ce qui ne se porte qu'à deux mains n'entre dans aucun sac : ni la centrifugeuse, ni le groupe.
+	_check("une centrifugeuse ne tient dans aucun sac, un groupe electrogene non plus", Grid.find_spot(Net.inventory, "centrifugeuse").is_empty() and Grid.find_spot(Net.inventory, "groupe").is_empty() and not Grid.find_spot(Net.inventory, "conserve").is_empty())
 	_check("charge sentie (%.2f pour %.0f kg)" % [float(lourd["charge"]), Grid.carried_weight(Net.inventory)], float(lourd["charge"]) > 0.3 and float(leger["charge"]) < 0.1)
 	_check("on ralentit, sans s'arreter (%.2f -> %.2f)" % [float(leger["vitesse"]), float(lourd["vitesse"])], float(lourd["vitesse"]) < float(leger["vitesse"]) - 0.1 and float(lourd["vitesse"]) > 0.3)
 	_check("le souffle baisse (%.2f -> %.2f)" % [float(leger["endurance"]), float(lourd["endurance"])], float(lourd["endurance"]) < float(leger["endurance"]) * 0.8)
 	_check("le HUD le dit en mots, sans chiffre", Net.world.hud._state.text.contains("sac") or Net.world.hud._state.text.contains("charge") or Net.world.hud._state.text.contains("poids"))
 	Net.request_drop(int(_item("sac_militaire")["uid"]))
 	await _wait(0.3)
-	_check("sac pose : la charge retombe (%.2f)" % float(Net.status["effets"]["charge"]), float(Net.status["effets"]["charge"]) < float(lourd["charge"]) * 0.5 and _item("centrifugeuse").is_empty())
+	_check("sac pose : la charge retombe (%.2f)" % float(Net.status["effets"]["charge"]), float(Net.status["effets"]["charge"]) < float(lourd["charge"]) * 0.5 and _item("essence").is_empty())
 	# Dormir : il faut un lit, et le temps file.
 	Net.request("sleep", [true])
 	await _wait(0.3)
@@ -6909,3 +6932,426 @@ func _vues() -> RefCounted:
 		_vues_outil = (load("res://scripts/autotest_vues.gd") as Script).new()
 		_vues_outil.test = self
 	return _vues_outil
+
+
+# --- Les survivants ---
+
+const Survivors := preload("res://scripts/sim/survivors.gd")
+const Lights := preload("res://scripts/sim/lights.gd")
+const Timeline := preload("res://scripts/sim/timeline.gd")
+
+## Les maisons du scénario « survivants », toujours les mêmes (la suite les retrouve).
+const SV_ALINE := 1     # serviable, seule
+const SV_BRUNO := 3     # méfiant, avec Chloé (apeurée)
+const SV_DENIS := 2     # apeuré, seul depuis longtemps : il ira chez Fanny
+const SV_FANNY := 5     # serviable
+const SV_EMILE := 0     # à bout : il meurt
+
+
+func _sv_habitant(nom: String, temp: String, maison: int, rang: int, plus := {}) -> Dictionary:
+	var server: Node = Net.server
+	var a: Dictionary = server.pop._new_actor("civil", Layout.standing_spot(Layout.building(maison), rang))
+	a.merge({"nom": nom, "home": maison, "etat": "cache", "mode": "hide", "caractere": "casanier", "temp": temp, "faim": 90.0, "soif": 90.0}, true)
+	a.merge(plus, true)
+	return a
+
+
+func _sv_nomme(nom: String) -> Dictionary:
+	for id in Net.server.pop.actors:
+		if Net.server.pop.actors[id].get("nom", "") == nom:
+			return Net.server.pop.actors[id]
+	return {}
+
+
+## Vide les meubles d'une maison, puis y range ceci.
+func _sv_garnir(maison: int, types: Array) -> void:
+	var server: Node = Net.server
+	for key: int in server._store_keys(maison):
+		server.stores[key] = []
+	var cles: Array = server.habitants._home_keys(maison)
+	for type: String in types:
+		for key: int in cles:
+			if server._stow(key, type):
+				break
+
+
+func _sv_compte(maison: int, type: String) -> int:
+	var n := 0
+	for key: int in Net.server._store_keys(maison):
+		for e: Dictionary in Net.server.stores[key]:
+			if e["type"] == type:
+				n += 1
+	return n
+
+
+func _sv_parts(maison: int) -> int:
+	var objets := []
+	for key: int in Net.server._store_keys(maison):
+		objets.append_array(Net.server.stores[key])
+	var s := Survivors.stock(objets, Net.server.time)
+	return int(s["manger"]) + int(s["boire"])
+
+
+## Vrai si ce personnage vient de dire une phrase de cette catégorie (depuis le rang "depuis" des messages).
+func _sv_dit(nom: String, categorie: String, depuis := 0) -> bool:
+	var listes: Array = (Survivors.PHRASES[categorie] as Dictionary).values() if Survivors.PHRASES[categorie] is Dictionary else [Survivors.PHRASES[categorie]]
+	for i in range(depuis, _notices.size()):
+		var n: String = _notices[i]
+		if not n.begins_with(nom + " : « "):
+			continue
+		var phrase := n.trim_prefix(nom + " : « ").trim_suffix(" »")
+		for liste: Array in listes:
+			if liste.has(phrase):
+				return true
+	return false
+
+
+func _sv_parle(nom: String, depuis := 0) -> bool:
+	for i in range(depuis, _notices.size()):
+		if (_notices[i] as String).begins_with(nom + " : « "):
+			return true
+	return false
+
+
+## Vrai si ce qu'un habitant vient de dire est vrai dans le monde.
+func _sv_vrai(info: Dictionary) -> bool:
+	var server: Node = Net.server
+	match info.get("type", ""):
+		"cle", "arme":
+			for e: Dictionary in server.stores.get(int(info["meuble_cle"]), []):
+				if int(e["uid"]) == int(info["uid"]):
+					return Layout.store_at(int(info["meuble_cle"]))["b"]["id"] == int(info["batiment"])
+			return false
+		"commerce":
+			return Layout.is_shop(Layout.building(int(info["batiment"]))) and _sv_parts(int(info["batiment"])) >= 5
+		"voiture":
+			return Layout.vehicles().has(int(info["voiture"])) and server.autonomie.fuel(str(int(info["voiture"]))) > 0.0
+		"remede":
+			return Survivors.REMEDE.has(info["lieu_cle"]) and not Layout.nearest_building(info["lieu_cle"], Vector3.ZERO).is_empty()
+	return false
+
+
+func _survivants() -> void:
+	if not _host_only():
+		return
+	var server: Node = Net.server
+	var pop: RefCounted = server.pop
+	var moi: String = Net.my_name
+	# Après la chute, un matin, à neuf heures.
+	var t0: float = Timeline.times(server.normal_hours)["survie"] + Clock.HOUR
+	server.time = t0 + fmod(9.0 - Clock.hour(t0) + 24.0, 24.0) * Clock.HOUR
+	server.meteo = "couvert"
+	server._meteo_dans = 1.0e9
+	pop._arrival = 1.0e12    # personne n'arrive par la route pendant l'essai
+	await _wait(0.3)
+	_check("apres la chute : plus d'eau au robinet", server.phase == "survie" and not server.flags["eau"])
+	# Les gens. Fanny d'abord : c'est chez elle que Denis ira.
+	# ("outille" : ce que chaque maison a pour clouer est fixé par l'essai, pas tiré au sort.)
+	var fanny := _sv_habitant("Test Fanny", "serviable", SV_FANNY, 0, {"outille": true})
+	var aline := _sv_habitant("Test Aline", "serviable", SV_ALINE, 0, {"faim": 30.0, "soif": 30.0, "outille": true})
+	var bruno := _sv_habitant("Test Bruno", "mefiant", SV_BRUNO, 0, {"faim": 30.0, "outille": true})
+	var chloe := _sv_habitant("Test Chloe", "apeure", SV_BRUNO, 1, {"outille": true})
+	var denis := _sv_habitant("Test Denis", "apeure", SV_DENIS, 0, {"seul": server.time - 2.0 * Clock.DAY, "outille": true})
+	var emile := _sv_habitant("Test Emile", "mefiant", SV_EMILE, 0, {"faim": 0.0, "soif": 0.0, "hp": 0.1, "outille": true})
+	var hasard := _sv_habitant("Test Hasard", "", SV_FANNY, 1)
+	hasard.erase("temp")
+	Survivors.repair(hasard, server.graine)
+	_check("un temperament tire a la naissance, le meme pour le meme personnage", Survivors.TEMPERAMENTS.has(hasard["temp"]) and hasard["temp"] == Survivors.temper_for(int(hasard["id"]), server.graine))
+	pop.actors.erase(int(hasard["id"]))
+	_sv_garnir(SV_ALINE, ["conserve", "conserve", "eau", "marteau", "clous", "planche", "planche", "allumettes"])
+	_sv_garnir(SV_BRUNO, ["bandage"])
+	_sv_garnir(SV_DENIS, ["conserve", "conserve"])
+	_sv_garnir(SV_FANNY, ["conserve", "conserve", "conserve", "eau", "eau"])
+	_sv_garnir(SV_EMILE, [])
+	var avant := {}
+	for b: Dictionary in Layout.buildings():
+		if b["zone"] == "tilleuls":
+			avant[int(b["id"])] = _sv_parts(int(b["id"]))
+	_check("la maison d'Aline : deux conserves, une bouteille, de quoi clouer", _sv_compte(SV_ALINE, "conserve") == 2 and _sv_compte(SV_ALINE, "planche") == 2)
+	# Le joueur s'en va : ils vivent sans lui, en données.
+	_goto(Vector3(260.0, 0.2, 2.0))
+	await _wait(1.5)
+	_check("loin du joueur, ils n'ont pas de corps", not aline["corps"] and not bruno["corps"])
+	var cible := [-1]
+	await _passer(2.5, 90.0, func() -> bool:
+		if bruno["etat"] == "cherche" and cible[0] < 0:
+			cible[0] = int(bruno.get("cible", -1))
+		return cible[0] >= 0 and bruno["etat"] == "cache" and denis["etat"] == "cache" and int(denis["home"]) == SV_FANNY and emile["mode"] == "dead")
+	# Aline : elle a mangé et bu ce qu'il y avait dans ses meubles, et cloué ses fenêtres.
+	_check("Aline a mange : une conserve de moins dans ses meubles, une boite vide a la place (%d, %d)" % [_sv_compte(SV_ALINE, "conserve"), _sv_compte(SV_ALINE, "boite_vide")], _sv_compte(SV_ALINE, "conserve") < 2 and _sv_compte(SV_ALINE, "boite_vide") >= 1)
+	_check("elle n'a plus faim ni soif (%.0f, %.0f)" % [float(aline["faim"]), float(aline["soif"])], float(aline["faim"]) > 50.0 and float(aline["soif"]) > 40.0)
+	var clouees := 0
+	for w: Dictionary in Windows.of_building(SV_ALINE):
+		clouees += 1 if int(Windows.state(server.windows, int(w["id"])).get("planches", 0)) > 0 else 0
+	_check("elle a cloue deux fenetres avec ses deux planches (%d), on l'a entendue" % clouees, clouees == 2 and _sv_compte(SV_ALINE, "planche") == 0 and _events.has("clou"))
+	_check("six clous y sont passes", _sv_compte(SV_ALINE, "clous") <= 1)
+	_check("sa porte n'est pas condamnee : elle n'a pas de quoi tenir", int(server.doors[SV_ALINE]["planches"]) == 0)
+	# Bruno : rien chez lui, il est sorti, a pris ailleurs, est rentré.
+	_check("Bruno est sorti chercher (%d)" % cible[0], cible[0] >= 0 and cible[0] != SV_BRUNO and cible[0] != Layout.PLAYER_HOME)
+	if cible[0] >= 0:
+		_check("pas chez des vivants", not [SV_ALINE, SV_FANNY].has(cible[0]))
+		_check("ce qu'il a pris manque la-bas (%d -> %d)" % [int(avant[cible[0]]), _sv_parts(cible[0])], _sv_parts(cible[0]) < int(avant[cible[0]]))
+	_check("il est rentre, et ses meubles sont regarnis (%d parts)" % _sv_parts(SV_BRUNO), bruno["etat"] == "cache" and Layout.inside(Layout.building(SV_BRUNO), bruno["pos"]) and _sv_parts(SV_BRUNO) + int(Survivors.stock(bruno["sac"], server.time)["manger"]) > 0)
+	# Denis : seul depuis deux jours, il a rejoint Fanny avec ce qu'il avait.
+	_check("Denis a rejoint Fanny", int(denis["home"]) == SV_FANNY and denis.get("venu", false) and Layout.inside(Layout.building(SV_FANNY), denis["pos"]))
+	_check("il a emporte ses conserves (%d restent chez lui)" % _sv_compte(SV_DENIS, "conserve"), _sv_compte(SV_DENIS, "conserve") == 0)
+	_check("Aline est restee seule chez elle", server.habitants._foyer(aline).size() == 1 and server.habitants._foyer(fanny).size() == 2)
+	# Émile : mort de faim, sans que personne s'en mêle. Sain, il ne se relèvera pas.
+	_check("Emile est mort de faim", emile["mode"] == "dead" and emile.get("cause_mort", "") == "faim" and float(emile["leve"]) <= 0.0)
+	# Le soir : Aline allume. Cela se voit de la rue, et un mort qui traîne par là s'approche.
+	var seuil := Layout.doorstep(Layout.building(SV_ALINE), 0.8)
+	var attire := [false]
+	await _passer(13.0, 400.0, func() -> bool: return Clock.hour(server.time) >= 18.7 and Clock.hour(server.time) < 22.0)
+	var z: Dictionary = pop.spawn_zombie(Layout.doorstep(Layout.building(SV_ALINE), 4.0) + Vector3(-9.0, 0.0, 0.0))
+	z["but"] = z["pos"]
+	z["mode"] = "idle"
+	z["pense"] = 1.0e9    # il reste planté dans la rue : seul ce qu'il voit le fera bouger
+	await _passer(3.0, 60.0, func() -> bool:
+		attire[0] = z.get("appel", false) and (z["but"] as Vector3).distance_to(seuil) < 1.0
+		return attire[0])
+	_check("le soir, Aline a de la lumiere", aline.get("veille", false) and (server.flags.get("lueurs", []) as Array).has(SV_ALINE))
+	_check("sa fenetre se voit de la rue (sans courant)", not server.flags["courant"] and not Lights.glow_windows(Net.flags.get("lueurs", []), Clock.hour(server.time), Net.windows).is_empty())
+	_check("un mort qui trainait la l'a vue et vient", attire[0])
+	_check("Fanny n'a pas de quoi s'eclairer, Denis a trop peur, Bruno se mefie : eux restent dans le noir", not fanny.get("veille", false) and not denis.get("veille", false) and not bruno.get("veille", false))
+	_check("Bruno a mange ce qu'il a rapporte (%.0f)" % float(bruno["faim"]), float(bruno["faim"]) > 35.0)
+	pop.actors.erase(int(z["id"]))
+	Net.broadcast_actor_event(int(z["id"]), "parti")
+
+	# --- Devant un joueur ---
+	server.time = server.time - fmod(server.time, Clock.DAY) + Clock.DAY + 10.0 * Clock.HOUR    # le lendemain matin
+	await _wait(0.2)
+	var porte: Dictionary = server.doors[SV_ALINE]
+	porte["open"] = false
+	Locks.turn(porte, true)
+	Net.broadcast_door(SV_ALINE, porte)
+	aline["faim"] = 70.0
+	aline["soif"] = 20.0
+	aline["seul"] = server.time    # elle n'ira pas chez des voisins pendant l'essai
+	aline["sac"] = [{"type": "allumettes", "etat": Items.new_state("allumettes", server.time)}]
+	for key: int in server._store_keys(SV_ALINE):
+		server.stores[key] = (server.stores[key] as Array).filter(func(e: Dictionary) -> bool: return not Survivors.is_drink(e["type"], e.get("etat", {}), server.time))
+	_goto(Layout.doorstep(Layout.building(SV_ALINE), 0.9))
+	await _wait(1.5)
+	_check("pres du joueur, elle a un corps", aline["corps"])
+	var n := _notices.size()
+	Net.request("toggle_door", [SV_ALINE])
+	await _wait(2.6)
+	_check("frapper chez Aline : la porte etait fermee a cle, elle repond et ouvre", _noticed("Elle est fermée à clé.") and _sv_dit("Test Aline", "porte_ouvre", n) and porte["open"])
+	_goto(aline["pos"] + ((Layout.doorstep(Layout.building(SV_ALINE), 0.0) - aline["pos"]) as Vector3).normalized() * 1.4)
+	await _wait(0.6)
+	n = _notices.size()
+	Net.request("talk", [int(aline["id"])])
+	await _wait(0.4)
+	_check("lui parler : elle a soif et n'a plus rien a boire, elle le dit", _sv_dit("Test Aline", "demande_eau", n))
+	var chiffre := false
+	for i in range(n, _notices.size()):
+		for c in (_notices[i] as String):
+			chiffre = chiffre or (c >= "0" and c <= "9")
+	_check("aucun chiffre dans ce qu'elle dit", not chiffre)
+	# Lui tendre de l'eau.
+	_donner("eau")
+	await _en_main("eau")
+	var allumettes := _count("allumettes")
+	n = _notices.size()
+	server.habitants.dernier_dit = {}
+	Net.request("offer", [int(aline["id"])])
+	await _wait(0.5)
+	_check("tendre l'eau : elle la prend et boit (%.0f)" % float(aline["soif"]), _count("eau") == 0 and float(aline["soif"]) > 20.0)
+	_check("elle remercie", _sv_dit("Test Aline", "merci_besoin", n))
+	_check("la confiance est montee, et se lit au ton", Survivors.band(Survivors.trust(aline, moi)) in ["cordial", "proche"])
+	_check("elle rend quelque chose : ses allumettes", _count("allumettes") == allumettes + 1 and _sv_dit("Test Aline", "tiens", n))
+	var info: Dictionary = server.habitants.dernier_dit
+	_check("et dit une chose vraie (%s)" % str(info.get("cle", "")), not info.is_empty() and _sv_vrai(info) and _notices.size() >= n + 3)
+	# Un second don : elle devient proche. Les mains vides, un signe : elle suit.
+	_donner("conserve")
+	await _en_main("conserve")
+	Net.request("offer", [int(aline["id"])])
+	await _wait(0.4)
+	_donner("cigarettes")
+	await _en_main("cigarettes")
+	Net.request("offer", [int(aline["id"])])
+	await _wait(0.4)
+	_check("deux dons de plus : proche (%s)" % Survivors.band(Survivors.trust(aline, moi)), Survivors.band(Survivors.trust(aline, moi)) == "proche")
+	for main: String in Grid.MAINS:
+		var tenu: Dictionary = Grid.held(Net.inventory, main)
+		if not tenu.is_empty():
+			Net.request("drop_item", [int(tenu["uid"])])
+	await _wait(0.4)
+	n = _notices.size()
+	Net.request("offer", [int(aline["id"])])
+	await _wait(0.4)
+	_check("un signe, les mains vides : elle suit", aline["etat"] == "suit" and aline.get("suit", "") == moi and _sv_dit("Test Aline", "suit", n))
+	n = _notices.size()
+	Net.request("offer", [int(aline["id"])])
+	await _wait(0.4)
+	_check("un autre, dans la maison : elle la garde", aline["etat"] == "garde" and _sv_dit("Test Aline", "garde", n))
+	Net.request("offer", [int(aline["id"])])
+	await _wait(0.4)
+	_check("un autre : elle rentre chez elle", aline["etat"] in ["rentre", "cache"])
+	await _wait(1.2)
+	Net.request("offer", [int(aline["id"])])
+	await _wait(0.4)
+	var dehors := Layout.doorstep(Layout.building(SV_ALINE), 5.0)
+	_goto(dehors)
+	var t := 0.0
+	while t < 16.0 and (aline["pos"] as Vector3).distance_to(dehors) > 2.9:
+		await _wait(0.25)
+		t += 0.25
+	_check("elle suit le joueur dehors (a %.1f m)" % (aline["pos"] as Vector3).distance_to(dehors), aline["etat"] == "suit" and (aline["pos"] as Vector3).distance_to(dehors) <= 2.9)
+	Net.request("offer", [int(aline["id"])])
+	t = 0.0
+	while t < 14.0 and aline["etat"] != "cache":
+		await _wait(0.25)
+		t += 0.25
+	_check("renvoyee, elle rentre", aline["etat"] == "cache" and Layout.inside(Layout.building(SV_ALINE), aline["pos"]))
+
+	# Chez Bruno, le méfiant : entrer, se servir, et ce qui s'ensuit.
+	_sv_garnir(SV_BRUNO, ["conserve", "conserve", "bandage"])
+	bruno["faim"] = 90.0
+	bruno["soif"] = 90.0
+	bruno["etat"] = "cache"
+	bruno["conf"] = {}
+	_tenir(int(bruno["id"]), Layout.standing_spot(Layout.building(SV_BRUNO), 0))
+	_tenir(int(chloe["id"]), Layout.standing_spot(Layout.building(SV_BRUNO), 1))
+	server.doors[SV_BRUNO]["open"] = false
+	Net.broadcast_door(SV_BRUNO, server.doors[SV_BRUNO])
+	var chez_bruno := Layout.building(SV_BRUNO)
+	_goto((bruno["pos"] as Vector3) + (((chez_bruno["c"] as Vector3) - (bruno["pos"] as Vector3)) as Vector3).normalized() * 2.2)
+	n = _notices.size()
+	await _wait(1.6)
+	_check("entrer chez Bruno sans frapper : il avertit", _sv_dit("Test Bruno", "intrus", n) and Survivors.trust(bruno, moi) < float(Survivors.DEPART["mefiant"]))
+	n = _notices.size()
+	var pris := await _take("conserve")
+	_check("se servir dans ses meubles sous ses yeux : il le dit, et s'en souvient", pris and _sv_dit("Test Bruno", "vol", n) and Survivors.trust(bruno, moi) <= float(Survivors.DEPART["mefiant"]) + float(Survivors.ACTES["vol"]))
+	await _take("conserve")
+	t = 0.0
+	while t < 12.0 and bruno["etat"] != "agresse":
+		await _wait(0.25)
+		t += 0.25
+	_check("a force, il se jette sur le voleur", bruno["etat"] == "agresse" and bruno.get("proie", "") == moi)
+	t = 0.0
+	while t < 12.0 and Net.health >= 100:
+		await _wait(0.25)
+		t += 0.25
+	_check("et frappe (%d)" % Net.health, Net.health < 100 and _noticed("Test Bruno te frappe."))
+	# Le joueur rend les coups : Bruno en meurt. Sain, il reste où il est tombé ; Chloé ne l'oubliera pas.
+	_donner("batte")
+	await _en_main("batte")
+	server.players[moi]["hp"] = 100.0
+	_check("le joueur l'abat a la batte", await _fight(int(bruno["id"]), 25.0))
+	await _wait(0.4)
+	_check("Bruno est mort sous les coups, il ne se relevera pas", bruno["mode"] == "dead" and bruno.get("cause_mort", "") == "coups" and float(bruno["leve"]) <= 0.0)
+	_check("Chloe porte le deuil et tient le joueur pour un ennemi", chloe.has("deuil") and Survivors.band(Survivors.trust(chloe, moi)) == "ennemi")
+	t = 0.0
+	while t < 8.0 and chloe["mode"] != "flee" and (chloe["pos"] as Vector3).distance_to(_me().global_position) < Survivors.VOIT:
+		await _wait(0.25)
+		t += 0.25
+	_check("elle s'enfuit devant lui (%s, a %.1f m)" % [chloe["mode"], (chloe["pos"] as Vector3).distance_to(_me().global_position)], chloe["mode"] == "flee" or (chloe["pos"] as Vector3).distance_to(_me().global_position) >= Survivors.VOIT)
+	# Ce que Bruno portait se retrouve sur son corps.
+	bruno["sac"] = [{"type": "antibiotiques", "etat": Items.new_state("antibiotiques", server.time)}]
+	_goto((bruno["pos"] as Vector3) + Vector3(0.9, 0, 0))
+	await _wait(0.3)
+	Net.request("open_store", [Layout.CORPS + int(bruno["id"])])
+	t = 0.0
+	while t < 10.0 and (int(Net.store.get("key", -1)) != Layout.CORPS + int(bruno["id"]) or Net.store.get("reste", true)):
+		await _wait(0.2)
+		t += 0.2
+	_check("ce qu'il portait est sur son corps", _open_find(Net.store.get("items", []), "antibiotiques") >= 0)
+	Net.world.hud.inventory.close()
+	await _wait(0.2)
+	server.players[moi]["hp"] = 100.0
+	server.players[moi]["corps"] = Body.new_body()
+	_goto(Layout.player_spawn(0))
+	await _wait(0.3)
+	# Pour la suite : Aline a de quoi tenir, elle ne sortira pas chercher.
+	_sv_garnir(SV_ALINE, ["conserve", "conserve", "conserve", "eau", "eau", "boite_vide"])
+	aline["faim"] = 95.0
+	aline["soif"] = 95.0
+	aline["seul"] = server.time
+	server.save()
+	_check("sauvegarde", FileAccess.file_exists(server.save_file))
+
+
+## Après « survivants » : l'hôte relancé retrouve chacun tel qu'il était ; un joueur qui rejoint
+## voit les planches, les gens, et peut leur parler et leur tendre la main.
+func _survivants_suite() -> void:
+	var planches := 0
+	for w: Dictionary in Windows.of_building(SV_ALINE):
+		planches += 1 if int(Windows.state(Net.windows, int(w["id"])).get("planches", 0)) > 0 else 0
+	_check("les fenetres clouees par Aline le sont restees (%d)" % planches, planches == 2)
+	_check("apres la chute", Net.phase == "survie")
+	var qui := -1
+	_goto(Layout.doorstep(Layout.building(SV_ALINE), 0.9))
+	var t := 0.0
+	while t < 6.0 and qui < 0:
+		await _wait(0.25)
+		t += 0.25
+		for id in Net.actors:
+			# Celui qui a rejoint ne reçoit ni les noms ni les fiches : il voit quelqu'un de vivant dans cette maison.
+			if Net.actors[id]["kind"] == "civil" and Net.actors[id]["mode"] != "dead" and Layout.inside(Layout.building(SV_ALINE), Net.actors[id]["pos"]):
+				qui = id
+	_check("Aline est la, vivante, chez elle", qui >= 0 and Layout.inside(Layout.building(SV_ALINE), Net.actors[qui]["pos"]))
+	if qui < 0:
+		return
+	if Net.server != null:
+		var server: Node = Net.server
+		var aline := _sv_nomme("Test Aline")
+		var moi: String = Net.my_name
+		server.pop._arrival = 1.0e12
+		_check("son temperament et sa confiance sont restes", aline.get("temp", "") == "serviable" and Survivors.band(Survivors.trust(aline, moi)) == "proche")
+		_check("elle se souvient de ce qu'elle a deja dit", (aline.get("dits", []) as Array).size() >= 1)
+		var bruno := _sv_nomme("Test Bruno")
+		_check("Bruno est toujours mort, et pourrit", not bruno.is_empty() and bruno["mode"] == "dead" and float(bruno["leve"]) <= 0.0)
+		var chloe := _sv_nomme("Test Chloe")
+		_check("Chloe n'a rien oublie", not chloe.is_empty() and chloe.has("deuil") and Survivors.band(Survivors.trust(chloe, moi)) == "ennemi")
+		var denis := _sv_nomme("Test Denis")
+		_check("Denis habite toujours chez Fanny", not denis.is_empty() and int(denis["home"]) == SV_FANNY and denis.get("venu", false))
+		_check("les meubles d'Aline sont comme elle les a laisses", _sv_compte(SV_ALINE, "planche") == 0 and _sv_compte(SV_ALINE, "boite_vide") >= 1)
+		# La vie reprend : une heure passe sans histoire, les fiches tiennent.
+		var faim := float(aline["faim"])
+		await _passer(1.0, 60.0)
+		_check("une heure passe : elle a un peu plus faim, ou a mange", float(aline["faim"]) != faim and aline["mode"] != "dead")
+		# Les corps pourrissent tous : celui de Bruno disparaît et laisse ce qu'il portait.
+		bruno["sac"] = [{"type": "antibiotiques", "etat": Items.new_state("antibiotiques", server.time)}]
+		bruno["pourrit"] = 30.0
+		var id_bruno := int(bruno["id"])
+		_goto((bruno["pos"] as Vector3) + Vector3(1.5, 0, 0))
+		await _wait(1.5)
+		_check("le corps de Bruno a pourri", not server.pop.actors.has(id_bruno))
+		_check("ce qu'il portait est par terre", _find("antibiotiques") >= 0 or _find("cle") >= 0 or Net.world_items.size() > 0)
+		aline["faim"] = 95.0
+		aline["soif"] = 95.0
+		_goto(Layout.doorstep(Layout.building(SV_ALINE), 0.9))
+		await _wait(0.5)
+	# Lui parler, lui faire signe : chez l'hôte comme chez celui qui a rejoint.
+	var porte: Dictionary = Net.doors.get(SV_ALINE, {})
+	if not porte.get("open", false):
+		Net.request("toggle_door", [SV_ALINE])
+		await _wait(0.8)
+	_check("sa porte s'ouvre a qui frappe (ou l'etait deja)", Net.doors[SV_ALINE]["open"])
+	var apos: Vector3 = Net.actors[qui]["pos"]
+	_goto(apos + ((Layout.doorstep(Layout.building(SV_ALINE), 0.0) - apos) as Vector3).normalized() * 1.4)
+	await _wait(0.6)
+	var n := _notices.size()
+	Net.request("talk", [qui])
+	await _wait(0.5)
+	_check("elle repond quand on lui parle", _sv_parle("Test Aline", n))
+	n = _notices.size()
+	for main: String in Grid.MAINS:
+		var tenu: Dictionary = Grid.held(Net.inventory, main)
+		if not tenu.is_empty():
+			Net.request("drop_item", [int(tenu["uid"])])
+	await _wait(0.4)
+	Net.request("offer", [qui])
+	await _wait(0.5)
+	_check("et quand on lui fait signe", _sv_parle("Test Aline", n))
+	if Net.server == null:
+		_check("celui qui rejoint n'est pas un proche : elle reste", _sv_dit("Test Aline", "reste", n))
+	else:
+		_check("l'hote, lui, est un proche : elle le suit", _sv_dit("Test Aline", "suit", n))
+		Net.request("offer", [qui])
+		await _wait(0.4)
+		Net.request("offer", [qui])
+		await _wait(0.4)
+		Net.server.save()
+

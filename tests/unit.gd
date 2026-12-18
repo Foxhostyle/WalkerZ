@@ -83,7 +83,10 @@ func _extra_tests() -> Array:
 		"test_locks_rules", "test_locks_keys", "test_locks_alarm", "test_vehicles_drive", "test_vehicles_start",
 		"test_vehicles_crash", "test_firearms_shot", "test_firearms_aim", "test_firearms_loot", "test_serrures_livres",
 		"test_interactions_planches", "test_interactions_demandes",
-		"test_etats_demandes", "test_serrures_decision", "test_voiture_assaut", "test_taches_outil", "test_pansement_refuse", "test_tailles_objets", "test_cueillette_reprise"]
+		"test_etats_demandes", "test_serrures_decision", "test_voiture_assaut", "test_taches_outil", "test_pansement_refuse", "test_tailles_objets", "test_cueillette_reprise",
+		"test_survivors_naissance", "test_survivors_ventre", "test_survivors_decisions", "test_survivors_rencontre", "test_survivors_echange",
+		"test_survivors_paroles", "test_survivors_population", "test_reglages_plaies", "test_reglages_corps", "test_reglages_deux_mains",
+		"test_reglages_lueurs", "test_reglages_grille"]
 
 
 func ok(condition: bool, label: String) -> void:
@@ -3221,7 +3224,7 @@ func test_wounds_healing() -> bool:
 	ok(Wounds.is_deep(w), "gravité 0,9 : une plaie profonde")
 	Wounds.treat(pansee, "jambe_g", Wounds.care_of("bandage"))
 	_heal(pansee, 6.0)
-	near(float(w["sang"]), Wounds.SUINTE, 0.001, "sous le pansement, la plaie profonde suinte")
+	near(float(w["sang"]), Wounds.SUINTE * (1.0 - 6.0 / Wounds.FERME_HEURES), 0.001, "sous le pansement, la plaie profonde suinte encore, de moins en moins")
 	ok(not Wounds.treat(pansee, "jambe_g", Wounds.care_of("fil"))["ok"], "on ne recoud pas à travers un pansement")
 	ok(Wounds.undress(pansee, "jambe_g")["ok"], "on l'ôte")
 	ok(Wounds.treat(pansee, "jambe_g", Wounds.care_of("fil"), {"rng": _rng()})["ok"] and w["recousu"] and float(w["sang"]) == 0.0, "recousue : elle ne saigne plus")
@@ -7559,4 +7562,654 @@ func test_cueillette_reprise() -> bool:
 	ok(not (passe["retirer"] as Array).has(objet), "la forêt ne reprend pas ce qu'on a reposé")
 	passe = foret.step(40.0, [ici], objets)
 	ok(not (passe["poser"] as Array).has(point), "et le point cueilli n'est pas regarni aussitôt")
+	return true
+
+
+# --- Les survivants (sim/survivors.gd) et les réglages qui vont avec ---
+
+const Survivors := preload("res://scripts/sim/survivors.gd")
+
+
+func _survivant(temp: String, plus := {}) -> Dictionary:
+	var a := {"id": 7, "kind": "civil", "mode": "hide", "etat": "cache", "hp": 60.0, "sante": "sain", "nom": "Test",
+		"temp": temp, "faim": 80.0, "soif": 80.0, "sac": [], "conf": {}}
+	a.merge(plus, true)
+	return a
+
+
+func _objet(type: String, plus := {}) -> Dictionary:
+	var etat: Dictionary = Items.new_state(type, 0.0)
+	etat.merge(plus, true)
+	return {"type": type, "etat": etat}
+
+
+func test_survivors_naissance() -> bool:
+	# Le tempérament est tiré à la naissance, pas à la rencontre ; le hasard commun n'y perd rien.
+	var annonce: float = Timeline.times(Timeline.NORMAL_HOURS)["annonce"]
+	var pop := Population.new()
+	pop.populate(7, annonce)
+	var compte := {}
+	var civils: Array = pop.of_kind("civil")
+	for a: Dictionary in civils:
+		ok(Survivors.TEMPERAMENTS.has(a.get("temp", "")), "chaque habitant naît avec un tempérament")
+		ok(float(a["faim"]) >= 70.0 and float(a["soif"]) >= 70.0 and a["sac"] is Array and a["conf"] is Dictionary, "… le ventre à peu près plein, rien sur lui, aucun avis sur personne")
+		compte[a["temp"]] = int(compte.get(a["temp"], 0)) + 1
+	for t: String in Survivors.TEMPERAMENTS:
+		var part := float(compte.get(t, 0)) / float(civils.size())
+		near(part, float(Survivors.PARTS[t]) / 100.0, 0.08, "part des « %s » dans la vallée" % t)
+	var autre := Population.new()
+	autre.populate(7, annonce)
+	var pareil := autre.actors.size() == pop.actors.size()
+	for id in pop.actors:
+		pareil = pareil and autre.actors.has(id) and autre.actors[id].get("temp", "") == pop.actors[id].get("temp", "") and autre.actors[id]["pos"] == pop.actors[id]["pos"] and autre.actors[id].get("nom", "") == pop.actors[id].get("nom", "")
+	ok(pareil, "même graine : mêmes gens, mêmes tempéraments")
+	var change := Population.new()
+	change.populate(8, annonce)
+	var differents := 0
+	for id in pop.actors:
+		if change.actors.has(id) and change.actors[id].get("temp", "") != pop.actors[id].get("temp", ""):
+			differents += 1
+	ok(differents > civils.size() / 3, "autre graine : d'autres tempéraments")
+	# Une fiche d'ancienne sauvegarde : complétée sans rien tirer au hasard du moment.
+	var vieux := {"id": 31, "kind": "civil"}
+	Survivors.repair(vieux, 7)
+	var encore := {"id": 31, "kind": "civil"}
+	Survivors.repair(encore, 7)
+	ok(vieux["temp"] == encore["temp"] and vieux["temp"] == Survivors.temper_for(31, 7) and vieux.has("faim") and vieux["sac"] is Array, "ancienne fiche : toujours le même tempérament pour le même personnage")
+	ok(Survivors.is_survivor(_survivant("mefiant"), "survie") and not Survivors.is_survivor(_survivant("mefiant"), "normal"), "survivant : après l'annonce seulement")
+	ok(not Survivors.is_survivor(_survivant("mefiant", {"etat": "part"}), "survie") and not Survivors.is_survivor(_survivant("mefiant", {"mode": "dead"}), "survie"), "ni celui qui fuit la vallée, ni un mort")
+	return true
+
+
+func test_survivors_ventre() -> bool:
+	var a := _survivant("mefiant", {"faim": 100.0, "soif": 100.0})
+	var perte := 0.0
+	for h in 48:
+		perte += Survivors.needs(a, 3600.0)
+	near(float(a["faim"]), 100.0 - 48.0 * Survivors.FAIM_PAR_HEURE, 0.5, "la faim en deux jours")
+	near(float(a["soif"]), 100.0 - 48.0 * Survivors.SOIF_PAR_HEURE, 0.5, "la soif en deux jours")
+	ok(perte == 0.0, "tant qu'il reste quelque chose dans le ventre, il ne perd rien")
+	for h in 24:
+		perte += Survivors.needs(a, 3600.0)
+	ok(float(a["soif"]) <= 0.0 and perte > 0.0, "la gorge vide, il s'affaiblit")
+	var jours := 0.0
+	var vie := 60.0
+	a = _survivant("mefiant", {"faim": 0.0, "soif": 0.0})
+	while vie > 0.0 and jours < 10.0:
+		vie -= Survivors.needs(a, 3600.0)
+		jours += 1.0 / 24.0
+	ok(jours > 0.3 and jours < 1.0, "sans eau ni rien, il meurt dans la journée qui suit (%.2f j)" % jours)
+	a = _survivant("mefiant", {"faim": 50.0, "soif": 10.0})
+	Survivors.needs(a, 3600.0, true)
+	ok(float(a["soif"]) > 30.0, "un jour de pluie, il boit ce qu'il recueille")
+	var dort := _survivant("mefiant", {"faim": 50.0, "mode": "sleep"})
+	var veille := _survivant("mefiant", {"faim": 50.0})
+	Survivors.needs(dort, 3600.0)
+	Survivors.needs(veille, 3600.0)
+	ok(float(dort["faim"]) > float(veille["faim"]), "en dormant, on dépense moins")
+	# Ce qui se mange tel quel.
+	ok(Survivors.is_food("conserve", {}, 0.0) and Survivors.is_drink("eau", Items.new_state("eau", 0.0), 0.0), "une conserve se mange, une bouteille d'eau se boit")
+	ok(not Survivors.is_food("marteau", {}, 0.0) and not Survivors.is_food("truc_inconnu", {}, 0.0), "pas un marteau")
+	for type: String in Items.TYPES:
+		var m: Dictionary = Items.TYPES[type].get("mange", {})
+		if m.get("cru", false) or m.has("toxique"):
+			ok(not Survivors.is_food(type, Items.new_state(type, 0.0), 0.0), "%s : pas tel quel" % type)
+	var eau := _objet("eau")
+	var q := Items.quantity("eau", eau["etat"])
+	a = _survivant("mefiant", {"soif": 20.0})
+	var r := Survivors.consume(a, eau, 0.0)
+	ok(float(a["soif"]) > 20.0 and Items.quantity("eau", eau["etat"]) == q - 1 and not r["fini"], "il boit une part : la bouteille baisse d'autant")
+	for i in q - 1:
+		r = Survivors.consume(a, eau, 0.0)
+	ok(r["fini"] and r["reste"] == "bouteille", "la dernière gorgée laisse une bouteille vide")
+	a = _survivant("mefiant", {"faim": 20.0})
+	r = Survivors.consume(a, _objet("conserve"), 0.0)
+	ok(r["fini"] and r["reste"] == "boite_vide" and float(a["faim"]) >= 50.0, "une conserve : un repas, et une boîte vide")
+	var s := Survivors.stock([_objet("conserve"), _objet("conserve"), _objet("eau"), _objet("marteau")], 0.0)
+	ok(int(s["manger"]) == 2 and int(s["boire"]) == q, "le compte des parts : %s" % str(s))
+	# Ce qu'il rapporte d'une sortie : à manger et à boire d'abord, jamais plus qu'il ne porte.
+	a = _survivant("mefiant", {"faim": 30.0})
+	var lieu := [_objet("marteau"), _objet("bandage"), _objet("conserve"), _objet("livre"), _objet("eau"), _objet("conserve"), _objet("clous"), _objet("conserve")]
+	var pris := Survivors.picks(a, lieu, 0.0)
+	ok(pris.size() == Survivors.PRISE_MAX and pris.has(2) and pris.has(5) and pris.has(7) and pris.has(4), "affamé : les conserves et l'eau d'abord (%s)" % str(pris))
+	ok(not Survivors.picks(a, lieu, 0.0, 8).has(3), "il laisse ce qui ne sert à rien")
+	return true
+
+
+func test_survivors_decisions() -> bool:
+	var rng := _rng(3)
+	var jour := {"heure": 10.0, "chez_lui": true, "manger": 4, "boire": 4, "foyer": 1, "t": 0.0, "rng": rng}
+	var a := _survivant("mefiant", {"faim": 40.0, "soif": 40.0})
+	var actes := Survivors.decide(a, jour)
+	ok(actes.has("manger") and actes.has("boire"), "il a faim, soif, et de quoi : il mange et boit")
+	a = _survivant("mefiant", {"faim": 90.0, "soif": 90.0})
+	ok(Survivors.decide(a, jour).is_empty(), "repu, rien à clouer : il attend")
+	# Plus rien : il sort. Pas la nuit, pas quand un mort rôde, sauf à bout.
+	var vide := jour.duplicate()
+	vide.merge({"manger": 0, "boire": 0}, true)
+	a = _survivant("mefiant", {"faim": 30.0})
+	ok(Survivors.decide(a, vide) == ["sortir"], "plus rien à manger : il sort")
+	var nuit := vide.duplicate()
+	nuit["heure"] = 2.0
+	ok(not Survivors.decide(a, nuit).has("sortir") and Survivors.decide(a, nuit).has("dormir"), "pas en pleine nuit : il dort")
+	var guette := vide.duplicate()
+	guette["morts_pres"] = true
+	ok(not Survivors.decide(a, guette).has("sortir"), "pas quand un mort rôde")
+	var attend := vide.duplicate()
+	attend["attend"] = true
+	ok(not Survivors.decide(a, attend).has("sortir"), "ni tout de suite après une sortie")
+	a = _survivant("mefiant", {"faim": 5.0})
+	ok(Survivors.decide(a, nuit).has("sortir") and Survivors.decide(a, guette).has("sortir"), "à bout, il sort quand même")
+	var cloue := vide.duplicate()
+	cloue["porte_planches"] = 2
+	ok(Survivors.decide(a, cloue) == ["declouer"], "sa porte est clouée : il arrache d'abord une planche")
+	a = _survivant("mefiant", {"faim": 30.0, "echecs": Survivors.ECHECS_PART})
+	ok(Survivors.decide(a, vide) == ["partir"], "trois sorties pour rien : il quitte la vallée")
+	a = _survivant("mefiant", {"faim": 30.0, "etat": "cherche"})
+	ok(Survivors.decide(a, vide).is_empty(), "déjà en route : il va au bout")
+	# Se barricader : les fenêtres d'abord, la porte quand il a de quoi tenir.
+	var outils := jour.duplicate()
+	outils.merge({"marteau": true, "clous": 9, "planches": 3, "fenetres_nues": 2, "porte_planches": 0, "manger": 2}, true)
+	a = _survivant("mefiant", {"faim": 90.0, "soif": 90.0})
+	ok(Survivors.decide(a, outils).has("clouer_fenetre"), "des planches, des clous, un marteau : il cloue ses fenêtres")
+	outils["fenetres_nues"] = 0
+	ok(not Survivors.decide(a, outils).has("clouer_porte"), "sans réserves, il ne condamne pas sa porte")
+	outils["manger"] = Survivors.RESERVE_PARTS
+	ok(Survivors.decide(a, outils).has("clouer_porte"), "avec six parts devant lui, si")
+	outils["foyer"] = 3
+	ok(not Survivors.decide(a, outils).has("clouer_porte"), "… six parts par personne")
+	outils["foyer"] = 1
+	outils["morts_pres"] = true
+	ok(not Survivors.decide(a, outils).has("clouer_porte"), "le marteau s'entend : pas quand un mort rôde")
+	outils["morts_pres"] = false
+	outils["clous"] = 2
+	ok(not Survivors.decide(a, outils).has("clouer_porte"), "pas sans trois clous")
+	# La lumière du soir, selon le tempérament.
+	var soir := jour.duplicate()
+	soir["heure"] = 20.0
+	ok(Survivors.decide(_survivant("serviable", {"faim": 90.0, "soif": 90.0}), soir).has("veiller"), "le soir, certains allument")
+	ok(not Survivors.decide(_survivant("apeure", {"faim": 90.0, "soif": 90.0}), soir).has("veiller"), "pas celui qui a peur")
+	ok(Survivors.decide(_survivant("serviable", {"veille": true, "faim": 90.0, "soif": 90.0}), nuit).has("eteindre"), "la nuit venue, il éteint et dort")
+	# Seul depuis longtemps : rejoindre des voisins.
+	var longtemps := jour.duplicate()
+	longtemps["t"] = 2.0 * 86400.0
+	a = _survivant("apeure", {"faim": 90.0, "soif": 90.0, "seul": 0.0})
+	ok(Survivors.decide(a, longtemps).has("rejoindre"), "seul depuis deux jours : il va chez des voisins")
+	ok(not Survivors.decide(_survivant("hostile", {"faim": 90.0, "soif": 90.0, "seul": 0.0}), longtemps).has("rejoindre"), "pas l'hostile")
+	longtemps["foyer"] = 2
+	ok(not Survivors.decide(a, longtemps).has("rejoindre"), "pas celui qui n'est pas seul")
+	# Ce qu'un foyer remonte de sa cave en se terrant : toujours pareil pour le même foyer, pas tous.
+	var outilles := 0
+	for maison in 400:
+		var kit := Survivors.toolkit(maison, 7, "mefiant")
+		ok(kit == Survivors.toolkit(maison, 7, "mefiant"), "le même foyer sort la même chose")
+		if not kit.is_empty():
+			outilles += 1
+			ok(kit.has("marteau") and kit.has("clous") and kit.count("planche") >= 2 and kit.count("planche") <= 4, "un marteau, des clous, deux à quatre planches")
+	near(float(outilles) / 400.0, float(Survivors.OUTILLES["mefiant"]), 0.08, "un peu plus d'un foyer méfiant sur deux a de quoi clouer")
+	ok(Survivors.toolkit(3, 7, "inconnu").is_empty(), "un tempérament inconnu : rien")
+	ok(Survivors.welcomes(["serviable"]) and Survivors.welcomes(["mefiant", "apeure"]) and not Survivors.welcomes(["mefiant"]), "une maison ouvre si quelqu'un y est accueillant")
+	ok(not Survivors.welcomes(["serviable", "hostile"]) and not Survivors.welcomes(["serviable", "serviable", "apeure"]) and not Survivors.welcomes([]), "pas avec un hostile, pas à plus de trois, pas une maison vide")
+	# Le désespoir : rare, et seulement pour une raison.
+	var fins := 0
+	var fins_mordu := 0
+	var fins_autre := 0
+	for i in 2000:
+		if Survivors.decide(_survivant("desespere", {"deuil": 0.0}), jour) == ["en_finir"]:
+			fins += 1
+		if Survivors.decide(_survivant("desespere", {"mordu": true, "sante": "malade"}), jour) == ["en_finir"]:
+			fins_mordu += 1
+		if Survivors.decide(_survivant("desespere"), jour).has("en_finir") or Survivors.decide(_survivant("mefiant", {"deuil": 0.0, "mordu": true, "sante": "malade"}), jour).has("en_finir"):
+			fins_autre += 1
+	ok(fins > 0 and fins < 40, "un désespéré en deuil : rarement (%d sur 2000 points)" % fins)
+	ok(fins_mordu > fins * 3, "mordu, la fièvre venue : bien plus souvent (%d)" % fins_mordu)
+	ok(fins_autre == 0, "jamais sans raison, jamais les autres")
+	# Celui qui accompagne un joueur rentre quand le temps est passé ou qu'il n'en peut plus.
+	a = _survivant("serviable", {"etat": "suit", "suit_fin": 100.0})
+	var plus_tard := jour.duplicate()
+	plus_tard["t"] = 200.0
+	ok(Survivors.decide(a, plus_tard).has("rentrer") and not Survivors.decide(a, jour).has("rentrer"), "il accompagne un temps, puis rentre")
+	return true
+
+
+func test_survivors_rencontre() -> bool:
+	# La confiance : un chiffre qui ne sort jamais, cinq tons.
+	var a := _survivant("mefiant")
+	near(Survivors.trust(a, "Zoé"), float(Survivors.DEPART["mefiant"]), 0.001, "un inconnu : la confiance de son tempérament")
+	ok(Survivors.trust(_survivant("serviable"), "Zoé") > Survivors.trust(a, "Zoé") and Survivors.trust(_survivant("hostile"), "Zoé") < Survivors.trust(a, "Zoé"), "le serviable en accorde plus, l'hostile moins")
+	Survivors.shift(a, "Zoé", 40.0)
+	ok(Survivors.trust(a, "Zoé") > 25.0 and Survivors.trust(a, "Paul") < 0.0, "elle monte envers celui qui donne, pas envers les autres")
+	Survivors.shift(a, "Zoé", -500.0)
+	near(Survivors.trust(a, "Zoé"), -100.0, 0.001, "bornée")
+	ok(Survivors.band(-80.0) == "ennemi" and Survivors.band(-30.0) == "hostile" and Survivors.band(0.0) == "reserve" and Survivors.band(30.0) == "cordial" and Survivors.band(70.0) == "proche", "cinq tons")
+	# Un joueur approche.
+	var pres := {"dist": 3.0, "conf": 0.0}
+	for temp: String in Survivors.TEMPERAMENTS:
+		var r := Survivors.react(_survivant(temp), {"dist": 3.0, "conf": float(Survivors.DEPART[temp])})
+		ok(r["agir"] != "attaquer" and r["agir"] != "fuir", "%s : on ne frappe ni ne fuit pour un passant" % temp)
+		ok(r["dire"] != "", "%s : il dit quelque chose" % temp)
+	ok(Survivors.react(_survivant("mefiant"), {"dist": 8.0, "conf": 0.0})["dire"] == "", "de loin, rien")
+	# Une arme pointée.
+	var vise := {"dist": 3.0, "conf": 0.0, "arme": true, "vise": true}
+	ok(Survivors.react(_survivant("apeure"), vise)["agir"] == "fuir", "menacé, l'apeuré fuit")
+	ok(Survivors.react(_survivant("mefiant"), vise)["agir"] == "reculer" and float(Survivors.react(_survivant("mefiant"), vise)["conf"]) < 0.0, "le méfiant recule, et s'en souvient")
+	var menace_hostile := vise.duplicate()
+	menace_hostile["conf"] = float(Survivors.DEPART["hostile"])
+	ok(Survivors.react(_survivant("hostile"), menace_hostile)["agir"] == "attaquer", "l'hostile se jette sur vous")
+	ok(float(Survivors.react(_survivant("desespere"), vise)["conf"]) == 0.0 and Survivors.react(_survivant("desespere"), vise)["agir"] == "", "le désespéré ne bouge pas")
+	# Couvert de sang.
+	var sang := {"dist": 3.0, "conf": 0.0, "sang": 2}
+	ok(Survivors.react(_survivant("apeure"), sang)["agir"] == "fuir" and Survivors.react(_survivant("serviable"), sang)["dire"] == "sang", "couvert de sang : on vous le dit, l'apeuré s'enfuit")
+	sang["conf"] = 80.0
+	ok(Survivors.react(_survivant("serviable"), sang)["dire"] != "sang", "un proche ne s'en formalise plus")
+	# Entrer chez lui.
+	var chez := {"dist": 3.0, "conf": -10.0, "chez_lui": true, "avert": 0}
+	var r1 := Survivors.react(_survivant("mefiant"), chez)
+	ok(r1["dire"] == "intrus" and r1["agir"] == "" and int(r1["avert"]) == 1 and float(r1["conf"]) < 0.0, "chez un méfiant : un avertissement")
+	chez["avert"] = 1
+	ok(Survivors.react(_survivant("mefiant"), chez)["dire"] == "intrus2", "un second")
+	ok(Survivors.react(_survivant("hostile"), chez)["agir"] == "attaquer", "l'hostile n'en donne qu'un")
+	chez["avert"] = 2
+	ok(Survivors.react(_survivant("mefiant"), chez)["agir"] == "attaquer", "au troisième, il frappe")
+	ok(Survivors.react(_survivant("apeure"), chez)["agir"] == "fuir", "l'apeuré s'enfuit de chez lui")
+	ok(Survivors.react(_survivant("serviable"), chez)["agir"] == "" and float(Survivors.react(_survivant("serviable"), chez)["conf"]) == 0.0, "le serviable demande ce qu'il vous faut")
+	chez["conf"] = 40.0
+	ok(Survivors.react(_survivant("mefiant"), chez)["dire"] == "salut" or Survivors.react(_survivant("mefiant"), chez)["dire"] == "", "un ami entre sans histoire")
+	# Devenu ennemi.
+	var ennemi := {"dist": 3.0, "conf": -80.0}
+	ok(Survivors.react(_survivant("mefiant"), ennemi)["agir"] == "attaquer" and Survivors.react(_survivant("serviable"), ennemi)["agir"] == "fuir" and Survivors.react(_survivant("desespere"), ennemi)["agir"] == "", "l'ennemi : on le frappe, on le fuit, ou on l'attend")
+	# À la porte.
+	var porte := {"conf": 15.0, "sang": 0, "arme": false, "nuit": false}
+	ok(Survivors.answer_door(_survivant("serviable"), porte)["faire"] == "ouvrir", "le serviable ouvre à qui frappe de jour")
+	porte["nuit"] = true
+	porte["conf"] = 5.0
+	ok(Survivors.answer_door(_survivant("serviable"), porte)["faire"] == "parler", "pas à un inconnu la nuit")
+	porte["nuit"] = false
+	porte["arme"] = true
+	ok(Survivors.answer_door(_survivant("serviable"), porte)["faire"] == "parler", "pas à qui tient une arme")
+	porte["arme"] = false
+	porte["conf"] = -10.0
+	ok(Survivors.answer_door(_survivant("mefiant"), porte)["faire"] == "parler" and Survivors.answer_door(_survivant("apeure"), porte)["faire"] == "silence" and Survivors.answer_door(_survivant("hostile"), porte)["faire"] == "menacer", "le méfiant répond sans ouvrir, l'apeuré se tait, l'hostile menace")
+	porte["conf"] = 60.0
+	ok(Survivors.answer_door(_survivant("mefiant"), porte)["faire"] == "ouvrir" and Survivors.answer_door(_survivant("apeure"), porte)["faire"] == "ouvrir", "à un proche, tous ouvrent")
+	return true
+
+
+func test_survivors_echange() -> bool:
+	var s := {"conf": -10.0, "t": 0.0}
+	# Ce qu'il lui manque.
+	var a := _survivant("mefiant", {"soif": 20.0})
+	ok(Survivors.want(a, {"boire": 0, "manger": 3}) == "eau" and Survivors.want(a, {"boire": 2, "manger": 3}) == "", "il demande de l'eau quand il n'en a plus")
+	ok(Survivors.want(_survivant("mefiant", {"hp": 30.0}), {"boire": 2, "manger": 2}) == "pansement", "blessé, sans rien pour panser")
+	ok(Survivors.want(_survivant("mefiant", {"hp": 30.0, "sac": [_objet("bandage")]}), {"boire": 2, "manger": 2}) == "", "… pas s'il a un bandage")
+	ok(Survivors.want(_survivant("mefiant"), {"boire": 2, "manger": 2, "proche_malade": true}) == "antibio", "un proche qui brûle de fièvre")
+	ok(Survivors.want(_survivant("mefiant", {"faim": 20.0}), {"boire": 2, "manger": 0}) == "manger", "le ventre vide")
+	# Lui tendre quelque chose.
+	a = _survivant("mefiant", {"soif": 20.0, "demande": "eau"})
+	var r := Survivors.offered(a, "eau", Items.new_state("eau", 0.0), s)
+	ok(r["prend"] and r["besoin"] and float(r["conf"]) >= 30.0 and r["rend"], "l'eau qu'il demandait : il la prend, s'en souvient, et rend quelque chose")
+	r = Survivors.offered(a, "conserve", {}, s)
+	ok(r["prend"] and not r["besoin"] and float(r["conf"]) > 0.0 and float(r["conf"]) < 30.0, "autre chose d'utile : il prend, sans plus")
+	r = Survivors.offered(a, "livre", Items.new_state("livre", 0.0), s)
+	ok(not r["prend"] and float(r["conf"]) == 0.0 and r["dire"] == "refus_inutile", "ce qui ne lui sert à rien : il refuse")
+	var gate: Dictionary = Items.new_state("pain", 0.0)
+	var frais := float(Items.TYPES["pain"].get("frais", 24.0)) if Items.TYPES.has("pain") else 24.0
+	if Items.TYPES.has("pain") and Items.is_spoiled(gate, frais * 3600.0 * 10.0):
+		r = Survivors.offered(_survivant("mefiant", {"faim": 20.0}), "pain", gate, {"conf": 0.0, "t": frais * 3600.0 * 10.0})
+		ok(not r["prend"] and float(r["conf"]) < 0.0, "du pain gâté : il le prend mal")
+	r = Survivors.offered(_survivant("mefiant"), "conserve", {}, {"conf": -80.0, "t": 0.0})
+	ok(not r["prend"] and r["dire"] == "refus_ennemi", "il ne veut rien d'un ennemi")
+	r = Survivors.offered(_survivant("mefiant", {"faim": 10.0}), "conserve", {}, {"conf": -80.0, "t": 0.0})
+	ok(r["prend"], "… sauf à bout de forces")
+	r = Survivors.offered(_survivant("serviable"), "conserve", {}, {"conf": 30.0, "t": 0.0})
+	ok(r["prend"] and (r["rend"] or r["info"]), "la confiance venue, un don appelle un retour")
+	r = Survivors.offered(_survivant("serviable"), "conserve", {}, {"conf": 40.0, "t": 0.0})
+	ok(r["info"], "… et, plus tard, ce qu'il sait")
+	r = Survivors.offered(_survivant("mefiant"), "conserve", {}, {"conf": -10.0, "t": 0.0})
+	ok(r["prend"] and not r["rend"] and not r["info"], "un méfiant qui ne vous connaît pas prend et ne rend rien")
+	ok(float(Survivors.offered(_survivant("desespere"), "cigarettes", Items.new_state("cigarettes", 0.0), {"conf": 0.0, "t": 0.0})["conf"]) > float(Survivors.offered(_survivant("mefiant"), "cigarettes", Items.new_state("cigarettes", 0.0), {"conf": 0.0, "t": 0.0})["conf"]), "des cigarettes : au désespéré surtout")
+	# Ce qu'il rend : jamais ce qu'on vient de lui donner, ni ce qui lui manque.
+	a = _survivant("serviable", {"sac": [_objet("conserve"), _objet("allumettes"), _objet("eau")]})
+	ok(Survivors.gift(a, 0.0, 2) == 1, "il rend ce dont il peut se passer : les allumettes")
+	ok(Survivors.gift(a, 0.0, 1) == -1, "pas sa dernière conserve, ni son eau")
+	a = _survivant("serviable", {"sac": [_objet("cle", {"porte": 4}), _objet("allumettes")]})
+	ok(Survivors.gift(a, 0.0) == 0, "une clé : ce qu'il a de mieux à donner")
+	ok(Survivors.gift(_survivant("serviable"), 0.0) == -1, "rien sur lui : rien à rendre")
+	# Les services.
+	a = _survivant("serviable", {"sac": [_objet("bandage")]})
+	ok(Survivors.favor(a, {"conf": 5.0, "blesse": true}) == "soigner", "il voit que vous saignez et il a de quoi : il panse")
+	ok(Survivors.favor(_survivant("mefiant", {"sac": [_objet("bandage")]}), {"conf": 5.0, "blesse": true}) == "", "le méfiant, non : pas sans confiance")
+	ok(Survivors.favor(_survivant("serviable"), {"conf": 5.0, "blesse": true}) == "", "sans bandage, il ne peut rien")
+	ok(Survivors.favor(_survivant("mefiant"), {"conf": 60.0, "foyer": 1}) == "suivre", "proche et seul : il vous suit")
+	ok(Survivors.favor(_survivant("mefiant"), {"conf": 60.0, "foyer": 2}) == "" and Survivors.favor(_survivant("mefiant"), {"conf": 40.0, "foyer": 1}) == "", "pas s'il laisse quelqu'un, pas sans vous connaître assez")
+	ok(Survivors.favor(_survivant("mefiant"), {"conf": 60.0, "foyer": 1, "nuit": true}) == "" and Survivors.favor(_survivant("mefiant", {"faim": 20.0}), {"conf": 60.0, "foyer": 1}) == "", "ni la nuit, ni le ventre vide")
+	ok(Survivors.favor(_survivant("mefiant", {"etat": "suit"}), {"conf": 60.0, "dans_batiment": true}) == "garder" and Survivors.favor(_survivant("mefiant", {"etat": "suit"}), {"conf": 60.0}) == "rentrer", "qui vous suit garde la maison où vous le laissez, ou rentre")
+	ok(Survivors.favor(_survivant("mefiant", {"etat": "garde"}), {"conf": 60.0}) == "rentrer", "qui garde rentre quand on le lui dit")
+	return true
+
+
+func test_survivors_paroles() -> bool:
+	var rng := _rng(5)
+	# Chaque catégorie a ses phrases, courtes, sans chiffre, et aucune n'explique une règle.
+	for cat: String in Survivors.PHRASES:
+		var listes: Array = (Survivors.PHRASES[cat] as Dictionary).values() if Survivors.PHRASES[cat] is Dictionary else [Survivors.PHRASES[cat]]
+		for liste: Array in listes:
+			ok(liste.size() >= 1, "« %s » : au moins une phrase" % cat)
+			for phrase: String in liste:
+				var chiffre := false
+				for c in phrase:
+					chiffre = chiffre or (c >= "0" and c <= "9")
+				ok(not chiffre and phrase.length() <= 90 and phrase.find("%") < 0 and phrase.find("[") < 0, "« %s » : courte, sans chiffre ni touche" % phrase)
+	for temp: String in Survivors.TEMPERAMENTS:
+		ok((Survivors.PHRASES["salut"] as Dictionary).has(temp) and Survivors.line("salut", temp, rng) != "", "%s : sa façon de saluer" % temp)
+	ok(Survivors.line("categorie_inconnue", "mefiant", rng) == "…", "une catégorie inconnue ne casse rien")
+	var vues := {}
+	for i in 60:
+		vues[Survivors.line("merci", "mefiant", rng)] = true
+	ok(vues.size() >= 3, "les phrases varient")
+	# Ce qu'il dit vient de son état réel.
+	var calme := {"conf": 0.0, "manger": 3, "boire": 3, "foyer": 1}
+	ok(Survivors.topic(_survivant("mefiant", {"sante": "malade"}), calme, rng) == "malade", "malade : il le dit")
+	ok(Survivors.topic(_survivant("desespere", {"sante": "malade", "mordu": true}), calme, rng) == "achever", "mordu, fiévreux, sans espoir : il demande qu'on en finisse")
+	ok(Survivors.topic(_survivant("mefiant", {"sante": "malade", "mordu": true}), calme, rng) == "malade", "à un inconnu, les autres ne demandent pas cela")
+	var proche := calme.duplicate()
+	proche["conf"] = 70.0
+	ok(Survivors.topic(_survivant("mefiant", {"sante": "malade", "mordu": true}), proche, rng) == "achever", "… à un proche, si")
+	ok(Survivors.topic(_survivant("serviable", {"soif": 20.0}), {"conf": 15.0, "manger": 2, "boire": 0, "foyer": 1}, rng) == "demande_eau", "assoiffé, sans eau : il en demande")
+	ok(Survivors.topic(_survivant("hostile", {"soif": 20.0}), {"conf": -35.0, "manger": 2, "boire": 0, "foyer": 1}, rng) == "salut", "l'hostile ne demande rien à qui il n'aime pas")
+	var sujets := {}
+	for i in 200:
+		sujets[Survivors.topic(_survivant("mefiant", {"mordu": true, "sante": "incube"}), calme, rng)] = true
+	ok(sujets.has("mordu_cache") and not sujets.has("mordu_avoue"), "mordu : il le cache à un inconnu")
+	sujets = {}
+	for i in 200:
+		sujets[Survivors.topic(_survivant("mefiant", {"mordu": true, "sante": "incube"}), proche, rng)] = true
+	ok(sujets.has("mordu_avoue") and not sujets.has("mordu_cache"), "… et l'avoue à un proche")
+	sujets = {}
+	for i in 300:
+		sujets[Survivors.topic(_survivant("mefiant", {"deuil": 0.0, "faim": 30.0, "hp": 30.0, "sac": [_objet("bandage")]}), {"conf": 0.0, "manger": 2, "boire": 2, "foyer": 2, "morts_pres": true, "barricade": true}, rng)] = true
+	ok(sujets.has("deuil") and sujets.has("faim") and sujets.has("blesse") and sujets.has("peur") and sujets.has("barricade"), "deuil, faim, blessure, peur, planches : il parle de ce qu'il vit (%s)" % str(sujets.keys()))
+	sujets = {}
+	for i in 100:
+		sujets[Survivors.topic(_survivant("mefiant"), calme, rng)] = true
+	ok(sujets.size() == 1 and sujets.has("salut"), "sans rien de tout cela, il ne s'invente pas de malheur")
+	# Les choses vraies qu'il sait dire.
+	ok(Survivors.paces(5.0) == "à deux pas" and Survivors.paces(40.0) == "à une cinquantaine de pas" and Survivors.paces(500.0) == "loin", "les distances se disent en pas")
+	ok(Survivors.where(Vector3(0, 0, 10), Vector3(60, 0, 12)).find("vers l'est") >= 0 and Survivors.where(Vector3(0, 0, 10), Vector3(-60, 0, 12)).find("vers l'ouest") >= 0, "l'est et l'ouest")
+	ok(Survivors.where(Vector3(0, 0, 10), Vector3(20, 0, -10)).find("de l'autre côté de la rue") >= 0 and Survivors.where(Vector3(0, 0, 10), Vector3(20, 0, 14)).find("autre côté") < 0, "l'autre côté de la rue")
+	ok(Survivors.where(Vector3(0, 0, 10), Vector3(2, 0, 30)).find("plus au sud") >= 0, "plus au sud : du côté de la rivière")
+	var texte := Survivors.info_text({"type": "arme", "objet": "une hache", "meuble": "l'armoire", "lieu": "Maison", "ou": "à deux pas"})
+	ok(texte.find("une hache") >= 0 and texte.find("l'armoire") >= 0 and texte.find("à deux pas") >= 0, "une arme : quoi, dans quoi, où")
+	ok(Survivors.info_text({"type": "cle", "meuble": "le tiroir", "lieu": "Maison", "ou": "à cent pas"}).find("le tiroir") >= 0 and Survivors.info_text({"type": "commerce", "lieu": "Épicerie", "ou": "à cent pas"}).find("Épicerie") >= 0 and Survivors.info_text({"type": "voiture", "ou": "à cent pas vers l'est"}).find("vers l'est") >= 0, "une clé, un commerce, une voiture")
+	for lieu: String in Layout.BATIMENTS_CLES:
+		ok(Survivors.REMEDE.has(lieu) and Survivors.info_text({"type": "remede", "lieu_cle": lieu}) != "", "le remède : un mot sur %s" % lieu)
+	ok(Survivors.info_text({"type": "inconnu"}) == "", "rien d'autre")
+	return true
+
+
+func test_survivors_population() -> bool:
+	var annonce: float = Timeline.times(Timeline.NORMAL_HOURS)["annonce"]
+	var pop := Population.new()
+	pop.annonce_t = annonce
+	var maison: Dictionary = {}
+	for b: Dictionary in Layout.buildings():
+		if Layout.is_home(b) and int(b["id"]) != Layout.PLAYER_HOME:
+			maison = b
+			break
+	var a := _add_civil(pop, Layout.standing_spot(maison, 0))
+	a["home"] = int(maison["id"])
+	a["etat"] = "cache"
+	var b2 := _add_civil(pop, Layout.standing_spot(maison, 1))
+	b2["home"] = int(maison["id"])
+	b2["etat"] = "cache"
+	var t := annonce + 30.0 * 3600.0
+	# Terré chez lui, il ne sort pas en courant parce qu'un mort passe dans la rue.
+	var z: Dictionary = pop.spawn_zombie(Layout.doorstep(maison, 4.0))
+	z["corps"] = true    # tenu immobile : un corps du monde en déciderait
+	for i in 40:
+		pop.step(15.0, t + i * 15.0, "survie", {})
+	ok(Layout.inside(maison, a["pos"]) and a["mode"] in ["hide", "sleep"] and a["etat"] == "cache", "terré chez lui, il ne fuit pas un mort qui passe dehors")
+	ok(pop.events.filter(func(e: Dictionary) -> bool: return e["type"] == "cri").is_empty(), "… et il se tait")
+	pop.actors.erase(int(z["id"]))
+	a["dort"] = true
+	pop.step(15.0, t + 700.0, "survie", {})
+	pop.step(15.0, t + 715.0, "survie", {})
+	ok(a["mode"] == "sleep", "la nuit, il dort (l'hôte le lui dit)")
+	a.erase("dort")
+	# Il sort chercher : arrivé, l'hôte est prévenu ; rentré, de même.
+	var ailleurs: Dictionary = {}
+	for b: Dictionary in Layout.buildings():
+		if int(b["id"]) != int(maison["id"]) and int(b["id"]) != Layout.PLAYER_HOME and b["zone"] == maison["zone"] and (b["c"] as Vector3).distance_to(maison["c"]) < 60.0:
+			ailleurs = b
+			break
+	ok(not ailleurs.is_empty(), "un bâtiment voisin")
+	a["etat"] = "cherche"
+	a["cible"] = int(ailleurs["id"])
+	a["but"] = Layout.standing_spot(ailleurs, int(a["id"]))
+	a["mode"] = "walk"
+	pop.events = []
+	var arrive := false
+	var rentre := false
+	for i in 400:
+		pop.step(15.0, t + 800.0 + i * 15.0, "survie", {})
+		for e: Dictionary in pop.events:
+			if e["type"] == "sv_arrive" and int(e["building"]) == int(ailleurs["id"]):
+				arrive = true
+				ok(_flat_distance(a["pos"], Layout.standing_spot(ailleurs, int(a["id"]))) < 1.0, "il est bien là où il allait chercher")
+			if e["type"] == "sv_rentre":
+				rentre = true
+		pop.events = []
+		if rentre:
+			break
+	ok(arrive and rentre and Layout.inside(maison, a["pos"]) and a["etat"] == "cache", "il va, l'hôte est prévenu, il rentre et se terre de nouveau")
+	# Mordu : la fiche le sait, lui le cachera.
+	pop.hurt_civil(int(a["id"]), 10.0)
+	ok(a.get("mordu", false) and a["sante"] == "incube", "mordu et vivant : contaminé, et marqué")
+	# Un joueur le frappe : sain, il ne se relèvera pas ; ceux de sa maison portent le deuil.
+	ok(not pop.hurt_by_player(int(b2["id"]), 20.0) and float(b2["hp"]) == 40.0, "un coup de joueur blesse un habitant")
+	ok(pop.hurt_by_player(int(b2["id"]), 80.0) and b2["mode"] == "dead" and float(b2["leve"]) <= 0.0 and b2["cause_mort"] == "coups", "il en meurt : sain, il reste où il est tombé")
+	ok(a.has("deuil"), "celui qui vivait avec lui porte le deuil")
+	ok(not pop.hurt_by_player(int(b2["id"]), 80.0) and not pop.hurt_by_player(9999, 10.0), "on ne tue pas deux fois, ni personne")
+	# Son corps pourrit comme les autres, et la fiche part avec l'annonce (ce qu'il portait tombera).
+	pop.events = []
+	for i in 60:
+		pop.step(3600.0, t + 20000.0 + i * 3600.0, "survie", {})
+	var parti: Array = pop.events.filter(func(e: Dictionary) -> bool: return e["type"] == "disparait" and int(e["id"]) == int(b2["id"]))
+	ok(not pop.actors.has(int(b2["id"])) and parti.size() == 1 and (parti[0].get("fiche", {}) as Dictionary).get("nom", "") == "Test", "un habitant mort qui ne se relève pas pourrit en deux jours, sa fiche jointe à l'annonce")
+	return true
+
+
+func test_reglages_plaies() -> bool:
+	# Une plaie profonde pas recousue, sous un pansement propre et au repos : elle cesse de suinter
+	# en un à deux jours, guérit lentement, et laisse une faiblesse.
+	var body := Body.new_body()
+	var w: Dictionary = Wounds.add(body, "bras_g", "laceration", 0.9)
+	ok(Wounds.is_deep(w), "une plaie ouverte grave est profonde")
+	var r: Dictionary = Wounds.treat(body, "bras_g", Wounds.care_of("bandage", {}), {})
+	ok(r["ok"], "on la panse")
+	for i in 2:
+		w["pans_sale"] = 0.0    # on change le pansement avant qu'il soit sale : tant qu'elle suinte, il ne tient pas huit heures
+		_heal(body, 6.0, {"dort": false})
+	var a_12 := Wounds.bleeding(body)
+	ok(float(w.get("ferme", 0.0)) > 0.2 and float(w.get("ferme", 0.0)) < 0.5 and a_12 > 0.0, "après douze heures elle suinte encore (%.2f)" % a_12)
+	for i in 5:
+		w["pans_sale"] = 0.0
+		_heal(body, 6.0, {"dort": false})
+	ok(float(w.get("ferme", 0.0)) >= 1.0 and Wounds.bleeding(body) <= 0.01, "en un jour et demi sous un pansement propre, elle ne suinte plus")
+	ok(Wounds.words(w).find("sans points") >= 0, "… et cela se lit")
+	# Le même pansement gardé deux jours : sale, il ne tient plus rien.
+	var oubli := Body.new_body()
+	var wo: Dictionary = Wounds.add(oubli, "bras_g", "laceration", 0.9)
+	Wounds.treat(oubli, "bras_g", Wounds.care_of("bandage", {}), {})
+	_heal(oubli, 48.0, {})
+	ok(float(wo.get("ferme", 0.0)) < 0.5 and Wounds.bleeding(oubli) > 0.0, "un pansement jamais changé se salit : elle suinte toujours après deux jours")
+	# Un effort la rouvre.
+	var ev: Array = Wounds.update(body, 60.0, {"effort": 0.9})["events"]
+	ok(ev.has("plaie_rouverte:bras_g") and float(w["ferme"]) == 0.0 and Wounds.bleeding(body) >= Wounds.ROUVRE_SANG * 0.5, "courir la rouvre : elle saigne de nouveau")
+	ok(Wounds.update(body, 60.0, {"effort": 0.3})["events"].is_empty(), "marcher, non")
+	# Frapper aussi, une fois sur deux, pour les bras, les mains et le torse.
+	w["ferme"] = 0.6
+	var rouvertes := 0
+	var rng := _rng(4)
+	for i in 400:
+		w["ferme"] = 0.6
+		rouvertes += Wounds.strain(body, rng).size()
+	ok(rouvertes > 150 and rouvertes < 250, "frapper la rouvre une fois sur deux (%d sur 400)" % rouvertes)
+	var jambe := Body.new_body()
+	var wj: Dictionary = Wounds.add(jambe, "jambe_g", "laceration", 0.9)
+	wj["ferme"] = 0.6
+	ok(Wounds.strain(jambe, null).is_empty(), "une plaie à la jambe ne se rouvre pas d'un coup de poing")
+	# Nue, ou sous un pansement sale : elle ne se ferme pas, elle reste dangereuse.
+	var nue := Body.new_body()
+	var wn: Dictionary = Wounds.add(nue, "bras_g", "laceration", 0.9)
+	_heal(nue, 48.0, {})
+	ok(float(wn.get("ferme", 0.0)) <= 0.0 and Wounds.bleeding(nue) >= Wounds.SUINTE * 0.9, "nue, elle suinte toujours après deux jours")
+	var sale := Body.new_body()
+	var ws: Dictionary = Wounds.add(sale, "bras_g", "laceration", 0.9)
+	Wounds.treat(sale, "bras_g", Wounds.care_of("bandage", {}), {})
+	ws["pans_sale"] = 0.9
+	_heal(sale, 24.0, {})
+	ok(float(ws.get("ferme", 0.0)) < 0.2, "sous un pansement sale, elle ne se ferme pas")
+	# Guérie sans points : une cicatrice qui tire, puis plus rien.
+	var lente := Body.new_body()
+	var wl: Dictionary = Wounds.add(lente, "bras_g", "laceration", 0.9)
+	Wounds.treat(lente, "bras_g", Wounds.care_of("bandage", {}), {})
+	var cicatrice := false
+	var heures := 0
+	while heures < 24 * 40 and not cicatrice:
+		wl["pans_sale"] = 0.0    # on change le pansement
+		_heal(lente, 6.0, {"dort": false})
+		heures += 6
+		cicatrice = lente["plaies"].size() == 1 and lente["plaies"][0]["genre"] == "cicatrice"
+	ok(cicatrice and heures > 72, "elle guérit lentement (%d h) et laisse une cicatrice" % heures)
+	if cicatrice:
+		ok(float(Wounds.handicap(lente).get("bras", Wounds.handicap(lente).get("coup", 0.0))) != 0.0 or Wounds.pain(lente) > 0.0, "… qui gêne ou tire encore")
+		ok(not Wounds.is_open(lente["plaies"][0]) and Wounds.bleeding(lente) <= 0.0, "… fermée, sans une goutte")
+	# best_part ne propose pas une partie qu'on ne peut pas panser.
+	var eclat := Body.new_body()
+	var we: Dictionary = Wounds.add(eclat, "bras_g", "verre", 0.8)
+	we["eclat"] = true
+	ok(Wounds.best_part(eclat, Wounds.care_of("bandage", {})) == "", "un éclat encore dans la plaie : rien à panser là")
+	Wounds.add(eclat, "jambe_d", "coupure", 0.3)
+	ok(Wounds.best_part(eclat, Wounds.care_of("bandage", {})) == "jambe_d", "… le bandage va à la plaie qui peut le recevoir")
+	ok(not Wounds.holds(we, Wounds.care_of("bandage", {})) and Wounds.holds(eclat["plaies"][1], Wounds.care_of("bandage", {})), "ce qui tient, ce qui ne tient pas")
+	return true
+
+
+func test_reglages_corps() -> bool:
+	# Sous 33 °C : on ne tremble plus. Les gestes sont gourds, la tête se brouille.
+	var froid := Body.new_body()
+	froid["temp"] = 34.5
+	var e_froid: Dictionary = Body.effects(froid, 100.0, {})
+	var profond := Body.new_body()
+	profond["temp"] = 32.0
+	var e_profond: Dictionary = Body.effects(profond, 100.0, {})
+	ok(float(e_froid.get("tremble", 0.0)) > 0.0, "à 34,5 °C on tremble")
+	ok(float(e_profond.get("tremble", 0.0)) <= 0.0 and e_profond.get("engourdi", false), "sous 33 °C le tremblement s'arrête")
+	ok(float(e_profond.get("gestes", 1.0)) > float(e_froid.get("gestes", 1.0)) and float(e_profond.get("flou", 0.0)) >= 0.5, "… les gestes sont gourds, la vue se brouille")
+	var mots: Array[String] = Body.describe(profond, 100.0, false, {})
+	var texte := " ".join(mots)
+	ok(texte.find("trembl") < 0 or texte.find("ne trembl") >= 0, "les mots ne parlent plus de trembler (%s)" % texte)
+	# Avec un thermomètre, quand tout va bien, on le lit aussi.
+	var bien := Body.new_body()
+	var precis: Array[String] = Body.describe(bien, 100.0, true, {})
+	ok(precis.has("Tu te sens bien."), "avec un thermomètre aussi : « Tu te sens bien. » (%s)" % str(precis))
+	ok(Body.describe(bien, 100.0, false, {}).has("Tu te sens bien."), "et sans")
+	ok(Body.death_text("coups") != Body.death_text("zombie"), "mourir sous les coups d'un vivant se dit autrement")
+	# Skills.erode : un savoir sans "xp" voit quand même sa séance se refermer.
+	var lecture := {"pause": 0.0, "seance": 500.0}
+	Skills.erode(lecture, Skills.PAUSE_SECONDES + 1.0)
+	ok(float(lecture["seance"]) == 0.0, "sans « xp », la pause compte et la séance se referme")
+	var plein := {"xp": {}}
+	Skills.erode(plein, 10.0)
+	ok(plein.has("repos") and float(plein["pause"]) == 10.0, "avec, les jours sans pratique se comptent")
+	# L'eau : la plus douteuse des deux l'emporte.
+	ok(Provisions.mix_water("riviere", "robinet") == "riviere" and Provisions.mix_water("robinet", "riviere") == "riviere", "de l'eau de rivière complétée au robinet reste de l'eau de rivière")
+	ok(Provisions.mix_water("sure", "robinet") == "robinet" and Provisions.mix_water("pluie", "sure") == "pluie", "l'eau sûre prend le nom de ce qu'on y ajoute")
+	ok(Provisions.tap_in_mix("riviere", "robinet") and Provisions.tap_in_mix("robinet", "riviere") and not Provisions.tap_in_mix("riviere", "pluie"), "le robinet mêlé à pire garde son risque propre")
+	ok(not Provisions.tap_in_mix("sure", "robinet") and Provisions.tap_in_mix("riviere", "pluie", true), "… qu'on n'oublie pas au remplissage suivant")
+	# La viande cuite par un cuisinier : deux parts, et cela se lit.
+	ok(Items.label("viande_cuite", {"q": 2}).find("2") >= 0 and Items.label("viande_cuite", {}).find("2") < 0, "deux parts de viande cuite se lisent sur l'objet")
+	# Les tomates rendent leurs graines.
+	for p: String in Garden.PLANTES:
+		if Garden.PLANTES[p]["semence"] != p and Garden.PLANTES[p]["semence"].begins_with("graines_"):
+			ok(Garden.PLANTES[p]["graines"] == Garden.PLANTES[p]["semence"], "%s : un pied monté en graine rend sa semence" % p)
+	return true
+
+
+func test_reglages_deux_mains() -> bool:
+	# Ce qui pèse trop pour une main n'entre nulle part ; ce qui est long et léger va sous les sangles.
+	for type: String in ["groupe", "centrifugeuse", "jerrican_eau"]:
+		if not Items.TYPES.has(type):
+			continue
+		ok(not Items.stowable(type), "%s ne se range pas" % type)
+		for sac: String in Items.TYPES:
+			if not Items.is_bag(sac):
+				continue
+			for c: Dictionary in Items.TYPES[sac].get("poches", []):
+				ok(not Grid.fits_kind(type, c), "%s n'entre pas dans %s" % [type, sac])
+	for type: String in ["hache", "planche", "pelle", "fusil"]:
+		if Items.TYPES.has(type):
+			ok(Items.stowable(type), "%s reste rangeable (sous des sangles)" % type)
+	for type: String in Items.TYPES:
+		if Items.is_bag(type):
+			ok(Items.stowable(type), "%s : un sac vide se plie" % type)
+		if Items.TYPES[type].get("pliable", false):
+			ok(Items.stowable(type), "%s est marqué pliable" % type)
+		if not Items.two_handed(type):
+			ok(Items.stowable(type), "%s tient dans une main : il se range" % type)
+	return true
+
+
+func test_reglages_lueurs() -> bool:
+	var maison: Dictionary = {}
+	for b: Dictionary in Layout.buildings():
+		if Layout.is_home(b) and int(b["id"]) != Layout.PLAYER_HOME and Windows.of_building(int(b["id"])).size() >= 2:
+			maison = b
+			break
+	var id := int(maison["id"])
+	var vues := Lights.glow_windows([id], 21.0, {})
+	ok(vues.size() == 1 and int(vues[0]) / Windows.PAR_BATIMENT == id, "une maison où l'on veille : une fenêtre éclairée, sans courant")
+	ok(Lights.glow_windows([id], 12.0, {}).is_empty(), "pas en plein jour")
+	ok(Lights.glow_windows([], 21.0, {}).is_empty(), "personne ne veille : rien")
+	var etats := {}
+	for w: Dictionary in Windows.of_building(id):
+		var s: Dictionary = Windows.default_state()
+		s["planches"] = Windows.PLANCHES_MAX
+		etats[int(w["id"])] = s
+	ok(Lights.glow_windows([id], 21.0, etats).is_empty() == Windows.blocks_sight(etats[int(vues[0])]), "des fenêtres condamnées ne laissent rien voir")
+	etats.erase(int(vues[0]))
+	etats[int(vues[0])] = Windows.default_state()
+	etats[int(vues[0])]["rideau"] = true
+	var autres := Lights.glow_windows([id], 21.0, etats)
+	ok(autres.is_empty() or int(autres[0]) != int(vues[0]), "un rideau tiré cache celle-là")
+	return true
+
+
+func test_reglages_grille() -> bool:
+	# Deux meubles mobiles côte à côte : pousser l'un ne rouvre pas les cases que l'autre tient.
+	var taille := Vector3(1.0, 0.8, 1.0)
+	var grille := NavGrid.new()
+	grille.build(Rect2(-10, -10, 20, 20), [], [], [[7, taille, Vector3(0, 0.4, 0)], [8, taille, Vector3(0.6, 0.4, 0)]])
+	ok(not grille.is_free(Vector3(0.3, 0, 0)), "deux meubles qui se touchent : la case commune est prise")
+	grille.move_furniture(7, taille, Vector3(-4, 0.4, 0), 6.0)
+	ok(not grille.is_free(Vector3(0.6, 0, 0)), "l'autre est toujours là")
+	var libre_vivant := grille.is_free(Vector3(0.3, 0, 0))
+	var chemin: PackedVector3Array = grille.path(Vector3(0.6, 0, -3), Vector3(0.6, 0, 3), true)
+	var traverse := false
+	for p: Vector3 in chemin:
+		traverse = traverse or (absf(p.x - 0.6) < 0.3 and absf(p.z) < 0.3)
+	ok(not libre_vivant and not traverse, "ni un vivant ni un mort ne passe à travers le meuble resté en place")
+	# Une porte percée dans un mur qui court le long de z (sa normale est le long de x).
+	var mur := [[Vector3(0.2, 3, 4.4), Vector3(0, 1.5, -2.8)], [Vector3(0.2, 3, 4.4), Vector3(0, 1.5, 2.8)]]
+	var plein := [[Vector3(0.2, 3, 10.0), Vector3(0, 1.5, 0)]]
+	var nav := NavGrid.new()
+	nav.build(Rect2(-10, -5, 20, 10), plein, [[Vector3(0, 0, 0), Vector3(1, 0, 0)]])
+	ok(nav.is_free(Vector3(0, 0, 0)), "la grille rouvre le passage d'une porte tournée vers l'est")
+	ok(not nav.is_free(Vector3(0, 0, 2.5)), "le reste du mur est resté un mur")
+	ok(not nav.path(Vector3(-3, 0, 0), Vector3(3, 0, 0)).is_empty(), "on la franchit")
+	var z := NavGrid.new()
+	z.build(Rect2(-10, -5, 20, 10), mur, [])
+	z.add_door(3, Vector3(0, 0, 0), 1.2, Vector3(1, 0, 0))
+	ok(z.has_door(3), "une porte déclarée le long de x est connue")
 	return true

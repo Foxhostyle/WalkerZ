@@ -12,6 +12,7 @@ const Matieres := preload("res://scripts/vitrine/matieres.gd")
 const Terrain := preload("res://scripts/vitrine/terrain.gd")
 const Vegetation := preload("res://scripts/vitrine/vegetation.gd")
 const MaisonJeu := preload("res://scripts/decor_maison.gd")
+const Mains := preload("res://scripts/decor_mains.gd")
 const Layout := preload("res://scripts/layout.gd")
 const Forest := preload("res://scripts/sim/forest.gd")
 
@@ -305,29 +306,75 @@ func _voitures() -> void:
 	for v: Array in VOITURES:
 		var cap: float = v[1]
 		# Repère de l'épave : avant vers -z. Elle est posée le long de la route (axe x).
-		_voiture(g, Transform3D(Basis(Vector3.UP, PI / 2.0 + cap), v[0]), v[2])
+		_voiture(g, Transform3D(Basis(Vector3.UP, PI / 2.0 + cap), v[0]), v[2], true)
 	g.poser(self, "Epaves")
 
 
-func _voiture(g: Geo, xf: Transform3D, teinte: Color) -> void:
+## Une berline, l'avant vers -z, posée sur y = 0. "epave" : plus une vitre (il n'en reste que
+## les montants) ; les autres ont des vitres teintées au travers desquelles on voit l'habitacle.
+func _voiture(g: Geo, xf: Transform3D, teinte: Color, epave := false) -> void:
 	var larg := 1.66
-	var profil := PackedVector2Array([
-		Vector2(-2.04, 0.3), Vector2(-2.08, 0.56), Vector2(-2.0, 0.72), Vector2(-1.15, 0.82),
-		Vector2(-0.5, 1.33), Vector2(0.8, 1.36), Vector2(1.5, 0.9), Vector2(2.02, 0.84),
-		Vector2(2.08, 0.56), Vector2(2.03, 0.3),
+	var long := xf * Transform3D(Basis(Vector3.UP, -PI / 2.0), Vector3.ZERO)    # profils : x le long de la voiture, vers l'arrière
+	# La caisse : le capot, le coffre et, entre les deux, une cuvette — l'habitacle, où l'on
+	# voit ceux qui sont assis. Elle descend entre les roues : les pieds n'en dépassent pas.
+	var caisse := PackedVector2Array([
+		Vector2(-2.04, 0.3), Vector2(-2.08, 0.56), Vector2(-2.0, 0.72), Vector2(-1.15, 0.82), Vector2(-1.1, 0.86),
+		Vector2(-0.86, 0.86), Vector2(-0.84, 0.28), Vector2(0.76, 0.28), Vector2(0.8, 0.36), Vector2(1.4, 0.36), Vector2(1.42, 0.9), Vector2(1.5, 0.9),
+		Vector2(2.02, 0.84), Vector2(2.08, 0.56), Vector2(2.03, 0.3), Vector2(0.87, 0.3), Vector2(0.82, 0.19),
+		Vector2(-0.84, 0.19), Vector2(-0.89, 0.3),
 	])
-	g.extrusion(profil, larg, xf * Transform3D(Basis(Vector3.UP, -PI / 2.0), Vector3.ZERO), "carrosserie", teinte)
-	var noir := Color(0.25, 0.27, 0.28)
-	# Pare-brise et lunette arrière, posés sur les pans inclinés.
+	g.extrusion(caisse, larg, long, "carrosserie", teinte)
+	# Le toit, d'un montant à l'autre.
+	g.extrusion(PackedVector2Array([Vector2(-0.52, 1.335), Vector2(0.82, 1.365), Vector2(0.8, 1.32), Vector2(-0.5, 1.29)]), larg, long, "carrosserie", teinte)
+	var sombre := Color(0.5, 0.52, 0.54)
+	# Pare-brise et lunette arrière : teintés, on voit au travers dans les deux sens.
 	for pan: Array in [[Vector3(0, 0.86, -1.1), Vector3(0, 1.31, -0.53)], [Vector3(0, 1.33, 0.83), Vector3(0, 0.93, 1.46)]]:
 		var a: Vector3 = pan[0]
 		var b: Vector3 = pan[1]
-		var d := b - a
-		g.boite(Vector3(larg - 0.2, 0.012, d.length() - 0.1), xf * Transform3D(Basis(Vector3.RIGHT, -atan2(d.y, d.z)), (a + b) / 2.0 + Vector3(0, 0.014, 0)), "verre_sale", noir, 0.004)
+		var demi := Vector3(larg / 2.0 - 0.05, 0.0, 0.0)
+		var n := (b - a).cross(Vector3.RIGHT).normalized()
+		if not epave:
+			g.plaque(PackedVector3Array([xf * (a - demi), xf * (a + demi), xf * (b + demi), xf * (b - demi)]), xf.basis * (n if n.y > 0.0 else -n), "verre_auto", sombre)
 	for s: float in [-1.0, 1.0]:
-		var vit := PackedVector2Array([Vector2(-0.98, 0.88), Vector2(-0.46, 1.28), Vector2(0.74, 1.3), Vector2(1.3, 0.92)])
-		g.extrusion(vit, 0.012, xf * Transform3D(Basis(Vector3.UP, -PI / 2.0), Vector3(s * (larg / 2.0 + 0.004), 0, 0)), "verre_sale", noir)
-		g.boite(Vector3(0.014, 0.42, 0.05), xf * Transform3D(Basis.IDENTITY, Vector3(s * (larg / 2.0 + 0.006), 1.1, 0.16)), "carrosserie", teinte, 0.004)
+		var bord := s * (larg / 2.0 - 0.03)
+		# La portière, de la cuvette à la ceinture de caisse ; les montants ; les vitres de côté.
+		g.extrusion(PackedVector2Array([Vector2(-0.86, 0.28), Vector2(-0.86, 0.86), Vector2(-0.99, 0.86), Vector2(-0.98, 0.885), Vector2(1.3, 0.925), Vector2(1.4, 0.9), Vector2(1.4, 0.36), Vector2(0.8, 0.36), Vector2(0.76, 0.28)]),
+			0.06, long * Transform3D(Basis.IDENTITY, Vector3(0, 0, -bord)), "carrosserie", teinte)
+		g.extrusion(PackedVector2Array([Vector2(-1.13, 0.855), Vector2(-0.52, 1.335), Vector2(-0.4, 1.335), Vector2(-0.4, 1.29), Vector2(-0.46, 1.285), Vector2(-0.99, 0.87)]),
+			0.06, long * Transform3D(Basis.IDENTITY, Vector3(0, 0, -bord)), "carrosserie", teinte)
+		g.extrusion(PackedVector2Array([Vector2(0.7, 1.36), Vector2(0.82, 1.365), Vector2(1.5, 0.9), Vector2(1.28, 0.92), Vector2(0.7, 1.3)]),
+			0.06, long * Transform3D(Basis.IDENTITY, Vector3(0, 0, -bord)), "carrosserie", teinte)
+		g.boite(Vector3(0.06, 0.42, 0.07), xf * Transform3D(Basis.IDENTITY, Vector3(bord, 1.1, 0.16)), "carrosserie", teinte, 0.004)
+		var cote := s * (larg / 2.0 - 0.012)
+		if not epave:
+			g.plaque(PackedVector3Array([xf * Vector3(cote, 0.88, -0.98), xf * Vector3(cote, 1.29, -0.45), xf * Vector3(cote, 1.3, 0.72), xf * Vector3(cote, 0.92, 1.29)]), xf.basis * Vector3(s, 0, 0), "verre_auto", sombre)
+		# Les sièges : deux à l'avant (assise, dossier, appuie-tête), une banquette à l'arrière.
+		var tissu := Color(0.3, 0.29, 0.3)
+		g.boite(Vector3(0.48, 0.16, 0.5), xf * Transform3D(Basis(Vector3.RIGHT, 0.08), Vector3(s * 0.4, 0.33, -0.3)), "tissu", tissu, 0.04)
+		g.boite(Vector3(0.46, 0.68, 0.11), xf * Transform3D(Basis(Vector3.RIGHT, -0.2), Vector3(s * 0.4, 0.72, 0.03)), "tissu", tissu, 0.04)
+		g.boite(Vector3(0.24, 0.15, 0.08), xf * Transform3D(Basis(Vector3.RIGHT, -0.2), Vector3(s * 0.4, 1.12, 0.12)), "tissu", tissu.darkened(0.15), 0.03)
+		g.boite(Vector3(0.24, 0.15, 0.08), xf * Transform3D(Basis(Vector3.RIGHT, -0.25), Vector3(s * 0.4, 1.12, 1.17)), "tissu", tissu.darkened(0.15), 0.03)
+	g.boite(Vector3(larg - 0.16, 0.16, 0.52), xf * Transform3D(Basis(Vector3.RIGHT, 0.08), Vector3(0, 0.33, 0.72)), "tissu", Color(0.3, 0.29, 0.3), 0.04)
+	g.boite(Vector3(larg - 0.16, 0.66, 0.12), xf * Transform3D(Basis(Vector3.RIGHT, -0.25), Vector3(0, 0.7, 1.07)), "tissu", Color(0.3, 0.29, 0.3), 0.04)
+	g.boite(Vector3(larg - 0.14, 0.03, 0.36), xf * Transform3D(Basis.IDENTITY, Vector3(0, 0.9, 1.26)), "plastique_noir", Color.WHITE, 0.01)
+	# La planche de bord, la casquette des compteurs, la colonne et le volant (à gauche).
+	g.boite(Vector3(larg - 0.12, 0.2, 0.3), xf * Transform3D(Basis.IDENTITY, Vector3(0, 0.79, -0.98)), "plastique_noir", Color.WHITE, 0.04)
+	var v := xf * Mains.volant()
+	g.boite(Vector3(0.38, 0.1, 0.16), xf * Transform3D(Basis(Vector3.RIGHT, -0.25), Vector3(Mains.VOLANT.x, 0.91, -0.9)), "plastique_noir", Color.WHITE, 0.03)
+	for x: float in [-0.08, 0.08]:
+		g.cylindre(xf * Vector3(Mains.VOLANT.x + x, 0.915, -0.83), xf * Vector3(Mains.VOLANT.x + x, 0.918, -0.817), 0.045, 10, "email", Color(0.75, 0.75, 0.7))
+	g.cylindre(v * Vector3(0, 0, -0.26), v * Vector3(0, 0, -0.01), 0.03, 7, "plastique_noir")
+	g.cylindre(v * Vector3(0, 0, -0.03), v * Vector3(0, 0, 0.012), 0.05, 8, "plastique_noir")
+	var jante := PackedVector3Array()
+	var rayons := PackedFloat32Array()
+	for k in 15:
+		var ang := TAU * float(k) / 14.0
+		jante.append(v * Vector3(cos(ang) * Mains.VOLANT_RAYON, sin(ang) * Mains.VOLANT_RAYON, 0.0))
+		rayons.append(0.015)
+	g.tube(jante, rayons, 6, "plastique_noir", Color.WHITE, false)
+	for ang: float in [0.0, PI, -PI / 2.0]:
+		g.boite(Vector3(Mains.VOLANT_RAYON, 0.03, 0.014), v * Transform3D(Basis(Vector3.BACK, ang), Vector3(cos(ang), sin(ang), 0.0) * Mains.VOLANT_RAYON * 0.5 + Vector3(0, 0, -0.008)), "plastique_noir", Color.WHITE, 0.004)
+	for s: float in [-1.0, 1.0]:
 		g.boite(Vector3(0.008, 0.56, 0.012), xf * Transform3D(Basis.IDENTITY, Vector3(s * (larg / 2.0 + 0.002), 0.6, 0.16)), "plastique_noir", Color.WHITE, 0.0)
 		g.boite(Vector3(0.008, 0.56, 0.012), xf * Transform3D(Basis.IDENTITY, Vector3(s * (larg / 2.0 + 0.002), 0.6, -0.95)), "plastique_noir", Color.WHITE, 0.0)
 		g.boite(Vector3(0.02, 0.03, 0.13), xf * Transform3D(Basis.IDENTITY, Vector3(s * (larg / 2.0 + 0.01), 0.8, -0.05)), "plastique_noir", Color.WHITE, 0.004)

@@ -241,7 +241,7 @@ func show_target(target: Dictionary, asleep: bool) -> void:
 				text = "[E] Fouiller le corps"
 			elif not a.is_empty() and a["mode"] != "dead":
 				if a["kind"] == "civil":
-					text = "[E] Parler"
+					text = "[E] Parler    [F] Tendre" if not (Grid.held(Net.inventory, "main").is_empty() and Grid.held(Net.inventory, "main2").is_empty()) else "[E] Parler    [F] Faire signe"
 				elif a["kind"] in ["chien", "chat"]:
 					text = "[E] Caresser, nourrir    [F] Reste / viens"
 	_prompt.text = text

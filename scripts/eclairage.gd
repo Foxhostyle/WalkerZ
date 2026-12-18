@@ -52,15 +52,19 @@ func _ready() -> void:
 
 
 ## À appeler quand l'heure, le courant, une fenêtre ou une ruine change.
-func regler(heure: float, courant: bool, etats: Dictionary, ruines: Dictionary) -> void:
+## "lueurs" : maisons où un survivant a de la lumière (bougie, lampe), courant ou pas.
+func regler(heure: float, courant: bool, etats: Dictionary, ruines: Dictionary, lueurs: Array = []) -> void:
 	var rue := Lights.street_on(heure, courant)
-	var cle := "%s|%d|%d|%d" % [rue, int(heure * 2.0), hash(etats), ruines.size()]
+	var cle := "%s|%d|%d|%d|%d" % [rue, int(heure * 2.0), hash(etats), ruines.size(), hash(lueurs)]
 	if cle == _etat:
 		return
 	_etat = cle
 	_lanternes.visible = rue
 	_halos.visible = rue
 	var allumees := Lights.lit_windows(heure, courant, etats, ruines)
+	for id in Lights.glow_windows(lueurs, heure, etats):
+		if not allumees.has(id):
+			allumees.append(id)
 	_vitres.visible = not allumees.is_empty()
 	_vitres.multimesh.instance_count = allumees.size()
 	_pieces = PackedVector3Array()
