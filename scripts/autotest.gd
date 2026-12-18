@@ -3387,7 +3387,11 @@ func _autonomie() -> void:
 		if float(e["eau"]) < 0.4 and not Garden.is_ripe(e) and not Garden.is_dead(e):
 			var jerrican := _item("jerrican_eau")
 			if jerrican.is_empty() or int(jerrican["etat"]["q"]) < 3:
-				_donner("jerrican_eau")      # on est retourné à la pompe
+				# On est retourné à la pompe : un jerrican plein se porte à deux mains, on pose
+				# d'abord le vide.
+				if not jerrican.is_empty():
+					server.drop_item(1, int(jerrican["uid"]))
+				_donner("jerrican_eau")
 			Net.request("use_placed", [pid])
 			Net.request("use_placed", [pid])
 			arrosages[0] += 2
@@ -3540,6 +3544,10 @@ func _autonomie() -> void:
 		if int(tr[4]) == Forest.K_SOUCHE and (souche == Vector3.INF or Vector2(float(tr[0]) - bois.x, float(tr[1]) - bois.z).length() < Vector2(souche.x - bois.x, souche.z - bois.z).length()):
 			souche = Vector3(float(tr[0]), 0.0, float(tr[1]))
 	_check("une souche dans le bois", souche != Vector3.INF)
+	for it: Dictionary in Net.inventory.duplicate():
+		if it["type"] == "jerrican_eau":
+			Net.request_drop(int(it["uid"]))     # la hache se tient à deux mains
+	await _wait(0.3)
 	_donner("hache")
 	_goto(souche + Vector3(1.1, 0.3, 0.0))
 	await _wait(0.6)
