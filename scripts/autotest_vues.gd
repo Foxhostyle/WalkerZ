@@ -7,6 +7,7 @@ extends RefCounted
 
 const Items := preload("res://scripts/items.gd")
 const Layout := preload("res://scripts/layout.gd")
+const Containers := preload("res://scripts/sim/containers.gd")
 
 var test: Node          # le scénario qui nous appelle (ses attentes, son fichier de capture)
 var _cam: Camera3D
@@ -31,6 +32,9 @@ func prise(de: Vector3, vers: Vector3, fov: float, nom: String) -> void:
 	_cam.fov = fov
 	_cam.look_at_from_position(de, vers)
 	_cam.make_current()
+	if DisplayServer.get_name() == "headless":
+		await test.get_tree().process_frame    # sans fenêtre, rien ne se dessine : on suit la scène sans image
+		return
 	for i in 8:
 		await RenderingServer.frame_post_draw
 		_cam.make_current()
@@ -398,6 +402,9 @@ func _draw() -> void:
 
 ## L'image de l'écran telle qu'elle est (par les yeux du joueur), sous ce nom.
 func _cliche(nom: String) -> void:
+	if DisplayServer.get_name() == "headless":
+		await test.get_tree().process_frame
+		return
 	for i in 6:
 		await RenderingServer.frame_post_draw
 	if str(test.screenshot) != "":
@@ -453,12 +460,22 @@ func vue_mains() -> void:
 	var moi: Node3D = test.get_tree().get_first_node_in_group("local_player")
 	_cacher_hud()
 	# Pistolet et fusil posés : sur la table de la cuisine et au sol, à côté d'une conserve.
-	for f: Dictionary in Layout.furniture(chez):
-		if str(f["type"]) == "table":
+	var meubles: Array = Layout.furniture(chez)
+	for i in meubles.size():
+		if str(meubles[i]["type"]) == "table":
+			# Sur la table, comme le jeu pose (Containers.rest_on) : ce qui ne tient pas dessus
+			# (le fusil, plus long que la table n'est large) reste au sol.
+			var f: Dictionary = Net.furniture_now(int(chez["id"]) * 100 + i)["f"]
 			var dessus: Vector3 = (f["pos"] as Vector3) + Vector3(0.0, float((f["size"] as Vector3).y) / 2.0, 0.0)
-			poser("pistolet", dessus + Vector3(-0.3, 0.0, 0.1))
-			poser("fusil", dessus + Vector3(0.25, 0.0, 0.0))
-			poser("conserve", dessus + Vector3(-0.05, 0.0, -0.2))
+			var poses := []
+			for v: Array in [["pistolet", Vector3(-0.3, 0.0, 0.1)], ["fusil", Vector3(0.25, 0.0, 0.0)], ["conserve", Vector3(-0.05, 0.0, -0.2)]]:
+				var taille: Vector3 = Items.TYPES[v[0]]["taille"]
+				var place := Containers.rest_on(f, dessus + v[1], taille, poses)
+				if place.has("refus"):
+					print("VUE %s : %s" % [v[0], place["refus"]])
+					continue
+				poses.append([taille, place["pos"]])
+				poser(v[0], (place["pos"] as Vector3) - Vector3(0.0, taille.y / 2.0, 0.0))
 			var sol := Vector3(dessus.x + 0.2, 0.0, dessus.z + dir * 1.3)
 			sol = Net.world.place_on_ground(sol, Vector3.ZERO, 0.0)     # le plancher de la maison est au-dessus de zéro
 			poser("pistolet", sol + Vector3(-0.35, 0.0, 0.0))
@@ -578,7 +595,7 @@ func vue_voiture() -> void:
 
 
 ## La nuit : une rue de ville sous ses lampadaires, l'intérieur de la maison à la lampe, un
-## coup de feu. À lancer avec --heure=22.
+## coup de feu. À lancer avec --heure=22 (l'intérieur est vu sans courant, la rue avec).
 func vue_nuit() -> void:
 	if Net.server == null:
 		return
@@ -598,6 +615,12 @@ func vue_nuit() -> void:
 		if it["type"] == "lampe":
 			Net.request_move(int(it["uid"]), "main2", 0, 0, false)
 	await _wait(0.6)
+	# Plus de courant (comme après le bombardement) et la lampe éteinte : le noir de la maison.
+	# La nuit tombée, le jeu allume la lampe de lui-même (Ambiance.lampe_voulue) : on l'éteint.
+	server.flags["courant"] = false
+	server._send_clock()
+	if Net.world.decor != null:
+		Net.world.decor._torche_voulue = false
 	test._goto(Vector3(c.x + 0.8, 0.2, c.z - dir * 0.2))
 	moi.rotation.y = (PI if dir < 0.0 else 0.0) + 0.9
 	moi._head.rotation.x = -0.12
@@ -632,24 +655,32 @@ func vue_nuit() -> void:
 	eclair.queue_free()
 	# Le tir d'un autre, vu de côté, à huit mètres.
 	var ami_pos := Layout.doorstep(chez, 4.0) + Vector3(5.0, 0.0, dir * 5.0)
-	_joueur(95, ami_pos, PI / 2.0, {"main": "fusil", "main2": "", "sac": "sac_rando", "lampe": false}, "Ami")
+	var ami := _joueur(95, ami_pos, PI / 2.0, {"main": "fusil", "main2": "", "sac": "sac_rando", "lampe": false}, "Ami")
 	_tenir_les_joueurs()
 	moi._weapon = ""
 	moi._show_hands("", "lampe", "")
 	await test._aim(ami_pos + Vector3(0.0, 1.3, 0.0))
 	await _wait(1.0)
+	# L'éclair sort du canon du fusil qu'il tient (tenu par la poignée, le canon vers le haut
+	# de l'objet : voir player.gd, set_look).
+	var bouche := ami_pos + Vector3(-0.6, 1.5, 0.0)
+	var fusil: Node3D = ami._porte.get("main")
+	if fusil != null:
+		bouche = fusil.global_transform * Vector3(0.0, 0.74, 0.0)
 	var e2 := OmniLight3D.new()
-	e2.position = ami_pos + Vector3(-0.6, 1.5, 0.0)
+	e2.position = bouche
 	e2.light_color = Color(1.0, 0.85, 0.5)
 	e2.light_energy = 6.0
 	e2.omni_range = 9.0
 	Net.world.add_child(e2)
-	Net.world.muzzle_flash(e2.position, 60.0)
+	Net.world.muzzle_flash(e2.position + Vector3(0.0, 0.22, 0.0), 60.0)    # muzzle_flash descend de 22 cm
 	await _cliche("tir-autre")
 	e2.queue_free()
 	if Net.world.decor != null:
 		Net.world.decor._torche_voulue = false
-	# Une rue de ville : lampadaires, fenêtres éclairées, voitures garées.
+	# Une rue de ville : lampadaires, fenêtres éclairées, voitures garées. Le courant revient.
+	server.flags["courant"] = true
+	server._send_clock()
 	for k: int in Layout.vehicles():
 		if str(Layout.vehicles()[k]["type"]) == "voiture":
 			var f: Dictionary = Layout.vehicles()[k]
@@ -678,6 +709,12 @@ func vue_personnages() -> void:
 	var moi: Node3D = test.get_tree().get_first_node_in_group("local_player")
 	_cacher_hud()
 	var pop = server.pop
+	# Les habitants du quartier s'en vont : de jour, les morts leur couraient après sur la route
+	# au lieu de venir à la porte (la scène était lancée sans --sans-habitants).
+	for id: int in pop.actors.keys():
+		var a: Dictionary = pop.actors[id]
+		if a["kind"] == "civil" and c.distance_to(a["pos"]) < 90.0:
+			pop.actors.erase(id)
 	# La foule devant la porte fermée : je suis dedans, rideaux tirés ; ils n'ont que le bruit.
 	server.set_door(Layout.PLAYER_HOME, false)
 	server.doors[Layout.PLAYER_HOME]["hp"] = 100000.0

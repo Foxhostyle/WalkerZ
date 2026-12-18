@@ -189,10 +189,21 @@ static func eclair_de_bouche() -> ArrayMesh:
 	if _formes.has("eclair"):
 		return _formes["eclair"]
 	var f := Forme.new()
-	f.s(Vector3.ZERO, Vector3(0.045, 0.045, 0.045), Color(1.0, 0.97, 0.8), "lueur", 6)
+	f.s(Vector3.ZERO, Vector3(0.04, 0.04, 0.04), Color(1.0, 0.95, 0.8), "lueur", 6)
+	f.s(Vector3.ZERO, Vector3(0.07, 0.07, 0.07), Color(0.55, 0.36, 0.12), "lueur", 6)   # le halo autour
 	for axe: Vector3 in [Vector3.RIGHT, Vector3.UP, Vector3.BACK]:
-		f.s(Vector3.ZERO, Vector3(0.022, 0.022, 0.022) + axe * 0.12, Color(1.0, 0.78, 0.3), "lueur", 5)
-	return _piece("eclair", f)
+		f.s(Vector3.ZERO, Vector3(0.018, 0.018, 0.018) + axe * 0.1, Color(0.9, 0.55, 0.18), "lueur", 5)
+	var mesh := _piece("eclair", f)
+	# Une lueur qui s'ajoute à ce qu'il y a derrière : du feu, pas une étoile de papier.
+	var feu := StandardMaterial3D.new()
+	feu.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	feu.vertex_color_use_as_albedo = true
+	feu.vertex_color_is_srgb = true
+	feu.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	feu.cull_mode = BaseMaterial3D.CULL_DISABLED
+	for i in mesh.get_surface_count():
+		mesh.surface_set_material(i, feu)
+	return mesh
 
 
 ## Une dent de verre restée dans le cadre d'une vitre brisée : un triangle d'un mètre de base

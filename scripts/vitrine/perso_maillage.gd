@@ -151,7 +151,7 @@ func _corps_survivant() -> void:
 	var veste := Color(0.2, 0.205, 0.155)
 	var pantalon := Color(0.125, 0.135, 0.16)
 	var cuir := Color(0.085, 0.07, 0.058)
-	var peau := Color(0.52, 0.39, 0.32)    # assez claire pour qu'on lise un visage sous la capuche, même par temps gris
+	var peau := Color(0.62, 0.47, 0.38)    # assez claire pour qu'on lise un visage sous la capuche, même par temps gris
 	var toile := Color(0.29, 0.25, 0.18)
 	_jambes(pantalon, pantalon.darkened(0.25), 1.12, 0.0)
 	_chaussure(0, cuir, false)
@@ -348,14 +348,15 @@ func _tete(peau: Color, dessus: Color, bas: Color) -> void:
 	# Crâne : un ovoïde, plus étroit au menton.
 	var centre := t + Vector3(0, 0.075 * s, -0.012)
 	var crane := []
-	var n := 8
+	var n := 12                           # assez d'anneaux pour qu'un visage s'y lise
+	var survivant := _type != "zombie"
 	for j in n + 1:
 		var a := PI * float(j) / n            # du menton au sommet
 		var y := -cos(a) * 0.12 * s
 		var r := sin(a)
 		var menton := 0.8 if a < PI * 0.45 else 1.0
-		var teinte := bas if a < PI * 0.3 else peau
-		if a > PI * 0.62:
+		var teinte := bas if a < PI * (0.2 if survivant else 0.3) else peau
+		if a > PI * (0.7 if survivant else 0.62):
 			teinte = dessus
 		crane.append(_anneau(centre + Vector3(0, y, 0.01 * (1.0 - r)), Vector3(0.079 * s * r * menton + 0.001, 0, 0), Vector3(0, 0, 0.097 * s * r + 0.001), {TETE: 1.0}, teinte))
 	_peau(crane, true, true)
@@ -365,6 +366,16 @@ func _tete(peau: Color, dessus: Color, bas: Color) -> void:
 		_tache(centre + Vector3(-0.034, 0.012, -0.088), 0.026, creux, 0.9, TETE)
 		_tache(centre + Vector3(0.034, 0.012, -0.088), 0.026, creux, 0.9, TETE)
 		_tache(centre + Vector3(0.006, -0.055, -0.08), 0.03, Color(0.1, 0.03, 0.03), 0.9, TETE)
+	else:
+		# Un visage qu'on lit sous la capuche : sourcils et bouche en ombres légères, deux yeux.
+		_tache(centre + Vector3(0.0, 0.038 * s, -0.09 * s), 0.04, peau.darkened(0.3), 0.55, TETE)
+		_tache(centre + Vector3(0.0, -0.05 * s, -0.085 * s), 0.022, peau.darkened(0.35), 0.6, TETE)
+		for cote: float in [-1.0, 1.0]:
+			var oeil := centre + Vector3(cote * 0.031 * s, 0.014 * s, -0.093 * s)
+			var yeux := []
+			yeux.append(_anneau(oeil + Vector3(0, 0, 0.006), Vector3(0.011 * s, 0, 0), Vector3(0, 0.0065 * s, 0), {TETE: 1.0}, Color(0.05, 0.045, 0.04), 1.0, Vector3.ZERO, 0.0))
+			yeux.append(_anneau(oeil + Vector3(0, 0, -0.004), Vector3(0.011 * s, 0, 0), Vector3(0, 0.0065 * s, 0), {TETE: 1.0}, Color(0.05, 0.045, 0.04), 1.0, Vector3.ZERO, 0.0))
+			_peau(yeux, true, true)
 
 
 func _capuche(couleur: Color) -> void:
@@ -372,8 +383,8 @@ func _capuche(couleur: Color) -> void:
 	var s: float = m["s"]
 	var cy := t.y + 0.07 * s
 	var sec := [
-		[-0.15, cy + 0.012, 0.098, 0.128, couleur.darkened(0.3)],
-		[-0.135, cy + 0.012, 0.106, 0.138, couleur],
+		[-0.13, cy + 0.016, 0.1, 0.13, couleur.darkened(0.2)],    # le bord, peu avancé : le visage reste au jour
+		[-0.118, cy + 0.014, 0.107, 0.139, couleur],
 		[-0.06, cy + 0.006, 0.112, 0.146, couleur],
 		[0.03, cy + 0.0, 0.112, 0.148, couleur],
 		[0.1, cy - 0.016, 0.094, 0.126, couleur],
