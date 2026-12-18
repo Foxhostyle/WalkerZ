@@ -34,6 +34,7 @@ Simulation d'épidémie de zombies en coopération (jusqu'à 6 joueurs), à la p
 | `scripts/sim/horde.gd`, `windows.gd` | Variétés de morts, coups, groupes et bruit ; fenêtres (places, états, passage) |
 | `scripts/sim/physique.gd`, `scripts/chute.gd` | Poids et poussée des meubles, porte calée, effort des morts, lancer (règles pures) ; chute articulée d'un corps (habillage) |
 | `scripts/sim/locks.gd`, `vehicles.gd`, `firearms.gd` | Serrures, clés et alarmes ; voitures (contact, essence, chocs) ; armes à feu (tir, précision, enrayement) |
+| `scripts/sim/survivors.gd`, `scripts/habitants.gd` | Survivants après la chute : réserves, sorties, foyers, tempérament, confiance, échanges (règles pures) ; leur vie chez l'hôte, étalée sur les images |
 | `scripts/sim/skills.gd`, `mood.gd` | Savoir-faire qui viennent en pratiquant, lecture des livres ; moral (panique, abattement, ennui) |
 | `scripts/sim/power.gd`, `garden.gd`, `provisions.gd`, `scripts/autonomie.gd`, `autonomie_view.gd` | Groupe électrogène par bâtiment, potager, pêche, collets, conserves, eau, bois ; leur état chez l'hôte et leur habillage |
 | `scripts/sim/lights.gd`, `scripts/eclairage.gd` | Lampadaires et fenêtres éclairées selon l'heure et le courant |
@@ -47,6 +48,7 @@ Simulation d'épidémie de zombies en coopération (jusqu'à 6 joueurs), à la p
 | `scripts/grid.gd`, `inventory_ui.gd`, `items.gd`, `hud.gd` | Inventaire à contenants (poches, sacs, deux mains), poids, établi, objets, affichage |
 | `scripts/decor.gd`, `decor_maison.gd` | Habillage du jeu, qualité automatique (F2 lumière, F3 qualité, F4 lampe) |
 | `scripts/vitrine/` | Décor, matières, personnages animés ; partagés par la vitrine et le jeu |
+| `scripts/decor_mains.gd` | Mains et avant-bras à la première personne |
 | `scripts/decor_objets.gd`, `decor_meubles.gd` | Forme de chaque objet (un maillage par type, mis en cache, cinq matières en tout) ; détails des meubles |
 | `scripts/autotest.gd` | Scénarios de test joués à la place du joueur |
 | `scripts/autotest_vues.gd`, `autotest_perf.gd` | Planches d'images (`--test=vue-objets`, `vue-equipements`, `vue-scenes`) ; mesures (`--test=perf`, lignes `PERF`) |
@@ -58,7 +60,7 @@ Simulation d'épidémie de zombies en coopération (jusqu'à 6 joueurs), à la p
 
 Les options du jeu se passent après `--` (liste en tête de `scripts/main.gd`) ; celles de la vitrine sont en tête de `scripts/vitrine/vitrine.gd`.
 
-**Tests** (tests unitaires puis quarante-deux étapes de scénarios, sans fenêtre, quarante minutes) :
+**Tests** (tests unitaires puis quarante-cinq étapes de scénarios, sans fenêtre, cinquante minutes) :
 
 - Windows : `powershell -ExecutionPolicy Bypass -File tests\lancer-tests.ps1`
 - Linux : `GODOT=/chemin/vers/godot tests/lancer-tests.sh` (ajouter `--tout` pour voir aussi les réussites)

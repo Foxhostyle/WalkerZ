@@ -1,6 +1,6 @@
 # Walker Z — la simulation d'épidémie
 
-*État du jeu au 17 décembre 2026. Ce document dit ce que le jeu simule, comment on y joue, ce qui a été vérifié et ce qui ne l'a pas été. La dernière partie contient les recettes : ne pas la lire si tu veux les découvrir en jouant.*
+*État du jeu au 18 décembre 2026. Ce document dit ce que le jeu simule, comment on y joue, ce qui a été vérifié et ce qui ne l'a pas été. La dernière partie contient les recettes : ne pas la lire si tu veux les découvrir en jouant.*
 
 | | |
 |---|---|
@@ -70,6 +70,8 @@ La vallée fait un peu plus de deux kilomètres de long et 240 mètres de large,
 - **Les livres se lisent.** Page à page, à la lumière, à l'arrêt, pas quand on souffre trop. Un livre ne montre que ce qu'on en a lu, et double ce qu'apprend la pratique du savoir-faire dont il parle.
 - **Le moral.** Panique devant les morts, dans le noir, à la vue du sang : la visée et les gestes tremblent, la vue se resserre, le souffle raccourcit. Abattement sous la pluie, avec des corps dans la maison, à voir mourir quelqu'un, à manger toujours la même chose froide ; ennui à rester enfermé. Ce qui réconforte : un feu, un repas chaud, la radio tant qu'elle émet, lire, la compagnie d'un joueur ou de son animal, un lit au sec ; l'alcool et le tabac aussi, avec leur note. On s'habitue aux morts avec le temps.
 - **Les habitants.** Chacun a une maison, un état de santé et un comportement. Ils ne prennent corps que près des joueurs ; le reste est calculé comme des données, pour que toute la vallée vive.
+- **Les survivants.** Après l'annonce, ceux qui se terrent vivent vraiment : ils mangent et boivent ce qu'il y a dans leurs meubles (la maison se vide), clouent leurs fenêtres puis leur porte avec les planches qu'ils ont, s'enferment, sortent chercher à manger chez les voisins et dans les commerces quand ils n'ont plus rien (ce qu'ils prennent manque là-bas), rejoignent des voisins quand ils restent seuls, partent après trop de sorties vides, meurent de faim, de maladie ou d'une morsure qu'ils cachent. Leur bruit et leur lumière les trahissent comme le joueur : une fenêtre éclairée la nuit se voit de la rue, et une maison de survivants peut tomber sans que personne n'y soit pour rien.
+- **Leur caractère.** Chacun naît serviable, méfiant, apeuré, hostile ou désespéré. Frapper à une porte fermée : on répond ou non. Entrer sans frapper, se servir sous leurs yeux, arriver couvert de sang ou une arme à la main : ils avertissent, s'en souviennent, fuient ou frappent. La confiance envers chaque joueur monte et baisse selon ses actes et ne se lit que dans le ton. Tendre un objet (F, l'objet en main) : ils prennent ce dont ils ont besoin, remercient, rendent quelque chose ou disent une chose vraie (où trouver une clé, une arme, un commerce pas encore pillé). Les mains vides, F fait signe : un habitant en confiance suit un moment, garde la maison, puis rentre. Qui a perdu un proche par la main d'un joueur le tient pour un ennemi. Un désespéré en deuil peut en finir.
 - **Les animaux.** Un chien ou un chat choisi à la création. Il a faim (croquettes, viande), il a peur des morts qu'il sent avant toi, il fait du bruit quand il a peur ou faim, et il part s'il n'est pas nourri.
 - **La mort d'un joueur.** Tout joueur qui meurt laisse un corps, de quoi qu'il soit mort. Ce qu'il tenait lui échappe des mains ; ses poches, ses vêtements et son sac plein restent sur lui, et le corps se fouille. Il ne se relève que si le mal des morts l'avait pris, ou si une morsure fraîche allait le lui donner.
 - **Le pied-de-biche.** Rare (quincaillerie, garage, caserne). Une arme lourde, qui arrache les clous plus de deux fois plus vite que le marteau et force la portière d'une voiture fermée à clé : plus long que briser la vitre, bien moins bruyant, sans verre.
@@ -117,6 +119,7 @@ Le jeu ne dit jamais quelle recette existe ni quel geste faire. Tout est faisabl
 | X | Échanger ce qu'on tient d'une main à l'autre |
 | F (suite) | Planche en main devant une porte fermée ou une fenêtre : la poser contre ; marteau en main : clouer ou arracher les clous (tenir) ; devant une table avec quelque chose en main : poser dessus |
 | F (portes, voitures) | Tourner le verrou ou la clé ; pied-de-biche en main, tenu : forcer. Devant une voiture : monter ; au volant : contact (tenu : insister) ; bidon en main, moteur coupé : faire le plein. E : descendre. Marche pour conduire, Espace pour freiner |
+| F (habitant) | Lui tendre ce qu'on tient ; les mains vides, lui faire signe de suivre, de garder la maison ou de rentrer |
 | G, H | Pousser, tirer le meuble qu'on regarde (tenir la touche) |
 | R | Lancer ce qu'on tient (la main droite d'abord) ; arme à feu en main : recharger ou dégager l'arme enrayée |
 | Tab | Poches, sacs, établi, onglets Savoir et Santé (glisser d'une poche à l'autre ou un soin sur une partie du corps, R : pivoter, clic droit : actions, dont « Lire », « Boire une rasade », « Fumer ») |
@@ -154,6 +157,8 @@ Mesures (scénario `--test=perf`, sans carte graphique) : avec soixante-dix mort
 
 Série entière du 17 décembre sur l'état final (174 681 vérifications unitaires, quarante-deux étapes) : passée sans échec, deux fois (une fois par l'agent d'optimisation, une fois après la dernière retouche). Entre les deux, une série a échoué sur l'étape du joueur qui rejoint et pose une boîte sur la table : la casserole, élargie pour son manche, gênait la visée du test, corrigé depuis. Trois avertissements « ObjectDB instances leaked at exit » restent à la fermeture, sans cause trouvée.
 
+**Survivants, mains, réglages (18 décembre).** Trois étapes de plus : « survivants » (manger ses réserves, clouer, sortir chercher, se regrouper, mourir de faim, la lumière qui attire un mort ; frapper, parler, tendre l'eau, la confiance, l'objet et l'information rendus, faire signe, voler, les coups, le deuil) et sa suite après relance de l'hôte, puis chez un joueur qui rejoint. Une plaie profonde non recousue, pansée proprement et au repos, cesse de suinter en un jour et demi ; courir ou frapper la rouvre. Un objet lourd à deux mains (groupe électrogène, jerrican plein) n'entre plus dans un sac. Les tomates redonnent des graines. Sous 33 °C le corps ne frissonne plus : mains gourdes et tête embrouillée. Les mains et les avant-bras tiennent ce qu'on porte à la première personne ; au volant on voit le volant, le tableau de bord et le capot, et les vitres laissent voir dehors (images `simulation/planche-mains.jpg`, `planche-voiture.jpg`). SERIE_18
+
 Avec écran, en rendu logiciel : des images fixes de la maison, des rues des quatre villes, d'intérieurs, de la forêt, de la rivière, de l'inventaire et de la fiche de personnage.
 
 ## Ce qui n'a pas été vérifié
@@ -173,6 +178,7 @@ Avec écran, en rendu logiciel : des images fixes de la maison, des rues des qua
 - **Du 17 décembre** : se laver, forcer une portière et fouiller le corps d'un joueur depuis un joueur qui a rejoint ; le dosage de la propreté sur une longue partie.
 - **Serrures, voitures, armes** : aucune image (voiture qui roule, joueur assis) ; les sons du tir, de l'alarme et du démarreur ; le ressenti de la conduite ; deux joueurs dans la même voiture, un joueur à pied fauché ; l'alarme déclenchée par une vitre brisée ; le verrouillage par les fuyards après l'annonce (règle testée, pas jouée).
 - **Du 17 décembre** : la fluidité réelle après optimisation (rien ne la mesure ici) ; l'ombre des lanternes qui s'efface au-delà de 35 à 45 m ; les petits objets qui ne sont plus dessinés de très loin ; les morts qui cognent une voiture, vus à l'écran ; la foule devant une porte, les corps au sol, le sac sur le dos et tout ce qui se voit de nuit n'ont pas été regardés pendant la revue des formes.
+- **Du 18 décembre** : aucune partie n'a encore été jouée avec les survivants : leur rythme (faim, sorties, confiance) est réglé au jugé. Les mains à la première personne en mouvement, la vue au volant en roulant.
 - **Le lanceur de tests Windows** (`tests\lancer-tests.ps1`) a été réécrit sans pouvoir être lancé.
 
 ## Défauts connus
@@ -189,8 +195,8 @@ Avec écran, en rendu logiciel : des images fixes de la maison, des rues des qua
 - Pour boire à la rivière il faut viser l'eau de près, donc regarder vers le bas depuis la berge.
 - Dans une ancienne sauvegarde, cinq poêles sont au milieu du passage et les fours sont vides. Se laver à l'eau contaminée du robinet est sans conséquence.
 - Une clé de maison ne dit pas quelle maison elle ouvre. L'ambulance ne se conduit pas. Les passagers sont vus debout et abaissés, pas assis ; ni portière qui s'ouvre ni roues qui tournent. Les balles ne brisent pas les vitres. Entre deux lieux, personne ne contourne une voiture garée. Les employés qui dorment dans un commerce repoussent la porte qu'on vient de forcer.
-- Aucune main ne tient l'objet à la première personne ; le conducteur ne tient pas le volant. Les éclats d'une vitre brisée prennent une teinte orangée vus de l'intérieur. Veste et blouson ne se distinguent que par la couleur. La boîte du pistolet et du fusil est encore debout alors qu'ils se posent à plat.
-- À décider : une plaie profonde non recousue tue avant de guérir ; un groupe électrogène entre dans un sac militaire ; les tomates ne redonnent pas de graines. Sous 33 °C le texte dit qu'on ne tremble plus alors que la main tremble au plus fort. De l'eau de rivière complétée au robinet devient de l'eau du robinet. La viande cuite par un cuisinier compte deux parts sans l'afficher.
+- Les animaux sont faits de blocs. Un fusil posé sur une table par la scène d'images dépassait du bord (à vérifier en jeu).
+- La viande cuite par un cuisinier compte deux parts. Les actions à un meuble proche (évier, lit) ne vérifient que la distance, pas la vue.
 - L'occlusion ambiante reste active en qualité basse ; les distances d'affichage de la forêt ne dépendent pas de la qualité ; le chargement avec fenêtre prend une vingtaine de secondes sur la machine du cloud.
 - Le corps d'un joueur qui ne se relève pas ne disparaît jamais. Le contenu d'un mort ordinaire fouillé disparaît quand il pourrit. Un avertissement « ObjectDB instances leaked at exit » apparaît parfois à la fermeture.
 - Les ruines sont des tas sommaires.

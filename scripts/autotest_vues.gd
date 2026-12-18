@@ -460,6 +460,7 @@ func vue_mains() -> void:
 			poser("fusil", dessus + Vector3(0.25, 0.0, 0.0))
 			poser("conserve", dessus + Vector3(-0.05, 0.0, -0.2))
 			var sol := Vector3(dessus.x + 0.2, 0.0, dessus.z + dir * 1.3)
+			sol = Net.world.place_on_ground(sol, Vector3.ZERO, 0.0)     # le plancher de la maison est au-dessus de zéro
 			poser("pistolet", sol + Vector3(-0.35, 0.0, 0.0))
 			poser("fusil", sol + Vector3(0.2, 0.0, 0.0))
 			poser("conserve", sol + Vector3(-0.1, 0.0, 0.25))
