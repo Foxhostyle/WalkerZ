@@ -556,6 +556,40 @@ func vue_modeles() -> void:
 	moi.remove_meta("mains_figees")
 
 
+## Le deuxième lot de modèles (19 décembre) : sacs au fond, boissons et bidons au milieu, outils
+## couchés devant ; puis de près.
+const MODELES_2 := [["sac_ecole", "sac_rando", "sac_militaire", "sac_sport"],
+	["eau", "bouteille", "soda", "alcool", "essence", "bidon", "jerrican", "jerrican_eau"],
+	["marteau", "pied_de_biche", "batte", "batte_cloutee"]]
+
+func vue_modeles_2() -> void:
+	if Net.server == null:
+		return
+	await _wait(8.0)
+	_cacher_hud()
+	var c := dalle(2.4, 1.4)
+	var z := -0.45
+	for rang: Array in MODELES_2:
+		var largeur := 0.0
+		for type: String in rang:
+			largeur += _large(type) + 0.1
+		var x := -largeur / 2.0
+		for type: String in rang:
+			poser(type, c + Vector3(x + _large(type) / 2.0, 0.0, z))
+			x += _large(type) + 0.1
+		z += 0.42 if z < -0.2 else 0.58
+	await _wait(1.5)
+	await prise(c + Vector3(0.0, 1.25, 1.55), c + Vector3(0.0, 0.0, -0.1), 50.0, "dalle")
+	await prise(c + Vector3(-0.45, 0.55, 0.45), c + Vector3(-0.45, 0.2, -0.45), 45.0, "sacs")
+	await prise(c + Vector3(0.25, 0.45, 0.4), c + Vector3(0.25, 0.08, -0.03), 45.0, "bidons")
+	await prise(c + Vector3(0.95, 0.55, 0.6), c + Vector3(0.0, 0.0, 0.55), 45.0, "outils")
+
+
+func _large(type: String) -> float:
+	var t: Vector3 = Items.TYPES[type]["taille"]
+	return t.x if not Items.TYPES[type].has("allonge") else maxf(t.x, 0.08)
+
+
 ## Une vraie voiture de ville : le conducteur par ses yeux (volant, tableau de bord, capot,
 ## passager), puis la voiture vue de dehors avec ses occupants.
 func vue_voiture() -> void:

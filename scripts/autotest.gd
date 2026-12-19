@@ -269,6 +269,8 @@ func _ready() -> void:
 			await _vues().vue_mains()
 		"vue-modeles":
 			await _vues().vue_modeles()
+		"vue-modeles-2":
+			await _vues().vue_modeles_2()
 		"vue-voiture":
 			await _vues().vue_voiture()
 		"vue-nuit":

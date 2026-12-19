@@ -186,7 +186,7 @@ Série entière du 17 décembre sur l'état final (174 681 vérifications unitai
 
 Avec écran, en rendu logiciel : des images fixes de la maison, des rues des quatre villes, d'intérieurs, de la forêt, de la rivière, de l'inventaire et de la fiche de personnage.
 
-**Modèles Blender, à l'essai (19 décembre).** Hache, couteau, lampe, pistolet, fusil et conserve sont modélisés avec Blender (`modeles/`) et remplacent leur dessin ; comparaison avant/après dans la même scène : `simulation/planche-modeles-1.jpg` (posés, de près) et `planche-modeles-2.jpg` (en main). Un test unitaire vérifie que chaque modèle se lit, garde les cinq matières, reste léger et tient la place de son dessin ; le scénario « objets » passe avec eux.
+**Modèles Blender, à l'essai (19 décembre).** Hache, couteau, lampe, pistolet, fusil et conserve sont modélisés avec Blender (`modeles/`) et remplacent leur dessin ; comparaison avant/après dans la même scène : `simulation/planche-modeles-1.jpg` (posés, de près) et `planche-modeles-2.jpg` (en main). Un test unitaire vérifie que chaque modèle se lit, garde les cinq matières, reste léger et tient la place de son dessin ; le scénario « objets » passe avec eux. Deuxième lot le même jour : bouteilles d'eau (pleine, vide), canette, alcool fort, marteau, pied-de-biche, battes (simple, cloutée), bidons (essence, vide), jerricans (carburant, eau) et les quatre sacs ; comparaison dans `simulation/planche-modeles-3.jpg`, aperçus Blender dans `simulation/apercu-*.png`. Tous passent les contrôles des skills Blender (faces superposées, pièces flottantes, export relu).
 
 ## Ce qui n'a pas été vérifié
 

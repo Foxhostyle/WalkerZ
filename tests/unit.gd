@@ -8280,7 +8280,9 @@ func test_modeles() -> bool:
 			var mat := m.surface_get_material(s)
 			ok(["mat", "lisse", "metal", "verre", "lueur"].any(func(n: String) -> bool: return mat == DecorObjets.matiere(n)), "%s : une des cinq matières" % fichier)
 			ok((m.surface_get_arrays(s)[Mesh.ARRAY_COLOR] as PackedColorArray).size() > 0, "%s : la couleur est dans les sommets" % fichier)
-		ok(tris <= 1500, "%s reste léger (%d triangles)" % [fichier, tris])
+		# Un sac, plus grand et plus rare qu'une conserve, a droit à un peu plus.
+		var plafond := 2200 if type.begins_with("sac_") else 1500
+		ok(tris <= plafond, "%s reste léger (%d triangles)" % [fichier, tris])
 		# Même place que le dessin qu'il remplace : à deux centimètres près, et la même base.
 		var f := DecorObjets.Forme.new()
 		DecorObjets._dessiner(f, type, Items.TYPES[type])
@@ -8289,5 +8291,5 @@ func test_modeles() -> bool:
 		ok(absf(b.position.y - a.position.y) < 0.01, "%s repose au même endroit" % fichier)
 		ok(absf(b.size.y - a.size.y) < 0.02 and absf(b.size.x - a.size.x) < 0.02, "%s a la taille de son dessin" % fichier)
 		ok(absf(b.get_center().x - a.get_center().x) < 0.01, "%s est centré comme son dessin" % fichier)
-	ok(vus >= 6, "les six premiers modèles sont là")
+	ok(vus >= 22, "les vingt-deux modèles sont là")
 	return true

@@ -186,8 +186,10 @@ def exporter(nom):
 	"""Applique les modificateurs, réunit les pièces et écrit modeles/<nom>.glb. Renvoie le nombre de triangles."""
 	if os.environ.get("ATELIER_BLEND"):
 		# Pour le contrôle pièce par pièce (skill blender-asset-qa) : la scène telle quelle, sans export.
-		bpy.ops.wm.save_as_mainfile(filepath=os.environ["ATELIER_BLEND"])
-		print("SCENE %s -> %s" % (nom, os.environ["ATELIER_BLEND"]))
+		# « {nom} » dans le chemin : un fichier par modèle, quand une source en fait plusieurs.
+		chemin = os.environ["ATELIER_BLEND"].replace("{nom}", nom)
+		bpy.ops.wm.save_as_mainfile(filepath=chemin)
+		print("SCENE %s -> %s" % (nom, chemin))
 		return 0
 	bpy.ops.object.select_all(action="DESELECT")
 	obs = [o for o in bpy.context.scene.objects if o.type == "MESH"]
@@ -244,3 +246,122 @@ def colorer(ob, test, couleur):
 		for li in poly.loop_indices:
 			if test(me.vertices[me.loops[li].vertex_index].co):
 				attr.data[li].color = (*c, 1.0)
+
+
+def courbe(points, pas=4):
+	"""Lisse une ligne brisée [(x, y, z), …] du jeu (Catmull-Rom) : « pas » points par segment."""
+	pts = [Vector(p) for p in points]
+	if len(pts) < 3:
+		return [tuple(p) for p in pts]
+	out = []
+	for i in range(len(pts) - 1):
+		p0 = pts[max(0, i - 1)]
+		p1 = pts[i]
+		p2 = pts[i + 1]
+		p3 = pts[min(len(pts) - 1, i + 2)]
+		for k in range(pas):
+			t = k / pas
+			t2 = t * t
+			t3 = t2 * t
+			q = 0.5 * ((2 * p1) + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 + (-p0 + 3 * p1 - 3 * p2 + p3) * t3)
+			out.append(tuple(q))
+	out.append(tuple(pts[-1]))
+	return out
+
+
+def ruban(points, largeur, epaisseur, couleur, matiere="mat", haut=(0, 0, 1), segments=4, lisse=None, bouts=True):
+	"""Une section balayée le long d'une ligne [(x, y, z), …] du jeu : sangle plate (4 côtés : largeur le long
+	de « tangente × haut », épaisseur le long de « haut ») ou fil rond (davantage de côtés)."""
+	bm = bmesh.new()
+	pts = [_g(p) for p in points]
+	h = _g(haut).normalized()
+	anneaux = []
+	for i, p in enumerate(pts):
+		t = (pts[min(i + 1, len(pts) - 1)] - pts[max(i - 1, 0)]).normalized()
+		n = h - t * h.dot(t)
+		if n.length < 1e-6:
+			n = t.orthogonal()
+		n.normalize()
+		b = t.cross(n).normalized()
+		if segments == 4:
+			coins = [(-1, -1), (1, -1), (1, 1), (-1, 1)]
+		else:
+			coins = [(math.cos(2 * math.pi * k / segments), math.sin(2 * math.pi * k / segments)) for k in range(segments)]
+		anneaux.append([bm.verts.new(p + b * (largeur / 2.0) * u + n * (epaisseur / 2.0) * v) for (u, v) in coins])
+	m = len(anneaux[0])
+	for k in range(len(anneaux) - 1):
+		for i in range(m):
+			j = (i + 1) % m
+			bm.faces.new((anneaux[k][i], anneaux[k][j], anneaux[k + 1][j], anneaux[k + 1][i]))
+	if bouts:
+		bm.faces.new(list(reversed(anneaux[0])))
+		bm.faces.new(anneaux[-1])
+	bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+	return _objet("ruban", bm, _srgb(couleur), matiere, lisse if lisse is not None else (30 if segments == 4 else 70))
+
+
+def fil(points, rayon, couleur, matiere="mat", segments=8, lisse=70):
+	"""Un fil rond (poignée, fermeture, barre tordue) le long d'une ligne du jeu."""
+	return ruban(points, 2 * rayon, 2 * rayon, couleur, matiere, segments=segments, lisse=lisse)
+
+
+def _coussin_point(taille, rayon, bombe, plis, q, decoupes):
+	"""Un point du cube [-1, 1]³ (x, y, z du jeu) porté sur le volume souple, relatif à son centre."""
+	h = (taille[0] / 2.0, taille[1] / 2.0, taille[2] / 2.0)
+	moitie = (decoupes + 1) / 2.0
+	rr = min(rayon, min(h) * 0.9)
+	p = []
+	for a in range(3):
+		j = round(abs(q[a]) * moitie)
+		# Plus de sommets près des arêtes, là où la toile s'arrondit.
+		if j == 0:
+			w = 0.0
+		elif j >= moitie:
+			w = h[a]
+		elif j >= moitie - 1:
+			w = h[a] - rr * 0.6
+		else:
+			w = (h[a] - rr) * j / (moitie - 1)
+		p.append(math.copysign(w, q[a]))
+	c = [max(-(h[a] - rr), min(h[a] - rr, p[a])) for a in range(3)]
+	d = Vector((p[0] - c[0], p[1] - c[1], p[2] - c[2]))
+	if d.length > 1e-9:
+		d = d.normalized() * rr
+		p = [c[a] + d[a] for a in range(3)]
+	# Les faces gonflées.
+	for cle, f in (bombe or {}).items():
+		a = "xyz".index(cle[1])
+		s = 1.0 if cle[0] == "+" else -1.0
+		if p[a] * s > 0.0:
+			o = [i for i in range(3) if i != a]
+			k = max(0.0, 1.0 - (p[o[0]] / h[o[0]]) ** 2) * max(0.0, 1.0 - (p[o[1]] / h[o[1]]) ** 2)
+			p[a] += s * f * k
+	if plis > 0.0:
+		n = math.sin(p[0] * 41.0 + 0.7) * math.sin(p[1] * 37.0 + 1.9) + 0.6 * math.sin(p[2] * 53.0 + p[1] * 23.0)
+		l = math.sqrt(p[0] ** 2 + p[1] ** 2 + p[2] ** 2) or 1.0
+		p = [p[a] + plis * n * p[a] / l for a in range(3)]
+	return p
+
+
+def sur_coussin(taille, centre, q, rayon=0.03, bombe=None, plis=0.0, decoupes=5):
+	"""Le point du volume souple qui correspond au point « q » du cube [-1, 1]³ (un sommet si chaque
+	valeur est un multiple de 2 / (decoupes + 1)) : pour y poser une fermeture, une sangle."""
+	p = _coussin_point(taille, rayon, bombe, plis, q, decoupes)
+	return (centre[0] + p[0], centre[1] + p[1], centre[2] + p[2])
+
+
+def coussin(taille, centre, couleur, matiere="mat", rayon=0.03, bombe=None, plis=0.0, rot=(0, 0, 0), lisse=70, decoupes=5):
+	"""Un volume souple (sac, toile rembourrée) : boîte de « taille » aux arêtes arrondies de « rayon ».
+	« bombe » : {"+z": 0.02, …} gonfle le milieu d'une face (x, y, z du jeu) ; « plis » : froissé de la toile.
+	« decoupes » (impair) : finesse, 3 pour une petite poche, 5 pour le corps d'un sac."""
+	bm = bmesh.new()
+	bmesh.ops.create_cube(bm, size=2.0)
+	bmesh.ops.subdivide_edges(bm, edges=bm.edges[:], cuts=decoupes, use_grid_fill=True)
+	for v in bm.verts:
+		q = (v.co.x, v.co.z, -v.co.y)
+		v.co = _g(_coussin_point(taille, rayon, bombe, plis, q, decoupes))
+	bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-6)
+	bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+	ob = _objet("coussin", bm, _srgb(couleur), matiere, lisse)
+	_place(ob, centre, rot)
+	return ob
