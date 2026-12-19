@@ -67,6 +67,7 @@ var _swing: Tween
 var _stride := 0.0
 var _limp := 0.0              # phase du pas, quand on boite
 var _shake := 0.0
+const MASQUE_COLLISION := 1 | 8 | 32
 var _gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity")
 
 
@@ -87,7 +88,7 @@ func _ready() -> void:
 	if is_local:
 		add_to_group("local_player")
 		collision_layer = 4     # couche "joueurs"
-		collision_mask = 1 | 8 | 32  # bloqué par le décor, les zombies, les habitants et les vitres
+		collision_mask = MASQUE_COLLISION  # bloqué par le décor, les zombies, les habitants et les vitres
 		_camera = Camera3D.new()
 		_camera.far = 1200.0
 		_head.add_child(_camera)
@@ -635,48 +636,56 @@ func _physics_process(delta: float) -> void:
 		_seated(delta, siege)
 		return
 	_seat_key = -1
-	if not is_on_floor():
-		velocity.y -= _gravity * delta
 	var effets: Dictionary = Net.status.get("effets", {})
-	var dir := Vector3.ZERO
-	var speed := WALK_SPEED
-	var sprinting := false
-	var libre := not _dead and not _asleep()
-	if libre:
-		if is_on_floor() and Input.is_action_just_pressed("sauter") and stamina > 8.0:
-			# Chargé, on saute moins haut et ça coûte plus de souffle.
-			var charge := float(effets.get("charge", 0.0))
-			velocity.y = JUMP_SPEED * (1.0 - 0.3 * minf(charge, 1.0))
-			stamina -= 6.0 * (1.0 + charge)
-		var input := Input.get_vector("gauche", "droite", "avancer", "reculer")
-		dir = (transform.basis * Vector3(input.x, 0, input.y)).normalized()
-		_crouch = Input.is_action_pressed("accroupi")
-		if _crouch:
-			speed = CROUCH_SPEED
-		elif Input.is_action_pressed("courir") and not _winded and dir != Vector3.ZERO and float(effets.get("course", 1.0)) > 0.05:
-			# Une jambe blessée ne court plus qu'à moitié, ou plus du tout.
-			speed = lerpf(WALK_SPEED, SPRINT_SPEED, float(effets.get("course", 1.0)))
-			sprinting = true
+	var tape: bool = hud != null and hud.console_open()    # on écrit dans la console du mode test
+	var libre: bool = not _dead and not _asleep() and not tape
+	var vol := not _dead and not _asleep() and _cheat("vol")
+	if vol != _vol:
+		_vol = vol
+		collision_mask = 0 if vol else MASQUE_COLLISION    # en vol, on passe à travers tout
+	if vol:
+		_fly(tape)
 	else:
-		_crouch = false
-	speed *= float(effets.get("vitesse", 1.0)) * Forest.wade(global_position)   # dans la rivière, on patauge
-	# Le souffle : courir l'épuise, d'autant plus vite que le corps va mal.
-	var endurance := maxf(0.2, float(effets.get("endurance", 1.0)))
-	if sprinting:
-		stamina = maxf(0.0, stamina - STAMINA_DRAIN / endurance * delta)
-		if stamina <= 0.0:
-			_winded = true
-	else:
-		stamina = minf(100.0, stamina + STAMINA_GAIN * endurance * delta)
-		if stamina > 30.0:
-			_winded = false
-	velocity.x = dir.x * speed
-	velocity.z = dir.z * speed
-	move_and_slide()
+		if not is_on_floor():
+			velocity.y -= _gravity * delta
+		var dir := Vector3.ZERO
+		var speed := WALK_SPEED
+		var sprinting := false
+		if libre:
+			if is_on_floor() and Input.is_action_just_pressed("sauter") and stamina > 8.0:
+				# Chargé, on saute moins haut et ça coûte plus de souffle.
+				var charge := float(effets.get("charge", 0.0))
+				velocity.y = JUMP_SPEED * (1.0 - 0.3 * minf(charge, 1.0))
+				stamina -= 6.0 * (1.0 + charge)
+			var input := Input.get_vector("gauche", "droite", "avancer", "reculer")
+			dir = (transform.basis * Vector3(input.x, 0, input.y)).normalized()
+			_crouch = Input.is_action_pressed("accroupi")
+			if _crouch:
+				speed = CROUCH_SPEED
+			elif Input.is_action_pressed("courir") and not _winded and dir != Vector3.ZERO and float(effets.get("course", 1.0)) > 0.05:
+				# Une jambe blessée ne court plus qu'à moitié, ou plus du tout.
+				speed = lerpf(WALK_SPEED, SPRINT_SPEED, float(effets.get("course", 1.0)))
+				sprinting = true
+		else:
+			_crouch = false
+		speed *= float(effets.get("vitesse", 1.0)) * Forest.wade(global_position)   # dans la rivière, on patauge
+		# Le souffle : courir l'épuise, d'autant plus vite que le corps va mal.
+		var endurance := maxf(0.2, float(effets.get("endurance", 1.0)))
+		if sprinting:
+			stamina = maxf(0.0, stamina - STAMINA_DRAIN / endurance * delta)
+			if stamina <= 0.0:
+				_winded = true
+		else:
+			stamina = minf(100.0, stamina + STAMINA_GAIN * endurance * delta)
+			if stamina > 30.0:
+				_winded = false
+		velocity.x = dir.x * speed
+		velocity.z = dir.z * speed
+		move_and_slide()
 
 	var flat_speed := Vector2(velocity.x, velocity.z).length()
 	Net.send_state(global_position, rotation.y, _head.rotation.x, flat_speed, _crouch)
-	_view(delta, effets, flat_speed)
+	_view(delta, effets, 0.0 if vol else flat_speed)
 
 	var target := {}
 	if libre and not _ui_open():
@@ -715,6 +724,28 @@ func _physics_process(delta: float) -> void:
 	# Lancer ce qu'on tient, là où l'on regarde.
 	if libre and not _ui_open() and Input.is_action_just_pressed("lancer"):
 		throw_held()
+
+
+## Le mode test (triches.gd) : l'hôte dit ce qui est ouvert pour ce joueur.
+func _cheat(quoi: String) -> bool:
+	return bool(Net.flags.get("triche", false)) and bool(Net.status.get("triche", {}).get(quoi, false))
+
+
+const VOL_VITESSE := 8.0
+var _vol := false
+
+## Voler : on va où l'on regarde ; espace monte, Ctrl descend, Maj va quatre fois plus vite.
+func _fly(tape: bool) -> void:
+	_crouch = false
+	if tape:
+		velocity = Vector3.ZERO
+		return
+	var input := Input.get_vector("gauche", "droite", "avancer", "reculer")
+	var dir := _head.global_transform.basis * Vector3(input.x, 0, input.y)
+	var monte := (1.0 if Input.is_action_pressed("sauter") else 0.0) - (1.0 if Input.is_action_pressed("accroupi") else 0.0)
+	var vitesse := VOL_VITESSE * (4.0 if Input.is_action_pressed("courir") else 1.0)
+	velocity = (dir.normalized() + Vector3.UP * monte).limit_length(1.0) * vitesse
+	move_and_slide()
 
 
 ## La lumière tenue en main : il faut une pile qui marche, et l'hôte sait si elle est allumée.

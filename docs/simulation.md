@@ -126,6 +126,29 @@ Le jeu ne dit jamais quelle recette existe ni quel geste faire. Tout est faisabl
 | F4 | Lampe (il faut l'avoir en main, avec une pile) |
 | F2, F3 | Lumière forcée, qualité d'image |
 
+## Le mode test
+
+Pour essayer le jeu vite, pas pour jouer. Il s'ouvre seulement si celui qui héberge le demande : `Tester.bat`, la case « Mode test » du menu, ou l'option `--triche`. Il vaut pour ce lancement seulement : une partie relancée normalement n'en garde rien, même sauvegardée. Comme toujours, c'est l'hôte qui décide : un joueur qui rejoint peut taper des commandes, mais elles ne font rien si l'hôte n'est pas en mode test.
+
+Dans la partie, **²** (la touche au-dessus de Tab) ou **F1** ouvre la console ; Entrée envoie la ligne, Échap ferme, les flèches rappellent les lignes déjà tapées. Pendant qu'on tape, le personnage ne bouge plus.
+
+| Commande | Effet |
+|---|---|
+| `aide` | La liste des commandes |
+| `donne OBJET [NOMBRE]` | Met des objets sur soi (dans les poches, sinon aux pieds) : `donne hache`, `donne conserve 5`, `donne sac de sport`. Le nom du jeu ou son type, sans accents ni majuscules ; si le mot en désigne plusieurs, la console les cite |
+| `objets [MOT]` | Les types d'objets qui contiennent ce mot (tous, sans mot) |
+| `fais ENTITE [NOMBRE]` | Fait apparaître devant soi : `mort`, `vif`, `rampant`, `inconnu` (un mort tiré au sort), `habitant`, `chien`, `chat` (l'animal devient le sien). Trente au plus |
+| `vol` | Voler à travers tout : on va où l'on regarde, espace monte, Ctrl descend, Maj va quatre fois plus vite. Encore une fois pour retomber |
+| `invisible` | Les morts et les survivants ne voient ni n'entendent plus le joueur ; ceux qui le poursuivaient l'oublient |
+| `invincible` | Plus rien ne blesse ni ne tue (morsures, coups, chutes, faim). La faim et la soif baissent quand même |
+| `soigne` | Repu, désaltéré, reposé, sans plaie ni infection |
+| `heure H` | Avance le temps jusqu'à H heures (bulletins de radio et phases passent comme d'habitude) |
+| `temps FACTEUR` | Le temps passe plus vite (1 pour revenir) |
+| `va LIEU` | `tilleuls`, `station`, `bremont`, `sarcy`, `aurele`, `valdor` : au milieu de la route du lieu |
+| `tue [MÈTRES]` | Les morts autour tombent (30 m sans rien dire) |
+
+Les commandes ont aussi des noms anglais courants (`give`, `spawn`, `fly`, `god`, `tp`, `kill`, `help`).
+
 ## Ce qui a été vérifié, et comment
 
 Sans écran, sur la machine du cloud :

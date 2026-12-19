@@ -204,6 +204,9 @@ demarrer_hote --host --name=Hote --save=user://test_survivants.sav --sans-habita
 jouer --join=127.0.0.1 --name=Ami --test=survivants-suite
 arreter_hote
 
+echo "=== 46. Le mode test : donner, faire apparaître, invisible, invincible, tuer, voler, aller ailleurs, l'heure, se soigner ; refusé hors du mode test ==="
+seul triches --sans-habitants --triche
+
 rm -f "${XDG_DATA_HOME:-$HOME/.local/share}/godot/app_userdata/Walker Z"/test*.sav
 rm -rf "$tmp"
 echo "=== Total des échecs : $total ==="

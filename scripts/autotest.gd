@@ -253,6 +253,8 @@ func _ready() -> void:
 			await _survivants()
 		"survivants-suite":
 			await _survivants_suite()
+		"triches":
+			await _triches()
 		"vue-chute":
 			await _vue_chute()
 		"vue-barrage":
@@ -7363,3 +7365,125 @@ func _survivants_suite() -> void:
 		await _wait(0.4)
 		Net.server.save()
 
+
+
+# --- Le mode test (triches.gd) : chaque commande de la console, pour de vrai ---
+
+func _triches() -> void:
+	if not _host_only():
+		return
+	var server: Node = Net.server
+	var moi := Net.my_id()
+	var pdata: Dictionary = server._data_of(moi)
+	_check("lance avec --triche : le mode test est ouvert", bool(server.flags.get("triche", false)) and bool(Net.flags.get("triche", false)))
+	server.time = Clock.START + 2.0 * Clock.HOUR    # en plein jour, pour que les morts voient
+	_goto(Vector3(260.0, 0.2, 2.0))
+	await _wait(0.5)
+	# Hors du mode test, la console ne fait rien.
+	server.flags["triche"] = false
+	var haches := _count("hache")
+	Net.request("triche", ["donne hache"])
+	await _wait(0.2)
+	_check("hors du mode test, rien n'est donne", _count("hache") == haches)
+	server.flags["triche"] = true
+	Net.request("triche", ["aide"])
+	Net.request("triche", ["n'importe quoi"])
+	# Les objets.
+	Net.request("triche", ["donne hache"])
+	Net.request("triche", ["donne conserve 3"])
+	await _wait(0.3)
+	_check("donne hache", _count("hache") == haches + 1)
+	_check("donne conserve 3", _count("conserve") >= 3)
+	var avant := (pdata["items"] as Array).size()
+	Net.request("triche", ["donne boite"])
+	await _wait(0.2)
+	_check("un nom qui en designe plusieurs : rien n'est donne", (pdata["items"] as Array).size() == avant)
+	Net.request("triche", ["donne Sac de sport"])
+	await _wait(0.2)
+	_check("par son nom en clair, avec des espaces", _count("sac_sport") + _count("sac_de_sport") >= 1 or (pdata["items"] as Array).size() == avant + 1)
+	# Faire apparaître.
+	var morts: int = server.pop.of_kind("zombie").size()
+	Net.request("triche", ["fais mort 3"])
+	Net.request("triche", ["fais chien"])
+	Net.request("triche", ["fais habitant"])
+	await _wait(0.5)
+	_check("fais mort 3 : trois morts de plus", server.pop.of_kind("zombie").size() == morts + 3)
+	_check("fais chien", not server.pop.of_kind("chien").is_empty())
+	_check("fais habitant : il a une maison", not server.pop.of_kind("civil").is_empty() and int(server.pop.of_kind("civil")[-1]["home"]) >= 0)
+	var ici: Vector3 = Net.states[moi]["pos"]
+	var proche := true
+	for z: Dictionary in server.pop.of_kind("zombie"):
+		proche = proche and Vector2(z["pos"].x - ici.x, z["pos"].z - ici.z).length() < 12.0
+	_check("ils apparaissent devant soi", proche)
+	# Invisible : un mort, à un pas et demi, ne le prend pas pour cible.
+	Net.request("triche", ["invisible"])
+	var voisin: Dictionary = server.pop.of_kind("zombie")[0]
+	var pres: Vector3 = _me().global_position + Vector3(1.5, 0, 0)
+	for i in 30:
+		_tenir(int(voisin["id"]), pres)
+		await _wait(0.1)
+	_check("le mort a un corps, tout pres", Net.world.actor_node(int(voisin["id"])) != null)
+	var cible := false
+	for z in Net.world.actor_nodes("zombie"):
+		cible = cible or z.get("_target") == moi
+	_check("invisible : aucun mort ne le poursuit", not cible and server.cheat(moi, "invisible"))
+	_check("invisible : il ne fait aucun bruit", server.move_noise(moi) == 0.0)
+	Net.request("triche", ["invisible"])
+	# Invincible : les morts le voient et frappent, rien n'y fait.
+	Net.request("triche", ["invincible"])
+	for i in 30:
+		_tenir(int(voisin["id"]), pres)
+		await _wait(0.1)
+	cible = false
+	for z in Net.world.actor_nodes("zombie"):
+		cible = cible or z.get("_target") == moi
+	_check("visible de nouveau : les morts viennent", cible)
+	server.damage_player(moi, 500.0, "zombie")
+	server.zombie_hits(moi, 80.0)
+	await _wait(0.2)
+	_check("invincible : ni blesse ni mort", float(pdata["hp"]) == float(server.MAX_HP) and not Net.players[moi]["dead"])
+	Net.request("triche", ["invincible"])
+	# Tuer ce qui est autour.
+	Net.request("triche", ["tue"])
+	await _wait(0.3)
+	var debout := 0
+	for z: Dictionary in server.pop.of_kind("zombie"):
+		if z["mode"] != "dead" and Vector2(z["pos"].x - ici.x, z["pos"].z - ici.z).length() < 30.0:
+			debout += 1
+	_check("tue : plus aucun mort debout autour", debout == 0)
+	# Voler : on reste en l'air et on passe à travers tout.
+	Net.request("triche", ["vol"])
+	await _wait(0.3)
+	_me().global_position.y = 12.0
+	await _wait(1.0)
+	_check("vol : on reste en l'air", _me().global_position.y > 11.5 and _me().collision_mask == 0)
+	Net.request("triche", ["vol"])
+	await _wait(2.5)
+	_check("fin du vol : on retombe, les murs arretent de nouveau", _me().global_position.y < 1.0 and _me().collision_mask != 0)
+	# Aller ailleurs, changer l'heure, la vitesse du temps, se soigner.
+	Net.request("triche", ["va sarcy"])
+	await _wait(1.0)
+	_check("va sarcy", absf(_me().global_position.x - -1040.0) < 5.0 and absf((Net.states[moi]["pos"] as Vector3).x - -1040.0) < 5.0)
+	Net.request("triche", ["heure 22"])
+	await _wait(0.3)
+	_check("heure 22", absf(Clock.hour(server.time) - 22.0) < 0.2 and absf(Clock.hour(Net.time) - 22.0) < 0.3)
+	Net.request("triche", ["temps 5"])
+	_check("temps 5", server.time_factor == 5.0)
+	Net.request("triche", ["temps 1"])
+	pdata["corps"]["faim"] = 10.0
+	pdata["corps"]["plaies"] = [{"genre": "coupure"}]
+	Net.request("triche", ["soigne"])
+	await _wait(0.3)
+	_check("soigne : repu et sans plaie", float(pdata["corps"]["faim"]) == 100.0 and (pdata["corps"]["plaies"] as Array).is_empty())
+	_check("la fiche dit au joueur ce qui est ouvert", Net.status.get("triche", {}).has("vol"))
+	# La console elle-même : ouverte, elle envoie la ligne ; le joueur ne bouge plus.
+	var console: Control = _me().hud.console
+	var pommes := _count("pomme")
+	console._ouvre()
+	_check("la console s'ouvre, le joueur attend", _me().hud.console_open())
+	console._envoie("donne pomme 2")
+	await _wait(0.3)
+	_check("une ligne tapee dans la console arrive a l'hote", _count("pomme") == pommes + 2)
+	_check("la reponse s'affiche dans la console", (console._journal as Label).text.contains("Pomme"))
+	console._ferme()
+	_check("la console se ferme", not _me().hud.console_open())

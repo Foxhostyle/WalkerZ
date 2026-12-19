@@ -27,6 +27,7 @@ const Locks := preload("res://scripts/sim/locks.gd")
 const Vehicles := preload("res://scripts/sim/vehicles.gd")
 const Firearms := preload("res://scripts/sim/firearms.gd")
 const Provisions := preload("res://scripts/sim/provisions.gd")
+const Triches := preload("res://scripts/triches.gd")
 
 const SAVE_VERSION := 5
 const PICKUP_RANGE := 4.0
@@ -205,6 +206,7 @@ func _apply_options() -> void:
 	if Net.options.has("sans-habitants"):
 		pop.actors = {}
 	phase = Timeline.phase_at(time, normal_hours)
+	flags["triche"] = Net.options.has("triche")
 
 
 ## Charge la sauvegarde. Renvoie faux s'il n'y en a pas (ou si elle est illisible).
@@ -265,6 +267,7 @@ func load_world() -> bool:
 		players[pname].erase("lit")
 	if Net.options.has("temps"):
 		time_factor = float(Net.options["temps"])
+	flags["triche"] = Net.options.has("triche")    # le mode test vaut pour ce lancement, pas pour la sauvegarde
 	return true
 
 
@@ -716,6 +719,7 @@ func _send_status(peer: int) -> void:
 		"precis": _precise(pdata), "isolation": _insulation(pdata),
 		"proches": _patients_near(peer),
 		"savoir": _skills(pdata), "lit": str(pdata.get("lit", "")),
+		"triche": pdata.get("triche", {}) if bool(flags.get("triche", false)) else {},
 	})
 
 
@@ -759,7 +763,7 @@ func _update_bodies(dt: float) -> void:
 		var ctx := _body_context(peer, pdata)
 		Hygiene.tick(pdata["corps"], pdata["items"], dt, float(ctx["effort"]), Body.bleeding(pdata["corps"]))   # la sueur, le sang qu'on perd
 		var r: Dictionary = Body.update(pdata["corps"], float(pdata["hp"]), dt, ctx)
-		pdata["hp"] = r["hp"]
+		pdata["hp"] = r["hp"] if not cheat(peer, "invincible") else float(MAX_HP)
 		for ev: String in r["events"]:
 			_body_event(peer, pdata, ev)
 		_mind(peer, pdata, dt)
@@ -1913,7 +1917,7 @@ func noise(pos: Vector3, rayon: float) -> void:
 
 ## Distance à laquelle on entend un joueur se déplacer, selon son allure et ses traits.
 func move_noise(peer: int) -> float:
-	if not Net.states.has(peer):
+	if not Net.states.has(peer) or cheat(peer, "invisible"):
 		return 0.0
 	var state: Dictionary = Net.states[peer]
 	var speed: float = state["speed"]
@@ -2076,7 +2080,7 @@ func zombie_hits(target: int, damage: float, part := "") -> void:
 		pop.hurt_civil(-target - 1, damage)
 		return
 	var pdata := _alive(target)
-	if pdata.is_empty():
+	if pdata.is_empty() or cheat(target, "invincible"):
 		return
 	if _seats.has(target) and autos.has(int(_seats[target])):
 		# Assis dans une voiture : le coup porte d'abord sur les vitres (Vehicles.assault).
@@ -2119,7 +2123,7 @@ func zombie_hits(target: int, damage: float, part := "") -> void:
 ## Dégâts venus d'ailleurs (bombe, feu, coupure). "cause" sert à dire de quoi on est mort.
 func damage_player(peer: int, amount: float, cause := "zombie") -> void:
 	var pdata := _alive(peer)
-	if pdata.is_empty():
+	if pdata.is_empty() or cheat(peer, "invincible"):
 		return
 	pdata["hp"] = maxf(0.0, float(pdata["hp"]) - amount)
 	pdata["corps"]["cause"] = cause
@@ -2139,6 +2143,11 @@ func damage_player(peer: int, amount: float, cause := "zombie") -> void:
 ## échappe des mains ; le reste (poches, vêtements, sac plein) reste sur lui (Containers.strip).
 ## Il ne se relèvera que si le mal des morts l'avait pris (Body.turns).
 func _kill(peer: int, pdata: Dictionary) -> void:
+	if cheat(peer, "invincible"):
+		pdata["hp"] = float(MAX_HP)
+		pdata["corps"]["cause"] = ""
+		_changed(peer, pdata)
+		return
 	pdata["hp"] = 0.0
 	pdata["dort"] = false
 	close_store(peer)
@@ -4453,3 +4462,161 @@ func reload(peer: int) -> void:
 			noise(Net.states[peer]["pos"], 3.0)
 			Net.broadcast_world_event("clic", (Net.states[peer]["pos"] as Vector3) + Vector3(0, 1.4, 0), {})
 	_changed(peer, pdata)
+
+
+# --- Le mode test (triches.gd) ---
+
+## Vrai si ce joueur a ouvert cette triche ("vol", "invisible", "invincible"), et seulement si
+## la partie a été lancée en mode test.
+func cheat(peer: int, quoi: String) -> bool:
+	if not bool(flags.get("triche", false)) or not Net.players.has(peer):
+		return false
+	return bool(player_data(Net.players[peer]["name"]).get("triche", {}).get(quoi, false))
+
+
+## Une ligne tapée dans la console du mode test. Refusée hors du mode test.
+func triche(peer: int, ligne: String) -> void:
+	if not bool(flags.get("triche", false)):
+		Net.notify(peer, "Le mode test n'est pas ouvert : lance la partie avec Tester.bat.")
+		return
+	var pdata := _data_of(peer)
+	if pdata.is_empty():
+		return
+	if not pdata.has("triche"):
+		pdata["triche"] = {}
+	var c := Triches.parse(ligne)
+	var mots: Array = c["mots"]
+	match c["cmd"]:
+		"aide":
+			Net.notify(peer, Triches.help())
+		"donne":
+			_triche_donne(peer, pdata, mots)
+		"objets":
+			var trouves := Triches.find_items(" ".join(PackedStringArray(mots))) if not mots.is_empty() else Items.TYPES.keys()
+			Net.notify(peer, "%d objet(s) : %s" % [trouves.size(), ", ".join(PackedStringArray(trouves.slice(0, 60)))])
+		"fais":
+			_triche_fais(peer, pdata, mots)
+		"vol", "invisible", "invincible":
+			var t: Dictionary = pdata["triche"]
+			t[c["cmd"]] = not bool(t.get(c["cmd"], false))
+			Net.notify(peer, "%s : %s" % [c["cmd"].capitalize(), "oui" if t[c["cmd"]] else "non"])
+			if c["cmd"] == "invisible" and t["invisible"]:
+				_triche_oublie(peer)
+		"soigne":
+			var corps := Body.new_body()
+			corps["faim"] = 100.0
+			corps["soif"] = 100.0
+			corps["fatigue"] = 0.0
+			pdata["corps"] = corps
+			pdata["dort"] = false
+			if float(pdata["hp"]) > 0.0:
+				pdata["hp"] = float(MAX_HP)
+			Net.notify(peer, "Soigné.")
+		"heure":
+			if mots.is_empty() or not str(mots[0]).is_valid_float():
+				Net.notify(peer, Triches.COMMANDES["heure"])
+				return
+			time += Triches.until_hour(time, clampf(float(mots[0]), 0.0, 24.0))
+			_send_clock()
+			Net.notify(peer, Clock.text(time))
+		"temps":
+			if mots.is_empty() or not str(mots[0]).is_valid_float():
+				Net.notify(peer, Triches.COMMANDES["temps"])
+				return
+			time_factor = clampf(float(mots[0]), 0.1, 200.0)
+			_send_clock()
+			Net.notify(peer, "Le temps passe %s fois plus vite." % str(time_factor))
+		"va":
+			var zone := Triches.place(" ".join(PackedStringArray(mots)))
+			if zone == "":
+				Net.notify(peer, Triches.COMMANDES["va"])
+				return
+			for z: Dictionary in Layout.ZONES:
+				if z["id"] == zone:
+					var ou := Vector3(float(z["cx"]), 0.3, 0.0)
+					_unseat(peer)
+					Net.states[peer] = {"pos": ou, "yaw": 0.0, "pitch": 0.0, "speed": 0.0, "crouch": false}
+					Net.send_respawn(peer, ou)
+					Net.notify(peer, str(z["nom"]))
+		"tue":
+			var rayon := 30.0
+			if not mots.is_empty() and str(mots[0]).is_valid_float():
+				rayon = clampf(float(mots[0]), 1.0, 500.0)
+			var n := 0
+			var ici: Vector3 = Net.states[peer]["pos"] if Net.states.has(peer) else Vector3.ZERO
+			for id: int in pop.actors.keys():
+				var a: Dictionary = pop.actors[id]
+				if a["kind"] != "zombie" or a["mode"] == "dead" or Vector2(a["pos"].x - ici.x, a["pos"].z - ici.z).length() > rayon:
+					continue
+				a["mode"] = "dead"
+				a["hp"] = 0.0
+				a["leve"] = 0.0
+				a["pourrit"] = Population.CORPSE_DAYS * Clock.DAY
+				Net.broadcast_actor_event(id, "meurt")
+				n += 1
+			Net.notify(peer, "%d mort(s) à terre." % n)
+		_:
+			Net.notify(peer, "Commande inconnue. Tape « aide ».")
+			return
+	_changed(peer, pdata)
+
+
+func _triche_donne(peer: int, pdata: Dictionary, mots: Array) -> void:
+	var c := Triches.with_count(mots, Triches.MAX_OBJETS)
+	var trouves := Triches.find_items(c["mot"])
+	if trouves.is_empty():
+		Net.notify(peer, "Aucun objet de ce nom. Tape « objets » suivi d'un mot pour chercher.")
+		return
+	if trouves.size() > 1 and not Items.TYPES.has(c["mot"]):
+		Net.notify(peer, "Lequel ? %s" % ", ".join(PackedStringArray(trouves.slice(0, 30))))
+		return
+	var type: String = trouves[0]
+	for i in int(c["n"]):
+		_give(pdata, type, {}, peer)
+	Net.notify(peer, "%d × %s" % [int(c["n"]), Items.nom(type)])
+
+
+func _triche_fais(peer: int, pdata: Dictionary, mots: Array) -> void:
+	var c := Triches.with_count(mots, Triches.MAX_ENTITES)
+	var e := Triches.entity(c["mot"])
+	if e.is_empty():
+		Net.notify(peer, Triches.COMMANDES["fais"])
+		return
+	var state: Dictionary = Net.states.get(peer, {})
+	var ici: Vector3 = state.get("pos", Layout.player_spawn(Net.spawn_rank(peer)))
+	var yaw := float(state.get("yaw", 0.0))
+	var devant := Vector3(-sin(yaw), 0, -cos(yaw))
+	var cote := Vector3(devant.z, 0, -devant.x)
+	for i in int(c["n"]):
+		# En rangs devant soi, à quatre mètres et plus.
+		var pos := ici + devant * (4.0 + 1.2 * float(i / 5)) + cote * (float(i % 5) - 2.0) * 1.1
+		pos.y = 0.0
+		match str(e["kind"]):
+			"zombie":
+				if str(e["genre"]) == "":
+					pop.spawn_stranger(pos, rng.randf_range(0.0, 5.0) * Clock.DAY)
+				else:
+					pop.spawn_zombie(pos, 0.0, e["genre"])
+			"civil":
+				var a := pop._new_actor("civil", pos)
+				var maison := {}
+				var dmin := INF
+				for b: Dictionary in Layout.buildings():
+					if int(b["id"]) != Layout.PLAYER_HOME and Layout.is_home(b) and (b["c"] as Vector3).distance_squared_to(pos) < dmin:
+						dmin = (b["c"] as Vector3).distance_squared_to(pos)
+						maison = b
+				a["home"] = int(maison.get("id", -1))
+				a["nom"] = "%s %s" % [Population.PRENOMS[rng.randi() % Population.PRENOMS.size()], Population.NOMS[rng.randi() % Population.NOMS.size()]]
+				a["etat"] = "maison"
+			_:
+				pop.add_pet(e["kind"], Net.players[peer]["name"], pos)
+	Net.notify(peer, "%d × %s" % [int(c["n"]), c["mot"]])
+
+
+## Devenu invisible : les morts qui le poursuivaient l'oublient.
+func _triche_oublie(peer: int) -> void:
+	if Net.world == null:
+		return
+	for z in Net.world.actor_nodes("zombie"):
+		if z.get("_target") == peer:
+			z.set("_target", 0)

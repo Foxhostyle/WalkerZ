@@ -164,6 +164,8 @@ func _on_crafted(ok: bool, _recipe: String) -> void:
 # --- Entrées ---
 
 func _input(event: InputEvent) -> void:
+	if get_parent() != null and get_parent().has_method("console_open") and get_parent().console_open():
+		return    # on tape dans la console du mode test
 	if event.is_action_pressed("inventaire"):
 		if visible:
 			close()

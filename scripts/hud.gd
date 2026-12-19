@@ -17,6 +17,7 @@ const Locks := preload("res://scripts/sim/locks.gd")
 const Vehicles := preload("res://scripts/sim/vehicles.gd")
 
 var inventory: Control
+var console: Control          # la console du mode test (console.gd)
 
 var _prompt: Label
 var _players: Label
@@ -102,6 +103,8 @@ func _ready() -> void:
 
 	inventory = InventoryUI.new()
 	add_child(inventory)
+	console = preload("res://scripts/console.gd").new()   # mode test : rien tant qu'il n'est pas ouvert
+	add_child(console)
 
 	Net.players_changed.connect(_refresh_players)
 	Net.health_changed.connect(_on_health_changed)
@@ -111,6 +114,11 @@ func _ready() -> void:
 	Net.died.connect(_on_died)
 	_refresh_players()
 	_refresh_state()
+
+
+## Vrai pendant qu'on tape dans la console du mode test : le joueur ne bouge plus.
+func console_open() -> bool:
+	return console != null and console.is_open()
 
 
 func _process(delta: float) -> void:

@@ -221,7 +221,7 @@ func _perceive() -> void:
 	if Net.meteo == "brouillard":
 		sight *= 0.6
 	for id in Net.players:
-		if Net.players[id]["dead"] or not Net.states.has(id):
+		if Net.players[id]["dead"] or not Net.states.has(id) or Net.server.cheat(id, "invisible"):
 			continue
 		var state: Dictionary = Net.states[id]
 		var ppos: Vector3 = state["pos"]

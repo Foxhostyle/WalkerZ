@@ -198,6 +198,8 @@ Invoke-Game @('--host', '--name=Hote', '--save=user://test_survivants.sav', '--t
 $h = Start-TestHost @('--host', '--name=Hote', '--save=user://test_survivants.sav', '--sans-habitants')
 Invoke-Game @('--join=127.0.0.1', '--name=Ami', '--test=survivants-suite')
 Stop-TestHost $h
+"=== 46. Le mode test : donner, faire apparaitre, invisible, invincible, tuer, voler, aller ailleurs, l'heure, se soigner ; refuse hors du mode test ==="
+Invoke-Solo 'triches' @('--sans-habitants', '--triche')
 
 Remove-Item "$env:APPDATA\Godot\app_userdata\Walker Z\test*.sav" -ErrorAction SilentlyContinue
 "=== Total des echecs : $total ==="

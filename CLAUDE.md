@@ -1,6 +1,6 @@
 # Walker Z
 
-Simulation d'épidémie de zombies en coopération (jusqu'à 6 joueurs), à la première personne, fait avec **Godot 4.7** (rendu Forward+), tout en GDScript. Une partie va d'une journée ordinaire à l'annonce, au bombardement, puis à la recherche d'un remède dans quatre villes (`docs/simulation.md`). Le réalisme et le jeu passent avant l'image. Le joueur lance le jeu sous Windows avec `Jouer.bat` et la démonstration visuelle avec `Vitrine.bat`.
+Simulation d'épidémie de zombies en coopération (jusqu'à 6 joueurs), à la première personne, fait avec **Godot 4.7** (rendu Forward+), tout en GDScript. Une partie va d'une journée ordinaire à l'annonce, au bombardement, puis à la recherche d'un remède dans quatre villes (`docs/simulation.md`). Le réalisme et le jeu passent avant l'image. Le joueur lance le jeu sous Windows avec `Jouer.bat`, le mode test avec `Tester.bat` et la démonstration visuelle avec `Vitrine.bat`.
 
 ## Conventions
 
@@ -8,7 +8,7 @@ Simulation d'épidémie de zombies en coopération (jusqu'à 6 joueurs), à la p
 - **Tout est fabriqué par le code.** Les scènes `.tscn` sont presque vides : décor, lumières, caméra, personnages et interface sont créés dans les scripts. Il n'y a ni modèle 3D, ni texture, ni son importé pour l'instant. Une vérification qui lit seulement les fichiers de scène ne voit donc ni caméra ni lumière : c'est normal.
 - **L'hôte décide de tout.** Les joueurs envoient des demandes (`Net.request_...`), `server.gd` vérifie et applique, puis annonce le résultat à tous. Ne jamais faire décider un client.
 - **Le décor est identique chez tous les joueurs** (`layout.gd`), au centimètre : murs, portes, meubles et butin de départ servent à la partie. Ce qui est seulement visuel (lumière, qualité, lampe) reste propre à chaque joueur.
-- **Rien n'est chiffré à l'écran, rien n'est expliqué.** L'état du corps se lit en mots (`Body.describe`), les recettes ne s'affichent nulle part : ce sont les livres du jeu qui les décrivent. Ne pas ajouter de jauge, de tutoriel ni de liste de recettes.
+- **Rien n'est chiffré à l'écran, rien n'est expliqué.** L'état du corps se lit en mots (`Body.describe`), les recettes ne s'affichent nulle part : ce sont les livres du jeu qui les décrivent. Ne pas ajouter de jauge, de tutoriel ni de liste de recettes. Seule exception : la console du mode test, qui n'existe que si l'hôte l'a ouverte (`--triche`) ; toute nouvelle triche passe par la demande `triche` et se vérifie avec `server.cheat`.
 - **La logique pure vit dans `scripts/sim/` et quelques fichiers sans nœud** (`traits.gd`, `recipes.gd`, `gestes.gd`, `items.gd`, `layout.gd`) : elle se teste sans scène dans `tests/unit.gd`. Y mettre les règles, pas dans `server.gd`.
 - **Le moteur physique est Jolt.** Ce qui a une conséquence (place d'un meuble, d'un objet lancé, d'un corps) est simulé ou fixé par l'hôte ; la physique locale n'est qu'un habillage. La place d'un meuble se lit avec `Net.furniture_now(clé)`, jamais dans le cache de `layout.gd`.
 - **Ce qu'un joueur peut demander selon son état** (mort, endormi, assis en voiture) se décide dans la table `Net.allowed` ; toute nouvelle demande doit y figurer. Les arguments des demandes sont vérifiés par `Net.args_fit`.
@@ -50,6 +50,7 @@ Simulation d'épidémie de zombies en coopération (jusqu'à 6 joueurs), à la p
 | `scripts/vitrine/` | Décor, matières, personnages animés ; partagés par la vitrine et le jeu |
 | `scripts/decor_mains.gd` | Mains et avant-bras à la première personne |
 | `scripts/decor_objets.gd`, `decor_meubles.gd` | Forme de chaque objet (un maillage par type, mis en cache, cinq matières en tout) ; détails des meubles |
+| `scripts/triches.gd`, `console.gd` | Mode test (`Tester.bat`, `--triche`) : console ² ou F1, donner, faire apparaître, voler, invisible, invincible… ; commandes reconnues (règles pures) et console à l'écran |
 | `scripts/autotest.gd` | Scénarios de test joués à la place du joueur |
 | `scripts/autotest_vues.gd`, `autotest_perf.gd` | Planches d'images (`--test=vue-objets`, `vue-equipements`, `vue-scenes`) ; mesures (`--test=perf`, lignes `PERF`) |
 | `docs/etude-design.md` | Direction du jeu, piliers, étapes à venir, décisions en attente |
@@ -60,7 +61,7 @@ Simulation d'épidémie de zombies en coopération (jusqu'à 6 joueurs), à la p
 
 Les options du jeu se passent après `--` (liste en tête de `scripts/main.gd`) ; celles de la vitrine sont en tête de `scripts/vitrine/vitrine.gd`.
 
-**Tests** (tests unitaires puis quarante-cinq étapes de scénarios, sans fenêtre, cinquante minutes) :
+**Tests** (tests unitaires puis quarante-six étapes de scénarios, sans fenêtre, cinquante minutes) :
 
 - Windows : `powershell -ExecutionPolicy Bypass -File tests\lancer-tests.ps1`
 - Linux : `GODOT=/chemin/vers/godot tests/lancer-tests.sh` (ajouter `--tout` pour voir aussi les réussites)

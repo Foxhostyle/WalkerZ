@@ -21,6 +21,7 @@ extends Node
 ##                         regarde vers vx,vy,vz
 ##   --meteo=brouillard    pour les captures, chez l'hôte : impose le temps qu'il fait
 ##   --fiche               ouvre la fiche de personnage au lancement (pour les captures)
+##   --triche              chez l'hôte : mode test, console ² ou F1 (voir scripts/triches.gd)
 
 const World := preload("res://scripts/world.gd")
 const Traits := preload("res://scripts/traits.gd")
@@ -42,6 +43,7 @@ var _trait_boxes: Dictionary = {}
 var _metier_pick: OptionButton
 var _animal_pick: OptionButton
 var _profile_button: Button
+var _triche_box: CheckBox
 
 
 func _ready() -> void:
@@ -109,6 +111,18 @@ func _build_menu() -> void:
 	_new_button = Button.new()
 	_new_button.pressed.connect(_on_new_pressed)
 	box.add_child(_new_button)
+
+	# Le mode test : seulement pour qui héberge, et seulement pour ce lancement.
+	var triche := CheckBox.new()
+	_triche_box = triche
+	triche.text = "Mode test (console ² : objets, morts, vol, invincible…)"
+	triche.button_pressed = Net.options.has("triche")
+	triche.toggled.connect(func(oui: bool) -> void:
+		if oui:
+			Net.options["triche"] = ""
+		else:
+			Net.options.erase("triche"))
+	box.add_child(triche)
 
 	_ip_edit = LineEdit.new()
 	_ip_edit.placeholder_text = "Adresse de l'hôte (ex. 192.168.1.20)"
@@ -326,6 +340,7 @@ func _handle_args() -> void:
 		var parts := arg.trim_prefix("--").split("=", true, 1)
 		args[parts[0]] = parts[1] if parts.size() > 1 else ""
 	Net.options = args
+	_triche_box.set_pressed_no_signal(args.has("triche"))
 	Net.my_profile = _profile
 	if args.has("profil"):
 		var morceaux: PackedStringArray = str(args["profil"]).split(":")

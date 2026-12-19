@@ -200,7 +200,7 @@ const REQUESTS := ["pickup", "move_item", "use_item", "drop_item", "attack", "re
 	"toggle_door", "craft", "use_placed", "use_furniture", "talk", "offer", "pet_stay", "light", "care", "uncare", "toggle_window", "climb_window",
 	"open_store", "close_store", "store_take", "store_put", "store_move", "read", "sip", "swap_hands", "unboard", "board", "nail", "put_on",
 	"push_furniture", "throw_item", "force_car", "wash",
-	"lock_door", "force_door", "car_enter", "car_leave", "car_ignite", "car_drive", "car_refuel", "reload"]
+	"lock_door", "force_door", "car_enter", "car_leave", "car_ignite", "car_drive", "car_refuel", "reload", "triche"]
 
 ## Rang d'un joueur parmi ceux qui sont là (0 pour le premier) : sert à ne pas faire
 ## apparaître deux joueurs au même endroit, les numéros du réseau étant tirés au hasard.
@@ -212,8 +212,9 @@ func spawn_rank(id: int) -> int:
 
 ## Ce qu'on peut encore demander selon l'état où l'on est : mort, rien que revenir ; endormi,
 ## rien que se réveiller ; assis dans une voiture, pas ce qui demande d'être debout dehors.
-const SI_MORT := ["respawn", "close_store"]
-const SI_DORT := ["sleep", "close_store"]
+## « triche » (le mode test, voir triches.gd) se demande dans tous les états.
+const SI_MORT := ["respawn", "close_store", "triche"]
+const SI_DORT := ["sleep", "close_store", "triche"]
 const PAS_ASSIS := ["pickup", "craft", "use_placed", "use_furniture", "tap", "wash", "toggle_door", "toggle_window",
 	"climb_window", "open_store", "store_take", "store_put", "store_move", "board", "nail", "unboard", "put_on",
 	"push_furniture", "throw_item", "force_car", "lock_door", "force_door", "car_enter", "car_refuel", "sleep", "offer"]

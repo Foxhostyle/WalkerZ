@@ -586,7 +586,7 @@ func tick() -> void:
 	var now := Time.get_ticks_msec()
 	for peer in Net.players:
 		var pdata: Dictionary = srv._alive(peer)
-		if pdata.is_empty() or not Net.states.has(peer):
+		if pdata.is_empty() or not Net.states.has(peer) or srv.cheat(peer, "invisible"):
 			continue
 		var ppos: Vector3 = Net.states[peer]["pos"]
 		for a: Dictionary in Horde.grid_near(srv.pop._grille, "civil", ppos, Survivors.VOIT):

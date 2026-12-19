@@ -86,7 +86,7 @@ func _extra_tests() -> Array:
 		"test_etats_demandes", "test_serrures_decision", "test_voiture_assaut", "test_taches_outil", "test_pansement_refuse", "test_tailles_objets", "test_cueillette_reprise",
 		"test_survivors_naissance", "test_survivors_ventre", "test_survivors_decisions", "test_survivors_rencontre", "test_survivors_echange",
 		"test_survivors_paroles", "test_survivors_population", "test_reglages_plaies", "test_reglages_corps", "test_reglages_deux_mains",
-		"test_reglages_lueurs", "test_reglages_grille"]
+		"test_reglages_lueurs", "test_reglages_grille", "test_triches"]
 
 
 func ok(condition: bool, label: String) -> void:
@@ -7388,9 +7388,9 @@ func test_etats_demandes() -> bool:
 			ok(toutes.has(m), "« %s » est bien une demande du jeu" % m)
 	for m: String in toutes:
 		ok(NetScript.allowed(m, false, false, false), "debout et éveillé, « %s » se demande" % m)
-		ok(NetScript.allowed(m, true, false, false) == (m in ["respawn", "close_store"]), "mort, « %s » : seulement revenir" % m)
-		ok(NetScript.allowed(m, true, true, true) == (m in ["respawn", "close_store"]), "mort passe avant tout le reste (« %s »)" % m)
-		ok(NetScript.allowed(m, false, true, false) == (m in ["sleep", "close_store"]), "endormi, « %s » : seulement se réveiller" % m)
+		ok(NetScript.allowed(m, true, false, false) == (m in ["respawn", "close_store", "triche"]), "mort, « %s » : seulement revenir" % m)
+		ok(NetScript.allowed(m, true, true, true) == (m in ["respawn", "close_store", "triche"]), "mort passe avant tout le reste (« %s »)" % m)
+		ok(NetScript.allowed(m, false, true, false) == (m in ["sleep", "close_store", "triche"]), "endormi, « %s » : seulement se réveiller" % m)
 	for m: String in ["pickup", "craft", "push_furniture", "open_store", "store_take", "toggle_door", "climb_window", "use_placed", "tap", "board", "throw_item", "car_enter", "sleep"]:
 		ok(not NetScript.allowed(m, false, false, true), "assis dans une voiture, pas de « %s »" % m)
 	for m: String in ["car_leave", "car_ignite", "car_drive", "attack", "reload", "use_item", "move_item", "drop_item", "care", "sip", "read", "light", "talk"]:
@@ -8212,4 +8212,41 @@ func test_reglages_grille() -> bool:
 	z.build(Rect2(-10, -5, 20, 10), mur, [])
 	z.add_door(3, Vector3(0, 0, 0), 1.2, Vector3(1, 0, 0))
 	ok(z.has_door(3), "une porte déclarée le long de x est connue")
+	return true
+
+
+# --- Le mode test (triches.gd) ---
+
+const Triches := preload("res://scripts/triches.gd")
+
+func test_triches() -> bool:
+	ok(Triches.parse("donne hache")["cmd"] == "donne", "« donne » reconnu")
+	ok(Triches.parse("/GIVE hache 3")["cmd"] == "donne", "un autre nom, en majuscules, avec une barre")
+	ok(Triches.parse("n'importe quoi")["cmd"] == "", "commande inconnue")
+	ok(Triches.parse("   ")["cmd"] == "", "ligne vide")
+	var c := Triches.with_count(["conserve", "5"], Triches.MAX_OBJETS)
+	ok(c["mot"] == "conserve" and c["n"] == 5, "nombre séparé du nom")
+	ok(Triches.with_count(["conserve", "9999"], Triches.MAX_OBJETS)["n"] == Triches.MAX_OBJETS, "nombre plafonné")
+	ok(Triches.with_count(["sac", "de", "sport"], 10)["mot"] == "sac_de_sport", "plusieurs mots")
+	ok(Triches.find_items("hache") == ["hache"], "type exact")
+	ok(Triches.find_items("Hache") == ["hache"], "type exact, majuscule")
+	ok(not Triches.find_items("boite").is_empty(), "par le début du nom sans accent (« Boîte… »)")
+	ok(Triches.find_items("zzzz").is_empty(), "rien pour un mot inconnu")
+	for type: String in Items.TYPES:
+		ok(Triches.find_items(type) == [type], "« %s » se donne par son type" % type)
+	ok(Triches.entity("morts")["kind"] == "zombie", "pluriel accepté")
+	ok(Triches.entity("rampant")["genre"] == "rampant", "un rampant")
+	ok(Triches.entity("chat")["kind"] == "chat" and Triches.entity("habitant")["kind"] == "civil", "chat et habitant")
+	ok(Triches.entity("dragon").is_empty(), "entité inconnue")
+	for z: Dictionary in Layout.ZONES:
+		ok(Triches.place(str(z["id"])) == z["id"], "lieu %s par son id" % z["id"])
+		ok(Triches.place(str(z["nom"])) == z["id"], "lieu %s par son nom" % z["id"])
+	ok(Triches.place("saint aurele") == "aurele" and Triches.place("aurele") == "aurele", "Saint-Aurèle")
+	ok(Triches.place("lune") == "", "lieu inconnu")
+	ok(is_equal_approx(Triches.until_hour(7.0 * 3600.0, 22.0), 15.0 * 3600.0), "de 7 h à 22 h : quinze heures")
+	ok(is_equal_approx(Triches.until_hour(23.0 * 3600.0, 1.0), 2.0 * 3600.0), "de 23 h à 1 h : deux heures")
+	ok(Triches.until_hour(86400.0 + 5.0 * 3600.0, 5.0) == 0.0, "déjà l'heure : rien")
+	for cmd: String in Triches.AUTRES_NOMS.values():
+		ok(Triches.COMMANDES.has(cmd), "« %s » existe" % cmd)
+	ok(Triches.help().split("\n").size() == Triches.COMMANDES.size(), "l'aide dit chaque commande")
 	return true
