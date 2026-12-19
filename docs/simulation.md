@@ -149,6 +149,8 @@ Dans la partie, **²** (la touche au-dessus de Tab) ou **F1** ouvre la console ;
 
 Les commandes ont aussi des noms anglais courants (`give`, `spawn`, `fly`, `god`, `tp`, `kill`, `help`).
 
+Vérifié le 19 décembre par l'étape « triches » (chaque commande, le refus hors du mode test, la console qui envoie et affiche). La série complète (176 737 vérifications unitaires, quarante-six étapes) a donné un échec, à l'étape « survivants » (« Bruno a mangé ce qu'il a rapporté »), pendant qu'un autre Godot chargeait la machine ; relancée seule deux fois, elle passe. La console n'a pas été vue à l'écran, ni essayée chez un joueur qui rejoint.
+
 ## Ce qui a été vérifié, et comment
 
 Sans écran, sur la machine du cloud :
