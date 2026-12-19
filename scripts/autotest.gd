@@ -277,6 +277,8 @@ func _ready() -> void:
 			await _vues().vue_nuit()
 		"vue-personnages":
 			await _vues().vue_personnages()
+		"vue-portraits":
+			await _vues().vue_portraits()
 		"perf":
 			# Mesures de coût (scripts/autotest_perf.gd) : rien n'est vérifié, on lit les chiffres.
 			var mesures: RefCounted = (load("res://scripts/autotest_perf.gd") as Script).new()

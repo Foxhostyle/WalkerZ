@@ -87,7 +87,7 @@ func _extra_tests() -> Array:
 		"test_survivors_naissance", "test_survivors_ventre", "test_survivors_decisions", "test_survivors_rencontre", "test_survivors_echange",
 		"test_survivors_paroles", "test_survivors_population", "test_reglages_plaies", "test_reglages_corps", "test_reglages_deux_mains",
 		"test_reglages_lueurs", "test_reglages_grille", "test_triches", "test_modeles",
-		"test_personnages_modeles"]
+		"test_personnages_modeles", "test_animaux_modeles"]
 
 
 func ok(condition: bool, label: String) -> void:
@@ -8264,7 +8264,7 @@ func test_modeles() -> bool:
 		return true
 	var vus := 0
 	for fichier: String in dossier.get_files():
-		if not fichier.ends_with(".glb") or fichier.begins_with("perso_"):
+		if not fichier.ends_with(".glb") or fichier.begins_with("perso_") or fichier.begins_with("anim_"):
 			continue
 		vus += 1
 		var type := fichier.get_basename()
@@ -8314,7 +8314,7 @@ func test_personnages_modeles() -> bool:
 				continue
 			var nv := (mod["v"] as PackedVector3Array).size()
 			ok((mod["b"] as PackedInt32Array).size() == nv * 4 and (mod["w"] as PackedFloat32Array).size() == nv * 4, "%s : quatre os par sommet" % nom)
-			ok((mod["i"] as PackedInt32Array).size() / 3 <= 4500, "%s reste léger (%d triangles)" % [nom, (mod["i"] as PackedInt32Array).size() / 3])
+			ok((mod["i"] as PackedInt32Array).size() / 3 <= 8000, "%s reste léger (%d triangles)" % [nom, (mod["i"] as PackedInt32Array).size() / 3])
 			var os_vus := {}
 			var poids_ok := true
 			for k in nv:
@@ -8339,6 +8339,26 @@ func test_personnages_modeles() -> bool:
 			ok(boite.end.y > haut + 0.05 and boite.end.y < haut + 0.25, "%s %d : la tête à sa hauteur" % [type, graine])
 			ok(boite.size.x < 0.8 and boite.size.z < 0.5, "%s %d : rien ne s'envole" % [type, graine])
 			f.squelette.free()
+	return true
+
+
+## Le chien et le chat faits avec Blender : chaque pièce se lit, porte la matière vivante, reste
+## légère ; la patte part de sa hanche (l'origine) et touche le sol.
+func test_animaux_modeles() -> bool:
+	var Fab := preload("res://scripts/vitrine/perso_maillage.gd")
+	for espece in ["chien", "chat"]:
+		var h := 0.5 if espece == "chien" else 0.26
+		var e := 0.24 if espece == "chien" else 0.14
+		for piece in ["corps", "patte", "queue"]:
+			var m: ArrayMesh = Fab.maillage_rigide("%s_%s" % [espece, piece], {})
+			ok(m != null, "anim_%s_%s.glb se lit" % [espece, piece])
+			if m == null:
+				continue
+			ok(m.surface_get_material(0) == Fab.Matieres.get_mat("vivant"), "%s %s : la matière vivante" % [espece, piece])
+			ok((m.surface_get_arrays(0)[Mesh.ARRAY_INDEX] as PackedInt32Array).size() / 3 <= 2500, "%s %s reste léger" % [espece, piece])
+			if piece == "patte":
+				var b := m.get_aabb()
+				ok(absf(b.position.y + (h - e * 0.1)) < 0.01, "%s : la patte touche le sol" % espece)
 	return true
 
 

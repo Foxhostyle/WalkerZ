@@ -21,6 +21,7 @@ import random
 import bpy
 import bmesh
 from mathutils import Vector, Matrix
+from mathutils.bvhtree import BVHTree
 from atelier import vide, SORTIE
 from atelier import _g, _srgb
 
@@ -28,7 +29,7 @@ NOMS = ["bassin", "ventre", "poitrine", "cou", "tete", "bras_g", "bras_d", "avan
 	"main_g", "main_d", "cuisse_g", "cuisse_d", "tibia_g", "tibia_d", "pied_g", "pied_d", "batte"]
 (BASSIN, VENTRE, POITRINE, COU, TETE, BRAS_G, BRAS_D, AVANT_G, AVANT_D, MAIN_G, MAIN_D,
 	CUISSE_G, CUISSE_D, TIBIA_G, TIBIA_D, PIED_G, PIED_D, BATTE) = range(18)
-REGIONS = ["peau", "cheveux", "haut", "dessous", "bas", "chaussure", "gants", "detail"]
+REGIONS = ["peau", "cheveux", "haut", "dessous", "bas", "chaussure", "gants", "detail", "lisse"]
 V3 = Vector
 
 
@@ -383,101 +384,229 @@ def main(cp, m, R, k, coul, region):
 	], n=8, pas=1, bout0=True, bout1=True)
 
 
-def tete(cp, m, R, peau, cheveux, levres, zombie, coupe="court", barbe=False):
-	"""La tête : un crâne aux volumes du visage, de vraies oreilles, les cheveux en relief."""
+def tete(cp, m, R, peau, cheveux, levres, zombie, coupe="court", barbe=False, yeux=(0.28, 0.2, 0.12)):
+	"""La tête : un crâne aux volumes du visage (grille fine devant), des globes oculaires,
+	de vraies oreilles, les cheveux en épaisseur. Les creux (orbites, sous le nez, coins de la
+	bouche) sont surtout assombris par l'ombre calculée (occlusion), pas peints."""
 	t = R[TETE][0]
 	cy = R[COU][0].y
 	s = m["s"]
 	X, Z = V3((1, 0, 0)), V3((0, 0, 1))
-	# Le cou.
+	# Le cou, avec la pomme d'Adam et les tendons devant.
 	cp.manche([
-		(V3((0, cy - 0.03, 0.012)), X * 0.05, Z * 0.052, {COU: 1}, peau, "peau"),
-		(V3((0, t.y + 0.02, 0.006)), X * 0.047, Z * 0.05, {COU: 0.5, TETE: 0.5}, peau, "peau"),
-	], n=12, pas=2)
+		(V3((0, cy - 0.03, 0.014)), X * 0.06, Z * 0.058, {COU: 1}, peau, "peau"),
+		(V3((0, cy + 0.02, 0.012)), X * 0.055, Z * 0.055, {COU: 1}, peau, "peau"),
+		(V3((0, t.y + 0.03, 0.014)), X * 0.054, Z * 0.054, {COU: 0.5, TETE: 0.5}, peau, "peau"),
+	], n=14, pas=2)
 	centre = t + V3((0, 0.075 * s, -0.012))
-	creux = (0.06, 0.055, 0.05) if zombie else sombre(peau, 0.45)
+	H, RX, RZ = 0.12 * s, 0.079 * s, 0.097 * s
+	rng = random.Random(hash((coupe, barbe, zombie, peau)) % 10000)
+	phase = rng.uniform(0, 6.28)
 
 	def bosse(u, u0, du, v, v0, dv):
 		x = ((u - u0) / du) ** 2 + ((v - v0) / dv) ** 2
 		return math.exp(-x * 2.0)
 
-	def visage(v):
-		"""v : de -1 (menton) à 1 (sommet). Renvoie forme(theta, p)."""
+	def paire(u, u0, du, v, v0, dv):
+		return bosse(u, -u0, du, v, v0, dv) + bosse(u, u0, du, v, v0, dv)
+
+	def menton_x(v):
+		a = math.acos(max(-1.0, min(1.0, -v)))
+		return 0.8 + 0.2 * min(1.0, a / (math.pi * 0.45))
+
+	def ligne_cheveux(a):
+		"""La hauteur (v) où commencent les cheveux, selon l'angle depuis l'avant."""
+		aa = abs(a)
+		if aa < 0.85:
+			ligne = 0.4 - 0.08 * (aa / 0.85) ** 2
+		elif aa < 1.2:
+			ligne = 0.32 - (aa - 0.85) / 0.35 * 0.3
+		elif aa < 1.55:
+			ligne = -0.02 - 0.08 * (aa - 1.2) / 0.35                                # les pattes, devant l'oreille
+		elif aa < 1.9:
+			ligne = 0.14 - 0.25 * (aa - 1.55) / 0.35                                # au-dessus de l'oreille
+		else:
+			ligne = -0.12 - 0.33 * min(1.0, (aa - 1.9) / 0.6)                       # la nuque
+		if coupe == "long":
+			ligne -= 0.14 * min(1.0, max(0.0, (aa - 1.1) / 0.6))
+			if aa < 0.85:
+				ligne += 0.03                                                       # une mèche plus basse devant
+		return ligne + 0.012 * math.sin(a * 7.0 + phase) + 0.006 * math.sin(a * 17.0 + phase * 2)
+
+	def relief(a, v):
+		"""Décalage (m) le long de la normale et couleur, pour un point du crâne."""
+		u = a / 1.2
+		dn = 0.0
+		col = None
+		# Le crâne : l'arrière bombé (occiput), les tempes plates, l'angle de la mâchoire.
+		dn += bosse(abs(a), math.pi, 0.9, v, 0.15, 0.45) * 0.008
+		dn -= bosse(abs(a), 1.45, 0.35, v, 0.3, 0.3) * 0.004
+		dn += bosse(abs(a), 1.15, 0.3, v, -0.55, 0.18) * 0.005
+		if abs(a) < 1.35:
+			# Le nez : l'arête depuis le front, la pointe, les ailes et les narines.
+			arete = bosse(u, 0, 0.09, v, -0.05, 0.3) * 0.010
+			pointe = bosse(u, 0, 0.12, v, -0.3, 0.1) * 0.022
+			ailes = paire(u, 0.12, 0.07, v, -0.34, 0.07) * 0.009
+			narine = paire(u, 0.07, 0.04, v, -0.385, 0.035)
+			sous_nez = bosse(u, 0, 0.18, v, -0.43, 0.04) * 0.004
+			dn += arete + pointe + ailes - narine * 0.004 - sous_nez
+			# Le front, les arcades, les orbites (profondes chez les morts), les paupières.
+			dn += bosse(u, 0, 0.5, v, 0.45, 0.25) * 0.005
+			dn += paire(u, 0.33, 0.25, v, 0.24, 0.06) * 0.006
+			creux = 0.013 if zombie else 0.009
+			orbite = paire(u, 0.34, 0.17, v, 0.1, 0.11)
+			dn -= orbite * creux
+			dn += paire(u, 0.34, 0.13, v, 0.165, 0.035) * creux * 0.55     # la paupière du haut
+			dn += paire(u, 0.34, 0.14, v, 0.035, 0.03) * creux * 0.3       # la paupière du bas
+			# Les pommettes, les joues (creuses chez les morts), le sillon du nez à la bouche.
+			dn += paire(u, 0.62, 0.2, v, -0.1, 0.13) * (0.004 if zombie else 0.006)
+			dn -= paire(u, 0.6, 0.22, v, -0.42, 0.14) * (0.007 if zombie else 0.002)
+			dn -= paire(u, 0.24, 0.05, v, -0.43, 0.12) * 0.002
+			# La bouche : lèvre du haut, lèvre du bas plus pleine, la fente, les coins rentrés.
+			l_haut = bosse(u, 0, 0.26, v, -0.5, 0.045) * 0.0033
+			l_bas = bosse(u, 0, 0.22, v, -0.6, 0.05) * 0.0042
+			fente = bosse(u, 0, 0.27, v, -0.548, 0.018)
+			coins = paire(u, 0.28, 0.05, v, -0.55, 0.05) * 0.003
+			ouvert = zombie and abs(u) < 0.22 and -0.62 < v < -0.52
+			dn += l_haut + l_bas - coins - fente * (0.004 if not ouvert else 0.009)
+			# Le menton, la fossette au-dessus.
+			dn += bosse(u, 0, 0.28, v, -0.82, 0.13) * 0.010
+			dn -= bosse(u, 0, 0.2, v, -0.7, 0.04) * 0.002
+			# Couleurs, en fondus (une couleur tranchée fait des escaliers sur la grille).
+			if ouvert:
+				col = (0.08, 0.02, 0.02) if v < -0.555 else (0.55, 0.5, 0.36)      # la gorge, les dents
+			else:
+				c = peau
+				if not zombie:
+					c = mix(c, (0.75, 0.45, 0.4), min(1.0, pointe / 0.022) * 0.2)        # le bout du nez rosé
+				c = mix(c, sombre(peau, 0.3) if not zombie else (0.2, 0.19, 0.17), min(1.0, orbite) * (0.35 if not zombie else 0.75))
+				lev = min(1.0, l_haut / 0.0027 + l_bas / 0.0034) * (1.0 if abs(u) < 0.3 else 0.0)
+				c = mix(c, levres, max(0.0, lev - 0.2) / 0.8 * 0.85)
+				c = mix(c, sombre(levres, 0.5), fente * 0.8 * (1.0 if abs(u) < 0.28 else 0.0))
+				if not zombie and abs(u) > 0.1:
+					sourcil = paire(u, 0.33, 0.24, v, 0.245, 0.032)
+					c = mix(c, sombre(cheveux, -0.1), min(1.0, sourcil) * 0.85)
+					dn += sourcil * 0.0015
+				col = c
+		# Sous les cheveux (faits à part, en coque), le crâne prend leur couleur ; rasé, une ombre bleutée.
+		ligne = ligne_cheveux(a)
+		if v > ligne - 0.06:
+			k = min(1.0, (v - ligne + 0.06) / 0.1)
+			base = col if col is not None else peau
+			col = mix(base, cheveux, k * (0.85 if coupe != "rase" else 0.35))
+		if barbe and abs(a) < 1.55:
+			# La barbe courte : un fondu qui épargne la bouche, plus dense sous le menton.
+			k = min(1.0, max(0.0, (-0.2 - v) / 0.26))
+			if abs(u) < 0.32:
+				k *= min(1.0, max(0.0, (abs(v + 0.55) - 0.06) / 0.05)) if v > -0.68 else 1.0
+			k *= min(1.0, max(0.0, (1.55 - abs(a)) / 0.2))
+			base = col if col is not None else peau
+			col = mix(base, cheveux, k * 0.75)
+			dn += 0.003 * k
+		return dn, col
+
+	def forme_de(v):
 		def f(theta, p):
-			# theta = 0 : derrière (+z), pi : devant (-z) ; u : de -1 à 1 sur la face avant.
-			a = devant(theta)
-			u = a / 1.2
-			dn = 0.0
-			col = None
-			de_face = abs(a) < 1.25
-			if de_face:
-				# Le nez : arête entre les yeux, pointe au-dessus de la bouche.
-				nez = bosse(u, 0, 0.13, v, -0.2, 0.28) * 0.02 + bosse(u, 0, 0.1, v, 0.05, 0.22) * 0.007
-				# Les arcades, les orbites, les pommettes, le menton.
-				arcade = (bosse(u, -0.38, 0.3, v, 0.24, 0.09) + bosse(u, 0.38, 0.3, v, 0.24, 0.09)) * 0.006
-				orbite = -(bosse(u, -0.36, 0.2, v, 0.1, 0.1) + bosse(u, 0.36, 0.2, v, 0.1, 0.1)) * (0.009 if zombie else 0.006)
-				pommette = (bosse(u, -0.7, 0.22, v, -0.12, 0.16) + bosse(u, 0.7, 0.22, v, -0.12, 0.16)) * (0.002 if zombie else 0.005)
-				menton = bosse(u, 0, 0.3, v, -0.8, 0.14) * 0.008
-				levre = bosse(u, 0, 0.3, v, -0.5, 0.07) * 0.004
-				dn = nez + arcade + orbite + pommette + menton + levre
-				if bosse(u, -0.36, 0.13, v, 0.1, 0.06) > 0.45 or bosse(u, 0.36, 0.13, v, 0.1, 0.06) > 0.45:
-					col = (0.04, 0.035, 0.03) if not zombie else (0.08, 0.07, 0.05)    # les yeux
-				elif orbite < -0.004:
-					col = creux
-				elif abs(v + 0.52) < 0.05 and abs(u) < 0.28:
-					col = levres if not zombie else (0.12, 0.03, 0.03)               # la bouche
-				elif zombie and abs(v + 0.6) < 0.08 and abs(u) < 0.22:
-					col = (0.09, 0.025, 0.025)
-					dn -= 0.006                                                        # bouche ouverte
-				elif arcade > 0.003 and not zombie:
-					col = sombre(cheveux, -0.1)                                        # sourcils
-			# Les cheveux : au-dessus d'une ligne plus basse derrière que devant.
-			ligne = 0.38 if abs(a) < 0.9 else (0.1 if abs(a) < 1.7 else -0.42)
-			if coupe != "rase" and v > ligne:
-				dn += 0.007 if coupe == "court" else 0.012
-				col = cheveux
-			if barbe and v < -0.3 and abs(a) < 1.5 and not (abs(v + 0.52) < 0.05 and abs(u) < 0.28):
-				dn += 0.003
-				col = cheveux
-			return (dn, col)
+			return relief(devant(theta), v)
 		return f
 
-	# Plus de sommets devant (le visage) que derrière.
-	n = 22
+	# Plus de sommets devant (le visage) que derrière ; des anneaux serrés du menton au front.
+	n = 36
 	angles = []
 	for k in range(n):
-		t01 = k / n                                  # 0 derrière, 0,5 devant
-		a = 2 * math.pi * t01
-		x = (a - math.pi) / math.pi                  # -1..1, 0 devant
-		x = math.copysign(abs(x) ** 1.35, x)
+		x = (2 * math.pi * k / n - math.pi) / math.pi           # -1..1, 0 devant
+		x = math.copysign(abs(x) ** 1.6, x)
 		angles.append(1.5 * math.pi + x * math.pi)
+	vs = [-1.0, -0.975, -0.93, -0.87, -0.81]
+	v = -0.77
+	while v < 0.36:
+		vs.append(round(v, 3))
+		v += 0.04
+	vs += [0.42, 0.5, 0.59, 0.68, 0.77, 0.85, 0.91, 0.955, 0.985, 1.0]
 	anneaux = []
-	J = 16
-	for j in range(J + 1):
-		a = math.pi * j / J
-		y = -math.cos(a) * 0.12 * s
-		r = math.sin(a)
-		v = -math.cos(a)
-		menton = 0.8 + 0.2 * min(1.0, a / (math.pi * 0.45))
-		pw = {TETE: 1}
+	for v in vs:
+		r = math.sqrt(max(0.0, 1.0 - v * v))
 		if r < 1e-3:
 			r = 0.02
-		ring = cp.anneau(centre + V3((0, y, 0.01 * (1 - r))), X * (0.079 * s * r * menton + 0.0005), Z * (0.097 * s * r + 0.0005),
-			pw, peau, "peau", forme=visage(v), angles=angles)
+		ring = cp.anneau(centre + V3((0, v * H, 0.01 * (1 - r))), X * (RX * r * menton_x(v) + 0.0005), Z * (RZ * r + 0.0005),
+			{TETE: 1}, peau, "peau", forme=forme_de(v), angles=angles)
 		anneaux.append(ring)
 	cp.peau(anneaux, True, True)
-	# Les régions : un quad dont tous les coins sont de la couleur des cheveux est « cheveux ».
-	for i, (q, reg) in enumerate(cp.faces):
-		if reg == "peau" and all(cp.col[x] == cp.col[q[0]] for x in q) and _proche(cp.col[q[0]], cheveux) and len(q) == 4:
-			cp.faces[i] = (q, "cheveux")
+	# Les cheveux : une coque posée sur le crâne, dont le bord suit la ligne d'implantation
+	# (un bord net, sans escalier), mince au bord, épaisse au sommet.
+	if coupe != "rase":
+		W = 12
+		lignes = []
+		for k, theta in enumerate(angles):
+			a = devant(theta)
+			v0 = ligne_cheveux(a)
+			rang = []
+			for w in range(W + 1):
+				t01 = w / W
+				v = v0 + (0.992 - v0) * (1 - (1 - t01) ** 1.6)
+				r = math.sqrt(max(0.0, 1.0 - v * v))
+				ca, sa = math.cos(theta), math.sin(theta)
+				ax = RX * r * menton_x(v) + 0.0005
+				az = RZ * r + 0.0005
+				pc = centre + V3((0, v * H, 0.01 * (1 - r)))
+				p = pc + V3((ax * ca, 0, az * sa))
+				dn_peau = relief(a, v)[0]
+				epais = (0.010 if coupe == "court" else 0.016)
+				bord = min(1.0, t01 * 3.0)
+				bord = 0.15 + 0.85 * bord * bord * (3 - 2 * bord)
+				if coupe == "long" and abs(a) > 1.4:
+					epais += 0.012 * (1 - t01) ** 0.5                                    # le volume qui tombe derrière
+				radial = (p - centre).normalized()
+				pn = V3((ca * az, 0, sa * ax)).normalized() if r > 0.2 else radial
+				d = (pn * r + radial * (1 - r)).normalized()
+				ondule = 0.0018 * math.sin(theta * 13.0 + v * 21.0 + phase) + 0.0012 * math.sin(theta * 29.0 - v * 13.0)
+				q = p + d * (dn_peau + 0.0015 + epais * bord + ondule)
+				rang.append(cp.sommet(q, sombre(cheveux, 0.1 * (1 - t01)), {TETE: 1}, 0.12))
+			lignes.append(rang)
+		for k in range(len(lignes)):
+			k2 = (k + 1) % len(lignes)
+			for w in range(W):
+				cp.face([lignes[k][w], lignes[k2][w], lignes[k2][w + 1], lignes[k][w + 1]], centre, "cheveux")
+		haut = cp.sommet(centre + V3((0, H + 0.016 + (0.006 if coupe == "long" else 0.0), 0.0)), cheveux, {TETE: 1}, 0.0)
+		for k in range(len(lignes)):
+			cp.face([haut, lignes[k][W], lignes[(k + 1) % len(lignes)][W]], centre, "cheveux")
+	# Les yeux : un globe dans chaque orbite, le blanc, l'iris, la pupille (tournés vers l'avant).
+	blanc = (0.8, 0.78, 0.72) if not zombie else (0.62, 0.6, 0.48)
+	iris = yeux if not zombie else (0.55, 0.55, 0.5)
+	for cote in (-1.0, 1.0):
+		a = cote * 0.34 * 1.2
+		v = 0.1
+		r = math.sqrt(1 - v * v)
+		theta = 1.5 * math.pi + a
+		pt = centre + V3((0, v * H, 0.01 * (1 - r))) + V3((math.cos(theta) * RX * r * menton_x(v), 0, math.sin(theta) * RZ * r))
+		ext = V3((math.cos(theta) * 0.3, 0, -1.0)).normalized()
+		creux = 0.013 if zombie else 0.009
+		rg = 0.0122 * s
+		c = pt - ext * (creux - 0.0042 + rg)        # le globe ne dépasse de l'orbite que de quelques millimètres
+		ann = []
+		for k in range(7):
+			ph = math.pi * k / 6
+			yy = -math.cos(ph)
+			rr = max(math.sin(ph), 0.02)
+			def coul_oeil(theta2, p, c=c):
+				d = (p - c).normalized()
+				face = d.dot(V3((0, 0, -1)))
+				if face > 0.93:
+					return (0.0, (0.02, 0.02, 0.02) if not zombie else (0.4, 0.4, 0.36))
+				if face > 0.8:
+					return (0.0, iris)
+				return (0.0, blanc)
+			ann.append(cp.anneau(c + V3((0, yy * rg, 0)), X * rg * rr, Z * rg * rr, {TETE: 1}, blanc, "lisse", n=10, forme=coul_oeil))
+		cp.peau(ann, True, True)
 	# Les oreilles : une coquille aplatie de chaque côté, un peu en arrière du milieu.
 	for cote in (-1.0, 1.0):
 		o = centre + V3((cote * 0.079 * s, 0.0, 0.012))
 		cp.manche([
 			(o - V3((cote * 0.006, 0.0, 0.0)), V3((0, 0.026, 0)), V3((0, 0, 0.012)), {TETE: 1}, sombre(peau, 0.05), "peau"),
-			(o + V3((cote * 0.006, 0.002, 0.004)), V3((0, 0.028, 0)), V3((0, 0, 0.016)), {TETE: 1}, peau, "peau"),
-			(o + V3((cote * 0.012, 0.003, 0.008)), V3((0, 0.022, 0)), V3((0, 0, 0.011)), {TETE: 1}, sombre(peau, 0.15), "peau"),
-		], n=8, pas=1, bout1=True)
+			(o + V3((cote * 0.006, 0.002, 0.004)), V3((0, 0.029, 0)), V3((0, 0, 0.016)), {TETE: 1}, peau, "peau"),
+			(o + V3((cote * 0.011, 0.003, 0.008)), V3((0, 0.025, 0)), V3((0, 0, 0.013)), {TETE: 1}, mix(peau, (0.7, 0.4, 0.35), 0.15), "peau"),
+			(o + V3((cote * 0.013, 0.003, 0.009)), V3((0, 0.02, 0)), V3((0, 0, 0.009)), {TETE: 1}, sombre(peau, 0.2), "peau"),
+		], n=10, pas=1, bout1=True)
 	return centre
 
 
@@ -595,7 +724,7 @@ def civil_veste(cp, m, R):
 	tronc(cp, m, R, veste, 0.0, 1.03, forme=ouverte, col_coul=chemise)
 	# Les faces de chemise deviennent la région « dessous ».
 	for i, (q, reg) in enumerate(cp.faces):
-		if reg == "haut" and all(_proche(cp.col[x], chemise) for x in q):
+		if reg == "haut" and sum(1 for x in q if _proche(cp.col[x], chemise)) * 2 >= len(q):
 			cp.faces[i] = (q, "dessous")
 	for k in range(2):
 		bras(cp, m, R, k, veste, veste, peau, 1.05, poignet=chemise)
@@ -639,6 +768,38 @@ TENUES = {"survivant": (survivant, False), "civil_pull": (civil_pull, False), "c
 
 # --- Vers Blender et le fichier ---
 
+def occlusion(me, rayons=48, portee=0.1):
+	"""L'ombre des plis et des creux (aisselles, entrejambe, sous la capuche, entre les doigts) :
+	la part du ciel que voit chaque sommet, par des rayons lancés sur le maillage lui-même.
+	Rangée dans l'alpha de la couleur : le jeu l'utilise comme occlusion ambiante."""
+	verts = [v.co.copy() for v in me.vertices]
+	bvh = BVHTree.FromPolygons(verts, [list(p.vertices) for p in me.polygons], epsilon=0.0)
+	# Directions sur la sphère (spirale de Fibonacci), les mêmes pour tous les sommets.
+	dirs = []
+	for i in range(rayons * 2):
+		z = 1.0 - (i + 0.5) / rayons
+		r = math.sqrt(max(0.0, 1.0 - z * z))
+		a = i * 2.39996323
+		dirs.append(Vector((r * math.cos(a), r * math.sin(a), z)))
+	out = []
+	for v in me.vertices:
+		n = v.normal
+		o = v.co + n * 0.002
+		vu, tot = 0.0, 0.0
+		for d in dirs:
+			c = d.dot(n)
+			if c <= 0.05:
+				continue
+			tot += c
+			hit = bvh.ray_cast(o, d, portee)
+			if hit[0] is None:
+				vu += c
+			else:
+				vu += c * min(1.0, hit[3] / portee) ** 2 * 0.6
+		out.append(max(0.15, min(1.0, (vu / max(tot, 1e-6)) ** 0.8)))
+	return out
+
+
 def fabriquer(nom):
 	vide()
 	fn, est_zombie = TENUES[nom]
@@ -672,10 +833,12 @@ def fabriquer(nom):
 		m_ = bpy.data.materials.get(r) or bpy.data.materials.new(r)
 		me.materials.append(m_)
 	attr = me.color_attributes.new("Col", "FLOAT_COLOR", "CORNER")
+	ombre = occlusion(me)
 	for poly in me.polygons:
 		for li in poly.loop_indices:
-			c = _srgb(cp.col[me.loops[li].vertex_index])
-			attr.data[li].color = (*c, 1.0)
+			vi = me.loops[li].vertex_index
+			c = _srgb(cp.col[vi])
+			attr.data[li].color = (*c, ombre[vi])
 	me.color_attributes.active_color = attr
 	me.shade_smooth()
 	me.set_sharp_from_angle(angle=math.radians(75))

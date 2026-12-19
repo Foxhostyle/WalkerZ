@@ -11,6 +11,7 @@ const Layout := preload("res://scripts/layout.gd")
 const Forest := preload("res://scripts/sim/forest.gd")
 const DecorObjets := preload("res://scripts/decor_objets.gd")
 const Personnage := preload("res://scripts/vitrine/personnage.gd")
+const PersoMaillage := preload("res://scripts/vitrine/perso_maillage.gd")
 const Horde := preload("res://scripts/sim/horde.gd")
 const Windows := preload("res://scripts/sim/windows.gd")
 const Chute := preload("res://scripts/chute.gd")
@@ -891,6 +892,14 @@ static func _pet_mesh(piece: String, chien: bool, robe: int) -> ArrayMesh:
 	var cle := "%s:%s:%d" % [piece, chien, robe]
 	if _pet_meshes.has(cle):
 		return _pet_meshes[cle]
+	# Le modèle fait avec Blender (modeles/anim_<espèce>_<pièce>.glb), pelage gris teint à la robe.
+	var gris := 0.5
+	var robe_c: Color = ROBES[robe]
+	var fait_blender := PersoMaillage.maillage_rigide("%s_%s" % ["chien" if chien else "chat", piece], {
+		"poil": robe_c / gris, "poil_long": robe_c.lightened(0.3) / 0.62})
+	if fait_blender != null:
+		_pet_meshes[cle] = fait_blender
+		return fait_blender
 	var k: Color = ROBES[robe]
 	var clair := k.lightened(0.25)
 	var noir := Color(0.06, 0.05, 0.05)

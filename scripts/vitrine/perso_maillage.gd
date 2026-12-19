@@ -6,6 +6,8 @@ extends RefCounted
 ## Repère : le personnage regarde vers -Z, sa droite est +X, le haut est +Y, en mètres.
 ## Les os n'ont pas de parent : chacun reçoit directement sa pose dans le repère du squelette.
 
+const Matieres := preload("res://scripts/vitrine/matieres.gd")
+
 enum { BASSIN, VENTRE, POITRINE, COU, TETE, BRAS_G, BRAS_D, AVANT_G, AVANT_D, MAIN_G, MAIN_D,
 		CUISSE_G, CUISSE_D, TIBIA_G, TIBIA_D, PIED_G, PIED_D, BATTE }
 const NOMS := ["bassin", "ventre", "poitrine", "cou", "tete", "bras_g", "bras_d", "avant_g", "avant_d",
@@ -23,6 +25,8 @@ var _c := PackedColorArray()
 var _b := PackedInt32Array()
 var _w := PackedFloat32Array()
 var _i := PackedInt32Array()
+var _r := PackedFloat32Array()    # par sommet : position de repos et matière (CUSTOM0), corps venu d'un modèle
+var _rn := PackedFloat32Array()   # par sommet : normale de repos (CUSTOM1)
 var _type := ""
 var _rng := RandomNumberGenerator.new()
 
@@ -99,14 +103,28 @@ func construire(type: String, graine: int, sac := true) -> void:
 	arrays[Mesh.ARRAY_BONES] = _b
 	arrays[Mesh.ARRAY_WEIGHTS] = _w
 	arrays[Mesh.ARRAY_INDEX] = _i
+	var drapeaux := 0
+	if tenue != "":
+		# Ce que le code ajoute au modèle (sac, batte) : toile épaisse, sans ombre de plis.
+		var region_ajout := float(Matieres.REGIONS["haut"])
+		for k in range(_r.size() / 4, _v.size()):
+			_r.append_array([_v[k].x, _v[k].y, _v[k].z, region_ajout])
+			_rn.append_array([_n[k].x, _n[k].y, _n[k].z, 0.0])
+		arrays[Mesh.ARRAY_CUSTOM0] = _r
+		arrays[Mesh.ARRAY_CUSTOM1] = _rn
+		drapeaux = (Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT) | (Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM1_SHIFT)
 	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	var mat := StandardMaterial3D.new()
-	mat.vertex_color_use_as_albedo = true
-	mat.vertex_color_is_srgb = true
-	mat.roughness = 0.93
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	mesh.surface_set_material(0, mat)
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {}, drapeaux)
+	if tenue != "":
+		# La même matière calculée que le décor : grain du tissu, peau, terre, pluie.
+		mesh.surface_set_material(0, Matieres.get_mat("vivant"))
+	else:
+		var mat := StandardMaterial3D.new()
+		mat.vertex_color_use_as_albedo = true
+		mat.vertex_color_is_srgb = true
+		mat.roughness = 0.93
+		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		mesh.surface_set_material(0, mat)
 	# Le maillage suit des os qui s'éloignent de leur pose de repos (chute, coups) :
 	# une boîte englobante large évite qu'il disparaisse au bord de l'écran.
 	mesh.custom_aabb = AABB(Vector3(-2.2, -0.6, -2.2), Vector3(4.4, 3.2, 4.4))
@@ -115,6 +133,8 @@ func construire(type: String, graine: int, sac := true) -> void:
 	squelette.add_child(corps)
 	corps.skin = squelette.create_skin_from_rest_transforms()
 	corps.skeleton = NodePath("..")
+	if tenue != "":
+		corps.set_instance_shader_parameter("salete", 0.75 if type == "zombie" else 0.3)
 
 
 # --- Corps fait avec Blender (modeles/perso_<tenue>.glb, source modeles/sources/personnages.py) ---
@@ -185,16 +205,16 @@ static func poses(mes: Dictionary) -> Array[Transform3D]:
 
 ## Le modèle de référence d'une tenue, lu une fois : sommets, normales, couleurs, os (dans l'ordre
 ## de NOMS), poids, triangles et région de chaque sommet. {} si le fichier manque (ou --sans-modeles).
-static func modele(nom: String) -> Dictionary:
-	if _modeles.has(nom):
-		return _modeles[nom]
+static func modele(nom: String, prefixe := "perso_") -> Dictionary:
+	if _modeles.has(prefixe + nom):
+		return _modeles[prefixe + nom]
 	var out := {}
-	var chemin := "res://modeles/perso_%s.glb" % nom
+	var chemin := "res://modeles/%s%s.glb" % [prefixe, nom]
 	var arbre := Engine.get_main_loop() as SceneTree
 	var sans: bool = arbre != null and arbre.root.has_node("Net") and arbre.root.get_node("Net").options.has("sans-modeles")
 	if not sans and FileAccess.file_exists(chemin):
 		out = _lire(chemin)
-	_modeles[nom] = out
+	_modeles[prefixe + nom] = out
 	return out
 
 
@@ -215,11 +235,11 @@ static func _lire(chemin: String) -> Dictionary:
 			mi = n
 		pile.append_array(n.get_children())
 	var out := {}
-	if mi != null and mi.skin != null:
-		# Les os du fichier, rangés dans l'ordre de NOMS.
+	if mi != null:
+		# Les os du fichier, rangés dans l'ordre de NOMS (aucun pour une pièce rigide).
 		var sq := mi.get_node_or_null(mi.skeleton) as Skeleton3D
 		var vers := PackedInt32Array()
-		for i in mi.skin.get_bind_count():
+		for i in (mi.skin.get_bind_count() if mi.skin != null else 0):
 			var nom := mi.skin.get_bind_name(i)
 			if nom == "" and sq != null:
 				nom = sq.get_bone_name(mi.skin.get_bind_bone(i))
@@ -237,8 +257,8 @@ static func _lire(chemin: String) -> Dictionary:
 			var region: String = mat.resource_name if mat != null else "detail"
 			var debut := v.size()
 			var sv: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
-			var sb: PackedInt32Array = a[Mesh.ARRAY_BONES]
-			var sw: PackedFloat32Array = a[Mesh.ARRAY_WEIGHTS]
+			var sb: PackedInt32Array = a[Mesh.ARRAY_BONES] if a[Mesh.ARRAY_BONES] != null else PackedInt32Array()
+			var sw: PackedFloat32Array = a[Mesh.ARRAY_WEIGHTS] if a[Mesh.ARRAY_WEIGHTS] != null else PackedFloat32Array()
 			var par := sb.size() / maxi(1, sv.size())
 			v.append_array(sv)
 			nn.append_array(a[Mesh.ARRAY_NORMAL])
@@ -248,13 +268,50 @@ static func _lire(chemin: String) -> Dictionary:
 				for j in 4:
 					var ok := j < par
 					b.append(vers[sb[k * par + j]] if ok else 0)
-					w.append(sw[k * par + j] if ok else 0.0)
+					w.append(sw[k * par + j] if ok else (1.0 if j == 0 and par == 0 else 0.0))
 				r.append(region)
 			for i: int in (a[Mesh.ARRAY_INDEX] as PackedInt32Array):
 				ix.append(debut + i)
 		out = {"v": v, "n": nn, "c": c, "b": b, "w": w, "i": ix, "r": r}
 	scene.free()
 	return out
+
+
+## Une pièce rigide faite avec Blender (un animal : modeles/anim_<nom>.glb), avec la matière
+## vivante. « teintes » : région -> facteur de couleur (la robe). null si le fichier manque.
+static func maillage_rigide(nom: String, teintes: Dictionary) -> ArrayMesh:
+	var mod := modele(nom, "anim_")
+	if mod.is_empty():
+		return null
+	var mv: PackedVector3Array = mod["v"]
+	var mn: PackedVector3Array = mod["n"]
+	var mc: PackedColorArray = mod["c"]
+	var mr: PackedStringArray = mod["r"]
+	var c := PackedColorArray()
+	var r := PackedFloat32Array()
+	var rn := PackedFloat32Array()
+	for k in mv.size():
+		var col := mc[k]
+		if teintes.has(mr[k]):
+			var ombre := col.a
+			col = col * (teintes[mr[k]] as Color)
+			col.a = ombre
+		c.append(col)
+		r.append_array([mv[k].x, mv[k].y, mv[k].z, float(Matieres.REGIONS.get(mr[k], 9))])
+		rn.append_array([mn[k].x, mn[k].y, mn[k].z, 0.0])
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = mv
+	arrays[Mesh.ARRAY_NORMAL] = mn
+	arrays[Mesh.ARRAY_COLOR] = c
+	arrays[Mesh.ARRAY_INDEX] = mod["i"]
+	arrays[Mesh.ARRAY_CUSTOM0] = r
+	arrays[Mesh.ARRAY_CUSTOM1] = rn
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {},
+		(Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT) | (Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM1_SHIFT))
+	mesh.surface_set_material(0, Matieres.get_mat("vivant"))
+	return mesh
 
 
 ## Remplit le chantier avec le corps de la tenue, porté à ce gabarit et à ces couleurs.
@@ -269,6 +326,7 @@ func _depuis_modele(nom: String, graine: int) -> bool:
 	for k in NOMS.size():
 		passe.append(repos[k] * Transform3D(etire, Vector3.ZERO) * r0[k].affine_inverse())
 	var teintes := _teintes(mod, graine)
+	var moyennes := _moyennes(mod)
 	var mv: PackedVector3Array = mod["v"]
 	var mn: PackedVector3Array = mod["n"]
 	var mc: PackedColorArray = mod["c"]
@@ -290,15 +348,60 @@ func _depuis_modele(nom: String, graine: int) -> bool:
 		_n.append(n)
 		var col := mc[k]
 		if teintes.has(mr[k]):
-			col = col * teintes[mr[k]]
-			col.a = 1.0
+			# La teinte ne prend que sur la couleur de la région (pas sur un liseré, une
+			# fermeture ou une tache d'une autre couleur) ; l'alpha porte l'ombre des plis.
+			var ombre := col.a
+			var moy: Color = moyennes[mr[k]]
+			var proche := clampf(1.0 - Vector3(col.r - moy.r, col.g - moy.g, col.b - moy.b).length() / 0.25, 0.0, 1.0)
+			var f: Color = Color(1, 1, 1).lerp(teintes[mr[k]], proche)
+			col = Color(minf(col.r * f.r, 1.0), minf(col.g * f.g, 1.0), minf(col.b * f.b, 1.0), ombre)
 		_c.append(col)
+		_r.append_array([p.x, p.y, p.z, float(_code_region(nom, mr[k]))])
+		_rn.append_array([n.x, n.y, n.z, 0.0])
 		for j in 4:
 			_b.append(mb[k * 4 + j])
 			_w.append(mw[k * 4 + j])
 	for i: int in (mod["i"] as PackedInt32Array):
 		_i.append(debut + i)
 	return true
+
+
+## La matière d'une région, selon la tenue : la peau des morts, le pull en tricot, la parka en nylon.
+func _code_region(nom: String, region: String) -> int:
+	if region == "peau" and _type == "zombie":
+		region = "peau_morte"
+	elif region == "haut" and nom == "civil_pull":
+		region = "tricot"
+	elif region == "haut" and nom == "survivant":
+		region = "nylon"
+	return int(Matieres.REGIONS.get(region, Matieres.REGIONS["haut"]))
+
+
+## La couleur principale de chaque région du modèle.
+static func _moyennes(mod: Dictionary) -> Dictionary:
+	if mod.has("moyennes"):
+		return mod["moyennes"]
+	# La médiane de chaque canal : la couleur du tissu, pas tirée par une fermeture ou une tache.
+	var canaux := {}
+	var mc: PackedColorArray = mod["c"]
+	var mr: PackedStringArray = mod["r"]
+	for k in mc.size():
+		if not canaux.has(mr[k]):
+			canaux[mr[k]] = [[], [], []]
+		var c: Array = canaux[mr[k]]
+		(c[0] as Array).append(mc[k].r)
+		(c[1] as Array).append(mc[k].g)
+		(c[2] as Array).append(mc[k].b)
+	var out := {}
+	for reg: String in canaux:
+		var med := []
+		for i in 3:
+			var a: Array = canaux[reg][i]
+			a.sort()
+			med.append(a[a.size() / 2])
+		out[reg] = Color(med[0], med[1], med[2])
+	mod["moyennes"] = out
+	return out
 
 
 ## Le facteur de couleur de chaque région : la couleur tirée pour ce personnage, divisée par la
@@ -309,18 +412,11 @@ func _teintes(mod: Dictionary, graine: int) -> Dictionary:
 		return out
 	var de := RandomNumberGenerator.new()
 	de.seed = hash(["couleurs", _type, graine])
-	var somme := {}
-	var compte := {}
-	var mc: PackedColorArray = mod["c"]
-	var mr: PackedStringArray = mod["r"]
-	for k in mc.size():
-		var reg := mr[k]
-		somme[reg] = (somme.get(reg, Color(0, 0, 0, 0)) as Color) + mc[k]
-		compte[reg] = int(compte.get(reg, 0)) + 1
+	var moyennes := _moyennes(mod)
 	for reg: String in PALETTES:
-		if not somme.has(reg):
+		if not moyennes.has(reg):
 			continue
-		var moy: Color = somme[reg] / float(compte[reg])
+		var moy: Color = moyennes[reg]
 		var liste: Array = PALETTES[reg]
 		var voulu: Color = liste[de.randi() % liste.size()]
 		if _type == "zombie" and reg == "peau":

@@ -72,3 +72,11 @@ Pistes regardées et écartées : [HUNGPHAM789/claude-blender-lowpoly-humanoid](
 (MIT, personnages par sections transversales, sans visage : seule l'idée des sections a servi,
 rien n'est copié) ; MPFB2 / MakeHuman (greffon Blender qui importe des corps tout faits, contraire
 à la règle « tout est fabriqué par le code »).
+
+Recherche du 19 décembre (personnages et animaux qui jurent avec le décor) : aucun skill sérieux
+ne fabrique un humain ou un animal réaliste sans sculpture ni corps importé. Trouvés et non
+copiés : `blender-hair-grooming` d'EL4CTEO (cheveux en courbes ou en cartes, utile pour plus tard),
+`godot-shaders-vfx` d'[EL4CTEO/godot-skills](https://github.com/EL4CTEO/godot-skills) (Godot 4.8 :
+vérifie les shaders sans fenêtre), `godot-3d-materials` de *thedivergentai/gd-agentic-skills*
+(peau en mode « skin », non relu). La matière « vivante » a été écrite à la main sur le modèle
+des matières du décor (`scripts/vitrine/matieres.gd`).

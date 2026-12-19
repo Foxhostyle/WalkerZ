@@ -54,7 +54,32 @@ Dans le jeu, `perso_maillage.gd` choisit la tenue d'après la graine du personna
   plus ternes et la peau grise chez les morts). La graine 0 garde les couleurs du fichier.
 
 Le sac et la batte restent dessinés par le code. Sans les fichiers (ou avec `--sans-modeles`),
-l'ancien corps dessiné revient. Au plus 4 500 triangles par corps (seuls les proches ont un corps).
+l'ancien corps dessiné revient. Au plus 8 000 triangles par corps (environ 7 500 aujourd'hui, dont
+la moitié pour la tête : un visage lisible demande une grille fine ; seuls les proches ont un corps).
+
+La tête a une grille serrée du menton au front (nez et narines, arcades, orbites, paupières,
+pommettes, lèvres, menton, angle de la mâchoire), deux globes oculaires (blanc, iris, pupille) et
+des cheveux en **coque** séparée, dont le bord suit la ligne d'implantation : une couleur peinte
+sommet par sommet ferait des escaliers. Lèvres, sourcils et barbe sont en fondus.
+
+**Ombre des plis.** `personnages.py` et `animaux.py` lancent des rayons sur le maillage pour
+chaque sommet (aisselles, entrejambe, sous la capuche, orbites) et rangent le résultat dans
+l'alpha de la couleur. Le jeu s'en sert comme occlusion ambiante.
+
+**Matière.** Dans le jeu, corps et animaux prennent la matière « vivante » de
+`scripts/vitrine/matieres.gd`, calculée comme celles du décor : trame du tissu (toile, sergé du
+jean, mailles du tricot, nylon), peau (grain, rougeurs ; marbrures et veines chez les morts),
+mèches des cheveux, poil couché des animaux, cuir des chaussures ; terre qui monte des pieds, sang
+séché, pluie. Le grain suit la position de repos de chaque sommet, il ne glisse pas quand le corps
+bouge. La « saleté » se règle par personnage (`salete`, plus forte chez les morts).
+
+## Animaux
+
+`sources/animaux.py` écrit le chien et le chat en trois pièces chacun (`anim_<espèce>_corps`,
+`_patte`, `_queue`), aux mesures et aux pivots que `scripts/actor.gd` anime : tronc, cou, crâne,
+museau, truffe, yeux et oreilles d'un seul tenant ; la patte part de la hanche et touche le sol ;
+la queue part de son attache. Le pelage est gris neutre, teint à la robe de chaque animal, plus
+clair dessous. Sans les fichiers, les anciens volumes reviennent.
 
 ```bash
 python modeles/sources/personnages.py                  # les cinq tenues
@@ -63,12 +88,13 @@ python modeles/sources/personnages.py -- zombie        # une seule
 python modeles/sources/outil_skill.py /tmp/perso_zombie.blend .claude/skills/blender-character-rigging/scripts/rig_check.py -- --armature squelette
 ```
 
-Contrôles du 19 décembre : `qa_check` sans erreur sur les cinq, `rig_check` sans erreur (chaque
+Contrôles du 19 décembre : `qa_check` sans erreur sur les cinq tenues et les six pièces d'animaux, `rig_check` sans erreur (chaque
 sommet porté par quatre os au plus, poids normalisés, symétriques) ; `check_export` relit un
 maillage lié à 18 os. Alertes voulues : les 18 os n'ont pas de parent (c'est le squelette du jeu,
 dont la chute anime chaque os à part) ; le bonnet est vu « enfermé » parce que son centre tombe
 dans le crâne. Un test unitaire (`test_personnages_modeles`) vérifie que chaque tenue se lit et
-qu'à chaque graine le corps garde les pieds au sol et la tête à sa hauteur.
+qu'à chaque graine le corps garde les pieds au sol et la tête à sa hauteur ; `test_animaux_modeles`,
+que chaque pièce d'animal se lit avec la matière vivante et que la patte touche le sol.
 
 ## Provenance
 
@@ -89,7 +115,8 @@ qu'à chaque graine le corps garde les pieds au sol et la tête à sa hauteur.
 | `essence.glb`, `bidon.glb`, `jerrican.glb`, `jerrican_eau.glb` | `sources/bidons.py` | 488 (416), 488 (416), 1 278 (416), 1 302 (460) | 19 décembre 2026 |
 | `sac_ecole.glb`, `sac_rando.glb`, `sac_militaire.glb`, `sac_sport.glb` | `sources/sacs.py` | 1 260 (264), 2 068 (560), 1 864 (528), 1 404 (304) | 19 décembre 2026 |
 
-| `perso_survivant.glb`, `perso_civil_pull.glb`, `perso_civil_veste.glb` | `sources/personnages.py` | 3 858, 3 492, 3 828 (≈ 2 900) | 19 décembre 2026 |
-| `perso_zombie.glb`, `perso_zombie_sweat.glb` | `sources/personnages.py` | 3 492, 3 858 (≈ 2 600) | 19 décembre 2026 |
+| `perso_survivant.glb`, `perso_civil_pull.glb`, `perso_civil_veste.glb` | `sources/personnages.py` | 7 582, 7 216, 6 652 (≈ 2 900) | 19 décembre 2026 |
+| `perso_zombie.glb`, `perso_zombie_sweat.glb` | `sources/personnages.py` | 7 216, 7 582 (≈ 2 600) | 19 décembre 2026 |
+| `anim_chien_*.glb`, `anim_chat_*.glb` (corps, patte, queue) | `sources/animaux.py` | chien 1 400 + 288 + 180, chat 1 208 + 288 + 220 | 19 décembre 2026 |
 
 Tous sont des créations originales pour Walker Z, écrites en Python avec Blender 5.3.1 (module `bpy`). Aucun modèle, aucune texture ni aucun morceau ne vient d'ailleurs, et aucun n'a été produit par un générateur d'images ou de modèles.

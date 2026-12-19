@@ -448,6 +448,43 @@ func _tenir_les_joueurs() -> void:
 		await test.get_tree().process_frame
 
 
+## Trois images seulement, pour juger vite les personnages et les animaux : un groupe sur la
+## route (morts, joueurs, habitant), les visages de près, un chien et un chat.
+func vue_portraits() -> void:
+	if Net.server == null:
+		return
+	var server: Node = Net.server
+	var chez: Dictionary = Layout.building(Layout.PLAYER_HOME)
+	var dir := float(chez["dir"])
+	await _wait(8.0)
+	_cacher_hud()
+	var pop = server.pop
+	var dedans: Vector3 = Layout.standing_spot(chez, 1) + Vector3(0, 0.2, 0)
+	test._goto(dedans)
+	server.set_door(Layout.PLAYER_HOME, false)
+	var d := Layout.doorstep(chez, 5.0) + Vector3(-17.0, 0.0, 0.0)
+	var face := PI if dir > 0.0 else 0.0
+	for i in 3:
+		var z: Dictionary = pop.spawn_zombie(d + Vector3(-2.2 + 1.0 * float(i), 0.0, -dir * 0.8), float(20 + i * 30) * 3600.0, "traine")
+		z["vue"] = 0.0
+		z["ouie"] = 0.0
+		z["yaw"] = face
+	_joueur(91, d + Vector3(1.0, 0.0, 0.0), face, {"main": "", "main2": "", "sac": "sac_rando", "lampe": false})
+	_joueur(92, d + Vector3(2.0, 0.0, 0.0), face - 0.3, {"main": "", "main2": "", "sac": "", "lampe": false})
+	_tenir_les_joueurs()
+	var civil: Dictionary = pop._new_actor("civil", d + Vector3(3.1, 0.0, 0.0))
+	var chien: Dictionary = pop.add_pet("chien", "", d + Vector3(1.0, 0.0, dir * 1.6))
+	var chat: Dictionary = pop.add_pet("chat", "", d + Vector3(1.9, 0.0, dir * 1.7))
+	for a: Dictionary in [civil, chien, chat]:
+		a["yaw"] = face
+		pop.events.append({"type": "apparait", "id": a["id"]})
+	await _wait(4.0)
+	await prise(d + Vector3(0.4, 1.55, dir * 5.0), d + Vector3(0.4, 1.0, 0.0), 46.0, "groupe")
+	await prise(d + Vector3(1.3, 1.66, dir * 1.25), d + Vector3(1.4, 1.58, 0.0), 40.0, "visages")
+	await prise(d + Vector3(1.5, 0.75, dir * 3.3), d + Vector3(1.4, 0.3, dir * 1.6), 44.0, "animaux")
+	_mes_yeux()
+
+
 ## Ce qu'on voit de ses mains, par ses yeux : poings, outils, armes, charges, manches ; et les
 ## armes à feu posées au sol et sur la table.
 func vue_mains() -> void:
