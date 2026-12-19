@@ -86,7 +86,8 @@ func _extra_tests() -> Array:
 		"test_etats_demandes", "test_serrures_decision", "test_voiture_assaut", "test_taches_outil", "test_pansement_refuse", "test_tailles_objets", "test_cueillette_reprise",
 		"test_survivors_naissance", "test_survivors_ventre", "test_survivors_decisions", "test_survivors_rencontre", "test_survivors_echange",
 		"test_survivors_paroles", "test_survivors_population", "test_reglages_plaies", "test_reglages_corps", "test_reglages_deux_mains",
-		"test_reglages_lueurs", "test_reglages_grille", "test_triches", "test_modeles"]
+		"test_reglages_lueurs", "test_reglages_grille", "test_triches", "test_modeles",
+		"test_personnages_modeles"]
 
 
 func ok(condition: bool, label: String) -> void:
@@ -8263,7 +8264,7 @@ func test_modeles() -> bool:
 		return true
 	var vus := 0
 	for fichier: String in dossier.get_files():
-		if not fichier.ends_with(".glb"):
+		if not fichier.ends_with(".glb") or fichier.begins_with("perso_"):
 			continue
 		vus += 1
 		var type := fichier.get_basename()
@@ -8293,3 +8294,58 @@ func test_modeles() -> bool:
 		ok(absf(b.get_center().x - a.get_center().x) < 0.01, "%s est centré comme son dessin" % fichier)
 	ok(vus >= 22, "les vingt-deux modèles sont là")
 	return true
+
+
+## Les personnages faits avec Blender : chaque tenue se lit, sur le squelette du jeu, et se plie
+## au gabarit de chaque graine sans se déchirer ni s'envoler.
+func test_personnages_modeles() -> bool:
+	var Fab := preload("res://scripts/vitrine/perso_maillage.gd")
+	for type in ["survivant", "zombie"]:
+		var liste: Array = Fab.TENUES_ZOMBIE if type == "zombie" else Fab.TENUES_SURVIVANT
+		var vues := {}
+		for graine in 12:
+			vues[Fab.tenue_de(type, graine)] = true
+		ok(vues.size() == liste.size(), "%s : toutes les tenues servent" % type)
+		ok(Fab.tenue_de(type, 0) == liste[0], "%s : la graine 0 garde la première tenue" % type)
+		for nom: String in liste:
+			var mod: Dictionary = Fab.modele(nom)
+			ok(not mod.is_empty(), "perso_%s.glb se lit" % nom)
+			if mod.is_empty():
+				continue
+			var nv := (mod["v"] as PackedVector3Array).size()
+			ok((mod["b"] as PackedInt32Array).size() == nv * 4 and (mod["w"] as PackedFloat32Array).size() == nv * 4, "%s : quatre os par sommet" % nom)
+			ok((mod["i"] as PackedInt32Array).size() / 3 <= 4500, "%s reste léger (%d triangles)" % [nom, (mod["i"] as PackedInt32Array).size() / 3])
+			var os_vus := {}
+			var poids_ok := true
+			for k in nv:
+				var tot := 0.0
+				for j in 4:
+					tot += (mod["w"] as PackedFloat32Array)[k * 4 + j]
+					if (mod["w"] as PackedFloat32Array)[k * 4 + j] > 0.0:
+						os_vus[(mod["b"] as PackedInt32Array)[k * 4 + j]] = true
+				poids_ok = poids_ok and absf(tot - 1.0) < 0.02
+			ok(poids_ok, "%s : chaque sommet est porté en entier" % nom)
+			for os in [Fab.TETE, Fab.MAIN_G, Fab.MAIN_D, Fab.PIED_G, Fab.PIED_D, Fab.TIBIA_G, Fab.AVANT_D]:
+				ok(os_vus.has(os), "%s suit l'os %s" % [nom, Fab.NOMS[os]])
+			ok(not os_vus.has(Fab.BATTE), "%s : rien ne suit la batte" % nom)
+		# Le gabarit de chaque graine : debout, de la bonne hauteur, des pieds au sol.
+		for graine in [0, 1, 2, 3, 7, 40]:
+			var f := Fab.new()
+			f.construire(type, graine, false)
+			ok(f.tenue != "", "%s %d : le corps vient du modèle" % [type, graine])
+			var boite := _boite(f, Fab.BATTE)
+			var haut: float = f.m["bassin_y"] + f.m["ventre"] + f.m["poitrine"] + f.m["cou"] + f.m["tete"]
+			ok(absf(boite.position.y) < 0.03, "%s %d : les pieds au sol (%.3f)" % [type, graine, boite.position.y])
+			ok(boite.end.y > haut + 0.05 and boite.end.y < haut + 0.25, "%s %d : la tête à sa hauteur" % [type, graine])
+			ok(boite.size.x < 0.8 and boite.size.z < 0.5, "%s %d : rien ne s'envole" % [type, graine])
+			f.squelette.free()
+	return true
+
+
+## La boîte du corps seul : sans les sommets portés par la batte (tenue à part, devant lui).
+func _boite(f: Object, batte: int) -> AABB:
+	var b := AABB(f._v[0], Vector3.ZERO)
+	for k in f._v.size():
+		if f._b[k * 4] != batte:
+			b = b.expand(f._v[k])
+	return b

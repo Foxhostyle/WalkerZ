@@ -55,3 +55,20 @@ python modeles/sources/outil_skill.py modeles/pistolet.glb .claude/skills/blende
 
 Pour nos petits objets, `--eps` (1 mm par défaut) doit descendre au dixième de millimètre, et
 `--no-uv` : nos modèles n'ont pas de texture.
+
+## Personnages (19 décembre 2026)
+
+Les skills Blender ci-dessus savent gréer, lier la peau, poser et contrôler un personnage
+(`blender-character-rigging`, `blender-asset-qa`), mais aucun ne fabrique un corps sans
+interface. Deux skills sont ajoutés :
+
+- `blender-clothing`, du même dépôt EL4CTEO (même commit, MIT) : vêtements qui suivent le corps,
+  poids transférés, faces cachées. Script relu (aucun accès réseau, aucun programme lancé).
+- `character-artist`, de [arjun988/blender-skills](https://github.com/arjun988/blender-skills)
+  (commit `7b6c2b1`, licence MIT, `LICENSE-arjun988-blender-skills`) : méthode de modélisation
+  (proportions en têtes, boucles aux articulations, visage). Texte seulement, aucun script.
+
+Pistes regardées et écartées : [HUNGPHAM789/claude-blender-lowpoly-humanoid](https://github.com/HUNGPHAM789/claude-blender-lowpoly-humanoid)
+(MIT, personnages par sections transversales, sans visage : seule l'idée des sections a servi,
+rien n'est copié) ; MPFB2 / MakeHuman (greffon Blender qui importe des corps tout faits, contraire
+à la règle « tout est fabriqué par le code »).

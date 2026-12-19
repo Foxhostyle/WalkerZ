@@ -69,9 +69,18 @@ func construire(type: String, graine: int, sac := true) -> void:
 	_rng.seed = hash([type, graine, 7])
 	m = mesures(type, graine)
 	_poses_de_repos()
-	if type == "zombie":
+	tenue = tenue_de(type, graine)
+	if _depuis_modele(tenue, graine):
+		# Le corps vient du modèle (modeles/perso_<tenue>.glb) ; le sac et la batte restent dessinés.
+		if type != "zombie":
+			if _avec_sac:
+				_sac(Color(0.29, 0.25, 0.18))
+			_batte()
+	elif type == "zombie":
+		tenue = ""
 		_corps_zombie()
 	else:
+		tenue = ""
 		_corps_survivant()
 	_normales()
 
@@ -108,37 +117,224 @@ func construire(type: String, graine: int, sac := true) -> void:
 	corps.skeleton = NodePath("..")
 
 
-# --- Squelette ---
+# --- Corps fait avec Blender (modeles/perso_<tenue>.glb, source modeles/sources/personnages.py) ---
+# Le modèle est fait pour le gabarit de référence (graine 0), sur ce même squelette. Chaque sommet
+# suit ses os : de leur pose de référence à celle de ce personnage, étiré à sa taille (le long de
+# l'os) et à sa corpulence (en travers). Chaque partie porte sa « région » (le nom de sa matière) :
+# le haut, le bas, les cheveux, la peau, les chaussures prennent des couleurs propres à la graine.
 
-func _poses_de_repos() -> void:
-	repos.resize(NOMS.size())
-	var by: float = m["bassin_y"]
+const TENUES_SURVIVANT := ["survivant", "civil_pull", "civil_veste"]
+const TENUES_ZOMBIE := ["zombie", "zombie_sweat"]
+const PALETTES := {
+	"haut": [Color(0.2, 0.205, 0.155), Color(0.12, 0.17, 0.3), Color(0.45, 0.16, 0.14), Color(0.3, 0.3, 0.32),
+		Color(0.16, 0.25, 0.2), Color(0.5, 0.42, 0.3), Color(0.1, 0.1, 0.11), Color(0.55, 0.5, 0.42), Color(0.35, 0.22, 0.3)],
+	"bas": [Color(0.125, 0.135, 0.16), Color(0.16, 0.22, 0.36), Color(0.55, 0.48, 0.36), Color(0.2, 0.2, 0.2),
+		Color(0.3, 0.28, 0.2), Color(0.12, 0.12, 0.13), Color(0.24, 0.3, 0.42)],
+	"dessous": [Color(0.85, 0.85, 0.82), Color(0.6, 0.7, 0.8), Color(0.8, 0.75, 0.6), Color(0.3, 0.3, 0.32)],
+	"cheveux": [Color(0.05, 0.045, 0.04), Color(0.12, 0.09, 0.06), Color(0.22, 0.14, 0.08), Color(0.45, 0.33, 0.18),
+		Color(0.5, 0.5, 0.48), Color(0.3, 0.12, 0.06)],
+	"peau": [Color(0.78, 0.6, 0.5), Color(0.66, 0.5, 0.4), Color(0.62, 0.47, 0.38), Color(0.5, 0.36, 0.27),
+		Color(0.36, 0.25, 0.18), Color(0.27, 0.18, 0.13)],
+	"chaussure": [Color(0.085, 0.07, 0.058), Color(0.2, 0.12, 0.07), Color(0.85, 0.85, 0.82), Color(0.1, 0.1, 0.1)],
+}
+const TEINT_MORT := Color(0.45, 0.48, 0.41)
+
+var tenue := ""      # la tenue du modèle, ou "" si le corps est dessiné par le code
+static var _modeles: Dictionary = {}   # tenue -> {v, n, c, b, w, i, r} (gabarit de référence), ou {} si absent
+
+
+## La tenue d'un personnage : la graine 0 (référence de la vitrine) garde la première.
+static func tenue_de(type: String, graine: int) -> String:
+	var liste: Array = TENUES_ZOMBIE if type == "zombie" else TENUES_SURVIVANT
+	return liste[absi(graine) % liste.size()]
+
+
+## Les poses de repos d'un gabarit (voir _poses_de_repos).
+static func poses(mes: Dictionary) -> Array[Transform3D]:
+	var r: Array[Transform3D] = []
+	r.resize(NOMS.size())
+	var by: float = mes["bassin_y"]
 	var y := by
-	repos[BASSIN] = Transform3D(Basis.IDENTITY, Vector3(0, y, 0))
-	y += m["ventre"]
-	repos[VENTRE] = Transform3D(Basis.IDENTITY, Vector3(0, y, 0))
-	y += m["poitrine"]
-	repos[POITRINE] = Transform3D(Basis.IDENTITY, Vector3(0, y, 0))
+	r[BASSIN] = Transform3D(Basis.IDENTITY, Vector3(0, y, 0))
+	y += mes["ventre"]
+	r[VENTRE] = Transform3D(Basis.IDENTITY, Vector3(0, y, 0))
+	y += mes["poitrine"]
+	r[POITRINE] = Transform3D(Basis.IDENTITY, Vector3(0, y, 0))
 	var py := y
-	y += m["cou"]
-	repos[COU] = Transform3D(Basis.IDENTITY, Vector3(0, y, 0))
-	y += m["tete"]
-	repos[TETE] = Transform3D(Basis.IDENTITY, Vector3(0, y, 0))
+	y += mes["cou"]
+	r[COU] = Transform3D(Basis.IDENTITY, Vector3(0, y, 0))
+	y += mes["tete"]
+	r[TETE] = Transform3D(Basis.IDENTITY, Vector3(0, y, 0))
 	for k in 2:
 		var cote := -1.0 if k == 0 else 1.0
-		var ep: Vector3 = m["epaule"]
+		var ep: Vector3 = mes["epaule"]
 		var epaule := Vector3(cote * ep.x, py + ep.y, 0)
 		var d := dir_bras(cote)
 		var bb := base(d, Vector3.BACK)
-		repos[BRAS_G + k] = Transform3D(bb, epaule)
-		repos[AVANT_G + k] = Transform3D(bb, epaule + d * m["bras"])
-		repos[MAIN_G + k] = Transform3D(bb, epaule + d * (m["bras"] + m["avant"]))
-		var hanche := Vector3(cote * m["hanche_x"], by - m["hanche_bas"], 0)
+		r[BRAS_G + k] = Transform3D(bb, epaule)
+		r[AVANT_G + k] = Transform3D(bb, epaule + d * mes["bras"])
+		r[MAIN_G + k] = Transform3D(bb, epaule + d * (mes["bras"] + mes["avant"]))
+		var hanche := Vector3(cote * mes["hanche_x"], by - mes["hanche_bas"], 0)
 		var bj := base(Vector3.DOWN, Vector3.FORWARD)
-		repos[CUISSE_G + k] = Transform3D(bj, hanche)
-		repos[TIBIA_G + k] = Transform3D(bj, hanche + Vector3.DOWN * m["cuisse"])
-		repos[PIED_G + k] = Transform3D(Basis.IDENTITY, Vector3(hanche.x, m["cheville"], 0))
-	repos[BATTE] = Transform3D(Basis.IDENTITY, Vector3(0.5, 0.6, -0.5))
+		r[CUISSE_G + k] = Transform3D(bj, hanche)
+		r[TIBIA_G + k] = Transform3D(bj, hanche + Vector3.DOWN * mes["cuisse"])
+		r[PIED_G + k] = Transform3D(Basis.IDENTITY, Vector3(hanche.x, mes["cheville"], 0))
+	r[BATTE] = Transform3D(Basis.IDENTITY, Vector3(0.5, 0.6, -0.5))
+	return r
+
+
+## Le modèle de référence d'une tenue, lu une fois : sommets, normales, couleurs, os (dans l'ordre
+## de NOMS), poids, triangles et région de chaque sommet. {} si le fichier manque (ou --sans-modeles).
+static func modele(nom: String) -> Dictionary:
+	if _modeles.has(nom):
+		return _modeles[nom]
+	var out := {}
+	var chemin := "res://modeles/perso_%s.glb" % nom
+	var arbre := Engine.get_main_loop() as SceneTree
+	var sans: bool = arbre != null and arbre.root.has_node("Net") and arbre.root.get_node("Net").options.has("sans-modeles")
+	if not sans and FileAccess.file_exists(chemin):
+		out = _lire(chemin)
+	_modeles[nom] = out
+	return out
+
+
+static func _lire(chemin: String) -> Dictionary:
+	var doc := GLTFDocument.new()
+	var etat := GLTFState.new()
+	if doc.append_from_file(chemin, etat) != OK:
+		push_warning("Personnage illisible : %s" % chemin)
+		return {}
+	var scene := doc.generate_scene(etat)
+	if scene == null:
+		return {}
+	var mi: MeshInstance3D = null
+	var pile: Array[Node] = [scene]
+	while not pile.is_empty():
+		var n: Node = pile.pop_back()
+		if n is MeshInstance3D and (n as MeshInstance3D).mesh != null:
+			mi = n
+		pile.append_array(n.get_children())
+	var out := {}
+	if mi != null and mi.skin != null:
+		# Les os du fichier, rangés dans l'ordre de NOMS.
+		var sq := mi.get_node_or_null(mi.skeleton) as Skeleton3D
+		var vers := PackedInt32Array()
+		for i in mi.skin.get_bind_count():
+			var nom := mi.skin.get_bind_name(i)
+			if nom == "" and sq != null:
+				nom = sq.get_bone_name(mi.skin.get_bind_bone(i))
+			vers.append(maxi(0, NOMS.find(nom)))
+		var v := PackedVector3Array()
+		var nn := PackedVector3Array()
+		var c := PackedColorArray()
+		var b := PackedInt32Array()
+		var w := PackedFloat32Array()
+		var ix := PackedInt32Array()
+		var r := PackedStringArray()
+		for s in mi.mesh.get_surface_count():
+			var a: Array = mi.mesh.surface_get_arrays(s)
+			var mat := mi.mesh.surface_get_material(s)
+			var region: String = mat.resource_name if mat != null else "detail"
+			var debut := v.size()
+			var sv: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
+			var sb: PackedInt32Array = a[Mesh.ARRAY_BONES]
+			var sw: PackedFloat32Array = a[Mesh.ARRAY_WEIGHTS]
+			var par := sb.size() / maxi(1, sv.size())
+			v.append_array(sv)
+			nn.append_array(a[Mesh.ARRAY_NORMAL])
+			for col: Color in (a[Mesh.ARRAY_COLOR] as PackedColorArray):
+				c.append(col.linear_to_srgb())     # glTF range les couleurs en linéaire
+			for k in sv.size():
+				for j in 4:
+					var ok := j < par
+					b.append(vers[sb[k * par + j]] if ok else 0)
+					w.append(sw[k * par + j] if ok else 0.0)
+				r.append(region)
+			for i: int in (a[Mesh.ARRAY_INDEX] as PackedInt32Array):
+				ix.append(debut + i)
+		out = {"v": v, "n": nn, "c": c, "b": b, "w": w, "i": ix, "r": r}
+	scene.free()
+	return out
+
+
+## Remplit le chantier avec le corps de la tenue, porté à ce gabarit et à ces couleurs.
+func _depuis_modele(nom: String, graine: int) -> bool:
+	var mod := modele(nom)
+	if mod.is_empty():
+		return false
+	var ref := mesures(_type, 0)
+	var r0 := poses(ref)
+	var etire := Basis.from_scale(Vector3(float(m["c"]) / float(ref["c"]), float(m["s"]) / float(ref["s"]), float(m["c"]) / float(ref["c"])))
+	var passe: Array[Transform3D] = []
+	for k in NOMS.size():
+		passe.append(repos[k] * Transform3D(etire, Vector3.ZERO) * r0[k].affine_inverse())
+	var teintes := _teintes(mod, graine)
+	var mv: PackedVector3Array = mod["v"]
+	var mn: PackedVector3Array = mod["n"]
+	var mc: PackedColorArray = mod["c"]
+	var mb: PackedInt32Array = mod["b"]
+	var mw: PackedFloat32Array = mod["w"]
+	var mr: PackedStringArray = mod["r"]
+	var debut := _v.size()
+	for k in mv.size():
+		var p := Vector3.ZERO
+		var n := Vector3.ZERO
+		for j in 4:
+			var poids := mw[k * 4 + j]
+			if poids <= 0.0:
+				continue
+			var t := passe[mb[k * 4 + j]]
+			p += (t * mv[k]) * poids
+			n += (t.basis * mn[k]) * poids
+		_v.append(p)
+		_n.append(n)
+		var col := mc[k]
+		if teintes.has(mr[k]):
+			col = col * teintes[mr[k]]
+			col.a = 1.0
+		_c.append(col)
+		for j in 4:
+			_b.append(mb[k * 4 + j])
+			_w.append(mw[k * 4 + j])
+	for i: int in (mod["i"] as PackedInt32Array):
+		_i.append(debut + i)
+	return true
+
+
+## Le facteur de couleur de chaque région : la couleur tirée pour ce personnage, divisée par la
+## couleur moyenne de la région dans le modèle (les nuances du modèle restent). Graine 0 : aucun.
+func _teintes(mod: Dictionary, graine: int) -> Dictionary:
+	var out := {}
+	if graine == 0:
+		return out
+	var de := RandomNumberGenerator.new()
+	de.seed = hash(["couleurs", _type, graine])
+	var somme := {}
+	var compte := {}
+	var mc: PackedColorArray = mod["c"]
+	var mr: PackedStringArray = mod["r"]
+	for k in mc.size():
+		var reg := mr[k]
+		somme[reg] = (somme.get(reg, Color(0, 0, 0, 0)) as Color) + mc[k]
+		compte[reg] = int(compte.get(reg, 0)) + 1
+	for reg: String in PALETTES:
+		if not somme.has(reg):
+			continue
+		var moy: Color = somme[reg] / float(compte[reg])
+		var liste: Array = PALETTES[reg]
+		var voulu: Color = liste[de.randi() % liste.size()]
+		if _type == "zombie" and reg == "peau":
+			voulu = voulu.lerp(TEINT_MORT, 0.65)
+		elif _type == "zombie":
+			voulu = voulu.lerp(Color(0.3, 0.3, 0.28), 0.35)     # passé, sali
+		out[reg] = Color(voulu.r / maxf(moy.r, 0.02), voulu.g / maxf(moy.g, 0.02), voulu.b / maxf(moy.b, 0.02))
+	return out
+
+
+# --- Squelette ---
+
+func _poses_de_repos() -> void:
+	repos = poses(m)
 
 
 static func dir_bras(cote: float) -> Vector3:
