@@ -184,6 +184,11 @@ def usure(force=0.12, echelle=18.0):
 
 def exporter(nom):
 	"""Applique les modificateurs, réunit les pièces et écrit modeles/<nom>.glb. Renvoie le nombre de triangles."""
+	if os.environ.get("ATELIER_BLEND"):
+		# Pour le contrôle pièce par pièce (skill blender-asset-qa) : la scène telle quelle, sans export.
+		bpy.ops.wm.save_as_mainfile(filepath=os.environ["ATELIER_BLEND"])
+		print("SCENE %s -> %s" % (nom, os.environ["ATELIER_BLEND"]))
+		return 0
 	bpy.ops.object.select_all(action="DESELECT")
 	obs = [o for o in bpy.context.scene.objects if o.type == "MESH"]
 	for ob in obs:
@@ -194,6 +199,13 @@ def exporter(nom):
 	bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
 	ob = bpy.context.view_layer.objects.active
 	ob.name = nom
+	# Nettoyage (skill blender-game-optimization) : les faces sans surface qu'un biseau ou un
+	# amincissement a pu laisser.
+	bm = bmesh.new()
+	bm.from_mesh(ob.data)
+	bmesh.ops.dissolve_degenerate(bm, dist=1e-6, edges=bm.edges[:])
+	bm.to_mesh(ob.data)
+	bm.free()
 	ob.data.color_attributes.active_color = ob.data.color_attributes["Col"]
 	tris = sum(len(p.vertices) - 2 for p in ob.data.polygons)
 	chemin = os.path.join(SORTIE, nom + ".glb")

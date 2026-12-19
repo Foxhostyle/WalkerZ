@@ -96,4 +96,4 @@ Dans ces cas, le dire clairement et demander à l'utilisateur d'essayer sur son 
 
 ## Skills
 
-`.claude/skills/` contient 19 skills copiés du pack *awesome-gamedev-agent-skills* (Godot 4.7, audio, multijoueur, performance…). Provenance et sélection : `.claude/skills/README.md`. Ils donnent des conseils généraux ; quand ils contredisent les conventions ci-dessus, ce sont les conventions du projet qui gagnent.
+`.claude/skills/` contient 29 skills : 19 copiés du pack *awesome-gamedev-agent-skills* (Godot 4.7, audio, multijoueur, performance, images et modèles…) et 10 de *EL4CTEO/blender-skills* (modéliser, contrôler et exporter avec Blender). Provenance et sélection : `.claude/skills/README.md`. Ils donnent des conseils généraux ; quand ils contredisent les conventions ci-dessus, ce sont les conventions du projet qui gagnent.

@@ -19,15 +19,30 @@ python modeles/sources/hache.py      # écrit modeles/hache.glb
 
 `sources/atelier.py` contient les outils communs (boîte, solide de révolution, profil extrudé, tube, tranchant aminci, usure des couleurs, export).
 
+## Contrôler un modèle
+
+Avec les outils des skills Blender (`.claude/skills/blender-asset-qa`, `blender-export-pipelines`), lancés par `sources/outil_skill.py` :
+
+```bash
+# Faces superposées, pièces flottantes, normales, faces dégénérées (au dixième de millimètre)
+python modeles/sources/outil_skill.py modeles/fusil.glb .claude/skills/blender-asset-qa/scripts/qa_check.py -- --eps 0.0001 --tol 0.0005 --no-uv
+# Le fichier livré, rouvert dans une scène vide
+python modeles/sources/outil_skill.py - .claude/skills/blender-export-pipelines/scripts/check_export.py -- --file modeles/fusil.glb --max-tris 1500 --max-materials 5 --require materials
+# La scène pièce par pièce (pour savoir quelles pièces se superposent) : ATELIER_BLEND
+ATELIER_BLEND=/tmp/fusil.blend python modeles/sources/fusil.py
+```
+
+Le 19 décembre, les six modèles passent les deux contrôles. Seule alerte restante : six paires de faces cachées dos à dos sur le fusil, là où deux pièces se touchent (un contact voulu).
+
 ## Provenance
 
 | Modèle | Source | Triangles (dessin avant) | Fait le |
 |---|---|---|---|
 | `hache.glb` | `sources/hache.py` | 548 (104) | 19 décembre 2026 |
-| `couteau.glb` | `sources/couteau.py` | 552 (100) | 19 décembre 2026 |
+| `couteau.glb` | `sources/couteau.py` | 548 (100) | 19 décembre 2026 |
 | `lampe.glb` | `sources/lampe.py` | 1 292 (214) | 19 décembre 2026 |
-| `pistolet.glb` | `sources/pistolet.py` | 952 (308) | 19 décembre 2026 |
-| `fusil.glb` | `sources/fusil.py` | 1 116 (336) | 19 décembre 2026 |
-| `conserve.glb` | `sources/conserve.py` | 1 038 (144) | 19 décembre 2026 |
+| `pistolet.glb` | `sources/pistolet.py` | 936 (308) | 19 décembre 2026 |
+| `fusil.glb` | `sources/fusil.py` | 1 112 (336) | 19 décembre 2026 |
+| `conserve.glb` | `sources/conserve.py` | 1 000 (144) | 19 décembre 2026 |
 
 Tous sont des créations originales pour Walker Z, écrites en Python avec Blender 5.3.1 (module `bpy`). Aucun modèle, aucune texture ni aucun morceau ne vient d'ailleurs, et aucun n'a été produit par un générateur d'images ou de modèles.

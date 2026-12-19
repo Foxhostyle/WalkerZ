@@ -19,8 +19,6 @@ for y in (0.009, 0.115):
 p += [(0.124, 0.0538), (0.127, 0.0556), (0.13, 0.0552), (0.1305, 0.0525), (0.128, 0.05), (0.1265, 0.046),
 	(0.1275, 0.038), (0.1265, 0.026), (0.1275, 0.014), (0.1272, 0.0)]
 tour(p, ACIER, "metal", 20, ferme=False, lisse=45)
-# Le dessous, fermé.
-tour([(0.0015, 0.0), (0.0015, 0.0001)], ACIER, "metal", 20, ferme=True)
 # L'étiquette, collée un peu au-dessus du fer (jamais dans le même plan : pas de scintillement) : rouge, une bande crème au milieu.
 tour([(0.016, 0.0562), (0.045, 0.0562)], ROUGE, "mat", 20, ferme=False, lisse=80)
 tour([(0.045, 0.0563), (0.085, 0.0563)], CREME, "mat", 20, ferme=False, lisse=80)

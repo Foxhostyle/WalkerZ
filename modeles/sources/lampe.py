@@ -30,7 +30,7 @@ tour([(0.0, 0.0), (0.0005, 0.015)], CORPS, "lisse", 16, ferme=False)
 tour([(0.168, 0.006), (0.188, 0.025)], (0.8, 0.8, 0.82), "metal", 16, ferme=False, lisse=60)
 tour([(0.168, 0.0), (0.168, 0.006)], (1.0, 0.95, 0.7), "lueur", 16, ferme=False)
 # Le verre : un disque clair, la lumière derrière lui.
-tour([(0.189, 0.0), (0.189, 0.0251)], (1.0, 0.95, 0.7), "lueur", 16, ferme=False)
+tour([(0.19, 0.0), (0.19, 0.025)], (1.0, 0.95, 0.7), "lueur", 16, ferme=False)
 # La bague de la tête, plus claire, et le bouton en caoutchouc.
 tour([(0.1475, 0.0302), (0.152, 0.031), (0.157, 0.031), (0.1615, 0.0302)], BAGUE, "metal", 16, ferme=False)
 boite((0.013, 0.024, 0.008), (0.0, 0.09, 0.0195), ROUGE, "mat", biseau=0.0025, segments=2)

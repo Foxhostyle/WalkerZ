@@ -31,3 +31,27 @@ renvois ne mènent nulle part ici.
 
 Recopier les mêmes dossiers depuis une version plus récente du pack, relire ce qui a changé,
 puis mettre à jour le commit et la date ci-dessus.
+
+## Skills Blender (autre source)
+
+Dix skills viennent de [EL4CTEO/blender-skills](https://github.com/EL4CTEO/blender-skills)
+(licence MIT, `LICENSE-blender-skills`), copiés le 19 décembre 2026 depuis le commit
+`164b01d` (16 décembre 2026), pour Blender 5.2 et 5.3 : `blender-core`, `blender-asset-qa`,
+`blender-hardsurface-modeling`, `blender-export-pipelines`, `blender-game-optimization`,
+`blender-pbr-materials`, `blender-texture-baking`, `blender-retopology-uv`,
+`blender-character-rigging`, `blender-animation`. Les dix-huit autres du dépôt (sculpture,
+vidéo, cheveux, simulation…) ne servent pas ici ; `blender-addon-development` est laissé de
+côté (il lance Blender pour empaqueter une extension). Les dossiers `agents/` sont retirés.
+
+Relecture : aucun accès au réseau dans les scripts ; seul `run_in_blender.py` lance un
+programme, Blender lui-même. Leurs renvois à `shared/` et aux skills non copiés ne mènent nulle part.
+
+**Lancer leurs outils ici.** Leur lanceur attend l'exécutable Blender ; nous n'avons que le
+module Python (`pip install bpy`). `modeles/sources/outil_skill.py` fait le même travail :
+
+```bash
+python modeles/sources/outil_skill.py modeles/pistolet.glb .claude/skills/blender-asset-qa/scripts/qa_check.py -- --eps 0.0001 --tol 0.0005 --no-uv
+```
+
+Pour nos petits objets, `--eps` (1 mm par défaut) doit descendre au dixième de millimètre, et
+`--no-uv` : nos modèles n'ont pas de texture.
