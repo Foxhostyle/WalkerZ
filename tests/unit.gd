@@ -8336,7 +8336,8 @@ func test_personnages_modeles() -> bool:
 			var boite := _boite(f, Fab.BATTE)
 			var haut: float = f.m["bassin_y"] + f.m["ventre"] + f.m["poitrine"] + f.m["cou"] + f.m["tete"]
 			ok(absf(boite.position.y) < 0.03, "%s %d : les pieds au sol (%.3f)" % [type, graine, boite.position.y])
-			ok(boite.end.y > haut + 0.05 and boite.end.y < haut + 0.25, "%s %d : la tête à sa hauteur" % [type, graine])
+			# Le crâne et les cheveux dépassent l'os de la tête d'une vingtaine de centimètres (corps MakeHuman).
+			ok(boite.end.y > haut + 0.05 and boite.end.y < haut + 0.3, "%s %d : la tête à sa hauteur (%.2f)" % [type, graine, boite.end.y - haut])
 			ok(boite.size.x < 0.8 and boite.size.z < 0.5, "%s %d : rien ne s'envole" % [type, graine])
 			f.squelette.free()
 	return true

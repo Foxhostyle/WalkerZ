@@ -370,10 +370,6 @@ func _depuis_modele(nom: String, graine: int) -> bool:
 func _code_region(nom: String, region: String) -> int:
 	if region == "peau" and _type == "zombie":
 		region = "peau_morte"
-	elif region == "haut" and nom == "civil_pull":
-		region = "tricot"
-	elif region == "haut" and nom == "survivant":
-		region = "nylon"
 	return int(Matieres.REGIONS.get(region, Matieres.REGIONS["haut"]))
 
 

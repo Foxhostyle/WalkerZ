@@ -41,11 +41,26 @@ Le 19 décembre, les vingt-deux modèles passent les deux contrôles, sans erreu
 
 ## Personnages
 
-`sources/personnages.py` écrit cinq tenues : `perso_survivant`, `perso_civil_pull`, `perso_civil_veste`
-(survivants et habitants), `perso_zombie`, `perso_zombie_sweat` (morts). Chacune est un seul maillage
-lié aux dix-huit os du jeu (mêmes noms, mêmes poses de repos que `scripts/vitrine/perso_maillage.gd`),
-au gabarit de référence (graine 0 : 1,80 m, 7,5 têtes). Chaque matière porte le nom d'une **région**
-(peau, cheveux, haut, dessous, bas, chaussure, gants, detail) ; la couleur est dans les sommets.
+Depuis le 19 décembre, les cinq tenues viennent de **MakeHuman** (corps, vêtements, cheveux et
+chaussures publiés sous licence CC0 ; données et provenance dans `sources/makehuman/`).
+`sources/makehuman.py` écrit `perso_survivant` (veste et jean, bottes), `perso_civil_pull` (chemise
+et jean), `perso_civil_veste` (femme : chemisier, jupe, queue-de-cheval), `perso_zombie` (salopette)
+et `perso_zombie_sweat` (t-shirt et jean) :
+
+1. le corps de base de MakeHuman reçoit ses cibles (homme ou femme, jeune adulte, poids, muscle) ;
+2. chaque vêtement est ajusté dessus comme dans MakeHuman (`.mhclo` : chaque sommet du vêtement
+   suit trois sommets du corps) ; la peau qu'un vêtement recouvre vraiment est retirée (un rayon
+   partant de la peau doit le rencontrer, sinon une encolure ouverte laisserait voir à travers) ;
+3. bras et jambes sont tournés dans la pose de repos du jeu, les jointures recalées sur les
+   dix-huit os de `scripts/vitrine/perso_maillage.gd`, les poids de MakeHuman reportés sur ces os ;
+4. la couleur de chaque sommet est prise dans l'image du vêtement (réduite et floutée : les plis
+   peints feraient des taches à cette densité) ; une matière par **région** (peau, cheveux, haut,
+   bas, chaussure, lisse pour les yeux) ; le haut et le bas d'une tenue se séparent à la taille,
+   et entre la taille et les cuisses selon la couleur la plus proche (pan de veste ou jean) ;
+5. réduction à 7 600 triangles, les bords entre régions protégés.
+
+`sources/personnages.py` (l'ancien corps modélisé à la main) reste la source du squelette et de
+l'ombre des plis, que `makehuman.py` réutilise ; le lancer réécrirait les tenues dessinées à la main.
 
 Dans le jeu, `perso_maillage.gd` choisit la tenue d'après la graine du personnage, puis :
 - **plie le corps à son gabarit** : chaque sommet suit ses os, de la pose de référence à celle du
@@ -54,15 +69,10 @@ Dans le jeu, `perso_maillage.gd` choisit la tenue d'après la graine du personna
   plus ternes et la peau grise chez les morts). La graine 0 garde les couleurs du fichier.
 
 Le sac et la batte restent dessinés par le code. Sans les fichiers (ou avec `--sans-modeles`),
-l'ancien corps dessiné revient. Au plus 8 000 triangles par corps (environ 7 500 aujourd'hui, dont
-la moitié pour la tête : un visage lisible demande une grille fine ; seuls les proches ont un corps).
+l'ancien corps dessiné revient. Au plus 8 000 triangles par corps (7 600 aujourd'hui ; seuls les
+proches ont un corps). Le crâne et les cheveux montent jusqu'à 26 cm au-dessus de l'os de la tête.
 
-La tête a une grille serrée du menton au front (nez et narines, arcades, orbites, paupières,
-pommettes, lèvres, menton, angle de la mâchoire), deux globes oculaires (blanc, iris, pupille) et
-des cheveux en **coque** séparée, dont le bord suit la ligne d'implantation : une couleur peinte
-sommet par sommet ferait des escaliers. Lèvres, sourcils et barbe sont en fondus.
-
-**Ombre des plis.** `personnages.py` et `animaux.py` lancent des rayons sur le maillage pour
+**Ombre des plis.** `personnages.py`, `makehuman.py` et `animaux.py` lancent des rayons sur le maillage pour
 chaque sommet (aisselles, entrejambe, sous la capuche, orbites) et rangent le résultat dans
 l'alpha de la couleur. Le jeu s'en sert comme occlusion ambiante.
 
