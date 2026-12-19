@@ -186,6 +186,8 @@ Série entière du 17 décembre sur l'état final (174 681 vérifications unitai
 
 Avec écran, en rendu logiciel : des images fixes de la maison, des rues des quatre villes, d'intérieurs, de la forêt, de la rivière, de l'inventaire et de la fiche de personnage.
 
+**Modèles Blender, à l'essai (19 décembre).** Hache, couteau, lampe, pistolet, fusil et conserve sont modélisés avec Blender (`modeles/`) et remplacent leur dessin ; comparaison avant/après dans la même scène : `simulation/planche-modeles-1.jpg` (posés, de près) et `planche-modeles-2.jpg` (en main). Un test unitaire vérifie que chaque modèle se lit, garde les cinq matières, reste léger et tient la place de son dessin ; le scénario « objets » passe avec eux.
+
 ## Ce qui n'a pas été vérifié
 
 - **La fluidité avec le nouveau décor** : les villes ajoutent environ 1,1 million de triangles et la forêt 132 000 arbres et plantes. Jamais essayé sur une carte graphique.

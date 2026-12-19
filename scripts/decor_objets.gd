@@ -71,7 +71,9 @@ static func forme(type: String, info: Dictionary, en_main := false) -> ArrayMesh
 		return _formes[cle]
 	var taille: Vector3 = info["taille"]
 	var f := Forme.new()
-	_dessiner(f, type, info)
+	var modele := modele_de(type)
+	if modele == null:
+		_dessiner(f, type, info)
 	var debout: bool = info.has("allonge")
 	var xf := Transform3D(Basis.IDENTITY, Vector3(0.0, -(taille.z if debout else taille.y) / 2.0, 0.0))
 	if info.has("feu") and en_main and not debout:
@@ -85,12 +87,94 @@ static func forme(type: String, info: Dictionary, en_main := false) -> ArrayMesh
 		else:
 			# Le canon (y du dessin) le long de z, la crosse (z du dessin) le long de x, à plat.
 			xf = Transform3D(Basis(Vector3.UP, Vector3.BACK, Vector3.RIGHT), Vector3(0.053, -taille.y / 2.0 + 0.016, -taille.z / 2.0))
+	if modele != null:
+		_formes[cle] = _deplace(modele, xf)
+		return _formes[cle]
 	var fait := f.maillage(xf)
 	var mesh: ArrayMesh = fait[0]
 	for i in (fait[1] as Array).size():
 		mesh.surface_set_material(i, matiere(fait[1][i]))
 	_formes[cle] = mesh
 	return mesh
+
+
+# --- Modèles faits avec Blender (modeles/*.glb, leurs sources dans modeles/sources/) ---
+# Un modèle remplace le dessin de son objet : même repère (debout, posé sur y = 0), mêmes
+# dimensions, les mêmes cinq matières (le nom de la matière dans Blender) et la couleur dans les
+# sommets. Il est lu au lancement, sans passer par l'importation de l'éditeur (le dossier porte
+# un .gdignore). Sans fichier, ou avec l'option --sans-modeles, c'est le dessin qui sert.
+
+const MODELES := "res://modeles/"
+static var _modeles: Dictionary = {}   # type -> ArrayMesh dans le repère du dessin, ou null
+
+
+static func modele_de(type: String) -> ArrayMesh:
+	if _modeles.has(type):
+		return _modeles[type]
+	var mesh: ArrayMesh = null
+	var chemin := MODELES + type + ".glb"
+	var sans: bool = Engine.get_main_loop() != null and (Engine.get_main_loop() as SceneTree).root.has_node("Net") \
+		and (Engine.get_main_loop() as SceneTree).root.get_node("Net").options.has("sans-modeles")
+	if not sans and FileAccess.file_exists(chemin):
+		mesh = _lire_modele(chemin)
+	_modeles[type] = mesh
+	return mesh
+
+
+static func _lire_modele(chemin: String) -> ArrayMesh:
+	var doc := GLTFDocument.new()
+	var etat := GLTFState.new()
+	if doc.append_from_file(chemin, etat) != OK:
+		push_warning("Modèle illisible : %s" % chemin)
+		return null
+	var scene := doc.generate_scene(etat)
+	if scene == null:
+		return null
+	# Les pièces, regroupées par matière : une surface par matière, comme les dessins.
+	var outils: Dictionary = {}
+	var pile: Array = [[scene, Transform3D.IDENTITY]]
+	while not pile.is_empty():
+		var paire: Array = pile.pop_back()
+		var n: Node = paire[0]
+		var xf: Transform3D = paire[1]
+		if n is Node3D and n != scene:
+			xf = xf * (n as Node3D).transform
+		if n is MeshInstance3D and (n as MeshInstance3D).mesh != null:
+			var m: Mesh = (n as MeshInstance3D).mesh
+			for s in m.get_surface_count():
+				var mat := m.surface_get_material(s)
+				var nom: String = mat.resource_name if mat != null else "mat"
+				if not nom in ["mat", "lisse", "metal", "verre", "lueur"]:
+					nom = "mat"
+				if not outils.has(nom):
+					outils[nom] = SurfaceTool.new()
+				(outils[nom] as SurfaceTool).append_from(m, s, xf)
+		for c in n.get_children():
+			pile.append([c, xf])
+	scene.free()
+	var out := ArrayMesh.new()
+	for nom: String in outils:
+		var arrays: Array = (outils[nom] as SurfaceTool).commit_to_arrays()
+		# glTF range les couleurs des sommets en linéaire ; les matières des objets les lisent en sRGB.
+		var couleurs: PackedColorArray = arrays[Mesh.ARRAY_COLOR] if arrays[Mesh.ARRAY_COLOR] != null else PackedColorArray()
+		for i in couleurs.size():
+			couleurs[i] = couleurs[i].linear_to_srgb()
+		if not couleurs.is_empty():
+			arrays[Mesh.ARRAY_COLOR] = couleurs
+		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		out.surface_set_material(out.get_surface_count() - 1, matiere(nom))
+	return out
+
+
+## Le modèle porté à sa place dans la boîte de l'objet (même transformation que le dessin).
+static func _deplace(modele: ArrayMesh, xf: Transform3D) -> ArrayMesh:
+	var out := ArrayMesh.new()
+	for s in modele.get_surface_count():
+		var st := SurfaceTool.new()
+		st.append_from(modele, s, xf)
+		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, st.commit_to_arrays())
+		out.surface_set_material(s, modele.surface_get_material(s))
+	return out
 
 
 ## Nombre de triangles d'un genre d'objet (pour surveiller le coût).

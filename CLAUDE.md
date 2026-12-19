@@ -5,7 +5,7 @@ Simulation d'épidémie de zombies en coopération (jusqu'à 6 joueurs), à la p
 ## Conventions
 
 - **Tout est en français** : commentaires, messages de commit, documents de `docs/`, textes du jeu. Les noms de variables et de fonctions du jeu sont en anglais, ceux de la vitrine en français ; garder l'usage du fichier qu'on modifie.
-- **Tout est fabriqué par le code.** Les scènes `.tscn` sont presque vides : décor, lumières, caméra, personnages et interface sont créés dans les scripts. Il n'y a ni modèle 3D, ni texture, ni son importé pour l'instant. Une vérification qui lit seulement les fichiers de scène ne voit donc ni caméra ni lumière : c'est normal.
+- **Tout est fabriqué par le code.** Les scènes `.tscn` sont presque vides : décor, lumières, caméra, personnages et interface sont créés dans les scripts. Seule exception, à l'essai depuis le 19 décembre : quelques objets modélisés avec Blender (`modeles/`, voir `modeles/LISEZMOI.md`), lus au lancement à la place de leur dessin ; ni texture ni son importé. Une vérification qui lit seulement les fichiers de scène ne voit donc ni caméra ni lumière : c'est normal.
 - **L'hôte décide de tout.** Les joueurs envoient des demandes (`Net.request_...`), `server.gd` vérifie et applique, puis annonce le résultat à tous. Ne jamais faire décider un client.
 - **Le décor est identique chez tous les joueurs** (`layout.gd`), au centimètre : murs, portes, meubles et butin de départ servent à la partie. Ce qui est seulement visuel (lumière, qualité, lampe) reste propre à chaque joueur.
 - **Rien n'est chiffré à l'écran, rien n'est expliqué.** L'état du corps se lit en mots (`Body.describe`), les recettes ne s'affichent nulle part : ce sont les livres du jeu qui les décrivent. Ne pas ajouter de jauge, de tutoriel ni de liste de recettes. Seule exception : la console du mode test, qui n'existe que si l'hôte l'a ouverte (`--triche`) ; toute nouvelle triche passe par la demande `triche` et se vérifie avec `server.cheat`.
@@ -51,6 +51,7 @@ Simulation d'épidémie de zombies en coopération (jusqu'à 6 joueurs), à la p
 | `scripts/decor_mains.gd` | Mains et avant-bras à la première personne |
 | `scripts/decor_objets.gd`, `decor_meubles.gd` | Forme de chaque objet (un maillage par type, mis en cache, cinq matières en tout) ; détails des meubles |
 | `scripts/triches.gd`, `console.gd` | Mode test (`Tester.bat`, `--triche`) : console ² ou F1, donner, faire apparaître, voler, invisible, invincible… ; commandes reconnues (règles pures) et console à l'écran |
+| `modeles/` | Objets modélisés avec Blender (`.glb`, sources Python dans `modeles/sources/`) : même repère, mêmes cinq matières que les dessins ; `--sans-modeles` les retire pour comparer |
 | `scripts/autotest.gd` | Scénarios de test joués à la place du joueur |
 | `scripts/autotest_vues.gd`, `autotest_perf.gd` | Planches d'images (`--test=vue-objets`, `vue-equipements`, `vue-scenes`) ; mesures (`--test=perf`, lignes `PERF`) |
 | `docs/etude-design.md` | Direction du jeu, piliers, étapes à venir, décisions en attente |
@@ -95,4 +96,4 @@ Dans ces cas, le dire clairement et demander à l'utilisateur d'essayer sur son 
 
 ## Skills
 
-`.claude/skills/` contient 18 skills copiés du pack *awesome-gamedev-agent-skills* (Godot 4.7, audio, multijoueur, performance…). Provenance et sélection : `.claude/skills/README.md`. Ils donnent des conseils généraux ; quand ils contredisent les conventions ci-dessus, ce sont les conventions du projet qui gagnent.
+`.claude/skills/` contient 19 skills copiés du pack *awesome-gamedev-agent-skills* (Godot 4.7, audio, multijoueur, performance…). Provenance et sélection : `.claude/skills/README.md`. Ils donnent des conseils généraux ; quand ils contredisent les conventions ci-dessus, ce sont les conventions du projet qui gagnent.

@@ -21,6 +21,7 @@ extends Node
 ##                         regarde vers vx,vy,vz
 ##   --meteo=brouillard    pour les captures, chez l'hôte : impose le temps qu'il fait
 ##   --fiche               ouvre la fiche de personnage au lancement (pour les captures)
+##   --sans-modeles        les objets dessinés par le code, sans les modèles de modeles/ (pour comparer)
 ##   --triche              chez l'hôte : mode test, console ² ou F1 (voir scripts/triches.gd)
 
 const World := preload("res://scripts/world.gd")

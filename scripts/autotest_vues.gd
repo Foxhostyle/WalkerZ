@@ -521,6 +521,41 @@ func vue_mains() -> void:
 	moi.remove_meta("mains_figees")
 
 
+## Les objets refaits avec Blender (modeles/), à comparer avec --sans-modeles : posés côte à côte
+## sur une dalle, de près, puis tenus en main.
+const MODELES := ["hache", "couteau", "lampe", "pistolet", "fusil", "conserve"]
+
+func vue_modeles() -> void:
+	if Net.server == null:
+		return
+	await _wait(8.0)
+	var moi: Node3D = test.get_tree().get_first_node_in_group("local_player")
+	_cacher_hud()
+	var c := dalle(1.6, 0.6)
+	var x := -0.7
+	for type: String in MODELES:
+		var t: Vector3 = Items.TYPES[type]["taille"]
+		var large := t.x if not Items.TYPES[type].has("allonge") else t.y
+		poser(type, c + Vector3(x + large / 2.0, 0.0, 0.0))
+		x += large + 0.12
+	await _wait(1.5)
+	await prise(c + Vector3(0.0, 0.75, 0.75), c + Vector3(0.0, 0.0, 0.03), 50.0, "dalle")
+	await prise(c + Vector3(-0.45, 0.32, 0.32), c + Vector3(-0.45, 0.0, 0.0), 40.0, "dalle-pres")
+	await prise(c + Vector3(0.35, 0.32, 0.32), c + Vector3(0.35, 0.0, 0.0), 40.0, "dalle-pres-2")
+	_mes_yeux()
+	var chez: Dictionary = Layout.building(Layout.PLAYER_HOME)
+	test._goto(Layout.doorstep(chez, 4.0))
+	moi.rotation.y = PI if float(chez["dir"]) > 0.0 else 0.0
+	moi.set_meta("mains_figees", true)
+	for v: Array in [["hache", "hache", ""], ["couteau-lampe", "couteau", "lampe"], ["pistolet", "pistolet", ""], ["fusil", "fusil", ""], ["conserve", "conserve", ""]]:
+		moi._weapon = str(v[1])
+		moi._fists = 0.0
+		moi._show_hands(str(v[1]), str(v[2]), "")
+		await _wait(0.4)
+		await _cliche("main-" + str(v[0]))
+	moi.remove_meta("mains_figees")
+
+
 ## Une vraie voiture de ville : le conducteur par ses yeux (volant, tableau de bord, capot,
 ## passager), puis la voiture vue de dehors avec ses occupants.
 func vue_voiture() -> void:

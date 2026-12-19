@@ -12,7 +12,7 @@ Ces dossiers sont copiés tels quels du pack **awesome-gamedev-agent-skills**
 
 ## Sélection
 
-Sur les 79 skills du pack, 18 sont gardés :
+Sur les 79 skills du pack, 19 sont gardés :
 
 - **Godot 4.7** (13) : `godot-gdscript`, `godot-nodes-scenes`, `godot-signals-groups`,
   `godot-physics`, `godot-ui-control`, `godot-animation`, `godot-shaders`,
@@ -20,6 +20,8 @@ Sur les 79 skills du pack, 18 sont gardés :
   `godot-export`, `godot-gdscript-headless-testing`.
 - **Métier** (4) : `audio-design`, `performance-optimization`, `game-feel`, `game-ai`.
 - **Genre** (1) : `survival-crafting`.
+- **Images et modèles** (1) : `create-game-assets` (ajouté le 19 décembre pour les modèles faits avec Blender ;
+  sa partie 3D est `references/three-d-pipeline.md`, ses scripts ne font que lire des images avec Pillow).
 
 Laissés de côté : les autres moteurs, la 2D, les tuiles et C#, qui ne concernent pas Walker Z.
 Certains skills renvoient à des skills non copiés (`camera-systems`, `save-systems`…) : ces

@@ -86,7 +86,7 @@ func _extra_tests() -> Array:
 		"test_etats_demandes", "test_serrures_decision", "test_voiture_assaut", "test_taches_outil", "test_pansement_refuse", "test_tailles_objets", "test_cueillette_reprise",
 		"test_survivors_naissance", "test_survivors_ventre", "test_survivors_decisions", "test_survivors_rencontre", "test_survivors_echange",
 		"test_survivors_paroles", "test_survivors_population", "test_reglages_plaies", "test_reglages_corps", "test_reglages_deux_mains",
-		"test_reglages_lueurs", "test_reglages_grille", "test_triches"]
+		"test_reglages_lueurs", "test_reglages_grille", "test_triches", "test_modeles"]
 
 
 func ok(condition: bool, label: String) -> void:
@@ -8249,4 +8249,45 @@ func test_triches() -> bool:
 	for cmd: String in Triches.AUTRES_NOMS.values():
 		ok(Triches.COMMANDES.has(cmd), "« %s » existe" % cmd)
 	ok(Triches.help().split("\n").size() == Triches.COMMANDES.size(), "l'aide dit chaque commande")
+	return true
+
+
+# --- Les modèles faits avec Blender (modeles/) ---
+
+const DecorObjets := preload("res://scripts/decor_objets.gd")
+
+func test_modeles() -> bool:
+	var dossier := DirAccess.open("res://modeles")
+	ok(dossier != null, "le dossier des modèles existe")
+	if dossier == null:
+		return true
+	var vus := 0
+	for fichier: String in dossier.get_files():
+		if not fichier.ends_with(".glb"):
+			continue
+		vus += 1
+		var type := fichier.get_basename()
+		ok(Items.TYPES.has(type), "%s : un type d'objet du jeu" % fichier)
+		if not Items.TYPES.has(type):
+			continue
+		var m: ArrayMesh = DecorObjets.modele_de(type)
+		ok(m != null and m.get_surface_count() > 0, "%s se lit" % fichier)
+		if m == null:
+			continue
+		var tris := 0
+		for s in m.get_surface_count():
+			tris += (m.surface_get_arrays(s)[Mesh.ARRAY_INDEX] as PackedInt32Array).size() / 3
+			var mat := m.surface_get_material(s)
+			ok(["mat", "lisse", "metal", "verre", "lueur"].any(func(n: String) -> bool: return mat == DecorObjets.matiere(n)), "%s : une des cinq matières" % fichier)
+			ok((m.surface_get_arrays(s)[Mesh.ARRAY_COLOR] as PackedColorArray).size() > 0, "%s : la couleur est dans les sommets" % fichier)
+		ok(tris <= 1500, "%s reste léger (%d triangles)" % [fichier, tris])
+		# Même place que le dessin qu'il remplace : à deux centimètres près, et la même base.
+		var f := DecorObjets.Forme.new()
+		DecorObjets._dessiner(f, type, Items.TYPES[type])
+		var a: AABB = (f.maillage(Transform3D.IDENTITY)[0] as ArrayMesh).get_aabb()
+		var b: AABB = m.get_aabb()
+		ok(absf(b.position.y - a.position.y) < 0.01, "%s repose au même endroit" % fichier)
+		ok(absf(b.size.y - a.size.y) < 0.02 and absf(b.size.x - a.size.x) < 0.02, "%s a la taille de son dessin" % fichier)
+		ok(absf(b.get_center().x - a.get_center().x) < 0.01, "%s est centré comme son dessin" % fichier)
+	ok(vus >= 6, "les six premiers modèles sont là")
 	return true
