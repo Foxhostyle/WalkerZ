@@ -1,4 +1,3 @@
 # Cache de Godot, recréé automatiquement
-*.tmp
 .godot/
-essai-ville-resultat.txt
+*.tmp

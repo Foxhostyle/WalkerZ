@@ -1,82 +1,77 @@
 extends CanvasLayer
-## Affichage en jeu : invite de ramassage, messages, écran de mort et inventaire.
-## Pas de jauges : l'état du corps se lit dans l'image (souffle court, sang perdu, fièvre) et
-## dans les phrases. F1 réaffiche les aides (viseur, barre de santé, rappel des touches).
+## Affichage en jeu. L'écran reste nu : un viseur, ce qu'on peut faire de ce qu'on regarde,
+## et quelques mots sur son état quand quelque chose ne va pas. Pas de jauges.
+## S'y ajoutent les messages, la radio, l'écran de mort, le sommeil et l'inventaire.
 
+const Clock := preload("res://scripts/sim/clock.gd")
 const Items := preload("res://scripts/items.gd")
+const Layout := preload("res://scripts/layout.gd")
+const Windows := preload("res://scripts/sim/windows.gd")
+const Containers := preload("res://scripts/sim/containers.gd")
+const Grid := preload("res://scripts/grid.gd")
+const Recipes := preload("res://scripts/recipes.gd")
+const Provisions := preload("res://scripts/sim/provisions.gd")
+const Body := preload("res://scripts/sim/body.gd")
 const InventoryUI := preload("res://scripts/inventory_ui.gd")
-
-## Ce que le corps fait à la vue : bords qui s'assombrissent quand le souffle manque, rouge qui
-## bat quand on saigne, couleurs qui s'éteignent quand le sang manque, image qui flotte avec la fièvre.
-const SENSATIONS := """
-shader_type canvas_item;
-uniform sampler2D ecran : hint_screen_texture, filter_linear;
-uniform float sombre = 0.0;
-uniform float rouge = 0.0;
-uniform float gris = 0.0;
-uniform float trouble = 0.0;
-void fragment(){
-	vec2 uv = SCREEN_UV;
-	vec2 c = UV - 0.5;
-	uv += trouble * 0.006 * vec2(sin(TIME * 1.3 + UV.y * 9.0), cos(TIME * 1.1 + UV.x * 7.0));
-	vec3 col = texture(ecran, uv).rgb;
-	if (trouble > 0.0) {
-		col = mix(col, 0.5 * (texture(ecran, uv + vec2(0.004, 0.0) * trouble).rgb + texture(ecran, uv - vec2(0.004, 0.0) * trouble).rgb), 0.6);
-	}
-	float l = dot(col, vec3(0.3, 0.59, 0.11));
-	col = mix(col, vec3(l), gris);
-	float bord = smoothstep(0.25, 0.8, length(c * vec2(1.0, 0.85)));
-	col *= clamp(1.0 - bord * sombre - max(sombre - 1.0, 0.0), 0.0, 1.0);
-	col = mix(col, vec3(0.35, 0.0, 0.0), bord * rouge);
-	COLOR = vec4(col, 1.0);
-}
-"""
-
-const BAR_SIZE := Vector2(260, 22)
+const Locks := preload("res://scripts/sim/locks.gd")
+const Vehicles := preload("res://scripts/sim/vehicles.gd")
 
 var inventory: Control
+var console: Control          # la console du mode test (console.gd)
 
 var _prompt: Label
 var _players: Label
 var _feed: Label
-var _health_fill: ColorRect
-var _health_text: Label
+var _state: Label
+var _stamina: ColorRect
 var _flash: ColorRect
+var _vision: ColorRect
+var _tunnel: TextureRect         # la panique rétrécit la vue : les bords s'assombrissent
+var _sleep: Control
+var _sleep_text: Label
 var _death: Control
+var _death_cause: Label
+var _radio: PanelContainer
+var _radio_text: Label
+var _ending: Label
 var _messages: Array[String] = []
-var _sensations: ShaderMaterial
-var _voile: ColorRect
-var _aides: Array[Control] = []   # ce que F1 affiche ou masque
-var _temps := 0.0
+var _radio_until := 0.0
+var _pulse := 0.0
 
 
 func _ready() -> void:
-	var sh := Shader.new()
-	sh.code = SENSATIONS
-	_sensations = ShaderMaterial.new()
-	_sensations.shader = sh
-	_voile = ColorRect.new()
-	_voile.material = _sensations
-	add_child(_voile)
-	_voile.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-
+	# Voile sombre quand la vue se brouille (fatigue, soif, fièvre).
+	_vision = ColorRect.new()
+	_vision.color = Color(0.02, 0.02, 0.03, 0.0)
+	add_child(_vision)
+	_vision.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	# Les bords de la vue, qui se ferment quand la peur monte.
+	var degrade := Gradient.new()
+	degrade.offsets = PackedFloat32Array([0.0, 0.45, 1.0])
+	degrade.colors = PackedColorArray([Color(0, 0, 0, 0), Color(0, 0, 0, 0), Color(0, 0, 0, 0.92)])
+	var halo := GradientTexture2D.new()
+	halo.gradient = degrade
+	halo.fill = GradientTexture2D.FILL_RADIAL
+	halo.fill_from = Vector2(0.5, 0.5)
+	halo.fill_to = Vector2(1.0, 0.5)
+	halo.width = 256
+	halo.height = 256
+	_tunnel = TextureRect.new()
+	_tunnel.texture = halo
+	_tunnel.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_tunnel.stretch_mode = TextureRect.STRETCH_SCALE
+	_tunnel.modulate.a = 0.0
+	add_child(_tunnel)
+	_tunnel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	# Voile rouge quand on prend un coup.
 	_flash = ColorRect.new()
 	_flash.color = Color(0.7, 0.0, 0.0, 0.0)
 	add_child(_flash)
 	_flash.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
-	# Un point à peine visible au centre : où part le coup. C'est la seule aide permanente.
-	var point := ColorRect.new()
-	point.color = Color(1, 1, 1, 0.38)
-	point.size = Vector2(3, 3)
-	add_child(point)
-	point.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	point.position -= Vector2(1.5, 1.5)
-
 	var cross := _label("+", Control.PRESET_CENTER)
 	cross.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_aides.append(cross)
+	cross.modulate.a = 0.6
 
 	_prompt = _label("", Control.PRESET_CENTER)
 	_prompt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -88,84 +83,197 @@ func _ready() -> void:
 	_players.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	_players.position += Vector2(-16, 12)
 
-	var hint := _label("Tab : sac et état    Clic : frapper    E : prendre, ouvrir, fouiller, dormir    F : verrouiller, clouer    B : dormir par terre    Maj : courir    C : s'accroupir    F1 : aides    F2 : lumière    F4 : lampe    Échap : paramètres", Control.PRESET_BOTTOM_RIGHT)
-	_aides.append(hint)
+	var hint := _label("Tab : sac et établi    E / F : agir    Clic : frapper    Maj : courir    Ctrl : s'accroupir    F4 : lampe", Control.PRESET_BOTTOM_RIGHT)
 	hint.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	hint.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	hint.position += Vector2(-16, -12)
-	hint.modulate.a = 0.7
+	hint.modulate.a = 0.45
+	hint.add_theme_font_size_override("font_size", 12)
 
-	_build_health_column()
+	_build_state_column()
+	_build_radio()
+	_build_sleep()
 	_build_death_screen()
+	_ending = _label("", Control.PRESET_CENTER_TOP)
+	_ending.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_ending.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_ending.position.y += 120
+	_ending.add_theme_font_size_override("font_size", 30)
 	_ignore_mouse(self)
 
 	inventory = InventoryUI.new()
 	add_child(inventory)
+	console = preload("res://scripts/console.gd").new()   # mode test : rien tant qu'il n'est pas ouvert
+	add_child(console)
 
 	Net.players_changed.connect(_refresh_players)
 	Net.health_changed.connect(_on_health_changed)
+	Net.status_changed.connect(_refresh_state)
 	Net.notice.connect(_add_message)
+	Net.radio.connect(_on_radio)
+	Net.died.connect(_on_died)
 	_refresh_players()
-	_refresh_health()
-	for a in _aides:
-		a.visible = false
+	_refresh_state()
 
 
-func _unhandled_key_input(event: InputEvent) -> void:
-	var key := event as InputEventKey
-	if key != null and key.pressed and not key.echo and key.keycode == KEY_F1:
-		for a in _aides:
-			a.visible = not a.visible
+## Vrai pendant qu'on tape dans la console du mode test : le joueur ne bouge plus.
+func console_open() -> bool:
+	return console != null and console.is_open()
 
 
 func _process(delta: float) -> void:
-	_temps += delta
-	var corps: Dictionary = Net.body
-	var moi := get_tree().get_first_node_in_group("local_player")
-	var souffle := 100.0
-	if moi != null:
-		souffle = moi.breath
-	var sang := 100.0
-	var saigne := 0.0
-	var mal := 0.0
-	var soif := 100.0
-	if not corps.is_empty():
-		sang = corps["sang"]
-		soif = corps["eau"]
-		mal = maxf(float(corps["fievre"]), maxf(0.0, float(corps["infection"])))
-		for p: Dictionary in corps["plaies"]:
-			if not p["bandee"]:
-				saigne += float(p["saigne"])
-	if Net.health <= 0:
-		saigne = 0.0
-	# Le souffle court bat au rythme de la respiration ; le sang qui coule, au rythme du cœur.
-	var respire := 0.75 + 0.25 * sin(_temps * 5.0)
-	var coeur := 0.6 + 0.4 * absf(sin(_temps * 3.6))
-	var sombre := clampf(1.0 - souffle / 45.0, 0.0, 1.0) * 0.55 * respire + clampf((70.0 - sang) / 40.0, 0.0, 1.0) * 0.5
-	var rouge := clampf(saigne / 7.0, 0.0, 1.0) * 0.5 * coeur + clampf((45.0 - Net.health) / 45.0, 0.0, 1.0) * 0.35
-	var gris := maxf(clampf((80.0 - sang) / 45.0, 0.0, 1.0), clampf((25.0 - soif) / 25.0, 0.0, 1.0) * 0.6)
-	_sensations.set_shader_parameter("sombre", clampf(sombre, 0.0, 3.0))
-	_sensations.set_shader_parameter("rouge", clampf(rouge, 0.0, 0.8))
-	_sensations.set_shader_parameter("gris", gris)
-	var trouble := clampf((mal - 0.2) / 0.6, 0.0, 1.0)
-	# Le sommeil : les paupières tombent quand on n'en peut plus ; endormi, tout est noir.
-	var sommeil: float = corps.get("sommeil", 100.0) if not corps.is_empty() else 100.0
-	sombre += clampf((14.0 - sommeil) / 14.0, 0.0, 1.0) * 0.45 * (0.6 + 0.4 * sin(_temps * 0.9))
-	if bool(Net.players.get(Net.my_id(), {}).get("asleep", false)):
-		sombre = 3.0
-	_sensations.set_shader_parameter("trouble", trouble)
-	# Quand tout va bien, ce voile ne coûte rien : il n'est pas dessiné.
-	_voile.visible = sombre + rouge + gris + trouble > 0.01
+	if _radio.visible and Time.get_ticks_msec() / 1000.0 > _radio_until:
+		_radio.visible = false
+	var effets: Dictionary = Net.status.get("effets", {})
+	var flou := float(effets.get("flou", 0.0))
+	# La vue se brouille par vagues plutôt qu'en continu.
+	_pulse += delta
+	var cible := flou * (0.35 + 0.25 * sin(_pulse * 1.3))
+	# La douleur bat aux tempes : un voile rougeâtre qui va et vient, plus vite que la fatigue.
+	var douleur := float(effets.get("douleur", 0.0))
+	cible = maxf(cible, douleur * (0.1 + 0.14 * maxf(0.0, sin(_pulse * 4.2))))
+	_vision.color = Color(0.02 + 0.2 * douleur, 0.02, 0.03, lerpf(_vision.color.a, cible, minf(1.0, 3.0 * delta)))
+	# La panique : la vue se resserre, et bat avec le cœur.
+	var tunnel := float(effets.get("tunnel", 0.0))
+	_tunnel.modulate.a = lerpf(_tunnel.modulate.a, tunnel * (0.8 + 0.2 * sin(_pulse * 6.0)), minf(1.0, 2.0 * delta))
+	var dort := bool(Net.status.get("dort", false))
+	_sleep.visible = dort
+	if dort:
+		var seul := Net.time_rate > Clock.SCALE * 1.5
+		_sleep_text.text = "%s\n%s\n\n[E] Se lever" % ["Tu dors." if seul else "Tu somnoles : la nuit ne file que si tout le monde dort.", InventoryUI.time_text()]
 
 
-## "action" : ce qu'on peut faire sur la porte ou la fenêtre visée (déjà rédigé par le joueur).
-func show_prompt(item_id: int, action := "") -> void:
-	if action != "":
-		_prompt.text = action
-	elif item_id >= 0 and Net.world_items.has(item_id):
-		_prompt.text = "[E] Prendre : %s" % Items.nom(Net.world_items[item_id]["type"])
-	else:
+## Ce qu'on peut faire de ce qu'on regarde.
+## Ce qu'on peut faire d'une fenêtre, selon son état et le côté où l'on se tient.
+func _window_prompt(id: int) -> String:
+	var s: Dictionary = Windows.state(Net.windows, id)
+	var w: Dictionary = Windows.get_window(id)
+	var dedans: bool = not w.is_empty() and Net.states.has(Net.my_id()) and Windows.side(w, Net.states[Net.my_id()]["pos"]) < 0.0
+	var gestes := ""
+	var ouvrage := Windows.work_prompt(Windows.work(s, Net.inventory)) if dedans else ""
+	if ouvrage != "":
+		gestes = ("[E] Ouvrir    " if s["etat"] == "intacte" and int(s["planches"]) == 0 and Windows.leaning(s) == 0 else "") + ouvrage
+	elif int(s["planches"]) == 0:
+		match s["etat"]:
+			"intacte":
+				gestes = "[E] Ouvrir    [F] Rideau" if dedans else ""
+			"ouverte":
+				gestes = "[E] Fermer    [F] Enjamber"
+			"brisee":
+				gestes = "[E] Dégager le verre    [F] Enjamber" if s["eclats"] else "[F] Enjamber"
+	elif dedans and s["etat"] == "intacte":
+		gestes = "[F] Rideau"
+	return Windows.describe(s) + ("    " + gestes if gestes != "" else "")
+
+
+func show_target(target: Dictionary, asleep: bool) -> void:
+	var text := ""
+	if asleep or target.is_empty():
 		_prompt.text = ""
+		return
+	match target["kind"]:
+		"item":
+			var id: int = target["id"]
+			if Net.world_items.has(id):
+				var def: Dictionary = Net.world_items[id]
+				var type: String = def["type"]
+				var etat: Dictionary = def.get("etat", {})
+				var titre := Recipes.book_title(str(etat.get("livre", ""))) if type == "livre" else ""
+				if type == "feu":
+					text = "[E] Nourrir le feu"
+				elif type == "collecteur":
+					text = "[E] Collecteur d'eau de pluie"
+				elif Provisions.prompt(type, etat, Net.time) != "":
+					text = Provisions.prompt(type, etat, Net.time)   # parcelle, groupe, collet, pompe, poêle
+				else:
+					text = "[E] Prendre : %s%s" % [Items.label(type, etat, Net.time, titre), InventoryUI.toxic_word(type)]
+					if def.get("vente", false) and Net.phase == "normal":
+						text += "  —  %d €" % int(Items.TYPES[type].get("prix", 0))
+		"door":
+			var d: Dictionary = Net.doors.get(target["id"], {})
+			if not d.is_empty() and float(d["hp"]) > 0.0:
+				var ouvrage := "" if d["open"] else Windows.work_prompt(Windows.work(d, Net.inventory))
+				if int(d["planches"]) > 0 and not d["open"]:
+					text = "Porte barricadée"
+				else:
+					text = "[E] Fermer la porte" if d["open"] else "[E] Ouvrir la porte"
+				if Windows.leaning(d) > 0:
+					text += ", " + Windows.leaning_words(d)
+				if ouvrage != "":
+					text += "    " + ouvrage
+				elif int(d["planches"]) == 0:
+					# La serrure : on ne sait pas d'avance si elle est fermée, on le saura en essayant.
+					var moi: Dictionary = Net.states.get(Net.my_id(), {})
+					var dedans: bool = not moi.is_empty() and int(Layout.building_at(moi["pos"]).get("id", -1)) == int(target["id"])
+					var serrure := Locks.work_prompt(Locks.work(d, Net.inventory, dedans, int(target["id"])))
+					if serrure != "":
+						text += "    " + serrure
+		"siege":
+			if Net.autos.has(target["key"]):
+				text = Vehicles.seat_prompt(Net.autos[target["key"]], int(target["siege"]))
+		"window":
+			text = _window_prompt(int(target["id"]))
+		"furniture":
+			match target["type"]:
+				"lit":
+					text = "[E] Regarder sous le lit" if target.get("accroupi", false) else "[E] Dormir"
+				"evier":
+					text = "[E] Fouiller sous l'évier" if target.get("accroupi", false) else "[E] Boire au robinet    [F] Remplir un récipient, se laver"
+				"riviere":
+					text = "[E] Boire à la rivière    [F] Remplir un récipient, se laver"
+				"cuve":
+					text = "[E] La cuve du réseau d'eau"
+				"generateur":
+					text = "[E] Générateur"
+				_:
+					var cle := int(target.get("cle", Layout.store_key(int(target["building"]), int(target.get("meuble", -1)))))
+					var meuble: Dictionary = Layout.store_at(cle)
+					if not meuble.is_empty():
+						text = Containers.prompt(meuble["genre"])
+						var forcer := Containers.lever_prompt(meuble["genre"], Net.inventory)
+						if meuble["genre"] == "voiture" and Grid.holds(Net.inventory, "essence"):
+							text += "    [F] Verser l'essence"
+						elif forcer != "" and not Net.autos.get(cle, {}).get("ouverte", false):
+							text += "    " + forcer
+						elif meuble["genre"] == "voiture":
+							text += "    " + Vehicles.door_prompt()
+					# Une table, un comptoir : ce qu'on tient s'y pose.
+					if int(target.get("meuble", -1)) >= 0:
+						var en_main := not Grid.held(Net.inventory, "main").is_empty() or not Grid.held(Net.inventory, "main2").is_empty()
+						var poser := Containers.top_prompt(Net.furniture_now(cle).get("f", {}), en_main)
+						if poser != "":
+							text = poser if text == "" else text + "    " + poser
+		"actor":
+			var a: Dictionary = Net.actors.get(target["id"], {})
+			if not a.is_empty() and a["mode"] == "dead" and a["kind"] in ["zombie", "civil"]:
+				text = "[E] Fouiller le corps"
+			elif not a.is_empty() and a["mode"] != "dead":
+				if a["kind"] == "civil":
+					text = "[E] Parler    [F] Tendre" if not (Grid.held(Net.inventory, "main").is_empty() and Grid.held(Net.inventory, "main2").is_empty()) else "[E] Parler    [F] Faire signe"
+				elif a["kind"] in ["chien", "chat"]:
+					text = "[E] Caresser, nourrir    [F] Reste / viens"
+	_prompt.text = text
+
+
+## Le souffle ne se montre que lorsqu'il manque.
+func set_stamina(value: float, winded: bool) -> void:
+	_stamina.visible = value < 99.0
+	_stamina.size.x = 160.0 * clampf(value / 100.0, 0.0, 1.0)
+	_stamina.color = Color(0.8, 0.3, 0.2, 0.7) if winded else Color(0.85, 0.85, 0.8, 0.5)
+
+
+## Une explosion : la vue tremble d'autant plus qu'elle est proche.
+func shake(pos: Vector3) -> void:
+	var me: Node = Net.world.player_node(Net.my_id()) if Net.world != null else null
+	if me != null:
+		var d: float = (me as Node3D).global_position.distance_to(pos)
+		me.shake(clampf(1.5 - d / 60.0, 0.0, 1.5))
+
+
+func show_ending() -> void:
+	_ending.text = "Le remède coule dans le réseau.\nPlus personne ne se relèvera."
+	await get_tree().create_timer(20.0).timeout
+	_ending.text = ""
 
 
 func _label(text: String, preset: Control.LayoutPreset) -> Label:
@@ -182,35 +290,61 @@ func _outline(l: Label) -> void:
 	l.add_theme_constant_override("outline_size", 6)
 
 
-## En bas à gauche : les messages, puis la barre de vie.
-func _build_health_column() -> void:
+## En bas à gauche : les messages, puis l'état du corps en quelques mots, puis le souffle.
+func _build_state_column() -> void:
 	var column := VBoxContainer.new()
 	column.add_theme_constant_override("separation", 8)
 	_feed = Label.new()
 	_outline(_feed)
 	column.add_child(_feed)
-
+	_state = Label.new()
+	_outline(_state)
+	_state.modulate = Color(0.95, 0.9, 0.8)
+	column.add_child(_state)
 	var bar := Control.new()
-	bar.custom_minimum_size = BAR_SIZE
+	bar.custom_minimum_size = Vector2(160, 4)
 	column.add_child(bar)
-	var back := ColorRect.new()
-	back.color = Color(0, 0, 0, 0.6)
-	back.size = BAR_SIZE
-	bar.add_child(back)
-	_health_fill = ColorRect.new()
-	_health_fill.color = Color(0.72, 0.12, 0.1)
-	_health_fill.size = BAR_SIZE
-	bar.add_child(_health_fill)
-	_health_text = Label.new()
-	_health_text.add_theme_font_size_override("font_size", 13)
-	_health_text.position = Vector2(8, 1)
-	bar.add_child(_health_text)
-
-	_aides.append(bar)
+	_stamina = ColorRect.new()
+	_stamina.size = Vector2(160, 4)
+	bar.add_child(_stamina)
 	add_child(column)
 	column.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
 	column.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	column.position += Vector2(16, -16)
+
+
+func _build_radio() -> void:
+	_radio = PanelContainer.new()
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.03, 0.03, 0.03, 0.8)
+	style.set_content_margin_all(14)
+	_radio.add_theme_stylebox_override("panel", style)
+	_radio_text = Label.new()
+	_radio_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_radio_text.custom_minimum_size.x = 620
+	_radio.add_child(_radio_text)
+	add_child(_radio)
+	_radio.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+	_radio.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_radio.position.y += 40
+	_radio.visible = false
+
+
+func _build_sleep() -> void:
+	_sleep = Control.new()
+	add_child(_sleep)
+	_sleep.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var veil := ColorRect.new()
+	veil.color = Color(0, 0, 0, 0.94)
+	_sleep.add_child(veil)
+	veil.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var center := CenterContainer.new()
+	_sleep.add_child(center)
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_sleep_text = Label.new()
+	_sleep_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	center.add_child(_sleep_text)
+	_sleep.visible = false
 
 
 func _build_death_screen() -> void:
@@ -232,8 +366,11 @@ func _build_death_screen() -> void:
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title.add_theme_font_size_override("font_size", 56)
 	box.add_child(title)
+	_death_cause = Label.new()
+	_death_cause.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(_death_cause)
 	var sub := Label.new()
-	sub.text = "Tes objets sont restés là où tu es tombé, et ton corps va se relever.\nEntrée : revenir en nouveau survivant, par la route, les mains vides."
+	sub.text = "Ce que tu portais est resté là où tu es tombé.\nAppuie sur Entrée : un autre survivant arrive par la route."
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(sub)
 	_death.visible = false
@@ -248,30 +385,60 @@ func _ignore_mouse(node: Node) -> void:
 
 
 func _refresh_players() -> void:
-	var lines := ["Survivants"]
-	for id in Net.players:
-		var info: Dictionary = Net.players[id]
-		lines.append("%s (mort)" % info["name"] if info["dead"] else str(info["name"]))
+	var lines: Array[String] = []
+	if Net.players.size() > 1:
+		for id in Net.players:
+			var info: Dictionary = Net.players[id]
+			lines.append("%s (mort)" % info["name"] if info["dead"] else str(info["name"]))
 	_players.text = "\n".join(lines)
 	var me: Dictionary = Net.players.get(Net.my_id(), {})
 	_death.visible = bool(me.get("dead", false))
 
 
-func _refresh_health() -> void:
-	_health_fill.size.x = BAR_SIZE.x * clampf(Net.health / 100.0, 0.0, 1.0)
-	_health_text.text = "Santé  %d" % Net.health
+func _refresh_state() -> void:
+	if not Net.status.has("corps"):
+		_state.text = ""
+		return
+	if int(Net.status.get("hp", 1)) <= 0:
+		# Mort : plus rien à dire de son corps. Revenu dans la partie déjà mort, on n'a pas reçu
+		# l'annonce de sa mort : l'écran dit quand même de quoi (Body.death_text).
+		_state.text = ""
+		if _death_cause.text == "":
+			_death_cause.text = Body.death_text(str(Net.status["corps"].get("cause", "")))
+		return
+	var mots: Array[String] = Body.describe(Net.status["corps"], float(Net.health), Net.status.get("precis", false), Net.status.get("profil", {}))
+	var effets: Dictionary = Net.status.get("effets", {})
+	if effets.get("peur", false) and not mots.has("La peur te serre le ventre.") and not mots.has("Tu paniques : tes mains ne t'obéissent plus."):
+		mots.append("La peur te serre le ventre.")
+	if effets.get("myope", false):
+		mots.append("Sans tes lunettes, tout est flou au loin.")
+	var charge := Body.burden_words(float(effets.get("charge", 0.0)), effets.get("sac", false))
+	if charge != "":
+		mots.append(charge)
+	_state.text = "\n".join(mots)
 
 
 func _on_health_changed(previous: int) -> void:
-	_refresh_health()
-	if Net.health < previous:
+	if Net.health < previous - 1:
 		_flash.color.a = 0.45
 		create_tween().tween_property(_flash, "color:a", 0.0, 0.6)
+
+
+func _on_died(text: String) -> void:
+	_death_cause.text = text
+
+
+func _on_radio(text: String, alerte: bool) -> void:
+	_radio_text.text = ("" if alerte else "— Radio —\n") + text
+	_radio.visible = true
+	_radio_until = Time.get_ticks_msec() / 1000.0 + 14.0
+	if Net.world != null:
+		Net.world.sound("sirene" if alerte else "radio", null, -4.0)
 
 
 func _add_message(text: String) -> void:
 	_messages.append(text)
 	_feed.text = "\n".join(_messages)
-	await get_tree().create_timer(6.0).timeout
+	await get_tree().create_timer(7.0).timeout
 	_messages.pop_front()
 	_feed.text = "\n".join(_messages)

@@ -273,6 +273,12 @@ func poser(parent: Node3D, nom: String, ombres := true) -> Node3D:
 	return groupe
 
 
+## Oublie les pièces déjà posées et garde le tirage au hasard là où il en est : pour poser un
+## chantier en plusieurs lots sans rien changer à ce que chaque pièce aurait été d'un seul tenant.
+func vider() -> void:
+	_surfaces.clear()
+
+
 ## Maillage seul pour une matière (pour les MultiMesh).
 func maillage(mat: String) -> ArrayMesh:
 	var s: Dictionary = _surfaces[mat]

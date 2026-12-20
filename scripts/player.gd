@@ -3,61 +3,71 @@ extends CharacterBody3D
 ## les autres sont des "marionnettes" déplacées d'après le réseau.
 
 const Items := preload("res://scripts/items.gd")
+const Chute := preload("res://scripts/chute.gd")
+const Traits := preload("res://scripts/traits.gd")
 const Layout := preload("res://scripts/layout.gd")
-const Corps := preload("res://scripts/corps.gd")
+const Forest := preload("res://scripts/sim/forest.gd")
+const Windows := preload("res://scripts/sim/windows.gd")
+const Grid := preload("res://scripts/grid.gd")
+const Containers := preload("res://scripts/sim/containers.gd")
+const Locks := preload("res://scripts/sim/locks.gd")
+const Vehicles := preload("res://scripts/sim/vehicles.gd")
+const Firearms := preload("res://scripts/sim/firearms.gd")
 
 const WALK_SPEED := 3.5
 const SPRINT_SPEED := 6.0
-const CROUCH_SPEED := 1.0     # accroupi : assez lent pour ne pas être entendu
-const CROUCH_EYE := 1.0
-const BREATH_SPRINT := 5.5    # souffle dépensé par seconde de course (18 s à vide, sac léger)
-const BREATH_JUMP := 6.0
-const HOLD_TIMES := {"forcer": 4.0, "arracher": 3.0, "barricader": 3.0}
-const BOIL_TIME := 4.0       # secondes pour faire bouillir une bouteille
-const SEARCH_TIME := 2.0     # secondes pour fouiller un meuble  # gestes longs (s)
-const LIGHT_LOAD := 8.0       # kilos portés sans gêne
-const HEAVY_LOAD := 30.0      # au-delà, on ne peut pas faire pire
+const CROUCH_SPEED := 1.6
 const JUMP_SPEED := 4.5
 const MOUSE_SENSITIVITY := 0.0025
 const REACH := 3.0
 const EYE_HEIGHT := 1.6
+const CROUCH_EYE := 1.0
+const STAMINA_DRAIN := 11.0   # souffle perdu par seconde de course (sur 100)
+const STAMINA_GAIN := 7.0
 const HIT_DELAY := 0.15  # temps entre le début du geste et l'impact
-const GUN_REST := Vector3(-88, 0, 4)     # fusil épaulé : le canon pointe droit devant
 const BAT_REST := Vector3(-60, 0, 8)     # batte tenue au repos (degrés)
 const BAT_STRIKE := Vector3(-95, 55, 20)  # batte en fin de coup : elle balaie l'écran vers la gauche
+const GUN_REST := Vector3(-86, 0, 3)     # arme à feu : le canon vers l'avant
 const FIST_VIEW := Vector3(0.3, -0.36, -0.55)    # position du poing à l'écran
 const WEAPON_VIEW := Vector3(0.45, -0.55, -0.55)  # position de la main qui tient une arme
+const GUN_VIEW := Vector3(0.27, -0.3, -0.5)      # une arme à feu se tient plus haut : on la voit devant soi
 const SKIN := Color(0.85, 0.68, 0.55)
 const Personnage := preload("res://scripts/vitrine/personnage.gd")
+const Hands := preload("res://scripts/decor_mains.gd")
+const FIST_REST := Vector3(0.2, -0.21, -0.46)    # le poing levé, à l'écran (celui de gauche : x opposé)
+const FISTS_UP := 2.5                            # secondes pendant lesquelles les poings restent levés après un coup
+const ELBOW_VIEW := Vector3(0.44, -0.72, 0.22)   # d'où vient l'avant-bras, hors de l'écran
 
 var peer_id := 1
 var is_local := false
 var hud: Node = null
-var tenue := {}   # vêtements choisis par ce joueur (scripts/tenue.gd)
+var stamina := 100.0
 
 var _head: Node3D
 var _camera: Camera3D
 var _model: Node3D  # corps visible des autres joueurs (personnage animé, piloté par le réseau)
 var _label: Label3D
-var _hand: Node3D   # ce que le joueur tient
+var _hand: Node3D   # ce que le joueur tient (main droite)
+var _hand2: Node3D  # … et dans la main gauche (joueur local)
+var _arms: Array = []           # joueur local : [[main, avant-bras] de droite, [main, avant-bras] de gauche]
+var _grips: Array = [{}, {}]    # où chaque main se pose : {node, pos, axis, r, flat} ; {} : main baissée, hors de vue
+var _rests: Array = [[Vector3.ZERO, Vector3.ZERO], [Vector3.ZERO, Vector3.ZERO]]    # place et angles de repos de ce que tient chaque main
+var _shown: Array = ["?", "?", "?"]    # ce que montrent les mains : objet de droite, de gauche, manche et gant
+var _fists := 0.0               # temps pendant lequel les poings restent levés
+var _punch_left := false        # le prochain coup de poing part de la gauche
 var _hand_rest := Vector3.ZERO
+var _hand_rot := BAT_REST
 var _weapon := "?"  # valeur impossible : force le premier affichage
 var _dead := false
-var breath := 100.0        # souffle : la course et les coups le dépensent
-var winded := false        # à bout de souffle : plus de course tant qu'on n'a pas récupéré
-var crouched := false
-var _fall_speed := 0.0
-var _hold := ""             # geste long en cours sur une ouverture ("forcer", "arracher", "barricader")
-var _hold_id := -1
-var _hold_time := 0.0
-var _search_time := 0.0
-var _asleep := false
-var _boil_time := 0.0
-var _puppet_torch: SpotLight3D
-var _vaulting := false     # en train d'enjamber une fenêtre
-var _stride := 0.0          # distance parcourue depuis le dernier pas entendu
+var _chute: Node3D        # la chute du corps d'un autre joueur qui vient de mourir
+var _crouch := false
+var _winded := false          # à bout de souffle : il faut récupérer avant de recourir
 var _next_attack := 0.0
 var _swing: Tween
+var _stride := 0.0
+var _limp := 0.0              # phase du pas, quand on boite
+var _shake := 0.0
+const MASQUE_COLLISION := 1 | 8 | 32
 var _gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity")
 
 
@@ -78,12 +88,24 @@ func _ready() -> void:
 	if is_local:
 		add_to_group("local_player")
 		collision_layer = 4     # couche "joueurs"
-		collision_mask = 1 | 8  # bloqué par le décor et par les zombies
+		collision_mask = MASQUE_COLLISION  # bloqué par le décor, les zombies, les habitants et les vitres
 		_camera = Camera3D.new()
+		_camera.far = 1200.0
 		_head.add_child(_camera)
 		_camera.make_current()
 		_camera.add_child(_hand)
+		_hand2 = Node3D.new()
+		_camera.add_child(_hand2)
+		for k in 2:
+			var paire := [MeshInstance3D.new(), MeshInstance3D.new()]
+			for mi: MeshInstance3D in paire:
+				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				mi.visible = false
+				_camera.add_child(mi)
+			_arms.append(paire)
+		Net.inventory_changed.connect(_refresh_hands)
 		Net.respawned.connect(_on_respawned)
+		Net.climbed.connect(_on_climbed)
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	else:
 		# Les marionnettes ne bloquent ni les joueurs ni le regard.
@@ -92,8 +114,8 @@ func _ready() -> void:
 		set_physics_process(false)
 		_model = Personnage.new()
 		_model.type = "survivant"
-		_model.graine = int(tenue.get("corps", peer_id))
-		_model.tenue = tenue
+		_model.graine = peer_id
+		_model.avec_sac = false    # son vrai sac, s'il en porte un : voir set_look
 		add_child(_model)
 		_model.suivre(global_position, rotation.y)
 		_hand.free()
@@ -112,77 +134,331 @@ func set_display_name(pname: String) -> void:
 		_label.text = pname
 
 
-## Affiche ce que le joueur tient : une arme, ou son poing s'il n'a rien.
+## Affiche ce que le joueur tient : une arme, une lampe, ou son poing s'il n'a rien.
 func set_weapon(type: String) -> void:
 	if type == _weapon:
 		return
 	_weapon = type
 	if not is_local:
-		_model.batte_visible = type != ""
+		return    # ce que tient une marionnette vient de set_look
+	if Net.world != null and Net.world.decor != null:
+		Net.world.decor.lampe_permise = Items.TYPES.get(type, {}).has("lumiere")
+	_refresh_hands()
+
+
+## Joueur local : ce qu'on voit de ses propres mains, d'après ce qu'elles tiennent
+## (Net.inventory), la manche du vêtement porté et les gants.
+func _refresh_hands() -> void:
+	if not is_local or _hand2 == null or has_meta("mains_figees"):
+		return    # (une image de test fige ce qu'on montre)
+	var right := str(Grid.held(Net.inventory, "main").get("type", ""))
+	var left := str(Grid.held(Net.inventory, "main2").get("type", ""))
+	if _weapon != "" and _weapon != "?" and _weapon != right and _weapon != left:
+		# Une image de test impose ce qu'on tient sans passer par l'inventaire.
+		right = _weapon
+		left = ""
+	var dress := ""
+	for it: Dictionary in Net.inventory:
+		if it["slot"] == "porte" and it["type"] in ["impermeable", "blouson_cuir", "veste", "pull", "gants"]:
+			dress += str(it["type"]) + " "
+	_show_hands(right, left, dress)
+
+
+## … "dress" : les vêtements portés qui se voient sur le bras, chacun suivi d'une espace.
+func _show_hands(right: String, left: String, dress: String) -> void:
+	if [right, left, dress] == _shown:
 		return
+	_shown = [right, left, dress]
 	if _swing != null:
 		_swing.kill()
-	for child in _hand.get_children():
+	# La manche : le vêtement du dessus ; la main : nue ou gantée.
+	var sleeve := Color(0, 0, 0, 0)
+	for type: String in ["pull", "veste", "blouson_cuir", "impermeable"]:
+		if dress.contains(type + " "):
+			sleeve = Items.TYPES[type]["couleur"]
+	var skin: Color = Items.TYPES["gants"]["couleur"] if dress.contains("gants ") else Hands.PEAU
+	for k in 2:
+		(_arms[k][0] as MeshInstance3D).set_meta("skin", skin)
+		(_arms[k][1] as MeshInstance3D).mesh = Hands.avant_bras(sleeve)
+	_grips = [{}, {}]
+	_hold(0, right)
+	_hold(1, left)
+	# Ce qui se tient à deux mains : la gauche vient se poser plus loin sur l'objet de droite.
+	if right != "" and left == "" and _grips[0].has("second"):
+		_grips[1] = _grips[0]["second"]
+	elif left != "" and right == "" and _grips[1].has("second"):
+		_grips[0] = _grips[1]["second"]
+	_hand_rest = _rests[0][0]
+	_hand_rot = _rests[0][1]
+	_raise_fists(_fists > 0.0)
+
+
+## Met dans cette main (0 : droite, 1 : gauche) le modèle de ce qu'elle tient, à sa place de
+## repos à l'écran, et note où les doigts se referment.
+func _hold(k: int, type: String) -> void:
+	var holder: Node3D = _hand if k == 0 else _hand2
+	var side := 1.0 if k == 0 else -1.0
+	for child in holder.get_children():
 		child.queue_free()
-	if is_local:
-		_hand_rest = FIST_VIEW if type == "" else WEAPON_VIEW
-	_hand.position = _hand_rest
-	if type == "":
-		_hand.rotation_degrees = Vector3.ZERO
+	var pos := FIST_REST
+	var rot := Vector3(-25.0, 0.0, 22.0)
+	if type != "" and Items.TYPES.has(type):
+		var info: Dictionary = Items.TYPES[type]
+		var size: Vector3 = info["taille"]
+		var visual := Items.make_mesh(type, true)
+		var grip := {"node": holder, "pos": Vector3.ZERO, "axis": Vector3.UP, "r": 0.018}
+		if info.has("feu") and info.has("allonge"):
+			# Un fusil : la main forte au col de la crosse, l'autre sous le fût.
+			pos = GUN_VIEW
+			rot = GUN_REST
+			visual.position.y = 0.16
+			grip["pos"] = Vector3(0.0, -0.065, -0.004)
+			grip["r"] = 0.022
+			grip["second"] = {"node": holder, "pos": Vector3(0.0, 0.27, 0.0), "axis": Vector3.UP, "r": 0.024}
+		elif info.has("feu"):
+			# Un pistolet : la main sur la crosse, qui descend sous le canon.
+			pos = GUN_VIEW
+			rot = GUN_REST
+			visual.position.y = 0.03
+			grip["pos"] = Vector3(0.0, 0.004, -0.078)
+			grip["axis"] = Vector3(0.0, 0.2, 1.0).normalized()
+			grip["r"] = 0.016
+		elif info.has("lumiere") and size.z < 0.3:
+			# Une lampe : tenue par le corps, le verre vers l'avant.
+			pos = Vector3(0.3, -0.3, -0.48)
+			rot = Vector3(-80.0, 0.0, 6.0)
+			visual.position.y = size.z / 2.0 - 0.07
+			grip["r"] = 0.02
+		elif info.has("allonge"):
+			# Un manche : tenu par le bas ; à deux mains s'il est lourd.
+			var long := maxf(size.x, maxf(size.y, size.z))
+			# Plus l'objet est court, plus la main monte : on doit voir ce qu'on tient.
+			pos = WEAPON_VIEW.lerp(Vector3(0.34, -0.33, -0.5), clampf((0.9 - long) / 0.6, 0.0, 1.0))
+			rot = BAT_REST
+			visual.position.y = long / 2.0 - clampf(long * 0.17, 0.05, 0.14)
+			if Items.two_handed(type):
+				grip["second"] = {"node": holder, "pos": Vector3(0.0, 0.15, 0.0), "axis": Vector3.UP, "r": 0.018}
+		elif Items.two_handed(type):
+			# Une charge : portée devant soi, les deux mains dessous.
+			# (au milieu de l'écran, quelle que soit la main qui la tient ; une main sur chaque flanc)
+			pos = Vector3(0.0, -0.22 - size.y / 2.0, -0.58 - size.z / 2.0)
+			rot = Vector3(6.0, 0.0, 0.0)
+			var flanc := Vector3(side * size.x / 2.0, -size.y * 0.15, size.z * 0.2)
+			grip = {"node": holder, "pos": flanc, "axis": Vector3(-side, 0.0, 0.0), "flat": true}
+			grip["second"] = {"node": holder, "pos": flanc * Vector3(-1.0, 1.0, 1.0), "axis": Vector3(side, 0.0, 0.0), "flat": true}
+		elif minf(size.x, size.z) > 0.11:
+			# Trop large pour être empoigné : posé sur la main.
+			pos = Vector3(0.3, -0.34 - size.y / 2.0, -0.52)
+			rot = Vector3(4.0, 0.0, 0.0)
+			grip = {"node": holder, "pos": Vector3(0.0, -size.y / 2.0, 0.0), "axis": Vector3.UP, "flat": true}
+		else:
+			# Un petit objet : debout dans la main fermée.
+			pos = Vector3(0.3, -0.31, -0.5)
+			rot = Vector3(-12.0, 0.0, -6.0)
+			grip["r"] = maxf(minf(size.x, size.z) / 2.0, 0.015)
+			if size.y < 0.05:
+				grip["pos"] = Vector3(0.0, -0.02, 0.0)    # une chose plate dépasse du poing
+			else:
+				visual.position.y = maxf(0.0, size.y / 2.0 - 0.07)    # tenu par le bas (une bouteille, une radio et son antenne)
+		holder.add_child(visual)
+		_grips[k] = grip
+	if k == 1 and not (type != "" and _grips[k].has("second") and _grips[k].get("flat", false)):
+		pos.x = -pos.x
+		rot = Vector3(rot.x, -rot.y, -rot.z)
+	_rests[k] = [pos, rot]
+	holder.position = pos
+	holder.rotation_degrees = rot
+
+
+## Les poings nus : levés devant soi quand on frappe, baissés hors de vue sinon. Une main qui
+## tient quelque chose ne bouge pas.
+func _raise_fists(up: bool) -> void:
+	for k in 2:
+		if _shown[k] != "" or (_grips[k].has("node") and not _grips[k].has("fist")):
+			continue
+		var holder: Node3D = _hand if k == 0 else _hand2
+		_grips[k] = {"node": holder, "pos": Vector3.ZERO, "axis": Vector3.UP, "r": 0.015, "fist": true} if up else {}
+		holder.position = _rests[k][0]
+
+
+## L'endroit d'où part le coup de feu, à l'écran : le bout du canon de l'arme tenue.
+func muzzle() -> Vector3:
+	if not is_local or _camera == null:
+		return global_position + Vector3(0, 1.4, 0)
+	for k in 2:
+		if Firearms.is_gun(str(_shown[k])):
+			var long: bool = Items.TYPES[_shown[k]].has("allonge")
+			return (_hand if k == 0 else _hand2).global_transform * Vector3(0.0, 0.78 if long else 0.18, 0.0)
+	return _camera.global_transform * Vector3(0.0, -0.1, -0.7)
+
+
+func _process(delta: float) -> void:
+	if not is_local:
+		return
+	if _fists > 0.0:
+		_fists -= delta
+		if _fists <= 0.0:
+			_raise_fists(false)
+	_pose_arms()
+
+
+## Pose chaque main là où elle tient (un manche, le volant) et tire l'avant-bras vers le coude.
+func _pose_arms() -> void:
+	var cam := _camera.global_transform
+	var car: Node3D = null
+	var seat: Dictionary = Net.seat_of(peer_id)
+	if not seat.is_empty() and int(seat["siege"]) == 0 and Net.world != null:
+		car = Net.world.car_node(int(seat["key"]))
+	# Au volant, les mains quittent ce qu'elles tenaient, sauf une arme à feu dans la droite.
+	var armed := Firearms.is_gun(str(_shown[0]))
+	_hand.visible = not _dead and (car == null or armed)
+	_hand2.visible = not _dead and car == null
+	for k in 2:
+		var side := 1.0 if k == 0 else -1.0
+		var hand: MeshInstance3D = _arms[k][0]
+		var fore: MeshInstance3D = _arms[k][1]
+		var grip: Dictionary = _grips[k]
+		var at := Vector3.ZERO
+		var axis := Vector3.UP
+		var elbow := cam * (ELBOW_VIEW * Vector3(side, 1.0, 1.0))
+		var r := 0.016
+		var flat := false
+		if car != null and not (armed and (k == 0 or grip.get("node") == _hand)):
+			var wheel := Hands.volant_de(car)
+			at = wheel * Vector3(side * 0.15, 0.075, 0.0)
+			axis = wheel.basis * Vector3(-side * 0.45, 0.89, 0.0).normalized()
+			elbow = wheel * Hands.volant().affine_inverse() * (Vehicles.SIEGES[0] + Vector3(side * 0.36, 0.74, 0.0))
+		elif grip.is_empty() or _dead or not is_instance_valid(grip["node"]):
+			hand.visible = false
+			fore.visible = false
+			continue
+		else:
+			var xf: Transform3D = (grip["node"] as Node3D).global_transform
+			at = xf * (grip["pos"] as Vector3)
+			axis = (xf.basis * (grip["axis"] as Vector3)).normalized()
+			r = float(grip.get("r", 0.016))
+			flat = grip.get("flat", false)
+		var z := elbow - at
+		z -= axis * z.dot(axis)
+		if z.length() < 0.001:
+			z = cam.basis.z
+		z = z.normalized()
+		var skin: Color = hand.get_meta("skin", Hands.PEAU)
+		hand.mesh = Hands.plate(skin) if flat else (Hands.poing(skin) if grip.has("fist") else Hands.fermee(r, skin))
+		hand.global_transform = Transform3D(Basis(axis.cross(z) * side, axis, z), at)
+		var wrist: Vector3 = hand.global_transform * (Hands.poignet_plat() if flat else Hands.poignet_ferme(Hands.RAYON_POING if grip.has("fist") else snappedf(clampf(r, 0.015, 0.05), 0.005)))
+		var along := (elbow - wrist).normalized()
+		var across := Vector3.UP.cross(along).normalized()
+		fore.global_transform = Transform3D(Basis(across, along.cross(across), along), wrist)
+		hand.visible = true
+		fore.visible = true
+
+
+## Marionnette : ce que les autres voient de ce joueur (voir server.look_of) : ce qu'il tient
+## dans chaque main, le sac sur son dos, sa lampe allumée, s'il boite, s'il fouille.
+var _look: Dictionary = {}
+var _porte: Dictionary = {}      # "main", "main2", "sac" -> le modèle accroché au corps
+var _lampe: SpotLight3D
+var _halo: MeshInstance3D
+
+func set_look(vu: Dictionary) -> void:
+	if is_local or _model == null or vu == _look:
+		return
+	_look = vu.duplicate()
+	var main: String = vu.get("main", "")
+	# La batte du personnage est sculptée avec lui ; tout le reste est un objet du jeu qu'on accroche.
+	_model.batte_visible = main in ["batte", "batte_cloutee"]
+	_model.boiterie = float(vu.get("boite", 0.0))
+	_model.penche = 1.0 if int(vu.get("fouille", -1)) >= 0 else 0.0
+	for quoi: String in ["main", "main2", "sac"]:
+		var type: String = vu.get(quoi, "")
+		if quoi == "main" and _model.batte_visible:
+			type = ""
+		var tenu: Node3D = _porte.get(quoi)
+		if tenu != null and tenu.get_meta("type", "") == type:
+			continue
+		if tenu != null:
+			tenu.queue_free()
+			_porte.erase(quoi)
+		if type == "" or not Items.TYPES.has(type):
+			continue
+		var pivot := Node3D.new()
+		pivot.set_meta("type", type)
+		pivot.top_level = true
+		var visual := Items.make_mesh(type, quoi != "sac")
+		var taille: Vector3 = Items.TYPES[type]["taille"]
+		if quoi == "sac":
+			visual.position = Vector3(0.0, 0.02, 0.13 + taille.z / 2.0)    # contre le dos
+			if taille.x > 0.5:
+				visual.rotation.z = 0.5    # un sac de sport se porte en travers
+		elif Items.TYPES[type].has("feu"):
+			pivot.set_meta("feu", true)
+			visual.position.y = 0.16 if Items.TYPES[type].has("allonge") else 0.03    # tenue par la poignée
+		elif Items.TYPES[type].has("allonge"):
+			visual.position.y = maxf(taille.x, maxf(taille.y, taille.z)) / 2.0 - 0.1    # tenu par le bas du manche
+		add_child(pivot)
+		pivot.add_child(visual)
+		_porte[quoi] = pivot
+	var allumee: bool = vu.get("lampe", false)
+	if allumee and _lampe == null:
+		# Le faisceau éclaire ce qu'il regarde ; le point de lumière se voit de très loin la nuit.
+		_lampe = SpotLight3D.new()
+		_lampe.position = Vector3(0.2, -0.35, -0.3)
+		_lampe.light_color = Color(1.0, 0.93, 0.8)
+		_lampe.light_energy = 6.0
+		_lampe.spot_range = 28.0
+		_lampe.spot_angle = 26.0
+		_lampe.spot_angle_attenuation = 0.7
+		_lampe.spot_attenuation = 1.3
+		_lampe.light_volumetric_fog_energy = 2.0
+		_head.add_child(_lampe)
+		var boule := SphereMesh.new()
+		boule.radius = 0.045
+		boule.height = 0.09
 		var mat := StandardMaterial3D.new()
-		mat.albedo_color = SKIN
-		var forearm := BoxMesh.new()
-		forearm.size = Vector3(0.09, 0.09, 0.45)
-		forearm.material = mat
-		var fist := MeshInstance3D.new()
-		fist.mesh = forearm
-		fist.position.z = 0.1
-		_hand.add_child(fist)
-	else:
-		_hand.rotation_degrees = BAT_REST
-		var visual := Items.make_mesh(type)
-		visual.position.y = 0.28  # tenue par le bas du manche
-		if type != "batte":
-			# Les autres outils sont modelés couchés : on les redresse, tenus par un bout.
-			visual.rotation.x = -PI / 2.0
-			visual.position.y = float(Items.TYPES[type]["taille"].z) / 2.0
-		if type == "fusil":
-			_hand.rotation_degrees = GUN_REST
-			visual.position.y = 0.3
-		_hand.add_child(visual)
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.albedo_color = Color(1.0, 0.95, 0.8)
+		mat.emission_enabled = true
+		mat.emission = Color(1.0, 0.93, 0.8)
+		mat.emission_energy_multiplier = 8.0
+		mat.disable_fog = true
+		boule.material = mat
+		_halo = MeshInstance3D.new()
+		_halo.mesh = boule
+		_halo.position = Vector3(0.2, -0.35, -0.42)
+		_head.add_child(_halo)
+	if _lampe != null:
+		_lampe.visible = allumee
+		_halo.visible = allumee
 
 
-## Endormi : le joueur local ne voit plus rien (voir hud.gd) ; les autres le voient couché.
-func set_asleep(asleep: bool) -> void:
-	if asleep == _asleep:
-		return
-	_asleep = asleep
-	if is_local or _dead:
-		return
-	if asleep:
-		_model.direction_coup = Vector3.ZERO
-		_model.jouer("chute")
-	else:
-		_model.relever(global_position, rotation.y)
+## Marionnette : vrai si les autres voient ceci ("main", "main2", "sac", "lampe") sur ce joueur.
+func shows(quoi: String) -> String:
+	if quoi == "lampe":
+		return "oui" if _lampe != null and _lampe.visible else ""
+	if quoi == "main" and _model != null and _model.batte_visible:
+		return str(_look.get("main", ""))
+	var tenu: Node3D = _porte.get(quoi)
+	return str(tenu.get_meta("type", "")) if tenu != null else ""
 
 
-## La lampe torche des autres joueurs : un faisceau qui part de leur tête, visible de loin.
-## (Celle du joueur local est posée sur sa caméra par decor.gd.)
-func set_torch(on: bool) -> void:
-	if is_local:
-		return
-	if _puppet_torch == null:
-		if not on:
-			return
-		_puppet_torch = SpotLight3D.new()
-		_puppet_torch.light_color = Color(1.0, 0.93, 0.8)
-		_puppet_torch.light_energy = 6.0
-		_puppet_torch.spot_range = 28.0
-		_puppet_torch.spot_angle = 26.0
-		_puppet_torch.light_volumetric_fog_energy = 2.0
-		_puppet_torch.position = Vector3(0.2, -0.3, -0.25)
-		_head.add_child(_puppet_torch)
-	_puppet_torch.visible = on
+## Les objets portés suivent la main ou le dos du personnage.
+## Où se tient ce qu'on a en main, d'après l'os de la main. Une arme à feu ne se porte pas
+## dressée comme une batte : le canon part vers l'avant et vers le sol.
+static func held_pose(os: Transform3D, avant: Vector3, feu: bool) -> Transform3D:
+	if not feu:
+		return Transform3D(os.basis.orthonormalized(), os.origin)
+	var canon := (avant * 0.8 + Vector3.DOWN * 0.6).normalized()
+	var cote := avant.cross(Vector3.UP).normalized()
+	return Transform3D(Basis(cote, canon, cote.cross(canon)), os.origin)
+
+
+func _carry() -> void:
+	for quoi: String in _porte:
+		var os: String = {"main": "batte", "main2": "main_g", "sac": "poitrine"}[quoi]
+		var t: Transform3D = _model.os_monde(os)
+		(_porte[quoi] as Node3D).global_transform = held_pose(t, -global_transform.basis.z, (_porte[quoi] as Node3D).has_meta("feu"))
+		(_porte[quoi] as Node3D).visible = quoi == "sac" or _model.assis <= 0.0    # assis, ce qu'on tient ne traverse pas le toit
 
 
 func set_dead(dead: bool) -> void:
@@ -190,51 +466,63 @@ func set_dead(dead: bool) -> void:
 		return
 	_dead = dead
 	if is_local:
-		# La vue tombe au sol. Un mort ne gêne plus les zombies : ils ne poussent pas son corps.
-		collision_mask = 1 if dead else 1 | 8
-		_hand.visible = not dead
+		# La vue tombe au sol.
 		var fall := create_tween().set_parallel()
 		fall.tween_property(_head, "position:y", 0.3 if dead else EYE_HEIGHT, 0.4)
 		fall.tween_property(_head, "rotation:z", 1.1 if dead else 0.0, 0.4)
 	else:
 		if dead:
-			_model.direction_coup = Vector3.ZERO
-			_model.jouer("chute")
+			# Il tombe pour de bon, à la renverse (scripts/chute.gd) ; sinon, d'un bloc.
+			_chute = Chute.demarrer(_model, Net.world, global_position, global_transform.basis.z, 12.0, "torse")
+			if _chute == null:
+				_model.direction_coup = Vector3.ZERO
+				_model.jouer("chute")
 		else:
+			if _chute != null and is_instance_valid(_chute):
+				_chute.arreter()
+			_chute = null
 			_model.relever(global_position, rotation.y)
 		_label.visible = not dead
 
 
 ## Geste d'attaque (coup de batte ou coup de poing).
 func play_attack() -> void:
-	if _weapon != "fusil":
-		Sons.jouer("coup_vide", null if is_local else global_position + Vector3(0, 1.3, 0))
 	if not is_local:
 		# L'annonce arrive au moment de l'impact : on prend le geste juste avant qu'il fouette.
 		_model.jouer("frappe", 0.42)
 		return
 	if _swing != null:
 		_swing.kill()
+		for k in 2:
+			# Un geste coupé repart de sa place de repos.
+			(_hand if k == 0 else _hand2).position = _rests[k][0]
+			(_hand if k == 0 else _hand2).rotation_degrees = _rests[k][1]
 	_swing = create_tween()
 	if _weapon == "":
-		_swing.tween_property(_hand, "position", _hand_rest + Vector3(-0.08, 0.06, -0.35), 0.1)
-		_swing.tween_property(_hand, "position", _hand_rest, 0.25)
-	elif _weapon == "fusil":
-		# Le recul : le canon se cabre puis revient.
-		_swing.tween_property(_hand, "rotation_degrees", GUN_REST + Vector3(14, 0, 0), 0.05)
-		_swing.parallel().tween_property(_hand, "position", _hand_rest + Vector3(0, 0.03, 0.1), 0.05)
-		_swing.tween_property(_hand, "rotation_degrees", GUN_REST, 0.3)
-		_swing.parallel().tween_property(_hand, "position", _hand_rest, 0.3)
-	elif _weapon == "couteau":
-		# On plante : la lame part droit devant, puis revient.
-		_swing.tween_property(_hand, "rotation_degrees", Vector3(-98, 0, 0), 0.07)
-		_swing.parallel().tween_property(_hand, "position", _hand_rest + Vector3(-0.2, 0.28, -0.3), 0.09)
-		_swing.tween_interval(0.08)
-		_swing.tween_property(_hand, "rotation_degrees", BAT_REST, 0.25)
-		_swing.parallel().tween_property(_hand, "position", _hand_rest, 0.25)
+		# Les poings se lèvent, et l'un part : la main libre d'abord, l'une puis l'autre si les deux le sont.
+		_fists = FISTS_UP
+		_raise_fists(true)
+		var k := 0
+		if _shown[0] == "" and _shown[1] == "":
+			k = 1 if _punch_left else 0
+			_punch_left = not _punch_left
+		elif _shown[0] != "" and _shown[1] == "":
+			k = 1
+		var holder: Node3D = _hand if k == 0 else _hand2
+		var rest: Vector3 = _rests[k][0]
+		_swing.tween_property(holder, "position", rest + Vector3(-0.08 if k == 0 else 0.08, 0.06, -0.35), 0.1)
+		_swing.tween_property(holder, "position", rest, 0.25)
 	else:
-		_swing.tween_property(_hand, "rotation_degrees", BAT_STRIKE, 0.13)
-		_swing.tween_property(_hand, "rotation_degrees", BAT_REST, 0.35)
+		# L'arme est dans la main droite, ou dans la gauche si la droite tient autre chose.
+		var k := 1 if _shown[0] != _weapon and _shown[1] == _weapon else 0
+		var holder: Node3D = _hand if k == 0 else _hand2
+		_swing.tween_property(holder, "rotation_degrees", BAT_STRIKE if k == 0 else Vector3(BAT_STRIKE.x, -BAT_STRIKE.y, -BAT_STRIKE.z), 0.13)
+		_swing.tween_property(holder, "rotation_degrees", _rests[k][1], 0.35)
+
+
+## Une explosion proche secoue la vue.
+func shake(force: float) -> void:
+	_shake = maxf(_shake, force)
 
 
 ## Marionnette : se rapproche en douceur de la dernière position reçue.
@@ -246,23 +534,37 @@ func apply_state(state: Dictionary, delta: float) -> void:
 		global_position = global_position.lerp(target, minf(1.0, 15.0 * delta))
 	rotation.y = lerp_angle(rotation.y, state["yaw"], minf(1.0, 15.0 * delta))
 	_head.rotation.x = state["pitch"]
-	if not _dead:
-		_footsteps(delta, float(state["speed"]), bool(state.get("crouched", false)))
-	_model.suivre(global_position, rotation.y)
+	# Assis dans une voiture : le corps est tourné comme elle, les pieds devant le siège, quel
+	# que soit le côté où l'on regarde.
+	var auto: Node3D = Net.world.car_node(int(_look.get("voiture", -1))) if Net.world != null and int(_look.get("voiture", -1)) >= 0 else null
+	_model.assis = 1.0 if auto != null else 0.0
+	_model.mains = ""
+	if auto != null:
+		# Le conducteur tient le volant (sauf la main qui tient une arme à feu : elle est
+		# cachée avec elle) ; les passagers ont les mains sur les cuisses.
+		var seat: Dictionary = Net.seat_of(peer_id)
+		_model.mains = "volant" if not seat.is_empty() and int(seat["siege"]) == 0 else "cuisses"
+		_model.volant = Hands.volant_de(auto)
+		_model.batte_visible = false
+		_model.suivre(global_position - auto.global_transform.basis.z * 0.5, auto.rotation.y)
+	else:
+		_model.suivre(global_position, rotation.y)
 	var pitch: float = state["pitch"]
 	var devant := -global_transform.basis.z
 	_model.regarder(global_position + Vector3(0, EYE_HEIGHT, 0) + (devant * cos(pitch) + Vector3.UP * sin(pitch)) * 6.0)
+	_carry()
+
+
+func _asleep() -> bool:
+	return bool(Net.status.get("dort", false))
 
 
 func _unhandled_input(event: InputEvent) -> void:
 	if not is_local:
 		return
 	var captured := Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
-	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F4 and not _dead:
-		Net.request_torch(not bool(Net.players.get(Net.my_id(), {}).get("torch", false)))
-		return
 	if event is InputEventMouseMotion:
-		if captured and not _dead:
+		if captured and not _dead and not _asleep():
 			rotate_y(-event.relative.x * MOUSE_SENSITIVITY)
 			_head.rotation.x = clampf(_head.rotation.x - event.relative.y * MOUSE_SENSITIVITY, -1.5, 1.5)
 	elif event.is_action_pressed("ui_cancel"):
@@ -272,361 +574,514 @@ func _unhandled_input(event: InputEvent) -> void:
 			_try_attack()
 		else:
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	elif event.is_action_pressed("echanger") and not _dead and not _asleep():
+		Net.request("swap_hands")
 	elif _dead and event is InputEventKey and event.pressed and not event.echo \
 			and (event.keycode == KEY_ENTER or event.keycode == KEY_KP_ENTER):
 		Net.request_respawn()
 
 
-func _try_attack() -> void:
-	if _dead:
+var _push := 0.0
+var _ouvrage := 0.0            # délai avant de redemander un coup de marteau, touche tenue
+var _ouvrage_geste := ""       # le geste de barricade commencé ("clouer", "arracher")
+
+## Lance ce qu'on tient : la main droite d'abord. Une arme à feu ne se lance pas : le même
+## geste la recharge, ou la dégage.
+func throw_held() -> void:
+	var arme := Grid.striking(Net.inventory)
+	if not arme.is_empty() and Firearms.is_gun(arme["type"]):
+		Net.request("reload")
 		return
-	var now := Net.clock
+	for main: String in ["main", "main2"]:
+		for it: Dictionary in Net.inventory:
+			if it["slot"] == main:
+				play_attack()
+				Net.request("throw_item", [int(it["uid"])])
+				return
+
+
+func _try_attack() -> void:
+	if _dead or _asleep():
+		return
+	var now := Time.get_ticks_msec() / 1000.0
 	if now < _next_attack:
 		return
 	var weapon: Dictionary = Items.arme(_weapon)
-	# Un coup coûte du souffle. Essoufflé ou blessé au bras, on frappe moins souvent.
-	var cost := 9.0 if _weapon != "" else 5.0
-	var delay := float(weapon["delai"]) / float(Corps.capacites(Net.body)["force"])
-	if breath < cost:
-		delay *= 1.6
-	breath = maxf(0.0, breath - cost)
-	_next_attack = now + delay
-	# Fusil vide : pas de recul, juste le clic (c'est l'hôte qui le fait entendre).
-	var vide := false
-	if Items.is_gun(_weapon):
-		for it in Net.inventory:
-			if it["slot"] == "main" and float(it.get("etat", 0.0)) < 1.0:
-				vide = true
-	if not vide:
-		play_attack()
+	# Frapper essouffle, d'autant plus que l'arme est lourde ; à bout de souffle, les coups sont lents.
+	var profil: Dictionary = Net.status.get("profil", {})
+	# Un bras blessé arme lentement (l'hôte applique la même règle).
+	var lent := float((Net.status.get("effets", {}) as Dictionary).get("coup_lent", 1.0))
+	_next_attack = now + float(weapon["delai"]) * (1.6 if _winded else 1.0) * lent
+	if Firearms.is_gun(_weapon):
+		# Presser la détente n'essouffle pas : l'hôte dit si le coup part.
+		Net.request_attack()
+		return
+	if not Net.seat_of(peer_id).is_empty():
+		return    # assis dans une voiture, on n'a pas la place de frapper : l'hôte le refuserait, ni geste ni souffle perdu
+	# Qui a l'habitude de frapper s'y essouffle moins (clé "souffle_coup" : voir sim/skills.gd).
+	stamina = maxf(0.0, stamina - (3.0 + 8.0 * float(weapon["delai"])) * Traits.factor(profil, "combat") * float((Net.status.get("effets", {}) as Dictionary).get("souffle_coup", 1.0)))
+	if stamina <= 0.0:
+		_winded = true
+	play_attack()
 	await get_tree().create_timer(HIT_DELAY).timeout
 	Net.request_attack()
 
 
 func _physics_process(delta: float) -> void:
-	if _asleep and not _dead:
-		# Endormi : on ne bouge pas, on ne voit rien. Espace ou E pour se lever.
-		velocity = Vector3.ZERO
-		_head.position.y = lerpf(_head.position.y, 0.35, minf(1.0, 6.0 * delta))
-		Net.send_state(global_position, rotation.y, _head.rotation.x, 0.0, true)
-		if Input.is_action_just_pressed("sauter") or Input.is_action_just_pressed("interagir"):
-			Net.request_sleep(false)
-		if hud != null:
-			hud.show_prompt(-1, "Tu dors.   [Espace] Te lever")
-		_body_sounds()
+	if _climb > 0.0:
+		_climbing(delta)
 		return
-	if _vaulting:
-		Net.send_state(global_position, rotation.y, _head.rotation.x, 1.5, true)
+	var siege: Dictionary = Net.seat_of(peer_id)
+	if not siege.is_empty() and not _dead:
+		_seated(delta, siege)
 		return
-	if not is_on_floor():
-		velocity.y -= _gravity * delta
-	var dir := Vector3.ZERO
-	var speed := WALK_SPEED
-	var can: Dictionary = Corps.capacites(Net.body)
-	# Le sac : jusqu'à 8 kg on ne sent rien, ensuite on ralentit et on s'essouffle plus vite.
-	var charge := clampf((Items.poids(Net.inventory) - LIGHT_LOAD) / (HEAVY_LOAD - LIGHT_LOAD), 0.0, 1.0)
-	var sprinting := false
-	if not _dead:
-		crouched = Input.is_action_pressed("accroupir")
-		if is_on_floor() and Input.is_action_just_pressed("sauter") and not crouched and breath >= BREATH_JUMP:
-			velocity.y = JUMP_SPEED
-			breath -= BREATH_JUMP
-		var input := Input.get_vector("gauche", "droite", "avancer", "reculer")
-		dir = (transform.basis * Vector3(input.x, 0, input.y)).normalized()
-		speed *= float(can["vitesse"]) * (1.0 - 0.3 * charge)
-		if crouched:
-			speed = minf(speed, CROUCH_SPEED)
-		elif Input.is_action_pressed("courir") and can["course"] and not winded and dir != Vector3.ZERO:
-			speed = SPRINT_SPEED * float(can["vitesse"]) * (1.0 - 0.3 * charge)
-			sprinting = true
+	_seat_key = -1
+	var effets: Dictionary = Net.status.get("effets", {})
+	var tape: bool = hud != null and hud.console_open()    # on écrit dans la console du mode test
+	var libre: bool = not _dead and not _asleep() and not tape
+	var vol := not _dead and not _asleep() and _cheat("vol")
+	if vol != _vol:
+		_vol = vol
+		collision_mask = 0 if vol else MASQUE_COLLISION    # en vol, on passe à travers tout
+	if vol:
+		_fly(tape)
 	else:
-		crouched = false
-	# Souffle : la course le vide, le repos le rend (plus vite immobile).
-	var top: float = can["souffle"]
-	if sprinting:
-		breath -= BREATH_SPRINT * (1.0 + charge) * delta
-		if breath <= 0.0:
-			breath = 0.0
-			winded = true
-	else:
-		breath = minf(top, breath + (7.0 if dir == Vector3.ZERO else 4.0) * delta)
-		if breath > minf(25.0, top * 0.6):
-			winded = false
-	breath = minf(breath, top)
-	velocity.x = dir.x * speed
-	velocity.z = dir.z * speed
-	var falling := -velocity.y if not is_on_floor() else 0.0
-	move_and_slide()
-	# Atterrissage : au-delà d'une certaine vitesse, on se fait mal.
-	if is_on_floor() and _fall_speed > 7.0 and not _dead:
-		Net.request_fall(_fall_speed)
-	_fall_speed = falling if not is_on_floor() else 0.0
-	if not _dead:
-		_head.position.y = lerpf(_head.position.y, CROUCH_EYE if crouched else EYE_HEIGHT, minf(1.0, 10.0 * delta))
+		if not is_on_floor():
+			velocity.y -= _gravity * delta
+		var dir := Vector3.ZERO
+		var speed := WALK_SPEED
+		var sprinting := false
+		if libre:
+			if is_on_floor() and Input.is_action_just_pressed("sauter") and stamina > 8.0:
+				# Chargé, on saute moins haut et ça coûte plus de souffle.
+				var charge := float(effets.get("charge", 0.0))
+				velocity.y = JUMP_SPEED * (1.0 - 0.3 * minf(charge, 1.0))
+				stamina -= 6.0 * (1.0 + charge)
+			var input := Input.get_vector("gauche", "droite", "avancer", "reculer")
+			dir = (transform.basis * Vector3(input.x, 0, input.y)).normalized()
+			_crouch = Input.is_action_pressed("accroupi")
+			if _crouch:
+				speed = CROUCH_SPEED
+			elif Input.is_action_pressed("courir") and not _winded and dir != Vector3.ZERO and float(effets.get("course", 1.0)) > 0.05:
+				# Une jambe blessée ne court plus qu'à moitié, ou plus du tout.
+				speed = lerpf(WALK_SPEED, SPRINT_SPEED, float(effets.get("course", 1.0)))
+				sprinting = true
+		else:
+			_crouch = false
+		speed *= float(effets.get("vitesse", 1.0)) * Forest.wade(global_position)   # dans la rivière, on patauge
+		# Le souffle : courir l'épuise, d'autant plus vite que le corps va mal.
+		var endurance := maxf(0.2, float(effets.get("endurance", 1.0)))
+		if sprinting:
+			stamina = maxf(0.0, stamina - STAMINA_DRAIN / endurance * delta)
+			if stamina <= 0.0:
+				_winded = true
+		else:
+			stamina = minf(100.0, stamina + STAMINA_GAIN * endurance * delta)
+			if stamina > 30.0:
+				_winded = false
+		velocity.x = dir.x * speed
+		velocity.z = dir.z * speed
+		move_and_slide()
 
-	var ground_speed := Vector2(velocity.x, velocity.z).length()
-	Net.send_state(global_position, rotation.y, _head.rotation.x, ground_speed, crouched)
-	if is_on_floor() and not _dead:
-		_footsteps(delta, ground_speed, crouched)
-	_body_sounds()
+	var flat_speed := Vector2(velocity.x, velocity.z).length()
+	Net.send_state(global_position, rotation.y, _head.rotation.x, flat_speed, _crouch)
+	_view(delta, effets, 0.0 if vol else flat_speed)
 
-	var item_id := -1
-	var opening_id := -1
-	var container_id := -1
-	var looked_tap := -1
-	var looked_fire := -1
-	var bed_prompt := ""
-	if not _dead and not _inventory_open():
-		var looked := _looked()
-		item_id = looked[0]
-		opening_id = looked[1]
-		container_id = looked[2]
-		looked_tap = looked[3]
-		looked_fire = looked[4]
-		if looked[5] >= 0:
-			bed_prompt = "[E] Dormir"
-			if Input.is_action_just_pressed("interagir"):
-				Net.request_sleep(true, looked[5])
-	# Faute de lit, on peut dormir par terre (B) : on récupère deux fois moins vite.
-	if not _dead and not _inventory_open() and Input.is_action_just_pressed("dormir"):
-		Net.request_sleep(true, -1)
-	var action := _opening(opening_id, delta)
-	if bed_prompt != "":
-		action = bed_prompt
-	if looked_fire >= 0:
-		# Un feu : y faire bouillir l'eau du robinet (E maintenu), y remettre une planche (F).
-		var parts: Array[String] = []
-		if _has("eau_robinet"):
-			parts.append("[E maintenu] Faire bouillir une bouteille")
-			if Input.is_action_pressed("interagir"):
-				_boil_time += delta
-				parts[0] = "L'eau chauffe… %d %%" % int(100.0 * _boil_time / BOIL_TIME)
-				if _boil_time >= BOIL_TIME:
-					_boil_time = 0.0
-					Net.request_fire(looked_fire, "bouillir")
-			else:
-				_boil_time = 0.0
-		if _has("planche"):
-			parts.append("[F] Remettre une planche")
-			if Input.is_action_just_pressed("action2"):
-				Net.request_fire(looked_fire, "nourrir")
-		action = "      ".join(parts)
-	else:
-		_boil_time = 0.0
-	if looked_tap >= 0:
-		action = "[E] Remplir une bouteille" if _has("bouteille_vide") else "[E] Boire au robinet"
-		if Input.is_action_just_pressed("interagir"):
-			Net.request_tap(looked_tap)
-	if container_id >= 0:
-		action = _search(container_id, delta)
-	else:
-		_search_time = 0.0
+	var target := {}
+	if libre and not _ui_open():
+		target = _looked()
 	if hud != null:
-		hud.show_prompt(item_id, action)
-	if item_id >= 0 and Input.is_action_just_pressed("interagir"):
-		Net.request_pickup(item_id)
+		hud.show_target(target, _asleep())
+		hud.set_stamina(stamina, _winded)
+	if _asleep():
+		if Input.is_action_just_pressed("interagir"):
+			Net.request("sleep", [false])
+	elif not target.is_empty():
+		if Input.is_action_just_pressed("interagir"):
+			_interact(target, false)
+		elif Input.is_action_just_pressed("interagir2"):
+			_interact(target, true)
+	# Clouer, arracher les clous : tant qu'on tient la touche, le geste commencé se répète ;
+	# c'est l'hôte qui donne la cadence.
+	_ouvrage -= delta
+	if not Input.is_action_pressed("interagir2"):
+		_ouvrage_geste = ""
+	elif libre and not _ui_open() and _ouvrage <= 0.0 and _ouvrage_geste != "" and target.get("kind", "") in ["door", "window"]:
+		if target["kind"] == "door":
+			_barricade_work("porte", int(target["id"]), Net.doors.get(target["id"], {}), true)
+		elif _inside_window(int(target["id"])):
+			_barricade_work("fenetre", int(target["id"]), Windows.state(Net.windows, int(target["id"])), true)
+	elif libre and not _ui_open() and _ouvrage <= 0.0 and _ouvrage_geste == "forcer" and target.get("kind", "") == "furniture":
+		_lever_work(int(target.get("cle", -1)))
+	elif libre and not _ui_open() and _ouvrage <= 0.0 and _ouvrage_geste == "forcer_porte" and target.get("kind", "") == "door":
+		_lock_work(int(target["id"]), true)
+	# Pousser ou tirer le meuble qu'on regarde, tant qu'on tient la touche : l'hôte le déplace.
+	_push -= delta
+	if libre and not _ui_open() and _push <= 0.0 and target.get("kind", "") == "furniture" and int(target.get("meuble", -1)) >= 0 \
+			and (Input.is_action_pressed("pousser") or Input.is_action_pressed("tirer")):
+		_push = 0.1
+		Net.request("push_furniture", [int(target["cle"]), not Input.is_action_pressed("pousser")])
+	# Lancer ce qu'on tient, là où l'on regarde.
+	if libre and not _ui_open() and Input.is_action_just_pressed("lancer"):
+		throw_held()
 
 
-func _has(type: String) -> bool:
-	for it in Net.inventory:
-		if it["type"] == type:
-			return true
-	return false
+## Le mode test (triches.gd) : l'hôte dit ce qui est ouvert pour ce joueur.
+func _cheat(quoi: String) -> bool:
+	return bool(Net.flags.get("triche", false)) and bool(Net.status.get("triche", {}).get(quoi, false))
 
 
-## Fouiller le meuble visé : garder E enfoncé. Renvoie le texte à afficher.
-func _search(id: int, delta: float) -> String:
-	if not Input.is_action_pressed("interagir"):
-		_search_time = 0.0
-		return "[E maintenu] Fouiller"
-	_search_time += delta
-	if _search_time >= SEARCH_TIME:
-		_search_time = 0.0
-		Net.request_search(id)
-		return ""
-	return "Tu fouilles… %d %%" % int(100.0 * _search_time / SEARCH_TIME)
+const VOL_VITESSE := 8.0
+var _vol := false
 
-
-## Portes et fenêtres : ce qu'on peut faire sur celle qu'on vise, et le faire.
-## Un geste court part à l'appui ; un geste long (forcer, arracher, barricader) demande de
-## garder la touche enfoncée sans quitter l'ouverture des yeux. Renvoie le texte à afficher.
-func _opening(id: int, delta: float) -> String:
-	if id < 0 or not Net.openings.has(id) or Net.world == null:
-		_hold = ""
-		return ""
-	var spec: Dictionary = Net.world.opening_spec(id)
-	var state: Dictionary = Net.openings[id]
-	var inside := (global_position - Layout.centre_ouverture(spec)).dot(Layout.dehors(spec)) < 0.0
-	# [texte, action sur E, E maintenu ?, texte de F, action sur F, F maintenu ?]
-	var e_text := ""
-	var e_action := ""
-	var f_text := ""
-	var f_action := ""
-	if spec["type"] == "porte":
-		var clouable := _has("planche") and _has("marteau") and int(state.get("planches", 0)) < Layout.PLANCHES_MAX and int(state["pv"]) > 0
-		if int(state.get("planches", 0)) > 0:
-			e_text = "Arracher une planche (%d)" % int(state["planches"])
-			e_action = "arracher"
-			if clouable:
-				f_text = "Clouer une planche"
-				f_action = "barricader"
-		elif int(Net.moving.get(id, 0)) > Time.get_ticks_msec():
-			e_text = "D'un coup (bruyant)"
-			e_action = "basculer"
-		elif state["ouverte"]:
-			e_text = "Fermer doucement"
-			e_action = "basculer"
-		elif state["verrou"] and not inside:
-			e_text = "Forcer la porte (verrouillée)"
-			e_action = "forcer"
-		else:
-			e_text = "Ouvrir doucement"
-			e_action = "basculer"
-			if inside:
-				f_text = "Déverrouiller" if state["verrou"] else "Verrouiller"
-				f_action = "verrouiller"
-			# Marteau en main : c'est qu'on veut clouer, pas tourner le verrou.
-			if clouable and (not inside or _weapon == "marteau"):
-				f_text = "Clouer une planche"
-				f_action = "barricader"
-	else:
-		var has_plank := false
-		for it in Net.inventory:
-			if it["type"] == "planche":
-				has_plank = true
-		if int(state["planches"]) > 0:
-			e_text = "Arracher une planche (%d)" % int(state["planches"])
-			e_action = "arracher"
-		elif state["vitre"]:
-			e_text = "Casser la vitre"
-			e_action = "casser"
-		else:
-			e_text = "Enjamber la fenêtre"
-			e_action = "franchir"
-		if has_plank and _has("marteau") and int(state["planches"]) < Layout.PLANCHES_MAX:
-			f_text = "Clouer une planche"
-			f_action = "barricader"
-
-	# Geste long en cours : il avance tant que la touche reste enfoncée.
-	for pair: Array in [[e_action, "interagir"], [f_action, "action2"]]:
-		var wanted: String = pair[0]
-		if not HOLD_TIMES.has(wanted):
-			continue
-		if Input.is_action_pressed(pair[1]):
-			if _hold != wanted or _hold_id != id:
-				_hold = wanted
-				_hold_id = id
-				_hold_time = 0.0
-			_hold_time += delta
-			var total: float = Items.duree_geste(wanted, _weapon, Net.inventory)
-			if _hold_time >= total:
-				_hold = ""
-				_hold_time = 0.0
-				Net.request_opening(id, wanted)
-				return ""
-			return "%s… %d %%" % [e_text if wanted == e_action else f_text, int(100.0 * _hold_time / total)]
-		elif _hold == wanted:
-			_hold = ""
-	if e_action != "" and not HOLD_TIMES.has(e_action) and Input.is_action_just_pressed("interagir"):
-		if e_action == "franchir":
-			_vault(id, spec)
-		else:
-			Net.request_opening(id, e_action)
-	if f_action != "" and not HOLD_TIMES.has(f_action) and Input.is_action_just_pressed("action2"):
-		Net.request_opening(id, f_action)
-	var text := "[E%s] %s" % [" maintenu" if HOLD_TIMES.has(e_action) else "", e_text]
-	if f_text != "":
-		text += "      [F%s] %s" % [" maintenu" if HOLD_TIMES.has(f_action) else "", f_text]
-	return text
-
-
-## Enjambe une fenêtre sans vitre ni planches : on passe l'appui et on retombe de l'autre côté.
-func _vault(id: int, spec: Dictionary) -> void:
-	var centre := Layout.centre_ouverture(spec)
-	var out := Layout.dehors(spec)
-	var side := 1.0 if (global_position - centre).dot(out) >= 0.0 else -1.0
-	var sill := Vector3(centre.x, float(spec["v0"]) + 0.05, centre.z)
-	var landing := Vector3(centre.x, 0.05, centre.z) - out * side * 0.95
-	_vaulting = true
-	velocity = Vector3.ZERO
-	var mask := collision_mask
-	collision_mask = 0
-	Net.request_opening(id, "franchir")
-	var tween := create_tween()
-	tween.tween_property(self, "global_position", sill + out * side * 0.35, 0.3)
-	tween.parallel().tween_property(_head, "position:y", CROUCH_EYE - 0.25, 0.3)
-	tween.tween_property(self, "global_position", sill - out * side * 0.35, 0.35)
-	tween.tween_property(self, "global_position", landing, 0.3)
-	await tween.finished
-	collision_mask = mask
-	_vaulting = false
-
-
-## Les pas : un par foulée, plus forts en courant, presque muets accroupi. Ce sont les mêmes
-## seuils que l'ouïe des zombies : ce qu'on entend de soi, ils l'entendent aussi.
-func _footsteps(delta: float, speed: float, low: bool) -> void:
-	if speed < 0.3:
-		_stride = 0.5
+## Voler : on va où l'on regarde ; espace monte, Ctrl descend, Maj va quatre fois plus vite.
+func _fly(tape: bool) -> void:
+	_crouch = false
+	if tape:
+		velocity = Vector3.ZERO
 		return
-	_stride += speed * delta
-	var running := speed > 4.5
-	if _stride < (1.05 if running else 0.72):
+	var input := Input.get_vector("gauche", "droite", "avancer", "reculer")
+	var dir := _head.global_transform.basis * Vector3(input.x, 0, input.y)
+	var monte := (1.0 if Input.is_action_pressed("sauter") else 0.0) - (1.0 if Input.is_action_pressed("accroupi") else 0.0)
+	var vitesse := VOL_VITESSE * (4.0 if Input.is_action_pressed("courir") else 1.0)
+	velocity = (dir.normalized() + Vector3.UP * monte).limit_length(1.0) * vitesse
+	move_and_slide()
+
+
+## La lumière tenue en main : il faut une pile qui marche, et l'hôte sait si elle est allumée.
+var _light_sent := false
+
+func _light() -> void:
+	if Net.world == null or Net.world.decor == null:
 		return
-	_stride = 0.0
-	var gain := -18.0 if low else (0.0 if running else -6.0)
-	Sons.jouer(Sons.pas_ici(global_position), null if is_local else global_position, gain)
+	var charge := false
+	for it: Dictionary in Net.inventory:
+		# Dans une main ou dans l'autre : on éclaire de la gauche en tenant la batte de la droite.
+		if it["slot"] in ["main", "main2"] and Items.TYPES.get(it["type"], {}).has("lumiere"):
+			charge = charge or float((it.get("etat", {}) as Dictionary).get("pile", 1.0)) > 0.0
+	Net.world.decor.lampe_permise = charge
+	var on: bool = Net.world.decor.lampe_allumee()
+	if on != _light_sent:
+		_light_sent = on
+		Net.request("light", [on])
 
 
-## Ce que le joueur entend de son propre corps, et le vent autour de lui.
-func _body_sounds() -> void:
-	var bleeding := 0.0
-	if not Net.body.is_empty():
-		for p: Dictionary in Net.body["plaies"]:
-			if not p["bandee"]:
-				bleeding += float(p["saigne"])
+## Le myope sans ses lunettes : tout ce qui est à plus de quelques mètres est flou.
+func _myopia(on: bool) -> void:
+	if on == (_camera.attributes != null):
+		return
+	if not on:
+		_camera.attributes = null
+		return
+	var attr := CameraAttributesPractical.new()
+	attr.dof_blur_far_enabled = true
+	attr.dof_blur_far_distance = 5.0
+	attr.dof_blur_far_transition = 12.0
+	attr.dof_blur_amount = 0.14
+	_camera.attributes = attr
+
+
+## Hauteur des yeux, tremblements, secousses, bruits de pas.
+func _view(delta: float, effets: Dictionary, flat_speed: float) -> void:
 	if _dead:
-		Sons.boucle("souffle", 0.0)
-		Sons.boucle("coeur", 0.0)
-	else:
-		Sons.boucle("souffle", clampf(1.0 - breath / 55.0, 0.0, 1.0))
-		Sons.boucle("coeur", maxf(clampf(bleeding / 6.0, 0.0, 1.0), clampf((50.0 - Net.health) / 40.0, 0.0, 1.0)))
-	var dedans := Sons.a_l_interieur(global_position)
-	Sons.boucle("vent", 0.35 if dedans else 1.0)
-	Sons.boucle("pluie", 0.0 if not Net.rain else (0.4 if dedans else 1.0))
-	# Le feu le plus proche crépite, de plus en plus fort à mesure qu'on s'en approche.
-	var feu := 0.0
-	for fire_id: int in Net.fires:
-		feu = maxf(feu, 1.0 - (Net.fires[fire_id]["pos"] as Vector3).distance_to(global_position) / 12.0)
-	Sons.boucle("feu", feu)
+		return
+	var hauteur := CROUCH_EYE if _crouch else EYE_HEIGHT
+	if _asleep():
+		hauteur = 0.6
+	_head.position.y = lerpf(_head.position.y, hauteur, minf(1.0, 10.0 * delta))
+	var tremble := float(effets.get("tremble", 0.0)) * 0.006 + _shake * 0.05
+	_light()
+	_myopia(effets.get("myope", false))
+	_shake = maxf(0.0, _shake - delta * 1.5)
+	_camera.h_offset = randf_range(-1.0, 1.0) * tremble
+	_camera.v_offset = randf_range(-1.0, 1.0) * tremble
+	# La boiterie : à chaque pas sur la jambe blessée, la vue plonge et penche.
+	var boite := float(effets.get("boite", 0.0))
+	var appui := 0.0
+	if boite > 0.02 and is_on_floor() and flat_speed > 0.3:
+		_limp += flat_speed * delta * 2.2
+		appui = pow(maxf(0.0, sin(_limp)), 2.0) * boite
+	_camera.v_offset -= appui * 0.09
+	_camera.rotation.z = lerpf(_camera.rotation.z, -appui * 0.07, minf(1.0, 12.0 * delta))
+	if is_on_floor() and flat_speed > 0.5:
+		_stride += flat_speed * delta
+		if _stride > (2.2 if flat_speed > 4.5 else 1.5):
+			_stride = 0.0
+			if Net.world != null:
+				var dehors := Layout.building_at(global_position).is_empty() and absf(global_position.z) > 3.2
+				var pas: String = {"eau": "pas_eau", "feuilles": "pas_feuilles"}.get(Forest.ground(global_position), "pas_herbe" if dehors else "pas")
+				Net.world.sound(pas, null, -18.0 if _crouch else (-6.0 if flat_speed > 4.5 else -11.0))
 
 
-func _inventory_open() -> bool:
+func _ui_open() -> bool:
 	return hud != null and hud.inventory.visible
 
 
-func _on_respawned() -> void:
-	global_position = Layout.respawn_point(peer_id)
+func _on_respawned(pos: Vector3) -> void:
+	global_position = pos
 	velocity = Vector3.ZERO
-	breath = 100.0
-	winded = false
-	rotation.y = 0.0
+	rotation.y = PI / 2.0 if pos.x > 0.0 else -PI / 2.0
 	_head.rotation.x = 0.0
+	stamina = 100.0
 
 
-## Ce que le joueur vise à portée de main : [id d'objet, id d'ouverture, id de meuble, id de robinet], -1 si rien.
-func _looked() -> Array:
+## L'hôte nous fait enjamber une fenêtre : on passe lentement, sans pouvoir rien faire d'autre.
+var _climb := 0.0
+var _climb_time := 1.0
+var _climb_from := Vector3.ZERO
+var _climb_to := Vector3.ZERO
+
+func _on_climbed(to: Vector3, seconds: float) -> void:
+	_climb_time = maxf(0.1, seconds)
+	_climb = _climb_time
+	_climb_from = global_position
+	_climb_to = Vector3(to.x, global_position.y, to.z)
+	velocity = Vector3.ZERO
+
+
+func _climbing(delta: float) -> void:
+	_climb -= delta
+	var k := clampf(1.0 - _climb / _climb_time, 0.0, 1.0)
+	var p := _climb_from.lerp(_climb_to, smoothstep(0.0, 1.0, k))
+	p.y = _climb_from.y + sin(k * PI) * 0.55
+	global_position = p
+	_head.position.y = lerpf(_head.position.y, CROUCH_EYE, minf(1.0, 8.0 * delta))   # on passe courbé
+	Net.send_state(global_position, rotation.y, _head.rotation.x, 0.6, true)
+	if hud != null:
+		hud.show_target({}, false)
+
+
+## Ce que le joueur regarde et peut toucher : {kind, …} ou {}.
+##   item (id)  ·  door (id)  ·  furniture (type, building)  ·  actor (id)
+func _looked() -> Dictionary:
 	var from := _camera.global_position
 	var to := from - _camera.global_transform.basis.z * REACH
-	var query := PhysicsRayQueryParameters3D.create(from, to, 3)
+	var query := PhysicsRayQueryParameters3D.create(from, to, 1 | 2 | 8 | 16)
 	query.exclude = [get_rid()]
 	var hit := get_world_3d().direct_space_state.intersect_ray(query)
-	var out := [-1, -1, -1, -1, -1, -1]
 	if hit.is_empty():
-		return out
+		return {}
 	var collider: Object = hit["collider"]
-	var metas := ["item_id", "ouverture_id", "meuble_id", "robinet_id", "feu_id", "lit_id"]
-	for k in metas.size():
-		if collider.has_meta(metas[k]):
-			out[k] = int(collider.get_meta(metas[k]))
-			break
-	return out
+	if collider.has_meta("item_id"):
+		return {"kind": "item", "id": int(collider.get_meta("item_id"))}
+	if collider.has_meta("door_id"):
+		return {"kind": "door", "id": int(collider.get_meta("door_id"))}
+	if collider.has_meta("window_id"):
+		return {"kind": "window", "id": int(collider.get_meta("window_id"))}
+	if collider.has_meta("furniture"):
+		# "cle" : le numéro de ce qu'on fouille (meuble d'un bâtiment, ou voiture) ; "accroupi" :
+		# c'est en se baissant qu'on regarde sous un lit ou sous un évier.
+		var vise := {"kind": "furniture", "type": str(collider.get_meta("furniture")), "building": int(collider.get_meta("building")),
+			"meuble": int(collider.get_meta("meuble", -1)), "accroupi": _crouch}
+		vise["cle"] = int(collider.get_meta("store")) if collider.has_meta("store") else Layout.store_key(int(vise["building"]), int(vise["meuble"]))
+		vise["point"] = hit["position"]    # l'endroit du meuble qu'on regarde : là qu'on pose ce qu'on tient
+		return vise
+	if collider.get("actor_id") != null:
+		return {"kind": "actor", "id": int(collider.get("actor_id"))}
+	return {}
+
+
+## Vrai si une main tient quelque chose.
+func _holds() -> bool:
+	return not Grid.held(Net.inventory, "main").is_empty() or not Grid.held(Net.inventory, "main2").is_empty()
+
+
+## Le geste de barricade que permet ce qu'on tient, devant cette porte ou cette fenêtre : la
+## demande part chez l'hôte. Renvoie faux s'il n'y a rien à y faire. "repete" : la touche est
+## tenue ; seuls clouer et arracher se répètent, et seulement le geste commencé.
+func _barricade_work(quoi: String, id: int, etat: Dictionary, repete := false) -> bool:
+	if etat.is_empty() or (quoi == "porte" and (etat.get("open", false) or float(etat.get("hp", 0.0)) <= 0.0)):
+		return false
+	var geste := Windows.work(etat, Net.inventory)
+	if geste == "" or (repete and (geste != _ouvrage_geste or not geste in ["clouer", "arracher"])):
+		return false
+	_ouvrage_geste = geste
+	_ouvrage = 0.2
+	Net.request({"poser": "board", "clouer": "nail"}.get(geste, "unboard"), [quoi, id])
+	return true
+
+
+## Forcer la portière de la voiture qu'on regarde, un levier en main : la demande part chez
+## l'hôte, qui donne la cadence. Renvoie faux s'il n'y a rien à forcer avec ce qu'on tient.
+func _lever_work(cle: int) -> bool:
+	var m: Dictionary = Layout.store_at(cle)
+	if m.is_empty() or Containers.lever_prompt(m["genre"], Net.inventory) == "" or Net.autos.get(cle, {}).get("ouverte", false):
+		return false
+	_ouvrage_geste = "forcer"
+	_ouvrage = 0.2
+	Net.request("force_car", [cle])
+	return true
+
+
+## Le geste de serrure que permet ce qu'on tient, devant cette porte : forcer (un levier en
+## main, touche tenue), verrouiller ou déverrouiller (de l'intérieur, ou avec la clé). La
+## demande part chez l'hôte. Renvoie faux s'il n'y a rien à y faire.
+func _lock_work(id: int, repete := false) -> bool:
+	var d: Dictionary = Net.doors.get(id, {})
+	var geste := Locks.work(d, Net.inventory, int(Layout.building_at(global_position).get("id", -1)) == id, id)
+	if geste == "" or (repete and geste != "forcer"):
+		return false
+	if geste == "forcer":
+		_ouvrage_geste = "forcer_porte"
+		_ouvrage = 0.2
+		Net.request("force_door", [id])
+	else:
+		Net.request("lock_door", [id])
+	return true
+
+
+# --- À bord d'une voiture ---
+
+var _seat_key := -1            # la voiture où l'on est assis
+var _seat_yaw := 0.0           # son cap à l'image d'avant : le regard tourne avec elle
+var _seat_send := 0.0
+
+## Assis : on ne marche plus, on va où va la voiture. E : descendre. Au volant, F met ou coupe
+## le contact (tenu : on insiste) et les touches de marche conduisent ; l'hôte décide du reste.
+func _seated(delta: float, siege: Dictionary) -> void:
+	var key := int(siege["key"])
+	var car: Dictionary = Net.autos[key]
+	# Là où on la voit : chez ceux qui ont rejoint, son volume suit l'hôte en douceur.
+	var ou := {"pos": car["pos"], "yaw": float(car["yaw"])}
+	var body: Node3D = Net.world.car_node(key) if Net.world != null else null
+	if body != null:
+		ou = {"pos": body.position, "yaw": body.rotation.y}
+	if _seat_key != key:
+		_seat_key = key
+		_seat_yaw = float(ou["yaw"])
+	rotation.y += angle_difference(_seat_yaw, float(ou["yaw"]))
+	_seat_yaw = float(ou["yaw"])
+	global_position = Vehicles.seat_pos(ou, int(siege["siege"]))
+	velocity = Vector3.ZERO
+	_crouch = true
+	stamina = minf(100.0, stamina + STAMINA_GAIN * delta)
+	if stamina > 30.0:
+		_winded = false
+	Net.send_state(global_position, rotation.y, _head.rotation.x, 0.0, true)
+	_view(delta, Net.status.get("effets", {}), 0.0)
+	var libre := not _asleep() and not _ui_open()
+	if hud != null:
+		hud.show_target({"kind": "siege", "key": key, "siege": int(siege["siege"])} if libre else {}, _asleep())
+		hud.set_stamina(stamina, _winded)
+	_ouvrage -= delta
+	_seat_send -= delta
+	if not libre:
+		return
+	if Input.is_action_just_pressed("interagir"):
+		Net.request("car_leave")
+		return
+	# Passager ou conducteur : le geste qui lance recharge l'arme qu'on tient (on tire de son siège).
+	if Input.is_action_just_pressed("lancer"):
+		throw_held()
+	if int(siege["siege"]) != 0:
+		return
+	if Input.is_action_just_pressed("interagir2"):
+		_ouvrage = 0.4
+		Net.request("car_ignite")
+	elif Input.is_action_pressed("interagir2") and _ouvrage <= 0.0 and not car.get("marche", false):
+		_ouvrage = 0.4
+		Net.request("car_ignite")
+	if _seat_send <= 0.0:
+		_seat_send = 0.1
+		var input := Input.get_vector("gauche", "droite", "avancer", "reculer")
+		Net.request("car_drive", [-input.y, input.x, Input.is_action_pressed("sauter")])
+
+
+func _inside_window(id: int) -> bool:
+	var w := Windows.get_window(id)
+	return not w.is_empty() and Windows.side(w, global_position) < 0.0
+
+
+## E : l'action évidente. F : l'autre (remplir une bouteille, dire à son animal de rester).
+func _interact(target: Dictionary, second: bool) -> void:
+	match target["kind"]:
+		"item":
+			var id: int = target["id"]
+			if not Net.world_items.has(id):
+				return
+			if second and Net.world_items[id]["type"] == "pompe_main":
+				Net.request("wash")    # à la pompe : F pour se laver
+			elif Items.TYPES[Net.world_items[id]["type"]].has("fixe"):
+				Net.request("use_placed", [id])
+			elif not second:
+				Net.request_pickup(id)
+				Net.world.sound("ramasse")
+			else:
+				Net.request("use_placed", [id])   # ce qui se manie sans se ramasser (lancer un groupe électrogène)
+		"door":
+			# E : ouvrir, fermer. F : la barricade (poser la planche, clouer, reprendre, arracher).
+			var porte: Dictionary = Net.doors.get(target["id"], {})
+			if not second:
+				Net.request("toggle_door", [target["id"]])
+			elif _barricade_work("porte", int(target["id"]), porte):
+				pass
+			elif int(porte.get("planches", 0)) > 0:
+				Net.request("unboard", ["porte", target["id"]])    # sans outil en main : l'hôte dit ce qui manque
+			else:
+				_lock_work(int(target["id"]))    # la serrure : la forcer, la fermer, l'ouvrir
+		"window":
+			# E : ouvrir, fermer, dégager le verre. F : la barricade ; sinon l'enjamber si on
+			# peut, sinon le rideau.
+			var fen: Dictionary = Windows.state(Net.windows, int(target["id"]))
+			if not second:
+				Net.request("toggle_window", [target["id"], "ouvrir"])
+			elif _inside_window(int(target["id"])) and _barricade_work("fenetre", int(target["id"]), fen):
+				pass    # les planches sont du côté intérieur : du dehors, F garde son sens ordinaire
+			elif Windows.passable(fen):
+				Net.request("climb_window", [target["id"]])
+			else:
+				Net.request("toggle_window", [target["id"], "rideau"])
+		"furniture":
+			match target["type"]:
+				"lit":
+					if not second and target.get("accroupi", false):
+						Net.request("open_store", [int(target.get("cle", -1))])    # sous le lit
+					elif not second:
+						Net.request("sleep", [true])
+				"evier", "riviere":
+					if not second and target["type"] == "evier" and target.get("accroupi", false):
+						Net.request("open_store", [int(target.get("cle", -1))])    # le placard sous l'évier
+						return
+					var uid := -1
+					if second:
+						for it: Dictionary in Net.inventory:
+							if it["type"] in ["bouteille", "casserole", "jerrican"] or (it["type"] in ["eau", "casserole_eau", "jerrican_eau"] and Items.quantity(it["type"], it["etat"]) < int(Items.TYPES[it["type"]]["q"])) \
+									or (it["type"] in ["soupe", "ragout"] and Items.is_spoiled(it["etat"], Net.time)):    # un plat tourné : on rince la casserole
+								uid = int(it["uid"])
+								break
+						if uid < 0:
+							Net.request("wash")    # rien à remplir : on se lave (l'hôte dit s'il y a de l'eau)
+							if Net.flags.get("eau", true) or target["type"] == "riviere":
+								Net.world.sound("robinet")
+							return
+					Net.request("tap", [uid])
+					if Net.flags.get("eau", true) or target["type"] == "riviere":
+						Net.world.sound("robinet" if second else "boit")
+				"cuve", "generateur":
+					if not second:
+						Net.request("use_furniture", [target["type"]])
+				_:
+					# Un meuble qui s'ouvre : l'hôte dit ce qu'on y découvre, peu à peu.
+					var cle := int(target.get("cle", Layout.store_key(int(target["building"]), int(target.get("meuble", -1)))))
+					if second and Layout.store_at(cle).get("genre", "") == "voiture" and Grid.holds(Net.inventory, "essence"):
+						Net.request("car_refuel", [cle])    # le bidon en main : on fait le plein
+					elif second and _lever_work(cle):
+						pass    # un levier en main devant une voiture : on force la portière
+					elif second and Layout.store_at(cle).get("genre", "") == "voiture":
+						Net.request("car_enter", [cle])
+					elif not second and not Layout.store_at(cle).is_empty():
+						Net.request("open_store", [cle])
+					elif second and int(target.get("meuble", -1)) >= 0 and _holds() and Containers.has_top(Net.furniture_now(cle).get("f", {})):
+						# Poser ce qu'on tient sur la table (ou le comptoir, le bureau…), là où l'on regarde.
+						Net.request("put_on", [cle, target.get("point", Vector3.ZERO)])
+		"actor":
+			var perso: Dictionary = Net.actors.get(target["id"], {})
+			if perso.get("mode", "") == "dead":
+				if not second:
+					Net.request("open_store", [Layout.CORPS + int(target["id"])])    # fouiller le corps
+			elif second and perso.get("kind", "") == "civil":
+				Net.request("offer", [target["id"]])    # lui tendre ce qu'on tient ; les mains vides, lui faire signe
+			elif second:
+				Net.request("pet_stay")
+			else:
+				Net.request("talk", [target["id"]])

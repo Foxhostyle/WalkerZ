@@ -28,8 +28,6 @@ const M := preload("res://scripts/vitrine/perso_maillage.gd")
 
 var type := "zombie"
 var graine := 0
-## Tenue choisie par un joueur (scripts/tenue.gd) ; vide : vêtements tirés de la graine. À régler AVANT add_child.
-var tenue := {}
 var sol: Callable = Callable()
 var direction_coup := Vector3.ZERO
 var mort := false
@@ -37,10 +35,15 @@ var mort := false
 ## avec suivre() ; le personnage en déduit sa vitesse, son pas et la pose de ses pieds.
 var pilote := false
 var batte_visible := true
-## Dégâts visibles à la tête : 0 intacte, 1 entamée, 2 enfoncée, 3 défoncée.
-var tete_stade := 0
-var casque := false       # un casque militaire sur la tête
-var champignon := false   # la tête d'un claqueur, couverte d'excroissances pâles
+var avec_sac := true      # à régler avant d'entrer dans la scène : faux, le survivant n'a rien sur le dos
+var boiterie := 0.0       # de 0 à 1 : il boite, le corps plonge à chaque appui sur la jambe droite
+var penche := 0.0         # de 0 à 1 : penché en avant, les genoux fléchis (il fouille)
+var assis := 0.0          # de 0 à 1 : assis (dans une voiture) : le bassin bas, un demi-mètre en arrière des pieds, sans faire de pas
+var mains := ""           # assis : "cuisses" (les mains posées sur les cuisses) ou "volant" (elles le tiennent) ; "" : sur la batte
+var volant := Transform3D.IDENTITY    # … le repère du volant dans le monde (x à droite, y vers le haut du cercle)
+## Vrai : le corps tombe pour de bon (scripts/chute.gd), sa pose vient du moteur physique et
+## le personnage ne calcule plus rien, jusqu'à relever().
+var desarticule := false
 
 # Démarches : deux par personnage, mélangées selon la vitesse.
 # pose_* : phase où le pied se pose ; vol_* : part du cycle passée en l'air ; biais_* : décalage
@@ -171,15 +174,13 @@ var _dbg: Dictionary = {}
 
 func _ready() -> void:
 	_fab = M.new()
-	_fab.construire(type, graine, tenue)
+	_fab.construire(type, graine, avec_sac)
 	_m = _fab.m
 	_sq = _fab.squelette
 	add_child(_sq)
 	_os.resize(M.NOMS.size())
 	_pieds[0].cote = -1.0
 	_pieds[1].cote = 1.0
-	_hasard_visage.seed = hash([type, graine, 31])
-	_clin_attente = _hasard_visage.randf_range(0.5, 4.0)
 	if type == "zombie":
 		_lente = "erre"
 		_rapide = "chasse"
@@ -307,7 +308,7 @@ func suivre(ou: Vector3, cap_impose: float) -> void:
 
 ## Couché tout de suite, sans jouer la chute (corps déjà mort au chargement).
 func coucher() -> void:
-	if mort or _chute:
+	if mort or _chute or desarticule:
 		return
 	direction_coup = Vector3.ZERO
 	jouer("chute")
@@ -318,10 +319,12 @@ func coucher() -> void:
 
 ## Remet debout un personnage tombé (réapparition).
 func relever(ou: Vector3, cap_impose: float) -> void:
+	desarticule = false
 	mort = false
 	_chute = false
 	_action = ""
 	_fini_emis = false
+	_sq.transform = Transform3D.IDENTITY
 	_mou[0] = type == "zombie"
 	_mou[1] = false
 	_main_pret = false
@@ -331,6 +334,23 @@ func relever(ou: Vector3, cap_impose: float) -> void:
 	_suivi_cap = cap_impose
 	_y_pilote = ou.y
 	placer(ou, cap_impose)
+
+
+## Traîne un corps tombé sans le relever (un mort qui rampe) : "m" est le déplacement, dans le
+## monde, à appliquer au corps tel qu'il est tombé.
+func trainer(m: Transform3D) -> void:
+	var ici := Transform3D(Basis(Vector3.UP, _cap), _pos)
+	_sq.transform = ici.affine_inverse() * m * ici
+
+
+## Les poses de tous les os dans le monde (dans l'ordre de perso_maillage.NOMS) : la chute les
+## lit pour bâtir le pantin, puis les écrit à chaque image et appelle rafraichir().
+func os() -> Array[Transform3D]:
+	return _os
+
+
+func rafraichir() -> void:
+	_ecrire()
 
 
 func position_sol() -> Vector3:
@@ -349,6 +369,13 @@ func en_action() -> bool:
 	return _action != ""
 
 
+## Pose d'un os dans le monde ("poitrine", "main_g", "batte"…) : le jeu y accroche ce que porte
+## le personnage.
+func os_monde(nom: String) -> Transform3D:
+	var k := M.NOMS.find(nom)
+	return _os[k] if k >= 0 and k < _os.size() else global_transform
+
+
 ## Points du corps dans le monde, pour le banc d'essai et la mise en scène.
 func points() -> Dictionary:
 	return _dbg
@@ -358,7 +385,7 @@ func points() -> Dictionary:
 
 func _process(delta: float) -> void:
 	var dt := minf(delta, 0.05)
-	if dt <= 0.0:
+	if dt <= 0.0 or desarticule:
 		return
 	_calculer(dt)
 
@@ -430,6 +457,23 @@ var _dir := Vector3.ZERO     # sens du déplacement (mode piloté : pas forcéme
 
 
 func _maj_pilote(dt: float) -> void:
+	if assis > 0.0:
+		# Assis : il est emporté tel quel, les pieds posés devant lui. Aucun pas, quelle que soit la vitesse.
+		_r_main.x += _suivi_pos - _pos
+		_y_pilote = _suivi_pos.y
+		_pos = _suivi_pos
+		_cap = _suivi_cap
+		_cap_voulu = _cap
+		_vel = Vector3.ZERO
+		_vitesse = 0.0
+		_accel = 0.0
+		_marche = false
+		for p in _pieds:
+			p.pos = _repos_pied(p)
+			p.lacet = _cap - p.cote * float(_dem["ouv"])
+			p.tangage = 0.0
+			p.en_vol = false
+		return
 	var dep := _suivi_pos - _pos
 	var dy := dep.y
 	dep.y = 0.0
@@ -796,6 +840,21 @@ func _maj_corps(dt: float) -> void:
 	var a_tete := _piste("tete_rot")
 	var d_bassin := _piste("bassin_pos")   # (droite, haut, avant)
 	var choc := _piste("choc").x
+	if penche > 0.0:
+		a_poit.y += 0.55 * penche
+		a_tete.y += 0.2 * penche
+		d_bassin.y -= 0.14 * penche
+	if assis > 0.0:
+		# Les fesses au niveau du siège, en arrière des pieds ; le dos contre le dossier.
+		d_bassin.y -= 0.6 * assis
+		d_bassin.z -= 0.5 * assis
+		a_poit.y -= 0.1 * assis
+	if boiterie > 0.0 and _marche:
+		# La jambe droite ne porte pas : dès qu'elle est seule au sol, le corps s'affaisse dessus.
+		var appui := pd * (1.0 - pg) * boiterie
+		d_bassin.y -= 0.07 * appui
+		a_poit.z += 0.16 * appui
+		a_poit.y += 0.1 * appui
 
 	var bassin: Vector3
 	var b_bassin: Basis
@@ -932,7 +991,6 @@ func _maj_corps(dt: float) -> void:
 	_os[M.POITRINE] = Transform3D(b_poit, poitrine)
 	_os[M.COU] = Transform3D(b_cou, cou)
 	_os[M.TETE] = Transform3D(b_tete, tete_p)
-	_maj_visage(dt, b_tete, tete_p)
 
 	# Jambes : cinématique inverse à deux os, du bassin vers la cheville.
 	for k in 2:
@@ -1008,71 +1066,6 @@ func _ik(a: Vector3, c: Vector3, l1: float, l2: float, pole: Vector3) -> Vector3
 	return a + dir * x + perp.normalized() * h
 
 
-# --- Visage ---
-
-var _r_machoire := Ressort.new()
-var _clin_attente := 1.0    # temps avant le prochain clignement
-var _clin := 0.0            # temps restant du clignement en cours
-var _yeux := Vector2.ZERO   # direction du regard, de -1 à 1 (droite, haut)
-var _yeux_cible := Vector2.ZERO
-var _yeux_attente := 0.0
-var _hasard_visage := RandomNumberGenerator.new()
-var _visage_ecrit := Vector4(-1.0, 0.0, 0.0, 0.0)
-
-
-## La mâchoire, les paupières et le regard. Le mort ne cligne pas et fixe ; sa mâchoire pend,
-## s'ouvre quand il chasse et claque quand il frappe. Le vivant cligne, regarde autour de lui,
-## serre les yeux sous le coup et ouvre la bouche dans l'effort.
-func _maj_visage(dt: float, b_tete: Basis, tete_p: Vector3) -> void:
-	var zombie := type == "zombie"
-	var repos_m := 0.0
-	if zombie:
-		var chasse := clampf((_vitesse - 0.42) / 1.4, 0.0, 1.0)
-		repos_m = 0.07 + 0.05 * _bruit(_t * 0.8, 9.0) + 0.15 * chasse * (0.7 + 0.3 * _bruit(_t * 2.3, 10.0))
-		if _chute:
-			repos_m = 0.3
-	else:
-		repos_m = 0.05 * clampf((_vitesse - 2.0) / 2.0, 0.0, 1.0) * (1.0 + _bruit(_t * 3.0, 9.0))   # souffle court
-		if _chute:
-			repos_m = 0.15
-	var ouverture := clampf(_r_machoire.pas(_piste("machoire", Vector3(repos_m, 0, 0)).x, 5.0, 0.6, dt), 0.0, 0.45)
-	var pivot: Vector3 = _fab.repos[M.MACHOIRE].origin - _fab.repos[M.TETE].origin
-	_os[M.MACHOIRE] = Transform3D(b_tete * Basis(Vector3.RIGHT, -ouverture), tete_p + b_tete * pivot)
-
-	var ferme := 0.0
-	if zombie:
-		if _chute:
-			ferme = 0.35 * smoothstep(0.5, 1.6, _ta)
-	else:
-		_clin_attente -= dt
-		if _clin_attente <= 0.0:
-			_clin = 0.16
-			_clin_attente = _hasard_visage.randf_range(1.6, 6.0)
-		if _clin > 0.0:
-			_clin = maxf(0.0, _clin - dt)
-			ferme = sin(PI * (1.0 - _clin / 0.16))
-		ferme = maxf(ferme, _piste("yeux").x)
-		if _chute:
-			ferme = maxf(ferme, 0.8 * smoothstep(0.3, 1.3, _ta))
-
-	# Le regard précède la tête : les yeux vont d'un coup vers ce qui les attire.
-	_yeux_attente -= dt
-	if _regarde:
-		var vers := (b_tete.inverse() * (_regard - (tete_p + b_tete * Vector3(0, 0.09, 0)))).normalized()
-		_yeux_cible = Vector2(clampf(vers.x * 1.6, -1.0, 1.0), clampf(vers.y * 1.6, -1.0, 1.0))
-	elif _yeux_attente <= 0.0:
-		_yeux_attente = _hasard_visage.randf_range(2.0, 6.0) if zombie else _hasard_visage.randf_range(0.4, 2.4)
-		var large := 0.25 if zombie else 0.65
-		_yeux_cible = Vector2(_hasard_visage.randf_range(-large, large), _hasard_visage.randf_range(-0.3, 0.2) * large * 2.0)
-		if _action != "" and not zombie:
-			_yeux_cible = Vector2.ZERO
-	_yeux = _yeux.lerp(_yeux_cible, minf(1.0, (2.0 if zombie else 22.0) * dt))
-	var v := Vector4(ferme, ouverture, _yeux.x, _yeux.y)
-	if not v.is_equal_approx(_visage_ecrit):
-		_visage_ecrit = v
-		_fab.corps.set_instance_shader_parameter("visage", v)
-
-
 # --- Bras ---
 
 func _maj_bras(dt: float, b_poit: Basis, poitrine: Vector3) -> void:
@@ -1080,6 +1073,35 @@ func _maj_bras(dt: float, b_poit: Basis, poitrine: Vector3) -> void:
 	var lb: float = _m["bras"]
 	var la: float = _m["avant"]
 	var epaules: Array[Vector3] = [poitrine + b_poit * Vector3(-ep.x, ep.y, 0), poitrine + b_poit * Vector3(ep.x, ep.y, 0)]
+	if type == "survivant" and not _chute and assis > 0.0 and mains != "":
+		# Assis : les mains sur le volant, ou posées sur les cuisses.
+		_mou_pret = false
+		_os[M.BATTE] = Transform3D(b_poit, poitrine + b_poit * Vector3(0.0, -0.2, -0.2))
+		for k in 2:
+			var cote := -1.0 if k == 0 else 1.0
+			var prise: Vector3
+			var doigts: Vector3
+			var paume: Vector3
+			if mains == "volant":
+				prise = volant * Vector3(cote * 0.155, 0.07, 0.0)
+				doigts = (volant.basis * Vector3(-cote * 0.6, 0.8, -0.3)).normalized()
+				paume = volant.basis.z
+			else:
+				var hanche := _os[M.CUISSE_G + k].origin
+				var genou := _os[M.TIBIA_G + k].origin
+				doigts = (genou - hanche).normalized()
+				prise = hanche.lerp(genou, 0.62) + Vector3.UP * 0.085 + b_poit.x * cote * 0.01
+				paume = Vector3.UP
+			var poignet := prise - doigts * 0.06
+			var portee := epaules[k].distance_to(poignet)
+			if portee > lb + la - 0.001:
+				poignet = epaules[k] + (poignet - epaules[k]) / portee * (lb + la - 0.001)
+			var pole: Vector3 = b_poit * Vector3(cote * 0.8, -1.0, 0.5)
+			var coude := _ik(epaules[k], poignet, lb, la, pole)
+			_os[M.BRAS_G + k] = Transform3D(M.base(coude - epaules[k], pole), epaules[k])
+			_os[M.AVANT_G + k] = Transform3D(M.base(poignet - coude, pole), coude)
+			_os[M.MAIN_G + k] = Transform3D(M.base(doigts, paume), poignet)
+		return
 	if type == "survivant" and not _chute:
 		# Les deux mains tiennent la batte ; elle suit le buste avec un léger retard.
 		var cap_course := clampf((_vitesse - 1.25) / 2.1, 0.0, 1.0)
@@ -1222,10 +1244,6 @@ func _ecrire() -> void:
 		_sq.set_bone_pose_rotation(k, loc.basis.orthonormalized().get_rotation_quaternion())
 	if type == "survivant":
 		_sq.set_bone_pose_scale(M.BATTE, Vector3.ONE if batte_visible else Vector3.ONE * 0.001)
-	if _tete_faite != tete_stade + (10 if casque else 0) + (20 if champignon else 0):
-		_maj_tete()
-	if tete_stade >= 3:
-		_sq.set_bone_pose_scale(_sq.find_bone("tete"), Vector3(1.12, 0.74, 1.06))
 
 
 # --- Actions ---
@@ -1317,8 +1335,6 @@ func _definir_action(nom: String) -> Dictionary:
 			"poitrine_rot": [[0.0, z], [0.32, Vector3(-0.85, -0.02, 0.05)], [0.42, Vector3(-0.7, 0.05, 0.0)], [0.5, Vector3(0.35, 0.16, -0.05)], [0.62, Vector3(0.95, 0.14, -0.08)], [0.85, Vector3(1.0, 0.1, -0.05)], [1.15, Vector3(0.3, 0.03, 0.0)], [1.45, z]],
 			"tete_rot": [[0.0, z], [0.3, Vector3(0.0, 0.05, 0.0)], [0.6, Vector3(0.1, 0.1, 0.0)], [1.45, z]],
 			"batte_k": [[0.0, null], [0.32, Vector3(0.2, 0.06, -0.14)], [0.42, Vector3(0.2, 0.04, -0.18)], [0.5, Vector3(0.04, -0.04, -0.4)], [0.62, Vector3(-0.16, 0.0, -0.3)], [0.85, Vector3(-0.2, 0.04, -0.2)], [1.15, Vector3(-0.04, -0.14, -0.24)], [1.45, null]],
-			"machoire": [[0.0, null], [0.3, Vector3(0.02, 0, 0)], [0.46, Vector3(0.2, 0, 0)], [0.7, Vector3(0.12, 0, 0)], [1.1, Vector3(0.03, 0, 0)], [1.45, null]],
-			"yeux": [[0.0, z], [0.42, z], [0.5, Vector3(0.45, 0, 0)], [0.75, Vector3(0.2, 0, 0)], [1.0, z]],
 			"batte_d": [[0.0, null], [0.32, Vector3(0.25, 0.8, 0.55)], [0.42, Vector3(0.6, 0.5, 0.62)], [0.5, Vector3(0.3, 0.12, -0.95)], [0.62, Vector3(-0.85, 0.2, -0.3)], [0.85, Vector3(-0.7, 0.45, 0.55)], [1.15, Vector3(-0.1, 0.9, 0.2)], [1.45, null]],
 		}, "evts": [[0.2, "pied", 0, Vector2(-0.03, 0.3), 0.22], [0.5, "impact"], [0.95, "pied", 0, Vector2.ZERO, 0.3]]}
 	if nom == "frappe":
@@ -1330,8 +1346,6 @@ func _definir_action(nom: String) -> Dictionary:
 			"tete_rot": [[0.0, z], [0.35, Vector3(0.0, -0.3, 0.0)], [0.55, Vector3(0.0, 0.1, 0.0)], [1.5, z]],
 			"main_d": [[0.0, null], [0.35, Vector3(0.36, 0.34, 0.02)], [0.52, Vector3(0.0, 0.1, -0.58)], [0.72, Vector3(-0.26, -0.28, -0.3)], [1.1, Vector3(0.05, -0.3, -0.2)], [1.5, null]],
 			"avance": [[0.0, z], [0.3, z], [0.56, Vector3(0.22, 0, 0)], [1.5, Vector3(0.22, 0, 0)]],
-			# La gueule s'ouvre en grand pendant que le bras se lève, et claque quand le coup tombe.
-			"machoire": [[0.0, null], [0.2, Vector3(0.3, 0, 0)], [0.42, Vector3(0.42, 0, 0)], [0.55, Vector3(0.03, 0, 0)], [0.8, Vector3(0.22, 0, 0)], [1.5, null]],
 		}, "evts": [[0.3, "pied", 1, Vector2(0.0, 0.2), 0.2], [0.52, "impact"], [0.9, "pied", 1, Vector2.ZERO, 0.3]]}
 	if nom == "encaisse":
 		return {"duree": 1.25 if type == "zombie" else 1.0, "pistes": {
@@ -1339,8 +1353,6 @@ func _definir_action(nom: String) -> Dictionary:
 			"pousse": [[0.0, z], [0.12, Vector3(0.16, 0, 0)], [0.45, Vector3(0.36, 0, 0)], [0.7, Vector3(0.4, 0, 0)], [1.25, Vector3(0.4, 0, 0)]],
 			"bassin_pos": [[0.0, z], [0.2, Vector3(0, -0.06, 0)], [0.6, Vector3(0, -0.03, 0)], [1.0, z]],
 			"tete_rot": [[0.0, z], [0.12, Vector3(0.0, -0.25, 0.0)], [0.5, Vector3(0.0, 0.1, 0.0)], [1.0, z]],
-			"machoire": [[0.0, null], [0.08, Vector3(0.3, 0, 0)], [0.35, Vector3(0.2, 0, 0)], [0.9, null]],
-			"yeux": [[0.0, z], [0.07, Vector3(1.0, 0, 0)], [0.32, Vector3(1.0, 0, 0)], [0.6, z]],
 		}, "evts": []}
 	if nom == "chute":
 		# Le coup fait partir le haut du corps, les genoux cèdent, le bassin tombe en arrière,
@@ -1353,72 +1365,3 @@ func _definir_action(nom: String) -> Dictionary:
 			"c_torsion": [[0.0, z], [0.3, Vector3(0.05, 0.2, 0.3)], [0.9, Vector3(0.2, 0.35, 0.3)], [1.3, Vector3(0.3, 0.3, 0.55)], [1.7, Vector3(0.3, 0.28, 0.75)], [2.6, Vector3(0.3, 0.28, 0.75)]],
 		}, "evts": []}
 	return {}
-
-
-# --- Dégâts à la tête ---
-
-var _tete_faite := 0
-var _plaies_tete: Node3D
-
-
-## Montre le crâne qui s'abîme : une plaie sombre qui grandit, du sang qui coule sur le visage,
-## puis la boîte crânienne qui s'affaisse. Les pièces suivent l'os de la tête.
-func _maj_tete() -> void:
-	_tete_faite = tete_stade + (10 if casque else 0) + (20 if champignon else 0)
-	if _sq == null:
-		return
-	if _plaies_tete == null:
-		var attache := BoneAttachment3D.new()
-		attache.bone_name = "tete"
-		_sq.add_child(attache)
-		_plaies_tete = Node3D.new()
-		attache.add_child(_plaies_tete)
-		var sang := StandardMaterial3D.new()
-		sang.albedo_color = Color(0.2, 0.015, 0.012)
-		sang.roughness = 0.35
-		var chair := StandardMaterial3D.new()
-		chair.albedo_color = Color(0.32, 0.06, 0.05)
-		chair.roughness = 0.7
-		# [stade minimal, centre, taille, matière] dans le repère de la tête (crâne vers +y, visage vers -z).
-		var pieces := [
-			[1, Vector3(0.045, 0.15, -0.02), Vector3(0.11, 0.05, 0.11), chair],
-			[1, Vector3(0.07, 0.09, -0.085), Vector3(0.03, 0.11, 0.02), sang],
-			[2, Vector3(-0.01, 0.155, 0.0), Vector3(0.17, 0.06, 0.16), chair],
-			[2, Vector3(0.0, 0.06, -0.098), Vector3(0.1, 0.16, 0.02), sang],
-			[2, Vector3(-0.085, 0.08, 0.0), Vector3(0.02, 0.13, 0.09), sang],
-			[3, Vector3(0.0, 0.13, 0.0), Vector3(0.2, 0.09, 0.2), sang],
-			[3, Vector3(0.03, 0.0, -0.1), Vector3(0.13, 0.09, 0.03), chair],
-		]
-		var kaki := StandardMaterial3D.new()
-		kaki.albedo_color = Color(0.16, 0.19, 0.12)
-		kaki.roughness = 0.6
-		kaki.metallic = 0.3
-		var pale := StandardMaterial3D.new()
-		pale.albedo_color = Color(0.72, 0.64, 0.46)
-		pale.roughness = 0.9
-		# Stade 10 : le casque. Stade 20 : les excroissances du claqueur, qui lui mangent le visage.
-		pieces.append([10, Vector3(0.0, 0.135, 0.01), Vector3(0.25, 0.2, 0.28), kaki])
-		pieces.append([10, Vector3(0.0, 0.085, 0.0), Vector3(0.27, 0.05, 0.3), kaki])
-		for lobe: Array in [[0.0, 0.16, -0.05, 0.2], [0.07, 0.12, -0.08, 0.15], [-0.08, 0.13, -0.07, 0.16], [0.02, 0.07, -0.1, 0.13], [-0.03, 0.19, 0.03, 0.17], [0.09, 0.17, 0.02, 0.13]]:
-			pieces.append([20, Vector3(lobe[0], lobe[1], lobe[2]), Vector3(lobe[3], lobe[3] * 0.8, lobe[3]), pale])
-		for p: Array in pieces:
-			var bille := SphereMesh.new()
-			bille.radius = 0.5
-			bille.height = 1.0
-			bille.radial_segments = 10
-			bille.rings = 5
-			bille.material = p[3]
-			var mi := MeshInstance3D.new()
-			mi.mesh = bille
-			mi.position = p[1]
-			mi.scale = p[2]
-			mi.set_meta("stade", p[0])
-			_plaies_tete.add_child(mi)
-	for mi in _plaies_tete.get_children():
-		var stade := int(mi.get_meta("stade"))
-		if stade == 10:
-			(mi as Node3D).visible = casque
-		elif stade == 20:
-			(mi as Node3D).visible = champignon
-		else:
-			(mi as Node3D).visible = tete_stade >= stade

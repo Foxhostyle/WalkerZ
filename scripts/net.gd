@@ -3,9 +3,6 @@ extends Node
 ## Les joueurs envoient des demandes à l'hôte ; l'hôte décide (voir server.gd),
 ## puis annonce le résultat à tout le monde.
 
-const Tenue := preload("res://scripts/tenue.gd")
-const Layout := preload("res://scripts/layout.gd")
-
 signal started
 signal connection_failed
 signal server_closed
@@ -14,41 +11,57 @@ signal item_added(item_id: int)
 signal item_removed(item_id: int)
 signal inventory_changed
 signal health_changed(previous: int)
-signal body_changed
-signal opening_changed(opening_id: int)
-signal container_changed(container_id: int)
-signal fire_changed(fire_id: int)
-signal opening_moving(opening_id: int, to_open: bool, seconds: float)  # une porte qu'on manœuvre doucement
+signal status_changed
 signal notice(text: String)
-signal player_attacked(peer: int)
-signal zombie_event(zombie_id: int, kind: String)
-signal zombie_added(zombie_id: int)
-signal zombie_removed(zombie_id: int)
-signal respawned
+signal radio(text: String, alerte: bool)
+signal player_event(peer: int, kind: String)
+signal actor_event(actor_id: int, kind: String)
+signal world_event(kind: String, pos: Vector3, data: Dictionary)
+signal door_changed(door_id: int)
+signal window_changed(window_id: int)
+signal furniture_changed(key: int)
+signal car_changed(key: int)
+signal item_moved(item_id: int)
+signal climbed(to: Vector3, seconds: float)
+signal ruins_changed
+signal clock_changed
+signal died(text: String)
+signal respawned(pos: Vector3)
+signal crafted(ok: bool, recipe: String)
+signal store_changed
+
+const Layout := preload("res://scripts/layout.gd")
+const Vehicles := preload("res://scripts/sim/vehicles.gd")
 
 const MAX_CLIENTS := 5  # 6 joueurs avec l'hôte
+const ACTOR_RANGE := 110.0   # un joueur ne reçoit que les personnages proches de lui
+const KINDS := ["zombie", "civil", "chien", "chat", "chevreuil", "lapin", "rat", "corbeau"]
+const MODES := ["idle", "walk", "chase", "attack", "stagger", "dead", "flee", "hide", "sleep", "sick", "sit", "follow", "down", "climb", "fly"]
 
 var port := 24565
 var my_name := "Survivant"
-var my_tenue := {}                # ma tenue, choisie dans le menu (scripts/tenue.gd)
+var my_profile: Dictionary = {}   # métier, traits, animal choisis au menu
 var save_file := "user://monde.sav"
+var options: Dictionary = {}      # options de lancement (voir main.gd)
 
-var players: Dictionary = {}      # id réseau -> {name, weapon, dead, tenue}
-var world_items: Dictionary = {}  # id d'objet -> {type, pos} : objets posés dans le monde
-var inventory: Array = []         # mes objets : {uid, type, slot, x, y, rot}
+var players: Dictionary = {}      # id réseau -> {name, weapon, dead, vu} ; vu : ce que les autres voient (server.look_of)
+var world_items: Dictionary = {}  # id d'objet -> {type, pos, etat} : objets posés dans le monde
+var inventory: Array = []         # mes objets : {uid, type, slot, dans, poche, x, y, rot, etat} (voir grid.gd)
+var store: Dictionary = {}        # le meuble que je fouille : {key, genre, items, reste}, {} si aucun (voir sim/containers.gd)
 var health := 100
-var body: Dictionary = {}       # mon corps : soif, faim, sang, plaies (voir corps.gd)
-var states: Dictionary = {}       # id réseau -> {pos, yaw, pitch, speed}
-var zombies: Dictionary = {}      # id de zombie -> {pos, yaw, mode}
-var rain := false                 # il pleut
-var fires: Dictionary = {}        # id de feu -> {pos, reste} : les feux de camp allumés
-var robot := false                # ce joueur est piloté par un programme (voir robot.gd)
-var clock := 0.0                  # temps de jeu écoulé (s) : il s'arrête quand la partie est figée
-var start_day := 0.0              # pour essayer : jour de jeu auquel faire démarrer le monde (option --jour)
-var age := 0.0                    # âge du monde (s), pour savoir ce qui est avarié
-var containers: Dictionary = {}   # id de meuble -> vrai s'il a déjà été fouillé
-var moving: Dictionary = {}       # id de porte -> heure (ms) de fin de la manœuvre douce en cours
-var openings: Dictionary = {}     # id d'ouverture -> état d'une porte ou d'une fenêtre (voir layout.gd)
+var status: Dictionary = {}       # ma fiche : corps, argent, profil, effets… (voir server._send_status)
+var states: Dictionary = {}       # id réseau -> {pos, yaw, pitch, speed, crouch}
+var actors: Dictionary = {}       # id -> {kind, pos, yaw, mode} : habitants, zombies, animaux
+var doors: Dictionary = {}        # id de porte -> {open, hp, planches} (+ posees, clous, arrache : barricade en cours, sim/windows.gd)
+var windows: Dictionary = {}      # id de fenêtre -> {etat, planches, eclats, rideau} ; seulement celles qui ont changé (sim/windows.gd)
+var meubles: Dictionary = {}      # numéro de meuble (Layout.store_key) -> {pos, tenue, casse} ; seulement ceux qu'on a déplacés (sim/physique.gd)
+var autos: Dictionary = {}        # numéro de voiture -> sa fiche (sim/vehicles.gd) ; seulement celles auxquelles on a touché
+var ruins: Dictionary = {}        # id de bâtiment -> vrai s'il est détruit
+var time := 0.0                   # heure du jeu, en secondes depuis le jour 1 à minuit
+var time_rate := 30.0             # secondes de jeu par seconde réelle
+var phase := "normal"
+var meteo := "couvert"
+var flags: Dictionary = {"eau": true, "courant": true}
 
 var server: Node = null   # logique de l'hôte ; absent chez les autres joueurs
 var world: Node3D = null  # le monde 3D, une fois la partie lancée
@@ -61,13 +74,17 @@ func _ready() -> void:
 	multiplayer.peer_disconnected.connect(_on_peer_disconnected)
 
 
-func _process(delta: float) -> void:
-	clock += delta
-
-
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST and server != null:
 		server.save()
+
+
+func _process(delta: float) -> void:
+	# Chez les autres joueurs, l'heure avance toute seule entre deux annonces de l'hôte.
+	if server == null:
+		time += delta * time_rate
+	else:
+		time = server.time
 
 
 func my_id() -> int:
@@ -87,20 +104,22 @@ func host(new_world := false) -> String:
 	server = load("res://scripts/server.gd").new()
 	server.name = "Server"
 	server.save_file = save_file
-	add_child(server)
 	if new_world or not server.load_world():
 		server.new_world()
-	if start_day > 0.0 and server.age < start_day * 3600.0:
-		server.age = start_day * 3600.0
-		server.wave = int(start_day) - 1   # la vague du jour arrive tout de suite
+	add_child(server)
 	world_items = server.items
-	zombies = server.zombies
-	openings = server.openings
-	containers = server.searched
-	fires = server.fires
+	actors = server.pop.actors
+	doors = server.doors
+	windows = server.windows
+	meubles = server.meubles
+	autos = server.autos
+	ruins = server.ruins
+	flags = server.flags
+	time = server.time
+	phase = server.phase
+	meteo = server.meteo
 	my_name = _clean_name(my_name)
-	_add_player(1, my_name, my_tenue)
-	server._abonner(1, Layout.player_spawn(1))   # ce qui entoure le point de départ existe d'emblée
+	_add_player(1, my_name, my_profile)
 	started.emit()
 	return ""
 
@@ -125,114 +144,124 @@ func leave() -> void:
 	players = {}
 	world_items = {}
 	inventory = []
+	store = {}
 	health = 100
-	body = {}
+	status = {}
 	states = {}
-	zombies = {}
-	openings = {}
-	containers = {}
-	fires = {}
-	rain = false
+	actors = {}
+	doors = {}
+	windows = {}
+	meubles = {}
+	autos = {}
+	ruins = {}
+
+
+## Une voiture telle qu'elle est maintenant : {type, size, pos, yaw} (elle a pu rouler), ou {}.
+func car_now(key: int) -> Dictionary:
+	var f: Dictionary = Layout.vehicles().get(key, {})
+	if f.is_empty() or not autos.has(key):
+		return f
+	var ici: Dictionary = Vehicles.volume(autos[key], f["type"])
+	ici["yaw"] = float(autos[key]["yaw"])
+	return ici
+
+
+## La voiture où ce joueur est assis : {key, siege}, ou {}.
+func seat_of(peer: int) -> Dictionary:
+	for key: int in autos:
+		var siege: int = Vehicles.seat_of(autos[key], peer)
+		if siege >= 0:
+			return {"key": key, "siege": siege}
+	return {}
+
+
+## Un meuble du plan tel qu'il est maintenant : {b, f} avec, dans "f", sa place actuelle (il a
+## pu être poussé) et "casse" s'il a été brisé ; {} s'il n'existe pas.
+func furniture_now(key: int) -> Dictionary:
+	var m := Layout.furniture_at(key)
+	if m.is_empty() or not meubles.has(key):
+		return m
+	var f: Dictionary = (m["f"] as Dictionary).duplicate()
+	f["pos"] = meubles[key]["pos"]
+	f["casse"] = bool(meubles[key].get("casse", false))
+	return {"b": m["b"], "f": f}
 
 
 # --- Ce que chaque joueur envoie ---
 
-## "crouched" : accroupi, donc plus bas et plus difficile à voir.
-func send_state(pos: Vector3, yaw: float, pitch: float, speed: float, crouched := false) -> void:
-	states[my_id()] = {"pos": pos, "yaw": yaw, "pitch": pitch, "speed": speed, "crouched": crouched}
-	_state.rpc(pos, yaw, pitch, speed, crouched)
+func send_state(pos: Vector3, yaw: float, pitch: float, speed: float, crouch := false) -> void:
+	states[my_id()] = {"pos": pos, "yaw": yaw, "pitch": pitch, "speed": speed, "crouch": crouch}
+	_state.rpc(pos, yaw, pitch, speed, crouch)
 
 
-## Atterrissage brutal : l'hôte décide des dégâts.
-func request_fall(speed: float) -> void:
+## Envoie une demande à l'hôte : "methode" est une fonction de server.gd, appelée avec l'id du
+## joueur puis "args". Seules les demandes de la liste REQUESTS sont acceptées.
+const REQUESTS := ["pickup", "move_item", "use_item", "drop_item", "attack", "respawn", "sleep", "tap",
+	"toggle_door", "craft", "use_placed", "use_furniture", "talk", "offer", "pet_stay", "light", "care", "uncare", "toggle_window", "climb_window",
+	"open_store", "close_store", "store_take", "store_put", "store_move", "read", "sip", "swap_hands", "unboard", "board", "nail", "put_on",
+	"push_furniture", "throw_item", "force_car", "wash",
+	"lock_door", "force_door", "car_enter", "car_leave", "car_ignite", "car_drive", "car_refuel", "reload", "triche"]
+
+## Rang d'un joueur parmi ceux qui sont là (0 pour le premier) : sert à ne pas faire
+## apparaître deux joueurs au même endroit, les numéros du réseau étant tirés au hasard.
+func spawn_rank(id: int) -> int:
+	var ids := players.keys()
+	ids.sort()
+	return maxi(0, ids.find(id))
+
+
+## Ce qu'on peut encore demander selon l'état où l'on est : mort, rien que revenir ; endormi,
+## rien que se réveiller ; assis dans une voiture, pas ce qui demande d'être debout dehors.
+## « triche » (le mode test, voir triches.gd) se demande dans tous les états.
+const SI_MORT := ["respawn", "close_store", "triche"]
+const SI_DORT := ["sleep", "close_store", "triche"]
+const PAS_ASSIS := ["pickup", "craft", "use_placed", "use_furniture", "tap", "wash", "toggle_door", "toggle_window",
+	"climb_window", "open_store", "store_take", "store_put", "store_move", "board", "nail", "unboard", "put_on",
+	"push_furniture", "throw_item", "force_car", "lock_door", "force_door", "car_enter", "car_refuel", "sleep", "offer"]
+
+## Vrai si cette demande a un sens dans cet état. L'hôte le vérifie avant toute demande, la
+## sienne comprise : chaque fonction de server.gd n'a pas à y repenser.
+static func allowed(methode: String, mort: bool, dort: bool, assis: bool) -> bool:
+	if mort:
+		return SI_MORT.has(methode)
+	if dort:
+		return SI_DORT.has(methode)
+	return not (assis and PAS_ASSIS.has(methode))
+
+
+func request(methode: String, args: Array = []) -> void:
 	if server != null:
-		server.fall(1, speed)
+		if server.refuses(1, methode):
+			return
+		server.callv(methode, [1] + args)
 	else:
-		_req_fall.rpc_id(1, speed)
+		_request.rpc_id(1, methode, args)
 
 
 func request_pickup(item_id: int) -> void:
-	if server != null:
-		server.pickup(1, item_id)
-	else:
-		_req_pickup.rpc_id(1, item_id)
+	request("pickup", [item_id])
 
 
-## Déplace un objet de l'inventaire : slot "sac" (case x, y, pivoté ou non) ou "main".
-func request_move(uid: int, slot: String, x: int, y: int, rot: bool) -> void:
-	if server != null:
-		server.move_item(1, uid, slot, x, y, rot)
-	else:
-		_req_move.rpc_id(1, uid, slot, x, y, rot)
+## Déplace un objet de l'inventaire : slot "main", "main2", "porte", ou "poche" (case x, y,
+## pivoté ou non, du compartiment "poche" du contenant "dans" ; -1 : le pantalon).
+func request_move(uid: int, slot: String, x: int, y: int, rot: bool, dans := -1, poche := 0) -> void:
+	request("move_item", [uid, slot, x, y, rot, dans, poche])
 
 
 func request_use(uid: int) -> void:
-	if server != null:
-		server.use_item(1, uid)
-	else:
-		_req_use.rpc_id(1, uid)
+	request("use_item", [uid])
 
 
 func request_drop(uid: int) -> void:
-	if server != null:
-		server.drop_item(1, uid)
-	else:
-		_req_drop.rpc_id(1, uid)
+	request("drop_item", [uid])
 
 
 func request_attack() -> void:
-	if server != null:
-		server.attack(1)
-	else:
-		_req_attack.rpc_id(1)
-
-
-## Agir sur une porte ou une fenêtre : "basculer", "verrouiller", "forcer", "casser",
-## "barricader", "arracher", "franchir".
-func request_opening(opening_id: int, action: String) -> void:
-	if server != null:
-		server.opening_action(1, opening_id, action)
-	else:
-		_req_opening.rpc_id(1, opening_id, action)
-
-
-## Se coucher (dans le lit visé, ou par terre avec -1), ou se relever.
-func request_sleep(asleep: bool, lit_id := -1) -> void:
-	if server != null:
-		server.set_asleep(1, asleep, lit_id)
-	else:
-		_req_sleep.rpc_id(1, asleep, lit_id)
-
-
-## Allumer ou éteindre sa lampe torche.
-func request_torch(on: bool) -> void:
-	if server != null:
-		server.set_torch(1, on)
-	else:
-		_req_torch.rpc_id(1, on)
-
-
-## Se servir d'un robinet : remplir une bouteille vide, ou boire.
-func request_tap(meuble_id: int) -> void:
-	if server != null:
-		server.tap(1, meuble_id)
-	else:
-		_req_tap.rpc_id(1, meuble_id)
-
-
-## Fouiller un meuble : ce qu'il contient apparaît dessus ou devant.
-func request_search(container_id: int) -> void:
-	if server != null:
-		server.search(1, container_id)
-	else:
-		_req_search.rpc_id(1, container_id)
+	request("attack")
 
 
 func request_respawn() -> void:
-	if server != null:
-		server.respawn(1)
-	else:
-		_req_respawn.rpc_id(1)
+	request("respawn")
 
 
 # --- Ce que l'hôte annonce ---
@@ -241,60 +270,110 @@ func broadcast_players() -> void:
 	_players.rpc(players)
 
 
-## Hôte : annonce quelque chose chez soi et chez les seuls joueurs abonnés à cet endroit
-## (voir server.gd, "Ce que chacun reçoit"). Le reste de la carte n'en entend pas parler.
-func _autour(pos: Vector3, method: String, args: Array) -> void:
-	callv(method, args)
-	for peer: int in server.abonnes_a(pos):
-		callv("rpc_id", [peer, method] + args)
+func broadcast_item_added(item_id: int, type: String, pos: Vector3, etat: Dictionary = {}) -> void:
+	_item_added.rpc(item_id, type, pos, etat)
 
 
-func broadcast_item_added(item_id: int, type: String, pos: Vector3) -> void:
-	_autour(pos, "_item_added", [item_id, type, pos])
+func broadcast_item_removed(item_id: int) -> void:
+	_item_removed.rpc(item_id)
 
 
-func broadcast_item_removed(item_id: int, pos: Vector3) -> void:
-	_autour(pos, "_item_removed", [item_id])
+func broadcast_player_event(peer: int, kind: String) -> void:
+	_player_event.rpc(peer, kind)
 
 
-## Hôte : envoie à un joueur ce que contient une dalle où il vient d'entrer.
-func send_dalle(peer: int, dalle: Vector2i, items: Dictionary, ouvertures: Dictionary, fouilles: Array) -> void:
-	_dalle.rpc_id(peer, dalle, items, ouvertures, fouilles)
+func broadcast_actor_event(actor_id: int, kind: String) -> void:
+	_actor_event.rpc(actor_id, kind)
 
 
-## Hôte : ce joueur s'est éloigné d'une dalle, il peut l'oublier.
-func send_dalle_oubliee(peer: int, dalle: Vector2i) -> void:
-	_dalle_oubliee.rpc_id(peer, dalle)
+func broadcast_world_event(kind: String, pos: Vector3, data: Dictionary) -> void:
+	_world_event.rpc(kind, pos, data)
 
 
-func broadcast_player_attack(peer: int) -> void:
-	_player_attacked.rpc(peer)
+func broadcast_door(door_id: int, d: Dictionary) -> void:
+	_door.rpc(door_id, d)
 
 
-func send_inventory(peer: int, items: Array, hp: int) -> void:
-	_to_peer(peer, "_inventory", [items, hp])
+func broadcast_window(window_id: int, w: Dictionary) -> void:
+	_window.rpc(window_id, w)
 
 
-## L'état du corps d'un joueur, envoyé à lui seul.
-func send_body(peer: int, corps: Dictionary, hp: int, world_age := -1.0) -> void:
-	_to_peer(peer, "_body", [corps, hp, world_age, server.rain if server != null else false])
+## Un meuble a bougé (ou cédé). "poses" : les objets posés dessus, qui le suivent (id -> position).
+func broadcast_furniture(key: int, m: Dictionary, poses: Dictionary = {}) -> void:
+	_furniture.rpc(key, m, poses)
 
 
-## Un feu de camp s'allume, change ou s'éteint (reste à 0).
-func broadcast_fire(fire_id: int, pos: Vector3, reste: float) -> void:
-	_fire.rpc(fire_id, pos, reste)
+## Une voiture a changé (portière, contact, passagers, alarme, arrêt) : sa fiche entière.
+func broadcast_car(key: int, car: Dictionary) -> void:
+	_car.rpc(key, car)
 
 
-## Agir sur un feu : "nourrir" (y mettre une planche) ou "bouillir" (une bouteille d'eau du robinet).
-func request_fire(fire_id: int, action: String) -> void:
-	if server != null:
-		server.fire_action(1, fire_id, action)
-	else:
-		_req_fire.rpc_id(1, fire_id, action)
+## Les voitures qui roulent : leur place, plusieurs fois par seconde.
+func broadcast_cars_moving(keys: PackedInt32Array, pos: PackedVector3Array, yaws: PackedFloat32Array, vs: PackedFloat32Array) -> void:
+	_cars_moving.rpc(keys, pos, yaws, vs)
 
 
-func send_respawn(peer: int) -> void:
-	_to_peer(peer, "_respawn", [])
+## Dit à un joueur d'enjamber une fenêtre : il passe lentement de l'autre côté.
+func send_climb(peer: int, to: Vector3, seconds: float) -> void:
+	_to_peer(peer, "_climb", [to, seconds])
+
+
+func broadcast_ruins(all: Dictionary) -> void:
+	_ruins.rpc(all)
+
+
+func broadcast_clock(t: float, p: String, m: String, rate: float, f: Dictionary) -> void:
+	_clock.rpc(t, p, m, rate, f)
+
+
+## Envoie à chaque joueur les personnages proches de lui (dix fois par seconde).
+func broadcast_actors(all: Dictionary) -> void:
+	for peer in multiplayer.get_peers():
+		if not states.has(peer):
+			continue
+		var centre: Vector3 = states[peer]["pos"]
+		var ids := PackedInt32Array()
+		var kinds := PackedByteArray()
+		var modes := PackedByteArray()
+		var pos := PackedVector3Array()
+		var yaws := PackedFloat32Array()
+		for id in all:
+			var a: Dictionary = all[id]
+			var p: Vector3 = a["pos"]
+			if absf(p.x - centre.x) > ACTOR_RANGE or absf(p.z - centre.z) > ACTOR_RANGE:
+				continue
+			ids.append(id)
+			kinds.append(KINDS.find(a["kind"]))
+			# Le bit de poids fort dit qu'il rampe : cela se voit, chez tous les joueurs.
+			modes.append(maxi(0, MODES.find(a["mode"])) | (128 if a.get("genre", "") == "rampant" else 0))
+			pos.append(p)
+			yaws.append(a["yaw"])
+		_actors.rpc_id(peer, ids, kinds, modes, pos, yaws)
+
+
+func send_status(peer: int, items: Array, fiche: Dictionary) -> void:
+	_to_peer(peer, "_status", [items, fiche])
+
+
+func send_radio(peer: int, text: String, alerte: bool) -> void:
+	_to_peer(peer, "_radio", [text, alerte])
+
+
+func send_death(peer: int, text: String) -> void:
+	_to_peer(peer, "_died", [text])
+
+
+func send_respawn(peer: int, pos: Vector3) -> void:
+	_to_peer(peer, "_respawn", [pos])
+
+
+func send_craft(peer: int, ok: bool, recipe: String) -> void:
+	_to_peer(peer, "_crafted", [ok, recipe])
+
+
+## Ce qu'un joueur voit du meuble qu'il fouille ({} : il est refermé).
+func send_store(peer: int, data: Dictionary) -> void:
+	_to_peer(peer, "_store", [data])
 
 
 func notify(peer: int, text: String) -> void:
@@ -303,50 +382,6 @@ func notify(peer: int, text: String) -> void:
 
 func notify_all(text: String) -> void:
 	_notice.rpc(text)
-
-
-func send_zombie_state(zombie_id: int, pos: Vector3, yaw: float, mode: String) -> void:
-	for peer: int in server.vus:
-		if server.vus[peer].has(zombie_id):
-			_zombie_state.rpc_id(peer, zombie_id, pos, yaw, mode)
-
-
-## Un son que tout le monde doit entendre, à un endroit du monde (toux, cri, objet ramassé).
-func broadcast_sound(event: String, pos: Vector3, gain := 0.0) -> void:
-	_autour(pos, "_sound", [event, pos, gain])
-
-
-func broadcast_opening_moving(opening_id: int, to_open: bool, seconds: float) -> void:
-	_autour(Layout.batiments()[opening_id / 10]["c"], "_opening_moving", [opening_id, to_open, seconds])
-
-
-func broadcast_container(container_id: int) -> void:
-	_autour(Layout.batiments()[container_id / 20]["c"], "_container", [container_id])
-
-
-func broadcast_opening(opening_id: int, state: Dictionary) -> void:
-	_autour(Layout.batiments()[opening_id / 10]["c"], "_opening", [opening_id, state])
-
-
-## Un zombie prend corps chez l'hôte. Les autres joueurs ne l'apprennent que s'il est près d'eux.
-func broadcast_zombie_added(zombie_id: int, _data: Dictionary) -> void:
-	zombie_added.emit(zombie_id)
-	server.montrer_zombies()
-
-
-## Un zombie sort du monde visible : trop loin de tous, l'hôte ne le suit plus que de loin.
-func broadcast_zombie_removed(zombie_id: int) -> void:
-	for peer: int in server.vus:
-		if server.vus[peer].erase(zombie_id) and multiplayer.get_peers().has(peer):
-			_zombie_removed.rpc_id(peer, zombie_id)
-	zombie_removed.emit(zombie_id)
-
-
-func send_zombie_event(zombie_id: int, kind: String) -> void:
-	_zombie_event(zombie_id, kind)
-	for peer: int in server.vus:
-		if server.vus[peer].has(zombie_id) and multiplayer.get_peers().has(peer):
-			_zombie_event.rpc_id(peer, zombie_id, kind)
 
 
 ## Envoie un message à un seul joueur, qui peut être l'hôte lui-même.
@@ -360,7 +395,7 @@ func _to_peer(peer: int, method: String, args: Array) -> void:
 # --- Connexion ---
 
 func _on_connected() -> void:
-	_register.rpc_id(1, my_name, my_tenue)
+	_register.rpc_id(1, my_name, my_profile)
 
 
 func _on_connection_failed() -> void:
@@ -374,10 +409,11 @@ func _on_server_disconnected() -> void:
 
 
 func _on_peer_disconnected(id: int) -> void:
-	states.erase(id)
 	if server != null and players.has(id):
+		server.player_left(id)
 		players.erase(id)
 		broadcast_players()
+	states.erase(id)
 
 
 func _clean_name(pname: String) -> String:
@@ -395,19 +431,18 @@ func _name_taken(pname: String) -> bool:
 
 
 ## Hôte : inscrit un joueur et renvoie ses données sauvegardées.
-func _add_player(id: int, pname: String, tenue: Dictionary) -> Dictionary:
-	var pdata: Dictionary = server.player_data(pname)
-	players[id] = {"name": pname, "weapon": server.weapon_of(pdata), "dead": int(pdata["hp"]) <= 0,
-			"tenue": Tenue.nettoyer(tenue, hash(pname)), "torch": false, "asleep": false}
-	if id == 1:
-		inventory = pdata["items"]
-		health = int(pdata["hp"])
-		body = pdata["corps"]
+func _add_player(id: int, pname: String, profil: Dictionary) -> Dictionary:
+	var pdata: Dictionary = server.player_data(pname, profil)
+	players[id] = {"name": pname, "weapon": server.weapon_of(pdata), "dead": float(pdata["hp"]) <= 0.0}
+	players[id]["vu"] = server.look_of(id, pdata)
+	if pdata.get("pos") != null:
+		states[id] = {"pos": pdata["pos"], "yaw": 0.0, "pitch": 0.0, "speed": 0.0, "crouch": false}
+	server._send_status.call_deferred(id)
 	return pdata
 
 
 @rpc("any_peer", "call_remote", "reliable")
-func _register(pname: String, tenue: Dictionary) -> void:
+func _register(pname: String, profil: Dictionary) -> void:
 	if server == null:
 		return
 	var id := multiplayer.get_remote_sender_id()
@@ -416,57 +451,27 @@ func _register(pname: String, tenue: Dictionary) -> void:
 	pname = _clean_name(pname)
 	while _name_taken(pname):
 		pname += "'"
-	var pdata := _add_player(id, pname, tenue)
-	# Il ne reçoit pas le monde entier : seulement, dans la foulée, ce qui l'entoure.
-	_welcome.rpc_id(id, players, {}, {}, {}, {}, pdata["items"], int(pdata["hp"]))
-	server.accueillir(id)
-	send_body(id, pdata["corps"], int(pdata["hp"]))
-	for fire_id: int in fires:
-		_fire.rpc_id(id, fire_id, fires[fire_id]["pos"], fires[fire_id]["reste"])
+	var pdata := _add_player(id, pname, profil)
+	var depart: Variant = pdata.get("pos")
+	_furniture_all.rpc_id(id, meubles)    # avant l'accueil : le monde se bâtit avec les meubles là où ils sont
+	_cars_all.rpc_id(id, autos)           # … et les voitures là où on les a laissées
+	_welcome.rpc_id(id, players, world_items, doors, windows, ruins, depart if depart != null else Vector3.INF)
+	_clock.rpc_id(id, server.time, server.phase, server.meteo, time_rate, flags)
 	broadcast_players()
 
 
 @rpc("authority", "call_remote", "reliable")
-func _welcome(all_players: Dictionary, items: Dictionary, zombie_states: Dictionary, opening_states: Dictionary, searched: Dictionary, inv: Array, hp: int) -> void:
-	containers = searched
+func _welcome(all_players: Dictionary, items: Dictionary, all_doors: Dictionary, all_windows: Dictionary, all_ruins: Dictionary, depart: Vector3) -> void:
 	players = all_players
 	world_items = items
-	zombies = zombie_states
-	openings = opening_states
-	inventory = inv
-	health = hp
+	doors = all_doors
+	windows = all_windows
+	ruins = all_ruins
+	actors = {}
 	my_name = players[my_id()]["name"]
+	if depart != Vector3.INF:
+		states[my_id()] = {"pos": depart, "yaw": 0.0, "pitch": 0.0, "speed": 0.0, "crouch": false}
 	started.emit()
-
-
-## Ce que contient une dalle où l'on vient d'entrer : objets posés, état des portes et des
-## fenêtres, meubles déjà fouillés.
-@rpc("authority", "call_remote", "reliable")
-func _dalle(_dalle_recue: Vector2i, items: Dictionary, ouvertures: Dictionary, fouilles: Array) -> void:
-	for id: int in items:
-		world_items[id] = items[id]
-		item_added.emit(id)
-	for id: int in ouvertures:
-		openings[id] = ouvertures[id]
-		opening_changed.emit(id)
-	for id: int in fouilles:
-		containers[id] = true
-		container_changed.emit(id)
-
-
-## On s'est éloigné d'une dalle : on oublie ce qu'elle contenait. On le réapprendra en revenant.
-@rpc("authority", "call_remote", "reliable")
-func _dalle_oubliee(dalle: Vector2i) -> void:
-	for id: int in world_items.keys():
-		var pos: Vector3 = world_items[id]["pos"]
-		if Layout.dalle_de(pos.x, pos.z) == dalle:
-			world_items.erase(id)
-			item_removed.emit(id)
-	for index: int in Layout.batiments_dalle(dalle):
-		for o: Dictionary in Layout.ouvertures(index):
-			openings.erase(int(o["id"]))
-		for m: Dictionary in Layout.meubles(index):
-			containers.erase(int(m["id"]))
 
 
 @rpc("authority", "call_local", "reliable")
@@ -478,106 +483,75 @@ func _players(all_players: Dictionary) -> void:
 # --- Positions des joueurs ---
 
 @rpc("any_peer", "call_remote", "unreliable_ordered")
-func _state(pos: Vector3, yaw: float, pitch: float, speed: float, crouched: bool) -> void:
-	states[multiplayer.get_remote_sender_id()] = {"pos": pos, "yaw": yaw, "pitch": pitch, "speed": speed, "crouched": crouched}
+func _state(pos: Vector3, yaw: float, pitch: float, speed: float, crouch: bool) -> void:
+	if not pos.is_finite() or not is_finite(yaw) or not is_finite(pitch) or not is_finite(speed):
+		return    # une place qui n'en est pas une fausserait toutes les distances
+	states[multiplayer.get_remote_sender_id()] = {"pos": pos, "yaw": yaw, "pitch": pitch, "speed": speed, "crouch": crouch}
 
 
 # --- Demandes reçues par l'hôte ---
 
 @rpc("any_peer", "call_remote", "reliable")
-func _req_pickup(item_id: int) -> void:
-	if server != null:
-		server.pickup(multiplayer.get_remote_sender_id(), item_id)
+func _request(methode: String, args: Array) -> void:
+	if server == null or not REQUESTS.has(methode):
+		return
+	var callable := Callable(server, methode)
+	# Le nombre et le genre des arguments viennent d'un autre joueur : on ne fait rien s'ils ne collent pas.
+	if args.size() != callable.get_argument_count() - 1 or not args_fit(_types_of(methode), args):
+		return
+	if server.refuses(multiplayer.get_remote_sender_id(), methode):
+		return
+	callable.callv([multiplayer.get_remote_sender_id()] + args)
 
 
-@rpc("any_peer", "call_remote", "reliable")
-func _req_move(uid: int, slot: String, x: int, y: int, rot: bool) -> void:
-	if server != null:
-		server.move_item(multiplayer.get_remote_sender_id(), uid, slot, x, y, rot)
+var _genres: Dictionary = {}   # demande -> genres (TYPE_…) de ses arguments, après l'id du joueur
+
+## Les genres des arguments qu'attend cette demande, lus une fois dans server.gd.
+func _types_of(methode: String) -> Array:
+	if _genres.is_empty():
+		for m: Dictionary in (server.get_script() as Script).get_script_method_list():
+			if REQUESTS.has(m["name"]):
+				var genres := []
+				for a: Dictionary in (m["args"] as Array).slice(1):
+					genres.append(int(a["type"]))
+				_genres[m["name"]] = genres
+	return _genres.get(methode, [])
 
 
-@rpc("any_peer", "call_remote", "reliable")
-func _req_use(uid: int) -> void:
-	if server != null:
-		server.use_item(multiplayer.get_remote_sender_id(), uid)
-
-
-@rpc("any_peer", "call_remote", "reliable")
-func _req_drop(uid: int) -> void:
-	if server != null:
-		server.drop_item(multiplayer.get_remote_sender_id(), uid)
-
-
-@rpc("any_peer", "call_remote", "reliable")
-func _req_attack() -> void:
-	if server != null:
-		server.attack(multiplayer.get_remote_sender_id())
-
-
-@rpc("any_peer", "call_remote", "reliable")
-func _req_opening(opening_id: int, action: String) -> void:
-	if server != null:
-		server.opening_action(multiplayer.get_remote_sender_id(), opening_id, action)
-
-
-@rpc("any_peer", "call_remote", "reliable")
-func _req_fire(fire_id: int, action: String) -> void:
-	if server != null:
-		server.fire_action(multiplayer.get_remote_sender_id(), fire_id, action)
-
-
-@rpc("authority", "call_local", "reliable")
-func _fire(fire_id: int, pos: Vector3, reste: float) -> void:
-	if reste <= 0.0:
-		fires.erase(fire_id)
-	else:
-		fires[fire_id] = {"pos": pos, "reste": reste}
-	fire_changed.emit(fire_id)
-
-
-@rpc("any_peer", "call_remote", "reliable")
-func _req_sleep(asleep: bool, lit_id: int) -> void:
-	if server != null:
-		server.set_asleep(multiplayer.get_remote_sender_id(), asleep, lit_id)
-
-
-@rpc("any_peer", "call_remote", "reliable")
-func _req_torch(on: bool) -> void:
-	if server != null:
-		server.set_torch(multiplayer.get_remote_sender_id(), on)
-
-
-@rpc("any_peer", "call_remote", "reliable")
-func _req_tap(meuble_id: int) -> void:
-	if server != null:
-		server.tap(multiplayer.get_remote_sender_id(), meuble_id)
-
-
-@rpc("any_peer", "call_remote", "reliable")
-func _req_search(container_id: int) -> void:
-	if server != null:
-		server.search(multiplayer.get_remote_sender_id(), container_id)
-
-
-@rpc("any_peer", "call_remote", "reliable")
-func _req_fall(speed: float) -> void:
-	if server != null:
-		server.fall(multiplayer.get_remote_sender_id(), speed)
-
-
-@rpc("any_peer", "call_remote", "reliable")
-func _req_respawn() -> void:
-	if server != null:
-		server.respawn(multiplayer.get_remote_sender_id())
+## Vrai si ces arguments, venus d'un autre joueur, ont le genre attendu ("genres" : un TYPE_…
+## par argument ; TYPE_NIL : n'importe lequel). Un nombre vaut pour un autre nombre ; un nombre
+## ou un vecteur qui n'est pas fini (inf, nan) est refusé, comme un texte démesuré.
+static func args_fit(genres: Array, args: Array) -> bool:
+	if genres.size() != args.size():
+		return false
+	const NOMBRES := [TYPE_BOOL, TYPE_INT, TYPE_FLOAT]
+	for i in args.size():
+		var recu := typeof(args[i])
+		var voulu := int(genres[i])
+		if voulu != TYPE_NIL and recu != voulu and not (NOMBRES.has(voulu) and NOMBRES.has(recu)):
+			return false
+		match recu:
+			TYPE_FLOAT:
+				if not is_finite(args[i]):
+					return false
+			TYPE_VECTOR3:
+				if not (args[i] as Vector3).is_finite():
+					return false
+			TYPE_STRING:
+				if (args[i] as String).length() > 64:
+					return false
+			TYPE_ARRAY:
+				if (args[i] as Array).size() > 64:
+					return false
+	return true
 
 
 # --- Annonces reçues par les joueurs ---
 
 @rpc("authority", "call_local", "reliable")
-func _item_added(item_id: int, type: String, pos: Vector3) -> void:
-	# Chez l'hôte, la liste est celle du serveur : l'objet y est déjà, avec son état.
-	if not world_items.has(item_id):
-		world_items[item_id] = {"type": type, "pos": pos}
+func _item_added(item_id: int, type: String, pos: Vector3, etat: Dictionary) -> void:
+	if server == null:
+		world_items[item_id] = {"type": type, "pos": pos, "etat": etat}
 	item_added.emit(item_id)
 
 
@@ -588,49 +562,15 @@ func _item_removed(item_id: int) -> void:
 
 
 @rpc("authority", "call_remote", "reliable")
-func _inventory(items: Array, hp: int) -> void:
+func _status(items: Array, fiche: Dictionary) -> void:
 	var previous := health
 	inventory = items
-	health = hp
+	status = fiche
+	health = int(fiche["hp"])
 	inventory_changed.emit()
-	if hp != previous:
+	status_changed.emit()
+	if health != previous:
 		health_changed.emit(previous)
-
-
-@rpc("authority", "call_remote", "reliable")
-func _body(corps: Dictionary, hp: int, world_age: float, raining: bool) -> void:
-	rain = raining
-	if world_age >= 0.0:
-		age = world_age
-	var previous := health
-	body = corps
-	health = hp
-	body_changed.emit()
-	if hp != previous:
-		health_changed.emit(previous)
-
-
-@rpc("authority", "call_local", "reliable")
-func _container(container_id: int) -> void:
-	containers[container_id] = true
-	container_changed.emit(container_id)
-
-
-@rpc("authority", "call_local", "reliable")
-func _opening(opening_id: int, state: Dictionary) -> void:
-	openings[opening_id] = state
-	opening_changed.emit(opening_id)
-
-
-@rpc("authority", "call_local", "unreliable")
-func _sound(event: String, pos: Vector3, gain: float) -> void:
-	Sons.jouer(event, pos, gain)
-
-
-@rpc("authority", "call_local", "reliable")
-func _opening_moving(opening_id: int, to_open: bool, seconds: float) -> void:
-	moving[opening_id] = Time.get_ticks_msec() + int(seconds * 1000.0)
-	opening_moving.emit(opening_id, to_open, seconds)
 
 
 @rpc("authority", "call_local", "reliable")
@@ -638,43 +578,139 @@ func _notice(text: String) -> void:
 	notice.emit(text)
 
 
+@rpc("authority", "call_remote", "reliable")
+func _radio(text: String, alerte: bool) -> void:
+	radio.emit(text, alerte)
+
+
 @rpc("authority", "call_local", "reliable")
-func _player_attacked(peer: int) -> void:
-	player_attacked.emit(peer)
+func _player_event(peer: int, kind: String) -> void:
+	player_event.emit(peer, kind)
 
 
 @rpc("authority", "call_remote", "unreliable_ordered")
-func _zombie_state(zombie_id: int, pos: Vector3, yaw: float, mode: String) -> void:
-	# Un zombie mort le reste : on ignore un message de position arrivé en retard.
-	if zombies.has(zombie_id) and zombies[zombie_id]["mode"] == "dead":
-		return
-	if not zombies.has(zombie_id):
-		return  # pas encore annoncé : son arrivée va suivre
-	var z: Dictionary = zombies[zombie_id]   # on garde ce qu'on sait d'autre (son genre, son crâne)
-	z["pos"] = pos
-	z["yaw"] = yaw
-	z["mode"] = mode
-
-
-@rpc("authority", "call_remote", "reliable")
-func _zombie_added(zombie_id: int, data: Dictionary) -> void:
-	zombies[zombie_id] = data
-	zombie_added.emit(zombie_id)
-
-
-@rpc("authority", "call_remote", "reliable")
-func _zombie_removed(zombie_id: int) -> void:
-	zombies.erase(zombie_id)
-	zombie_removed.emit(zombie_id)
+func _actors(ids: PackedInt32Array, kinds: PackedByteArray, modes: PackedByteArray, pos: PackedVector3Array, yaws: PackedFloat32Array) -> void:
+	var vus := {}
+	for i in ids.size():
+		var id := ids[i]
+		vus[id] = true
+		var kind: String = KINDS[kinds[i]]
+		var mode: String = MODES[modes[i] & 127]
+		if actors.has(id):
+			var a: Dictionary = actors[id]
+			a["kind"] = kind
+			a["pos"] = pos[i]
+			a["yaw"] = yaws[i]
+			a["mode"] = mode
+			a["rampe"] = modes[i] >= 128
+		else:
+			actors[id] = {"id": id, "kind": kind, "pos": pos[i], "yaw": yaws[i], "mode": mode, "rampe": modes[i] >= 128}
+	for id in actors.keys():
+		if not vus.has(id):
+			actors.erase(id)
 
 
 @rpc("authority", "call_local", "reliable")
-func _zombie_event(zombie_id: int, kind: String) -> void:
-	if kind == "die" and zombies.has(zombie_id):
-		zombies[zombie_id]["mode"] = "dead"
-	zombie_event.emit(zombie_id, kind)
+func _actor_event(actor_id: int, kind: String) -> void:
+	actor_event.emit(actor_id, kind)
+
+
+@rpc("authority", "call_local", "reliable")
+func _world_event(kind: String, pos: Vector3, data: Dictionary) -> void:
+	world_event.emit(kind, pos, data)
+
+
+@rpc("authority", "call_local", "reliable")
+func _door(door_id: int, d: Dictionary) -> void:
+	if server == null:
+		doors[door_id] = d
+	door_changed.emit(door_id)
+
+
+@rpc("authority", "call_local", "reliable")
+func _window(window_id: int, w: Dictionary) -> void:
+	if server == null:
+		windows[window_id] = w
+	window_changed.emit(window_id)
 
 
 @rpc("authority", "call_remote", "reliable")
-func _respawn() -> void:
-	respawned.emit()
+func _furniture_all(all: Dictionary) -> void:
+	meubles = all
+
+
+@rpc("authority", "call_local", "reliable")
+func _furniture(key: int, m: Dictionary, poses: Dictionary) -> void:
+	if server == null:
+		meubles[key] = m
+		for id in poses:
+			if world_items.has(id):
+				world_items[id]["pos"] = poses[id]
+	furniture_changed.emit(key)
+	for id in poses:
+		item_moved.emit(int(id))
+
+
+@rpc("authority", "call_remote", "reliable")
+func _cars_all(all: Dictionary) -> void:
+	autos = all
+
+
+@rpc("authority", "call_local", "reliable")
+func _car(key: int, car: Dictionary) -> void:
+	if server == null:
+		autos[key] = car
+	car_changed.emit(key)
+
+
+@rpc("authority", "call_remote", "unreliable_ordered")
+func _cars_moving(keys: PackedInt32Array, pos: PackedVector3Array, yaws: PackedFloat32Array, vs: PackedFloat32Array) -> void:
+	for i in keys.size():
+		if autos.has(keys[i]):
+			autos[keys[i]]["pos"] = pos[i]
+			autos[keys[i]]["yaw"] = yaws[i]
+			autos[keys[i]]["v"] = vs[i]
+
+
+@rpc("authority", "call_remote", "reliable")
+func _climb(to: Vector3, seconds: float) -> void:
+	climbed.emit(to, seconds)
+
+
+@rpc("authority", "call_local", "reliable")
+func _ruins(all: Dictionary) -> void:
+	if server == null:
+		ruins = all
+	ruins_changed.emit()
+
+
+@rpc("authority", "call_local", "reliable")
+func _clock(t: float, p: String, m: String, rate: float, f: Dictionary) -> void:
+	time = t
+	phase = p
+	meteo = m
+	time_rate = rate
+	if server == null:
+		flags = f
+	clock_changed.emit()
+
+
+@rpc("authority", "call_remote", "reliable")
+func _died(text: String) -> void:
+	died.emit(text)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _respawn(pos: Vector3) -> void:
+	respawned.emit(pos)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _crafted(ok: bool, recipe: String) -> void:
+	crafted.emit(ok, recipe)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _store(data: Dictionary) -> void:
+	store = data
+	store_changed.emit()

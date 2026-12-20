@@ -2,6 +2,8 @@
 
 *Rédigée le 1er décembre 2026. Aucune ligne de code du jeu n'a été modifiée pour cette étude.*
 
+> **Mise à jour du 13 décembre 2026.** Une grande partie de cette étude est maintenant dans le jeu : voir [`simulation.md`](simulation.md). Du plan d'action, sont faits les chantiers 1 (son, fabriqué par le code), 3 (écran sans jauge), 4 (endurance, accroupissement), 8 à 12 (combat qui coûte, infection par symptômes, corps qui se relève, faim-soif-blessures, jour-nuit, météo, piles) et une première version du 15 (habitants). Les décisions 1, 2, 5 et 7 ont été prises dans le sens recommandé, à ta demande d'avancer sans attendre : la vallée, la maladie par l'eau, le corps qui se relève, l'écran épuré. Restent ouvertes : 3, 4, 6, 8, et les armes à feu.
+
 ## En bref
 
 - **La direction proposée tient en une phrase :** un réalisme sobre, fait de lieux ordinaires, de lumière grise et de silence, où le bruit que l'on fait est le principal danger et où chaque objet pris manque à quelqu'un.

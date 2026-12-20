@@ -72,45 +72,10 @@ const LUMIERES := {
 
 const NOMS := ["crepuscule", "jour", "nuit"]
 
-var _courant: Dictionary = {}   # les réglages de lumière en vigueur (un préréglage, ou un mélange de deux)
-
-
-## L'aube : le crépuscule vu de l'autre côté, soleil à l'est, un peu plus froid.
-static func aube() -> Dictionary:
-	var p: Dictionary = (LUMIERES["crepuscule"] as Dictionary).duplicate()
-	p["soleil"] = Vector3(0.90, 0.085, 0.42)
-	p["soleil_couleur"] = Color(1.0, 0.78, 0.62)
-	p["lueur"] = Color(1.0, 0.66, 0.42)
-	p["humidite"] = 0.8
-	return p
-
-
-static func prereglage(nom: String) -> Dictionary:
-	return aube() if nom == "aube" else LUMIERES[nom]
-
-
-## Passe en douceur d'une lumière à une autre : t = 0 donne "a", t = 1 donne "b".
-func melanger(a: String, b: String, t: float) -> void:
-	lumiere = a if t < 0.5 else b
-	var pa := prereglage(a)
-	var pb := prereglage(b)
-	var p := {}
-	for cle: String in pa:
-		var va: Variant = pa[cle]
-		var vb: Variant = pb[cle]
-		if va is bool:
-			p[cle] = va if t < 0.5 else vb
-		elif va is Vector3:
-			p[cle] = (va as Vector3).normalized().slerp((vb as Vector3).normalized(), t)
-		elif va is Color:
-			p[cle] = (va as Color).lerp(vb, t)
-		else:
-			p[cle] = lerpf(va, vb, t)
-	_poser(p)
-
 var env: Environment
 var soleil: DirectionalLight3D
 var lumiere := "crepuscule"
+var brume_facteur := 1.0        # le jeu l'allège par temps clair, la vitrine n'y touche pas
 var lampes_interieur: Array[Light3D] = []   # éclairages de la maison, allumés au crépuscule et la nuit
 var flammes: Array[Node3D] = []
 
@@ -204,11 +169,7 @@ func suivante() -> String:
 
 func appliquer(nom: String) -> void:
 	lumiere = nom
-	_poser(prereglage(nom))
-
-
-func _poser(p: Dictionary) -> void:
-	_courant = p
+	var p: Dictionary = LUMIERES[nom]
 	var s: Vector3 = (p["soleil"] as Vector3).normalized()
 	soleil.look_at_from_position(Vector3.ZERO, -s, Vector3.UP)
 	soleil.light_color = p["soleil_couleur"]
@@ -232,8 +193,15 @@ func _poser(p: Dictionary) -> void:
 	_brume()
 
 
+## Épaisseur de la brume selon le temps qu'il fait : 1 = celle de la vitrine.
+func regler_brume(facteur: float) -> void:
+	if not is_equal_approx(facteur, brume_facteur):
+		brume_facteur = facteur
+		_brume()
+
+
 func lampe_voulue() -> bool:
-	return _courant.get("lampe", false)
+	return LUMIERES[lumiere]["lampe"]
 
 
 ## Niveau de qualité : 1 basse, 2 moyenne, 3 haute.
@@ -267,10 +235,10 @@ func basculer(effet: String) -> bool:
 
 ## La brume : volumétrique quand la qualité le permet, sinon un simple voile de distance plus dense.
 func _brume() -> void:
-	var p: Dictionary = _courant if not _courant.is_empty() else LUMIERES[lumiere]
+	var p: Dictionary = LUMIERES[lumiere]
 	var volume: bool = _qualite >= 2 and effets["brume_volume"]
 	env.volumetric_fog_enabled = volume
-	env.volumetric_fog_density = p["brume_volume"]
-	env.fog_density = p["brume"] * (0.55 if volume else 1.5)
+	env.volumetric_fog_density = p["brume_volume"] * brume_facteur
+	env.fog_density = p["brume"] * (0.55 if volume else 1.5) * brume_facteur
 	# Sans brume volumétrique, le ciel est voilé davantage pour rester accordé aux lointains.
 	env.fog_sky_affect = 0.55 if volume else 0.85

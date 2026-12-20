@@ -58,6 +58,7 @@ const MUR := """
 shader_type spatial;
 uniform int mode = 0; // 0 crépi extérieur, 1 pierre, 2 plâtre intérieur
 uniform vec3 teinte : source_color = vec3(0.62, 0.58, 0.5);
+uniform float sommet = 0.0; // 1 : la couleur de la pièce teinte le mur (façades des villes)
 """ + COMMUN + VERTEX_MONDE + """
 void fragment(){
 	vec2 q = plan(wp, wn);
@@ -72,7 +73,7 @@ void fragment(){
 	} else {
 		float grain = fbm(wp * 42.0);
 		float large = fbm(wp * 1.1 + 3.0);
-		col = teinte * (0.82 + 0.3 * large) * (0.94 + 0.12 * grain);
+		col = teinte * mix(vec3(1.0), COLOR.rgb, sommet) * (0.82 + 0.3 * large) * (0.94 + 0.12 * grain);
 		h = grain * 0.004 + fbm2(wp * 6.0) * 0.003;
 		rough = 0.96;
 		if (mode == 0) {
@@ -173,12 +174,10 @@ const SOL := """
 shader_type spatial;
 """ + COMMUN + """
 varying vec3 masque;
-varying float ecart; // le jeu : écart à l'axe de la rue la plus proche, donné par le maillage
 void vertex(){
 	wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	wn = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 	masque = COLOR.rgb;
-	ecart = (COLOR.a - 0.5) * 8.0;
 }
 uniform float droite = 0.0; // 1 : la route suit l'axe x en ligne droite (le jeu)
 float axe_route(float x){ return (2.6 * sin((x + 14.0) / 34.0) + 0.9 * sin(x / 13.0 + 1.0)) * (1.0 - droite); }
@@ -207,7 +206,7 @@ void fragment(){
 	float fis = abs(fbm(vec3(wp.xz * 0.55, 5.0)) - 0.5);
 	float fissure = (1.0 - smoothstep(0.0, 0.004, fis)) * smoothstep(0.5, 0.62, fbm(vec3(wp.xz * 0.21, 14.0)));
 	col_route *= 1.0 - fissure * 0.65;
-	float e = mix(wp.z - axe_route(wp.x), ecart, droite);
+	float e = wp.z - axe_route(wp.x);
 	float bande = (1.0 - smoothstep(0.045, 0.06, abs(e))) * step(0.45, fract(wp.x / 6.0)) * smoothstep(0.35, 0.6, fbm(vec3(wp.xz * 1.7, 2.0)));
 	col_route = mix(col_route, vec3(0.36, 0.35, 0.33), bande * 0.55);
 	// Feuilles et terre ramenées sur les bords de la chaussée.
@@ -319,10 +318,153 @@ void fragment(){
 """
 
 ## Réglages de chaque matière : [programme, {paramètres}].
+## Les personnages et les animaux. Le maillage bouge avec ses os : le grain suit la position
+## de repos de chaque sommet (CUSTOM0.xyz) et sa normale de repos (CUSTOM1.xyz), pour ne pas
+## glisser sur le corps. CUSTOM0.w dit la matière (voir Matieres.REGIONS) ; l'alpha de la
+## couleur est l'ombre des plis, calculée dans Blender. "salete" (par personnage) : de 0 propre
+## à 1 couvert de terre et de sang séché.
+const VIVANT := """
+shader_type spatial;
+render_mode cull_disabled;
+instance uniform float salete = 0.25;
+varying vec3 rp;
+varying vec3 rn;
+varying float reg;
+""" + COMMUN + """
+void vertex(){
+	wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	wn = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+	rp = CUSTOM0.xyz;
+	rn = normalize(CUSTOM1.xyz + vec3(0.0, 0.0001, 0.0));
+	reg = CUSTOM0.w;
+}
+// Bruit vu à plat sur la surface de repos : trois projections mêlées selon la normale.
+vec3 poids3(vec3 n){ vec3 w = pow(abs(n), vec3(4.0)); return w / (w.x + w.y + w.z); }
+// Trame d'un tissu : fils croisés (toile), ou en diagonale (sergé du jean).
+float trame(vec2 q, float pas, float serge){
+	vec2 f = q / pas;
+	float a = sin((f.x + serge * f.y) * 6.2832);
+	float b = sin((f.y - serge * f.x * 0.0) * 6.2832);
+	return 0.5 + 0.25 * a + 0.25 * b * (1.0 - serge);
+}
+float tri_trame(vec3 p, vec3 n, float pas, float serge){
+	vec3 w = poids3(n);
+	return trame(p.zy, pas, serge) * w.x + trame(p.xz, pas, serge) * w.y + trame(p.xy, pas, serge) * w.z;
+}
+// Mailles d'un tricot : des V en colonnes.
+float maille(vec3 p, vec3 n){
+	vec3 w = poids3(n);
+	vec2 q = (w.x > w.z ? p.zy : p.xy) / vec2(0.006, 0.0045);
+	float x = fract(q.x) - 0.5;
+	float y = fract(q.y + abs(x) * 1.2);
+	return smoothstep(0.0, 0.35, y) * smoothstep(1.0, 0.6, y) * (0.6 + 0.4 * smoothstep(0.5, 0.2, abs(x)));
+}
+void fragment(){
+	int r = int(reg + 0.5);
+	vec3 col = COLOR.rgb;
+	float ao = mix(1.0, COLOR.a, r == 11 ? 0.35 : (r == 0 || r == 8 ? 0.55 : 0.8));
+	float rough = 0.9;
+	float spec = 0.35;
+	float h = 0.0;
+	// Le détail fin s'efface au loin (sinon il scintille).
+	float loin = clamp(length(fwidth(rp)) * 260.0, 0.0, 1.0);
+	float grand = fbm(rp * 4.0 + 1.7);       // nuances larges (délavé, plis)
+	float moyen = fbm2(rp * 23.0);
+	// Plis : des creux allongés qui suivent le membre (en hauteur).
+	float pli = smoothstep(0.35, 0.75, fbm(vec3(rp.x * 9.0, rp.y * 3.2, rp.z * 9.0) + 4.0));
+	if (r == 0 || r == 8) {
+		// Peau : grain, rougeurs, reflets doux. Morte : marbrures bleuies, veines, cireuse.
+		float pore = vn(rp * 900.0);
+		col *= 0.92 + 0.16 * moyen;
+		col = mix(col, col * vec3(1.08, 0.9, 0.88), smoothstep(0.5, 0.8, grand) * 0.5);
+		h = pore * 0.00025 * (1.0 - loin) + moyen * 0.0006;
+		rough = 0.58 - 0.08 * moyen;
+		spec = 0.45;
+		if (r == 8) {
+			float marbre = smoothstep(0.45, 0.75, fbm(rp * 9.0 + 9.0));
+			col = mix(col, col * vec3(0.72, 0.68, 0.86), marbre * 0.7);
+			float veine = 1.0 - smoothstep(0.0, 0.025, abs(fbm(rp * 14.0 + 3.0) - 0.5));
+			col = mix(col, vec3(0.16, 0.18, 0.24), veine * 0.45 * (1.0 - loin));
+			col *= 0.95 - 0.12 * pli;
+			rough = 0.42;
+		}
+	} else if (r == 1) {
+		// Cheveux : mèches fines qui tombent, reflets.
+		float meche = vn(vec3(rp.x * 420.0, rp.y * 28.0, rp.z * 420.0));
+		col *= 0.78 + 0.4 * meche * (1.0 - loin * 0.6);
+		h = meche * 0.0012;
+		rough = 0.68;
+		spec = 0.3;
+	} else if (r == 9 || r == 10) {
+		// Poil d'animal : couché vers l'arrière (+z) et vers le bas ; plus long au poitrail (10).
+		float poil = fbm2(vec3(rp.x * 160.0, rp.y * 160.0 - rp.z * 60.0, rp.z * 18.0));
+		float touffe = fbm(vec3(rp.x * 30.0, rp.y * 30.0, rp.z * 9.0));
+		col *= (0.86 + 0.24 * poil * (1.0 - loin * 0.7)) * (0.88 + 0.24 * touffe);
+		h = poil * 0.0012 + touffe * 0.0025;
+		rough = 0.8;
+		spec = 0.3;
+	} else if (r == 11) {
+		// Truffe, yeux, griffes : lisse et mouillé.
+		rough = 0.18;
+		spec = 0.6;
+	} else if (r == 5) {
+		// Cuir ou toile des chaussures : craquelé aux plis, éraflé.
+		float crac = vn(rp * 160.0);
+		col *= 0.85 + 0.3 * crac;
+		col = mix(col, col * 1.6 + 0.05, smoothstep(0.7, 0.85, fbm(rp * 30.0)) * 0.35);
+		h = crac * 0.0005;
+		rough = 0.55 + 0.3 * grand;
+	} else {
+		// Tissus. 2 haut (toile épaisse), 3 dessous (chemise fine), 4 bas (jean sergé),
+		// 6 gants, 7 cordons et fermetures, 12 tricot, 13 nylon de parka.
+		float t;
+		if (r == 4) { t = tri_trame(rp, rn, 0.0018, 1.0); }
+		else if (r == 12) { t = maille(rp, rn); }
+		else if (r == 3) { t = tri_trame(rp, rn, 0.0008, 0.0); }
+		else { t = tri_trame(rp, rn, 0.0013, 0.0); }
+		t = mix(t, 0.5, loin);
+		col *= (r == 12 ? 0.92 : 0.88) + (r == 12 ? 0.14 : 0.22) * t;
+		// Délavé par endroits, plus clair aux arêtes usées (genoux, coudes, poches).
+		col = mix(col, col * 1.25 + 0.03, smoothstep(0.55, 0.85, grand) * (r == 4 ? 0.7 : 0.35));
+		col *= 1.0 - pli * 0.18;
+		h = t * (r == 12 ? 0.0007 : 0.0004) + pli * 0.004 + moyen * 0.001;
+		rough = (r == 13) ? 0.55 : 0.92;
+		spec = (r == 13) ? 0.45 : 0.25;
+	}
+	// Terre qui monte des pieds, poussière, sang séché çà et là (selon "salete").
+	float pied = smoothstep(0.55, 0.0, rp.y + (moyen - 0.5) * 0.3);
+	float taches = smoothstep(0.6, 0.8, fbm(rp * 6.0 + 13.0));
+	bool peau = r == 0 || r == 8 || r == 11;
+	float terre = clamp(salete * (0.25 + pied * 1.2 + taches * 0.6), 0.0, 1.0) * (peau ? 0.3 : 1.0);
+	col = mix(col, vec3(0.2, 0.17, 0.12) * (0.8 + 0.4 * moyen), terre * 0.75);
+	float sang = smoothstep(0.66, 0.74, fbm(rp * 3.5 + 31.0)) * smoothstep(0.35, 0.8, salete);
+	col = mix(col, vec3(0.16, 0.035, 0.03), sang * (peau ? 0.5 : 0.8));
+	rough = mix(rough, 0.95, terre * 0.6);
+	// La pluie mouille les vêtements : plus sombres, un peu luisants.
+	float mouille = humidite * (peau ? 0.15 : 0.8);
+	col *= 1.0 - 0.3 * mouille;
+	rough = mix(rough, 0.45, mouille * 0.5);
+	ALBEDO = col * ao;
+	AO = ao;
+	AO_LIGHT_AFFECT = 0.4;
+	ROUGHNESS = clamp(rough, 0.05, 1.0);
+	SPECULAR = spec;
+	NORMAL = bosse(NORMAL, VERTEX, h);
+}
+"""
+
+## Matières du maillage vivant (CUSTOM0.w), d'après le nom de la région dans Blender.
+const REGIONS := {"peau": 0, "cheveux": 1, "haut": 2, "dessous": 3, "bas": 4, "chaussure": 5, "gants": 6,
+	"detail": 7, "peau_morte": 8, "poil": 9, "poil_long": 10, "lisse": 11, "tricot": 12, "nylon": 13}
+
 const TABLE := {
 	"crepi": [MUR, {"mode": 0, "teinte": Color(0.56, 0.52, 0.44)}],
 	"pierre": [MUR, {"mode": 1}],
 	"platre": [MUR, {"mode": 2, "teinte": Color(0.5, 0.47, 0.4)}],
+	"mur_ville": [MUR, {"mode": 0, "teinte": Color(1, 1, 1), "sommet": 1.0}],
+	"platre_ville": [MUR, {"mode": 2, "teinte": Color(1, 1, 1), "sommet": 1.0}],
+	"sol_ville": [SIMPLE, {"teinte": Color(1, 1, 1), "rugosite": 0.92, "salissure": 0.22, "grain": 1.0}],
+	"feuillage": [SIMPLE, {"teinte": Color(1, 1, 1), "rugosite": 1.0, "salissure": 0.08, "grain": 1.0}],
 	"tuiles": [TOIT, {}],
 	"sol": [SOL, {}],
 	"sol_jeu": [SOL, {"droite": 1.0}],
@@ -343,7 +485,6 @@ const TABLE := {
 	"tissu": [SIMPLE, {"teinte": Color(1, 1, 1), "rugosite": 0.95, "salissure": 0.35, "grain": 0.6}],
 	"beton": [SIMPLE, {"teinte": Color(0.4, 0.39, 0.37), "rugosite": 0.9, "salissure": 0.6, "grain": 1.0}],
 	"fil": [SIMPLE, {"teinte": Color(0.02, 0.02, 0.02), "rugosite": 0.7, "salissure": 0.0}],
-	"croix_verte": [SIMPLE, {"teinte": Color(0.1, 0.9, 0.3), "rugosite": 0.6, "salissure": 0.0, "emission": 3.0}],
 	"flamme": [SIMPLE, {"teinte": Color(1.0, 0.62, 0.22), "rugosite": 1.0, "salissure": 0.0, "emission": 6.0}],
 	"sapin": [SIMPLE, {"teinte": Color(0.045, 0.07, 0.05), "rugosite": 0.9, "salissure": 0.0}],
 	"verre_sale": [SIMPLE, {"teinte": Color(0.3, 0.32, 0.33), "rugosite": 0.12, "salissure": 0.45}],
@@ -351,6 +492,7 @@ const TABLE := {
 	"ecorce_claire": [ECORCE, {"teinte": Color(0.24, 0.22, 0.19)}],
 	"herbe": [HERBE, {}],
 	"feuille": [FEUILLE, {}],
+	"vivant": [VIVANT, {}],
 }
 
 static var _cache: Dictionary = {}
@@ -368,6 +510,15 @@ static func get_mat(nom: String) -> Material:
 		m.roughness = 0.06
 		m.metallic = 0.0
 		m.metallic_specular = 0.9
+		m.cull_mode = BaseMaterial3D.CULL_DISABLED
+		mat = m
+	elif nom == "verre_auto":
+		# Les vitres d'une voiture : teintées, mais on voit qui est assis dedans.
+		var m := StandardMaterial3D.new()
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		m.albedo_color = Color(0.05, 0.07, 0.07, 0.42)
+		m.roughness = 0.08
+		m.metallic_specular = 0.8
 		m.cull_mode = BaseMaterial3D.CULL_DISABLED
 		mat = m
 	else:

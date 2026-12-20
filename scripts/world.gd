@@ -1,338 +1,154 @@
 extends Node3D
-## Le monde : le quartier (identique chez tous les joueurs), les objets posés,
-## les joueurs et les zombies.
+## Le monde : la vallée (identique chez tous les joueurs), les portes, les objets posés,
+## les joueurs et les personnages (zombies, habitants, animaux).
 
 const Player := preload("res://scripts/player.gd")
-const Zombie := preload("res://scripts/zombie.gd")
+const Actor := preload("res://scripts/actor.gd")
+const Bete := preload("res://scripts/bete.gd")
+const Faune := preload("res://scripts/sim/faune.gd")
 const Hud := preload("res://scripts/hud.gd")
 const Items := preload("res://scripts/items.gd")
 const Layout := preload("res://scripts/layout.gd")
 const Decor := preload("res://scripts/decor.gd")
+const DecorVille := preload("res://scripts/decor_ville.gd")
+const Towns := preload("res://scripts/towns.gd")
+const NavGrid := preload("res://scripts/sim/navgrid.gd")
+const Clock := preload("res://scripts/sim/clock.gd")
+const Geo := preload("res://scripts/vitrine/geo.gd")
+const Forest := preload("res://scripts/sim/forest.gd")
+const ForestView := preload("res://scripts/forest_view.gd")
+const Windows := preload("res://scripts/sim/windows.gd")
+const Containers := preload("res://scripts/sim/containers.gd")
+const AutonomieView := preload("res://scripts/autonomie_view.gd")
+const DecorObjets := preload("res://scripts/decor_objets.gd")
+const DecorMeubles := preload("res://scripts/decor_meubles.gd")
+const Eclairage := preload("res://scripts/eclairage.gd")
+const Lights := preload("res://scripts/sim/lights.gd")
+const Physique := preload("res://scripts/sim/physique.gd")
+const MaisonJeu := preload("res://scripts/decor_maison.gd")
+const Provisions := preload("res://scripts/sim/provisions.gd")
+const Vehicles := preload("res://scripts/sim/vehicles.gd")
+
+const EMBODY_RANGE := 70.0    # hôte : un personnage prend corps à cette distance d'un joueur
+const DISEMBODY_RANGE := 85.0 # … et le perd au-delà
+const MAX_BODIES := 70
+const BETE_RANGE := 70.0       # une bête sauvage ne se dessine que près d'un joueur
+const MAX_BETES := 32          # … et pas plus de tant à la fois (elles ne comptent pas parmi les corps)
+const ITEM_SIGHT := 300.0     # un objet posé se voit jusqu'à 300 fois sa plus grande dimension (60 m au moins)
+const LAYER_DECOR := 1
+const LAYER_OBJECTS := 2      # visé par le regard, pas par les pieds
+const LAYER_ANIMALS := 16
+const LAYER_GLASS := 32       # vitres et planches des fenêtres : arrêtent les corps et les coups, pas le regard
 
 var hud: CanvasLayer
+var decor: Node3D             # l'habillage (absent sans écran)
+var eclairage: Node3D         # lampadaires et fenêtres éclairées
 
-var _decor: Node3D
+var _solid: Node3D
 var _players: Dictionary = {}     # id réseau -> noeud joueur
-var _zombies: Dictionary = {}     # id de zombie -> noeud zombie
+var _actors: Dictionary = {}      # id de personnage -> noeud
 var _item_nodes: Dictionary = {}  # id d'objet -> noeud
-var _ouvrants: Node3D             # battants et planches : hors des trajets des zombies
-var _feux: Dictionary = {}        # id de feu -> la zone qu'on vise
-var _meubles: Dictionary = {}     # id de meuble à fouiller -> la zone qu'on vise
-var _ouvertures: Dictionary = {}  # id d'ouverture -> {spec, plein, vise, repere, centre}
-
-# Le monde est trop grand pour tout garder en mémoire : les bâtiments ne sont montés qu'autour
-# des joueurs, dalle par dalle. L'hôte garde en plus le village, où vivent les zombies.
-const PORTEE_CHARGE := 130.0      # on monte les dalles à moins de cette distance d'un joueur
-const PORTEE_GARDE := 190.0       # on les démonte au-delà de celle-ci
-const PORTEE_HOTE := 60.0         # l'hôte voit plus large : les zombies éveillés ont besoin de murs
-var _trajets: Dictionary = {}     # dalle -> la région où les zombies trouvent leur chemin (null : en calcul)
-var _calculs: Dictionary = {}     # dalle -> [numéro de tâche, la carte en cours de calcul]
-var trajets_prets := 0            # nombre de dalles dont les trajets sont calculés
-var _trajets_voulus: Array = []   # [distance, dalle] : celles qui attendent leur calcul, les plus proches d'abord
-var _batis: Dictionary = {}       # numéro de bâtiment -> [ses murs et meubles, ses ouvrants]
-var _dalles: Dictionary = {}      # dalle chargée -> vrai
-var _a_monter: Array[int] = []    # bâtiments qui attendent leur tour
-var _chrono_dalles := 0.0
-var _murs_ici: Node3D             # où va ce qu'on est en train de monter
-var _ouvrants_ici: Node3D
+var _door_nodes: Dictionary = {}  # id de porte -> {pivot, leaf, shape, planks}
+var _window_nodes: Dictionary = {} # id de fenêtre -> {body, vue (ce qui se voit, fait à la demande), etat}
+var _furniture_nodes: Dictionary = {} # numéro de meuble -> son volume, pour ceux qui se poussent (sim/physique.gd)
+var _car_nodes: Dictionary = {}   # numéro de voiture -> son volume, pour celles qui se conduisent (sim/vehicles.gd)
+var _car_parked: Dictionary = {}  # hôte : numéro de voiture -> faux tant qu'elle roule (la grille de chemins l'oublie)
+var _ruin_nodes: Dictionary = {}
+var _grids: Array = []            # hôte : [{rect, grid}] par zone
+var _sounds: Node
+var _sync := 0.0
+var _light := ""
+var _rain: GPUParticles3D
 
 
 func _ready() -> void:
 	Net.world = self
+	_solid = Node3D.new()
+	_solid.name = "Solide"
+	add_child(_solid)
+	if ResourceLoader.exists("res://scripts/sounds.gd"):
+		_sounds = (load("res://scripts/sounds.gd") as Script).new()
+		add_child(_sounds)
 	_build_environment()
-	_decor = Node3D.new()
-	_decor.name = "Decor"
-	add_child(_decor)
-	_ouvrants = Node3D.new()
-	_ouvrants.name = "Ouvrants"
-	add_child(_ouvrants)
-	NavigationServer3D.map_set_edge_connection_margin(get_world_3d().navigation_map, 0.6)
-	_build_block()
+	_build_collisions()
+	_build_doors()
+	_build_windows()
+	if Net.server != null:
+		_build_grids()
 
 	hud = Hud.new()
 	add_child(hud)
 
 	for id in Net.world_items:
 		_spawn_item(id)
-	for id in Net.zombies:
-		_spawn_zombie(id)
-
 	Net.item_added.connect(_spawn_item)
 	Net.item_removed.connect(_remove_item)
-	Net.opening_changed.connect(_refresh_opening)
-	Net.container_changed.connect(_refresh_container)
-	Net.fire_changed.connect(_refresh_fire)
-	for fire_id: int in Net.fires:
-		_refresh_fire(fire_id)
 	Net.players_changed.connect(_sync_players)
-	Net.player_attacked.connect(_on_player_attacked)
-	Net.zombie_event.connect(_on_zombie_event)
-	Net.zombie_added.connect(_spawn_zombie)
-	Net.zombie_removed.connect(_remove_zombie)
+	Net.player_event.connect(_on_player_event)
+	Net.actor_event.connect(_on_actor_event)
+	Net.world_event.connect(_on_world_event)
+	Net.door_changed.connect(_refresh_door)
+	Net.window_changed.connect(_refresh_window)
+	Net.furniture_changed.connect(_refresh_furniture)
+	Net.car_changed.connect(_refresh_car)
+	Net.item_moved.connect(_move_item)
+	Net.ruins_changed.connect(_refresh_ruins)
+	Net.clock_changed.connect(_on_clock)
 	_sync_players()
+	_sync_actors()
+	_refresh_ruins()
+	_on_clock()
 
 
 func _exit_tree() -> void:
-	for dalle: Vector2i in _calculs:
-		WorkerThreadPool.wait_for_task_completion(_calculs[dalle][0])
-	_calculs.clear()
 	if Net.world == self:
 		Net.world = null
-	for ev: String in Sons.BOUCLES:
-		Sons.boucle(ev, 0.0)
 
 
 func _process(delta: float) -> void:
 	for id in _players:
 		if id != Net.my_id() and Net.states.has(id):
 			_players[id].apply_state(Net.states[id], delta)
-	_chrono_dalles -= delta
-	if _chrono_dalles <= 0.0:
-		_chrono_dalles = 0.4
-		_suivre_dalles()
-	# Les trajets : on relève les calculs finis, et on lance les suivants, les plus proches d'abord.
-	if not _calculs.is_empty() or not _trajets_voulus.is_empty():
-		_relever_trajets()
-		while not _trajets_voulus.is_empty() and _calculs.size() < maxi(1, OS.get_processor_count() - 2):
-			var dalle: Vector2i = (_trajets_voulus.pop_front() as Array)[1]
-			if not _trajets.has(dalle):
-				_calculer_trajets(dalle, false)
-	# Les bâtiments en attente : quelques-uns par image, pour ne pas faire sauter l'affichage.
-	var debut := Time.get_ticks_usec()
-	while not _a_monter.is_empty() and Time.get_ticks_usec() - debut < 1500:
-		_monter(_a_monter.pop_front())
-
-
-# --- Les dalles ---
-
-## Là où il faut que le monde existe : autour de chaque joueur pour l'hôte (c'est lui qui juge
-## les coups et les fouilles), autour de soi pour les autres.
-func _foyers() -> Array[Vector3]:
-	var out: Array[Vector3] = []
-	var moi := Net.my_id()
-	if _players.has(moi):
-		out.append((_players[moi] as Node3D).global_position)
-	else:
-		out.append(Layout.player_spawn(moi))
-	if Net.server != null:
-		for id: int in Net.states:
-			if id != moi and Net.states[id].has("pos"):
-				out.append(Net.states[id]["pos"])
-	return out
-
-
-## L'hôte calcule les trajets des zombies ; un robot de test, ceux de son personnage.
-func _calcule_trajets() -> bool:
-	return Net.server != null or Net.robot
-
-
-## Monte les dalles qui entrent à portée d'un joueur, démonte celles qui en sortent.
-## "tout_de_suite" : sans attendre (au lancement, ou quand un joueur est déjà sur place).
-func _suivre_dalles(tout_de_suite := false) -> void:
-	var foyers := _foyers()
-	var plus := PORTEE_HOTE if Net.server != null else 0.0
-	var voulus: Array = []
-	for dalle: Vector2i in Layout.dalles():
-		var d := 1e9
-		for f in foyers:
-			d = minf(d, Layout.distance_dalle(dalle, f))
-		if _calcule_trajets():
-			if _trajets.has(dalle):
-				if d > PORTEE_GARDE + plus:
-					_oublier_trajets(dalle)
-			elif d < PORTEE_CHARGE + plus:
-				if tout_de_suite and d < 45.0:
-					_calculer_trajets(dalle, true)
-				else:
-					voulus.append([d, dalle])
-		if Layout.batiments_dalle(dalle).is_empty():
-			continue
-		if _dalles.has(dalle):
-			if d > PORTEE_GARDE + plus:
-				_dalles.erase(dalle)
-				for index: int in Layout.batiments_dalle(dalle):
-					_demonter(index)
-		elif d < PORTEE_CHARGE + plus:
-			_dalles[dalle] = true
-			for index: int in Layout.batiments_dalle(dalle):
-				if tout_de_suite or d < 45.0:
-					_monter(index)
-				elif not _a_monter.has(index):
-					_a_monter.append(index)
-	voulus.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
-	_trajets_voulus = voulus
-
-
-# --- Les trajets des zombies, dalle par dalle ---
-
-static var _fixes: Array = []
-
-
-## Les volumes fixes hors des bâtiments : épaves, poteaux, troncs, mobilier de la place.
-static func volumes_fixes() -> Array:
-	if _fixes.is_empty():
-		for epave: Array in Layout.EPAVES:
-			_fixes.append([Vector3(4.2, 1.4, 1.8), Transform3D(Basis.IDENTITY, (epave[0] as Vector3) + Vector3(0, 0.7, 0))])
-		for solide: Array in Decor.solides():
-			_fixes.append([solide[0], Transform3D(Basis.IDENTITY, solide[1])])
-	return _fixes
-
-
-## (fil de travail) Calcule où l'on peut marcher dans une dalle. Le calcul déborde d'un mètre
-## sur les voisines puis rogne ce mètre : ainsi deux dalles voisines se rejoignent bord à bord.
-static func _tache_trajets(dalle: Vector2i, nav: NavigationMesh) -> void:
-	var r := Layout.rect_dalle(dalle)
-	var source := NavigationMeshSourceGeometryData3D.new()
-	var large := r.grow(3.0)
-	source.add_faces(PackedVector3Array([
-		Vector3(large.position.x, 0, large.position.y), Vector3(large.end.x, 0, large.position.y), Vector3(large.end.x, 0, large.end.y),
-		Vector3(large.position.x, 0, large.position.y), Vector3(large.end.x, 0, large.end.y), Vector3(large.position.x, 0, large.end.y)]), Transform3D.IDENTITY)
-	var boites: Array = []
-	for dx in [-1, 0, 1]:
-		for dz in [-1, 0, 1]:
-			for index: int in Layout.batiments_dalle(dalle + Vector2i(dx, dz)):
-				boites.append_array(volumes(index))
-	boites.append_array(volumes_fixes())
-	for boite: Array in boites:
-		var t: Vector3 = boite[0]
-		var xf: Transform3D = boite[1]
-		if not large.grow(t.length()).has_point(Vector2(xf.origin.x, xf.origin.z)):
-			continue
-		var c: Array[Vector3] = []
-		for i in 8:
-			c.append(Vector3(t.x * (0.5 if i & 1 else -0.5), t.y * (0.5 if i & 2 else -0.5), t.z * (0.5 if i & 4 else -0.5)))
-		var faces := PackedVector3Array()
-		for q: Array in [[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]]:
-			for k: int in [0, 1, 2, 0, 2, 3]:
-				faces.append(c[q[k]])
-		source.add_faces(faces, xf)
-	NavigationServer3D.bake_from_source_geometry_data(nav, source)
-
-
-func _calculer_trajets(dalle: Vector2i, attendre: bool) -> void:
-	var nav := NavigationMesh.new()
-	nav.cell_size = 0.1
-	nav.agent_radius = 0.3
-	nav.agent_height = 1.75
-	nav.border_size = 1.2
-	var r := Layout.rect_dalle(dalle)
-	# Sous le niveau des toits, pour qu'ils ne comptent pas comme un sol.
-	nav.filter_baking_aabb = AABB(Vector3(r.position.x - 1.2, -1, r.position.y - 1.2), Vector3(r.size.x + 2.4, 3.4, r.size.y + 2.4))
-	_trajets[dalle] = null
-	_calculs[dalle] = [WorkerThreadPool.add_task(_tache_trajets.bind(dalle, nav)), nav]
-	if attendre:
-		_relever_trajets(dalle)
-
-
-## Met en service les dalles dont le calcul est fini ("attendue" : sans attendre son tour).
-func _relever_trajets(attendue := Vector2i(9999, 9999)) -> void:
-	for dalle: Vector2i in _calculs.keys():
-		var calcul: Array = _calculs[dalle]
-		if dalle != attendue and not WorkerThreadPool.is_task_completed(calcul[0]):
-			continue
-		WorkerThreadPool.wait_for_task_completion(calcul[0])
-		_calculs.erase(dalle)
-		if not _trajets.has(dalle):
-			continue   # on s'est éloigné entre-temps
-		var region := NavigationRegion3D.new()
-		region.name = "Trajets_%d_%d" % [dalle.x, dalle.y]
-		region.navigation_mesh = calcul[1]
-		add_child(region)
-		_trajets[dalle] = region
-		trajets_prets += 1
-
-
-func _oublier_trajets(dalle: Vector2i) -> void:
-	if _trajets[dalle] != null:
-		(_trajets[dalle] as Node).queue_free()
-		trajets_prets -= 1
-	_trajets.erase(dalle)
-
-
-## Vrai si les zombies savent déjà trouver leur chemin dans la dalle de ce point.
-func trajets_ici(p: Vector3) -> bool:
-	return _trajets.get(Layout.dalle_de(p.x, p.z)) != null
-
-
-func _monter(index: int) -> void:
-	if _batis.has(index) or not _dalles.has(Layout.dalle_de(Layout.batiments()[index]["c"].x, Layout.batiments()[index]["c"].z)):
-		return
-	_murs_ici = Node3D.new()
-	_murs_ici.name = "Bati%d" % index
-	_decor.add_child(_murs_ici)
-	_ouvrants_ici = Node3D.new()
-	_ouvrants_ici.name = "Bati%d" % index
-	_ouvrants.add_child(_ouvrants_ici)
-	_batis[index] = [_murs_ici, _ouvrants_ici]
-	_build_house(index)
-
-
-func _demonter(index: int) -> void:
-	_a_monter.erase(index)
-	if not _batis.has(index):
-		return
-	for noeud: Node in _batis[index]:
-		noeud.queue_free()
-	_batis.erase(index)
-	for o: Dictionary in Layout.ouvertures(index):
-		_ouvertures.erase(int(o["id"]))
-	for m: Dictionary in Layout.meubles(index):
-		_meubles.erase(int(m["id"]))
-
-
-## Vrai si ce bâtiment est monté (ses murs arrêtent les pas et les regards).
-func bati(index: int) -> bool:
-	return _batis.has(index)
+	# Chez ceux qui ont rejoint : les voitures suivent ce que l'hôte en dit.
+	if Net.server == null:
+		for key: int in Net.autos:
+			var body: Node3D = _car_nodes.get(key)
+			if body != null:
+				var car: Dictionary = Net.autos[key]
+				body.position = body.position.lerp(car["pos"], minf(1.0, 14.0 * delta))
+				body.rotation.y = lerp_angle(body.rotation.y, float(car["yaw"]), minf(1.0, 14.0 * delta))
+	_sync -= delta
+	if _sync <= 0.0:
+		_sync = 0.25
+		_sync_actors()
+		_update_light()
+		_dress_windows()
 
 
 # --- Outils pour la logique de l'hôte ---
 
-func zombie_nodes() -> Array:
-	return _zombies.values()
+## Les corps présents d'un certain genre ("zombie", "civil"…).
+func actor_nodes(kind: String) -> Array:
+	var out := []
+	for id in _actors:
+		if _actors[id].kind == kind:
+			out.append(_actors[id])
+	return out
 
 
-## Là où ce zombie se rend, s'il a une idée en tête (sinon null).
-func zombie_goal(id: int) -> Variant:
-	return (_zombies[id] as Node).but() if _zombies.has(id) else null
+func actor_node(id: int) -> Node:
+	return _actors.get(id)
 
 
-## Vrai si rien du décor ne se trouve entre les deux points.
-func line_clear(from: Vector3, to: Vector3) -> bool:
-	var query := PhysicsRayQueryParameters3D.create(from, to, 1)
+func player_node(id: int) -> Node:
+	return _players.get(id)
+
+
+## Vrai si rien du décor ne se trouve entre les deux points. Le regard traverse les vitres ;
+## avec "vitres", elles comptent aussi (un coup ne passe pas une fenêtre fermée).
+func line_clear(from: Vector3, to: Vector3, vitres := false) -> bool:
+	var query := PhysicsRayQueryParameters3D.create(from, to, LAYER_DECOR | (LAYER_GLASS if vitres else 0))
 	return get_world_3d().direct_space_state.intersect_ray(query).is_empty()
-
-
-## Vrai si on peut tendre le bras jusque-là : rien du décor entre les deux, ou alors seulement
-## ce qu'on vise (le meuble lui-même, la table sous l'objet), à "marge" près.
-func reachable(from: Vector3, to: Vector3, marge: float) -> bool:
-	var query := PhysicsRayQueryParameters3D.create(from, to, 1)
-	var hit := get_world_3d().direct_space_state.intersect_ray(query)
-	if hit.is_empty():
-		return true
-	var p: Vector3 = hit["position"]
-	if Vector2(p.x - to.x, p.z - to.z).length() <= marge:
-		return true
-	# Ce qui gêne est peut-être simplement ce sur quoi la chose est posée (une table, une étagère).
-	var dessous := PhysicsRayQueryParameters3D.create(to + Vector3(0, 0.05, 0), to - Vector3(0, 2.5, 0), 1)
-	var support := get_world_3d().direct_space_state.intersect_ray(dessous)
-	return not support.is_empty() and support["collider"] == hit["collider"]
-
-
-## Le premier obstacle du décor entre deux points (sa position), ou null si la voie est libre.
-func first_hit(from: Vector3, to: Vector3) -> Variant:
-	var hit := get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(from, to, 1))
-	return null if hit.is_empty() else hit["position"]
-
-
-## Vrai si ce lit existe et que le joueur est assez près pour s'y coucher.
-func bed_near(lit_id: int, pos: Vector3) -> bool:
-	if lit_id < 0:
-		return false
-	for m: Dictionary in Layout.meubles(lit_id / 20):
-		if int(m["id"]) == lit_id and m["genre"] == "lit":
-			var o: Vector3 = (m["monde"] as Transform3D).origin
-			return Vector2(pos.x - o.x, pos.z - o.z).length() <= 3.5
-	return false
 
 
 ## Où poser un objet près d'un joueur : devant un mur plutôt que derrière,
@@ -341,16 +157,41 @@ func place_on_ground(feet: Vector3, offset: Vector3, half_height: float) -> Vect
 	var space := get_world_3d().direct_space_state
 	var chest := feet + Vector3(0, 1.0, 0)
 	var spot := chest + offset
-	var wall := space.intersect_ray(PhysicsRayQueryParameters3D.create(chest, spot, 1))
+	var wall := space.intersect_ray(PhysicsRayQueryParameters3D.create(chest, spot, LAYER_DECOR))
 	if not wall.is_empty():
 		var wall_point: Vector3 = wall["position"]
 		spot = wall_point - offset.normalized() * 0.25
-	var below := space.intersect_ray(PhysicsRayQueryParameters3D.create(spot, spot + Vector3(0, -3.0, 0), 1))
+	var below := space.intersect_ray(PhysicsRayQueryParameters3D.create(spot, spot + Vector3(0, -3.0, 0), LAYER_DECOR))
 	var ground := feet.y
 	if not below.is_empty():
 		var ground_point: Vector3 = below["position"]
 		ground = ground_point.y
 	return Vector3(spot.x, ground + half_height, spot.z)
+
+
+## Trajet au sol entre deux points : par la grille de la zone s'ils sont dans la même,
+## en ligne droite sinon (en rase campagne, rien ne gêne). "par_fenetres" : le trajet peut
+## enjamber une fenêtre ouverte ou brisée (les morts ; les habitants passent par les portes).
+func find_path(from: Vector3, to: Vector3, par_fenetres := false) -> PackedVector3Array:
+	for z: Dictionary in _grids:
+		var rect: Rect2 = z["rect"]
+		if rect.has_point(Vector2(from.x, from.z)):
+			if rect.has_point(Vector2(to.x, to.z)):
+				var path: PackedVector3Array = z["grid"].path(from, to, par_fenetres)
+				if not path.is_empty():
+					return path
+			break
+	return PackedVector3Array([Vector3(to.x, 0.0, to.z)])
+
+
+func sound(sound_name: String, pos: Variant = null, volume_db := 0.0) -> void:
+	if _sounds != null:
+		_sounds.play(sound_name, pos, volume_db)
+
+
+func sound_loop(sound_name: String, on: bool, volume_db := 0.0) -> void:
+	if _sounds != null:
+		_sounds.loop(sound_name, on, volume_db)
 
 
 # --- Joueurs ---
@@ -362,52 +203,163 @@ func _sync_players() -> void:
 			p.peer_id = id
 			p.is_local = id == Net.my_id()
 			p.hud = hud
-			p.tenue = Net.players[id].get("tenue", {})
 			p.name = "Joueur%d" % id
-			p.position = Layout.player_spawn(id)
+			p.position = Net.states[id]["pos"] if Net.states.has(id) else Layout.player_spawn(Net.spawn_rank(id))
 			add_child(p)
 			_players[id] = p
 		var info: Dictionary = Net.players[id]
 		_players[id].set_display_name(info["name"])
 		_players[id].set_weapon(info["weapon"])
+		_players[id].set_look(info.get("vu", {}))
 		_players[id].set_dead(info["dead"])
-		_players[id].set_torch(info.get("torch", false))
-		_players[id].set_asleep(info.get("asleep", false))
 	for id in _players.keys():
 		if not Net.players.has(id):
 			_players[id].queue_free()
 			_players.erase(id)
+	_sync_open()
 
 
-func _on_player_attacked(peer: int) -> void:
-	# Le joueur local a déjà joué son geste au moment du clic.
-	if peer != Net.my_id() and _players.has(peer):
-		_players[peer].play_attack()
+# --- Meubles ouverts ---
+
+var _open_nodes: Dictionary = {}   # numéro de meuble -> ce qui le montre ouvert (porte, tiroir, coffre)
+
+## Un meuble qu'un joueur fouille se voit ouvert chez tous : une porte battante, un tiroir tiré,
+## le coffre d'une voiture levé. Il se referme quand plus personne n'y a les mains.
+func _sync_open() -> void:
+	var voulus := {}
+	for id in Net.players:
+		var key := int((Net.players[id].get("vu", {}) as Dictionary).get("fouille", -1))
+		if key >= 0 and not voulus.has(key):
+			voulus[key] = Net.states[id]["pos"] if Net.states.has(id) else Vector3.INF
+	for key: int in _open_nodes.keys():
+		if not voulus.has(key):
+			(_open_nodes[key] as Node3D).queue_free()
+			_open_nodes.erase(key)
+	for key: int in voulus:
+		if _open_nodes.has(key):
+			continue
+		var m: Dictionary = Layout.store_at(key)
+		if m.is_empty():
+			continue
+		var f: Dictionary = m["f"]
+		if Net.meubles.has(key):
+			f = Net.furniture_now(key)["f"]    # poussé : il s'ouvre là où il est
+		elif Net.autos.has(key):
+			f = Net.car_now(key)    # elle a roulé : son coffre est là où elle est
+		var qui: Vector3 = voulus[key]
+		var vue := Containers.open_view(m["genre"], f["size"], f["pos"], qui if qui != Vector3.INF else (f["pos"] as Vector3) + Vector3(0, 0, 1))
+		var node := Node3D.new()
+		node.name = "Ouvert%d" % key
+		add_child(node)
+		for piece: Dictionary in vue:
+			var box := BoxMesh.new()
+			box.size = piece["size"]
+			box.material = _flat_mat(piece["couleur"], 0.0)
+			var mi := MeshInstance3D.new()
+			mi.mesh = box
+			mi.transform = piece["xf"]
+			node.add_child(mi)
+		_open_nodes[key] = node
 
 
-# --- Zombies ---
+## Vrai si ce meuble est montré ouvert (pour les tests).
+func is_shown_open(key: int) -> bool:
+	return _open_nodes.has(key)
 
-func _spawn_zombie(id: int) -> void:
-	if _zombies.has(id):
+
+func _on_player_event(peer: int, what: String) -> void:
+	if not _players.has(peer):
 		return
-	var z: CharacterBody3D = Zombie.new()
-	z.zombie_id = id
-	z.name = "Zombie%d" % id
-	z.position = Net.zombies[id]["pos"]
-	z.rotation.y = Net.zombies[id]["yaw"]
-	add_child(z)
-	_zombies[id] = z
+	var p: Node3D = _players[peer]
+	match what:
+		"attaque":
+			# Le joueur local a déjà joué son geste au moment du clic.
+			if peer != Net.my_id():
+				p.play_attack()
+			sound("frappe_air", p.global_position)
+		"lance":
+			if peer != Net.my_id():
+				p.play_attack()
+			sound("frappe_air", p.global_position)
+		"toux":
+			sound("toux", p.global_position)
+		"vomit":
+			sound("vomit", p.global_position)
 
 
-func _remove_zombie(id: int) -> void:
-	if _zombies.has(id):
-		(_zombies[id] as Node).queue_free()
-		_zombies.erase(id)
+# --- Personnages ---
+
+## Donne un corps aux personnages proches, le retire à ceux qui s'éloignent ou disparaissent.
+func _sync_actors() -> void:
+	var host := Net.server != null
+	var betes := 0
+	for id in _actors.keys():
+		var node: Node3D = _actors[id]
+		var gone: bool = not Net.actors.has(id) or Net.actors[id]["kind"] != node.kind
+		var sauvage := Faune.is_wild(node.kind)
+		if not gone and (host or sauvage) and not _near_player(Net.actors[id]["pos"], BETE_RANGE + 10.0 if sauvage else DISEMBODY_RANGE):
+			gone = true
+		if gone:
+			node.queue_free()
+			_actors.erase(id)
+		elif sauvage:
+			betes += 1
+	# Les bêtes : un simple habillage qui suit leur fiche, chez l'hôte comme chez les autres.
+	for id in Net.actors:
+		if betes >= MAX_BETES:
+			break
+		var a: Dictionary = Net.actors[id]
+		if _actors.has(id) or not Faune.is_wild(a["kind"]) or a["mode"] == "dead" or not _near_player(a["pos"], BETE_RANGE):
+			continue
+		var bete: Node3D = Bete.new()
+		bete.actor_id = id
+		bete.name = "Bete%d" % id
+		add_child(bete)
+		_actors[id] = bete
+		betes += 1
+	if _actors.size() - betes >= MAX_BODIES:
+		return
+	for id in Net.actors:
+		if _actors.has(id):
+			continue
+		var a: Dictionary = Net.actors[id]
+		if Faune.is_wild(a["kind"]):
+			continue
+		if host and not _near_player(a["pos"], EMBODY_RANGE):
+			continue
+		var node: CharacterBody3D = Actor.new()
+		node.actor_id = id
+		node.name = "Perso%d" % id
+		var pos: Vector3 = a["pos"]
+		if host:
+			pos = _free_spot(pos)
+		node.position = Vector3(pos.x, 0.05, pos.z)
+		node.rotation.y = a["yaw"]
+		add_child(node)
+		_actors[id] = node
+		if _actors.size() - betes >= MAX_BODIES:
+			break
 
 
-func _on_zombie_event(zombie_id: int, kind: String) -> void:
-	if _zombies.has(zombie_id):
-		_zombies[zombie_id].play_event(kind)
+func _near_player(pos: Vector3, rayon: float) -> bool:
+	for id in Net.states:
+		var p: Vector3 = Net.states[id]["pos"]
+		if absf(p.x - pos.x) < rayon and absf(p.z - pos.z) < rayon:
+			return true
+	return false
+
+
+## Un personnage sans corps a pu traverser un mur : on le remet là où l'on peut se tenir.
+func _free_spot(pos: Vector3) -> Vector3:
+	for z: Dictionary in _grids:
+		if (z["rect"] as Rect2).has_point(Vector2(pos.x, pos.z)):
+			return z["grid"].nearest_free(pos)
+	return Forest.free_spot(pos)
+
+
+func _on_actor_event(actor_id: int, what: String) -> void:
+	if _actors.has(actor_id):
+		_actors[actor_id].play_event(what)
 
 
 # --- Objets posés dans le monde ---
@@ -418,17 +370,33 @@ func _spawn_item(id: int) -> void:
 	var def: Dictionary = Net.world_items[id]
 	var info: Dictionary = Items.TYPES[def["type"]]
 	var body := StaticBody3D.new()
-	body.collision_layer = 2  # couche "objets" : visée par le regard, pas par les pieds
+	# Un poêle, une pompe : scellés, on ne les traverse pas. Le reste se vise sans arrêter les pieds.
+	body.collision_layer = LAYER_OBJECTS | (LAYER_DECOR if Provisions.SCELLES.has(def["type"]) else 0)
 	body.collision_mask = 0
 	body.position = def["pos"]
 	body.set_meta("item_id", id)
-	var visual := Items.make_mesh(def["type"])
+	# Parcelle, groupe, pompe, poêle : dessinés d'après leur état ; le reste d'après son genre.
+	var visual: MeshInstance3D = AutonomieView.build(def) if AutonomieView.has(def["type"]) else Items.make_mesh(def["type"])
 	if info.has("allonge"):
 		visual.rotation.x = PI / 2.0
+	if not AutonomieView.has(def["type"]):
+		# Un petit objet n'est plus dessiné quand il ne ferait plus que deux ou trois points à
+		# l'écran : des centaines de boîtes et de bouteilles, derrière les murs de tout le
+		# quartier, étaient dessinées une à une à chaque image.
+		var taille: Vector3 = info["taille"]
+		visual.visibility_range_end = clampf(maxf(taille.x, maxf(taille.y, taille.z)) * ITEM_SIGHT, 60.0, 250.0)
 	body.add_child(visual)
+	if def["type"] == "feu":
+		var flamme := OmniLight3D.new()
+		flamme.light_color = Color(1.0, 0.55, 0.2)
+		flamme.light_energy = 3.0
+		flamme.omni_range = 9.0
+		flamme.position.y = 0.4
+		body.add_child(flamme)
+		(visual.mesh as PrimitiveMesh).material = _flat_mat(Color(1.0, 0.5, 0.1), 3.0)
 	var size: Vector3 = info["taille"]
 	var shape := BoxShape3D.new()
-	shape.size = size + Vector3(0.06, 0.06, 0.06)  # un peu plus large : plus facile à viser
+	shape.size = size + (Vector3.ZERO if Provisions.SCELLES.has(def["type"]) else Vector3(0.06, 0.06, 0.06))  # un peu plus large : plus facile à viser
 	var col := CollisionShape3D.new()
 	col.shape = shape
 	body.add_child(col)
@@ -437,181 +405,1167 @@ func _spawn_item(id: int) -> void:
 
 
 func _remove_item(id: int) -> void:
+	if _tombes.has(id):
+		# Ramassé avant d'avoir touché le sol, ou pendant qu'il glissait à sa place : la glissade
+		# s'arrête avec lui (sinon sa fin s'exécuterait sur un corps déjà libéré).
+		var c: Dictionary = _tombes[id]
+		if c.has("glisse") and (c["glisse"] as Tween).is_valid():
+			(c["glisse"] as Tween).kill()
+		(c["body"] as Node).queue_free()
+		_tombes.erase(id)
 	if _item_nodes.has(id):
 		_item_nodes[id].queue_free()
 		_item_nodes.erase(id)
 
 
+# --- Événements du monde ---
+
+func _on_world_event(what: String, pos: Vector3, _data: Dictionary) -> void:
+	match what:
+		"explosion":
+			sound("explosion", pos, 12.0)
+			var flash := OmniLight3D.new()
+			flash.position = pos + Vector3(0, 4, 0)
+			flash.light_color = Color(1.0, 0.7, 0.4)
+			flash.light_energy = 60.0
+			flash.omni_range = 80.0
+			add_child(flash)
+			var t := create_tween()
+			t.tween_property(flash, "light_energy", 0.0, 1.6)
+			t.tween_callback(flash.queue_free)
+			hud.shake(pos)
+		"tinte":
+			sound("tinte", pos, 4.0)
+		"vitre":
+			sound("vitre", pos, 8.0)
+			_shards(pos, Vector3.ZERO, 12)
+		"cogne_vitre":
+			sound("vitre_cogne", pos, 4.0)
+		"fouille":
+			# Une porte de placard, un tiroir : ça s'entend dans la pièce.
+			sound("porte", pos, -9.0)
+		"clou":
+			sound("craft_frappe", pos + Vector3(0, 1.2, 0), 6.0)    # le marteau sur le clou
+		"arrache":
+			sound("craft_taille", pos + Vector3(0, 1.2, 0), 2.0)    # le clou qui grince en sortant
+		"coup":
+			# Le coup qui abat : le corps tombera dans ce sens (scripts/chute.gd).
+			if _actors.has(int(_data["a"])):
+				_actors[int(_data["a"])].coup = {"de": _data["de"], "f": float(_data["f"]), "z": str(_data["z"]), "t": Time.get_ticks_msec()}
+		"force":
+			sound("porte_casse" if _data.get("cede", false) else "craft_taille", pos + Vector3(0, 0.9, 0), 4.0)    # la tôle qui grince, puis la serrure
+		"alarme":
+			sound("alarme", pos, 12.0)
+		"tir":
+			sound("tir", pos, 16.0)
+			var eclair := OmniLight3D.new()
+			eclair.position = pos
+			eclair.light_color = Color(1.0, 0.85, 0.5)
+			eclair.light_energy = 6.0
+			eclair.omni_range = 9.0
+			add_child(eclair)
+			var te := create_tween()
+			te.tween_property(eclair, "light_energy", 0.0, 0.08)
+			te.tween_callback(eclair.queue_free)
+			muzzle_flash(pos, 0.07)
+		"clic", "serrure":
+			sound("clic", pos, 0.0)
+		"poignee":
+			sound("porte_cogne", pos + Vector3(0, 1.0, 0), -8.0)    # la poignée qu'on secoue
+		"portiere":
+			sound("porte", pos, -3.0)
+		"demarreur":
+			sound("demarreur", pos, 4.0)
+		"choc":
+			sound("porte_casse" if _data.get("fort", false) else "chute", pos, 8.0)
+		"racle":
+			sound("craft_frotte", pos, 6.0)
+		"cogne_meuble":
+			sound("porte_cogne", pos, 4.0)
+		"meuble_casse":
+			sound("porte_casse", pos, 6.0)
+		"lache":
+			_drop_fall(int(_data["id"]), pos)
+		"lance":
+			if Net.server == null:
+				launch(int(_data["n"]), str(_data["type"]), pos, _data["v"], false)
+		"lance_fin":
+			_end_throw(int(_data["n"]))
+		"impact":
+			sound("vitre" if _data.get("casse", false) else ("tinte" if _data.get("metal", false) else "chute"), pos, 6.0 if _data.get("casse", false) else 0.0)
+			if _data.get("casse", false):
+				_shards(pos, Vector3.UP * 1.5, 8)
+		"fin":
+			hud.show_ending()
+
+
+func _on_clock() -> void:
+	sound_loop("pluie", Net.meteo == "pluie", -8.0)
+	if _rain != null:
+		_rain.emitting = Net.meteo == "pluie"
+	if decor != null:
+		decor.set_power(Net.flags.get("courant", true))
+	var ici: Vector3 = Net.states[Net.my_id()]["pos"] if Net.states.has(Net.my_id()) else Vector3.INF
+	sound_loop("moteur", (float(Net.flags.get("generateur", 0.0)) > Net.time and _local_zone() == "station") or AutonomieView.motor_near(ici, Net.world_items) or _engine_near(ici), -6.0)
+	if DisplayServer.get_name() != "headless":
+		AutonomieView.sync_power(self, Net.flags)   # les pièces d'une maison branchée sur un groupe
+
+
+func _local_zone() -> String:
+	if not Net.states.has(Net.my_id()):
+		return ""
+	return Layout.zone_at(Net.states[Net.my_id()]["pos"]).get("id", "")
+
+
+## La lumière suit l'heure : jour gris, crépuscule, nuit.
+func _update_light() -> void:
+	if _rain != null:
+		var cam := get_viewport().get_camera_3d()
+		if cam != null:
+			_rain.global_position = cam.global_position + Vector3(0, 9, 0)
+	var h := Clock.hour(Net.time)
+	if eclairage != null:
+		eclairage.regler(h, Net.flags.get("courant", true), Net.windows, Net.ruins, Net.flags.get("lueurs", []))
+	if decor == null:
+		return
+	var voulu := "nuit"
+	if h >= 6.5 and h < 18.5:
+		voulu = "jour"
+	elif (h >= 5.5 and h < 6.5) or (h >= 18.5 and h < 20.5):
+		voulu = "crepuscule"
+	decor.set_fog({"clair": 0.22, "couvert": 0.35, "pluie": 0.6, "brouillard": 1.3}.get(Net.meteo, 0.35))
+	decor.set_moon(Lights.moonlight(Net.meteo))
+	if voulu != _light:
+		_light = voulu
+		decor.set_light(voulu)
+
+
 # --- Décor ---
 
-## Tout ce qui se voit (ciel, brume, sol, maisons, arbres, herbe) vient de scripts/decor.gd.
+## Tout ce qui se voit du lotissement (ciel, brume, sol, maisons, arbres, herbe) vient de
+## scripts/decor.gd ; le reste de la vallée est habillé ici, plus simplement.
 ## Sans écran (tests, serveur), on s'en passe : la partie n'en dépend pas.
 func _build_environment() -> void:
+	# Les lumières des rues et des maisons existent même sans écran : les tests les interrogent.
+	eclairage = Eclairage.new()
+	eclairage.name = "Eclairage"
+	add_child(eclairage)
 	if DisplayServer.get_name() == "headless":
 		return
-	add_child(Decor.new())
+	decor = Decor.new()
+	add_child(decor)
+	_build_valley()
+	_build_rain()
 
 
 ## Les volumes qu'on ne traverse pas. Ils sont invisibles : l'habillage les recouvre.
-func _build_block() -> void:
-	_box(Vector3(Layout.LONG * 2.0, 1, Layout.TERRAIN * 2.0), Vector3(0, -0.5, 0))  # terrain
-	for fixe: Array in volumes_fixes():                    # épaves, poteaux et troncs
-		_box_xf(fixe[0], fixe[1], _decor)
-	_suivre_dalles(true)
+func _build_collisions() -> void:
+	var lx := Layout.WORLD_X * 2.0 + 40.0
+	# Le sol (creusé par la rivière), les troncs et les rochers viennent de la forêt.
+	var foret := ForestView.new()
+	foret.visuel = decor != null
+	add_child(foret)
+	_box(Vector3(lx, 6, 1), Vector3(0, 3, Forest.LIMIT_Z))    # limites de la vallée
+	_box(Vector3(lx, 6, 1), Vector3(0, 3, -Forest.LIMIT_Z))
+	_box(Vector3(1, 6, Forest.LIMIT_Z * 2.0 + 4.0), Vector3(Layout.WORLD_X + 15.0, 3, 0))
+	_box(Vector3(1, 6, Forest.LIMIT_Z * 2.0 + 4.0), Vector3(-Layout.WORLD_X - 15.0, 3, 0))
+	# Ce qui ne se vise ni ne se déplace (murs, clôtures, poteaux) tient en un seul corps par
+	# bâtiment ou par centaine de mètres de rue, sans nœud par volume : il y en a des milliers.
+	var rues := {}
+	for s: Array in _loose_solids():
+		var auto := _car_of(s)
+		if auto >= 0 and Vehicles.drivable(Layout.vehicles()[auto]["type"]):
+			_car_body(auto)    # elle se conduit : son volume est le sien, et la suit
+			continue
+		# Une voiture se fouille (coffre, boîte à gants) : on la vise comme un meuble.
+		if auto >= 0:
+			var volume := _box(s[0], s[1])
+			volume.set_meta("furniture", Layout.vehicles()[auto]["type"])
+			volume.set_meta("building", -1)
+			volume.set_meta("store", auto)
+			continue
+		var troncon := floori((s[1] as Vector3).x / 100.0)
+		if not rues.has(troncon):
+			rues[troncon] = _fixed_body()
+		_fixed_box(rues[troncon], s[0], s[1])
+	for b: Dictionary in Layout.buildings():
+		var meubles := Layout.furniture(b)
+		var boites := Layout.building_boxes(b)
+		var fenetres := Windows.of_building(int(b["id"]))
+		var murs := _fixed_body()
+		for i in boites.size() - meubles.size():
+			# Les cinq premiers volumes sont les murs : on les perce là où il y a une fenêtre.
+			if i < 5 and not fenetres.is_empty():
+				for piece: Array in Windows.split_wall(boites[i][0], boites[i][1], fenetres):
+					_fixed_box(murs, piece[0], piece[1])
+			else:
+				_fixed_box(murs, boites[i][0], boites[i][1])
+		for i in meubles.size():
+			var f: Dictionary = meubles[i]
+			var body := _box(f["size"], f["pos"])
+			body.set_meta("furniture", f["type"])
+			body.set_meta("building", int(b["id"]))
+			body.set_meta("meuble", i)    # son rang : c'est lui qu'on ouvre (Layout.store_key)
+			if Physique.movable(f):
+				# Il se pousse : son dessin est le sien, et suit son volume.
+				var key := Layout.store_key(int(b["id"]), i)
+				_furniture_nodes[key] = body
+				if decor != null:
+					_furniture_dress(key, b, f, body)
+				if Net.meubles.has(key):
+					_refresh_furniture(key, true)
 
 
-## Les volumes pleins d'un bâtiment : pans de mur autour des portes et des fenêtres, cloison,
-## plafond, meubles. [[taille, repère du centre], ...]. Les mêmes servent aux pas et aux trajets.
-static func volumes(index: int) -> Array:
-	var b: Dictionary = Layout.batiments()[index]
-	var h: float = b["h"]
-	var c: Vector3 = b["c"]
-	var out: Array = []
-	var pan := func(repere: Transform3D, u0: float, u1: float, v0: float, v1: float) -> void:
-		if u1 - u0 >= 0.01 and v1 - v0 >= 0.01:
-			out.append([Vector3(u1 - u0, v1 - v0, Layout.WALL), repere * Transform3D(Basis.IDENTITY, Vector3((u0 + u1) / 2.0, (v0 + v1) / 2.0, 0.0))])
-	var ouvertures := Layout.ouvertures(index)
-	for mur: String in Layout.murs(index):
-		var repere := Layout.repere_mur(index, mur)
-		var u := 0.0
-		for o: Dictionary in ouvertures:
-			if o["mur"] != mur:
-				continue
-			pan.call(repere, u, o["u0"], 0.0, h)
-			pan.call(repere, o["u0"], o["u1"], 0.0, o["v0"])   # allège d'une fenêtre
-			pan.call(repere, o["u0"], o["u1"], o["v1"], h)     # linteau
-			u = o["u1"]
-		pan.call(repere, u, Layout.longueur_mur(index, mur), 0.0, h)
-	out.append([Vector3(float(b["w"]) + 0.6, 0.2, float(b["d"]) + 0.6), Layout.repere_bat(index) * Transform3D(Basis.IDENTITY, Vector3(0, h + 0.1, 0))])  # plafond
-	if b["genre"] == "pavillon":
-		out.append([Vector3(1.6, 0.8, 0.8), Transform3D(Basis.IDENTITY, Layout.table_pos(c))])
-		out.append([Vector3(2.0, 1.8, 0.4), Transform3D(Basis.IDENTITY, Layout.shelf_pos(c))])
-	for m: Dictionary in Layout.meubles(index):
-		var taille: Vector3 = m["taille"]
-		out.append([taille, (m["monde"] as Transform3D) * Transform3D(Basis.IDENTITY, Vector3(0, taille.y / 2.0, 0))])
+## Le numéro de la voiture que ce volume du plan représente ([taille, centre]), ou -1.
+func _car_of(s: Array) -> int:
+	var taille: Vector3 = s[0]
+	if not is_equal_approx(taille.y, 1.4) or not is_equal_approx(maxf(taille.x, taille.z), 4.2):
+		return -1
+	return Layout.vehicle_at(s[1])
+
+
+## Voitures, poteaux et troncs du lotissement.
+func _loose_solids() -> Array:
+	var out := [
+		[Vector3(4.2, 1.4, 1.8), Vector3(-6, 0.7, 1.6)],
+		[Vector3(4.2, 1.4, 1.8), Vector3(7, 0.7, -1.6)],
+	]
+	out.append_array(Decor.solides())
+	# Les rues des villes : clôtures, voitures, lampadaires, bancs… (scripts/towns.gd)
+	for z: Dictionary in Layout.ZONES:
+		out.append_array(Layout.street_solids(z["id"]))
 	return out
 
 
-## Un bâtiment : ses murs, sa cloison, son plafond, ses meubles, et ce qu'on y vise.
-func _build_house(index: int) -> void:
-	for v: Array in volumes(index):
-		_box_xf(v[0], v[1], _murs_ici)
-	for o: Dictionary in Layout.ouvertures(index):
-		_build_opening(Layout.repere_mur(index, o["mur"]), o)
-	for m: Dictionary in Layout.meubles(index):
-		var taille: Vector3 = m["taille"]
-		var xf: Transform3D = m["monde"] * Transform3D(Basis.IDENTITY, Vector3(0, taille.y / 2.0, 0))
-		if m["genre"] == "lit":
-			var couche := _box_xf(taille + Vector3(0.1, 0.4, 0.1), xf, _ouvrants_ici)
-			couche.collision_layer = 2
-			couche.set_meta("lit_id", int(m["id"]))
-		if m["genre"] == "evier":
-			var robinet := _box_xf(taille + Vector3(0.1, 0.3, 0.1), xf, _ouvrants_ici)
-			robinet.collision_layer = 2
-			robinet.set_meta("robinet_id", int(m["id"]))
-		if m["butin"] != "":
-			# La zone que le joueur vise pour fouiller le meuble.
-			var vise := _box_xf(taille + Vector3(0.1, 0.0, 0.1), xf, _ouvrants_ici)
-			vise.collision_layer = 2
-			vise.set_meta("meuble_id", int(m["id"]))
-			_meubles[int(m["id"])] = vise
-			_refresh_container(int(m["id"]))
-
-
-## Un feu de camp : la zone que le joueur vise pour y mettre une planche ou faire bouillir de l'eau.
-func _refresh_fire(id: int) -> void:
-	if _feux.has(id):
-		(_feux[id] as Node).queue_free()
-		_feux.erase(id)
-	if not Net.fires.has(id):
-		return
-	var pos: Vector3 = Net.fires[id]["pos"]
-	var vise := _box_xf(Vector3(0.9, 0.8, 0.9), Transform3D(Basis.IDENTITY, pos + Vector3(0, 0.4, 0)), _ouvrants)
-	vise.collision_layer = 2
-	vise.set_meta("feu_id", id)
-	_feux[id] = vise
-
-
-## Un meuble déjà fouillé ne se vise plus.
-func _refresh_container(id: int) -> void:
-	if _meubles.has(id):
-		(_meubles[id] as StaticBody3D).collision_layer = 0 if Net.containers.get(id, false) else 2
-
-
-## Ce qui bouge dans une ouverture : le battant d'une porte (il arrête le regard et le passage
-## quand elle est fermée), les planches d'une fenêtre (elles arrêtent le regard), et la zone que
-## le joueur vise pour agir dessus. Ces volumes ne comptent pas pour les trajets des zombies :
-## ils passent par les portes, et butent sur celles qui sont fermées.
-func _build_opening(repere: Transform3D, o: Dictionary) -> void:
-	var id := int(o["id"])
-	var largeur: float = o["u1"] - o["u0"]
-	var hauteur: float = o["v1"] - o["v0"]
-	var centre := Vector3((o["u0"] + o["u1"]) / 2.0, (o["v0"] + o["v1"]) / 2.0, 0.0)
-	var plein := _box_xf(Vector3(largeur, hauteur, 0.08), repere * Transform3D(Basis.IDENTITY, centre), _ouvrants_ici)
-	var vise := _box_xf(Vector3(largeur, hauteur, Layout.WALL + 0.24), repere * Transform3D(Basis.IDENTITY, centre), _ouvrants_ici)
-	vise.collision_layer = 2
-	vise.set_meta("ouverture_id", id)
-	_ouvertures[id] = {"spec": o, "plein": plein, "vise": vise, "repere": repere, "centre": repere * centre}
-	_refresh_opening(id)
-
-
-func _refresh_opening(id: int) -> void:
-	if not _ouvertures.has(id) or not Net.openings.has(id):
-		return
-	var o: Dictionary = _ouvertures[id]
-	var state: Dictionary = Net.openings[id]
-	var plein: StaticBody3D = o["plein"]
-	var vise: StaticBody3D = o["vise"]
-	var spec: Dictionary = o["spec"]
-	if spec["type"] == "porte":
-		var ouverte: bool = state["ouverte"]
-		plein.collision_layer = 0 if ouverte else 1
-		# Ouverte, on vise le battant rabattu à l'intérieur ; fermée, la porte elle-même.
-		var repere: Transform3D = o["repere"]
-		var haut := float(spec["v1"]) / 2.0
-		if ouverte:
-			vise.transform = repere * Transform3D(Basis(Vector3.UP, PI / 2.0), Vector3(float(spec["u0"]) + 0.08, haut, -Layout.WALL / 2.0 - 0.6))
-		else:
-			vise.transform = repere * Transform3D(Basis.IDENTITY, Vector3((float(spec["u0"]) + float(spec["u1"])) / 2.0, haut, 0.0))
-		vise.collision_layer = 0 if int(state["pv"]) <= 0 else 2
-	else:
-		plein.collision_layer = 1 if int(state["planches"]) > 0 else 0
-
-
-## La description fixe d'une ouverture (mur, cotes), ou {}.
-func opening_spec(id: int) -> Dictionary:
-	if _ouvertures.has(id):
-		return _ouvertures[id]["spec"]
-	return {}
-
-
-## Une porte fermée et encore debout à moins de "rayon" de ce point : son id, ou -1.
-func closed_door_near(pos: Vector3, rayon: float) -> int:
-	for id: int in _ouvertures:
-		var o: Dictionary = _ouvertures[id]
-		if o["spec"]["type"] != "porte" or not Net.openings.has(id):
-			continue
-		var state: Dictionary = Net.openings[id]
-		if state["ouverte"] or int(state["pv"]) <= 0:
-			continue
-		var centre: Vector3 = o["centre"]
-		if Vector2(pos.x - centre.x, pos.z - centre.z).length() <= rayon:
-			return id
-	return -1
-
-
 ## Un volume du décor qu'on ne traverse pas.
-func _box(size: Vector3, pos: Vector3) -> void:
-	_box_xf(size, Transform3D(Basis.IDENTITY, pos), _decor)
-
-
-func _box_xf(size: Vector3, xf: Transform3D, parent: Node3D) -> StaticBody3D:
+func _box(size: Vector3, pos: Vector3) -> StaticBody3D:
 	var shape := BoxShape3D.new()
 	shape.size = size
 	var col := CollisionShape3D.new()
 	col.shape = shape
 	var body := StaticBody3D.new()
-	body.transform = xf
+	body.position = pos
 	body.add_child(col)
-	parent.add_child(body)
+	_solid.add_child(body)
 	return body
+
+
+## Un corps qui réunit des volumes fixes du décor (_fixed_box).
+func _fixed_body() -> StaticBody3D:
+	var body := StaticBody3D.new()
+	_solid.add_child(body)
+	return body
+
+
+## Un volume de plus dans un corps fixe : une forme, sans nœud à elle.
+func _fixed_box(body: StaticBody3D, size: Vector3, pos: Vector3) -> void:
+	var shape := BoxShape3D.new()
+	shape.size = size
+	var proprio := body.create_shape_owner(body)
+	body.shape_owner_set_transform(proprio, Transform3D(Basis.IDENTITY, pos))
+	body.shape_owner_add_shape(proprio, shape)
+
+
+## Hôte : une grille de déplacement par zone, calculée à partir des murs et des meubles.
+func _build_grids() -> void:
+	var portes := []
+	for d: Dictionary in Layout.doors():
+		portes.append(d["pos"])
+	for z: Dictionary in Layout.zones():
+		var rect: Rect2 = z["rect"]
+		var solides := []
+		var mobiles := []
+		for s: Array in _loose_solids():
+			if rect.has_point(Vector2((s[1] as Vector3).x, (s[1] as Vector3).z)):
+				# Les voitures qui se conduisent sont déclarées à part, comme les meubles qu'on pousse.
+				var auto := _car_of(s)
+				if auto >= 0 and Vehicles.drivable(Layout.vehicles()[auto]["type"]):
+					mobiles.append([auto, s[0], s[1]])
+				else:
+					solides.append(s)
+		# Les poêles et les pompes, là où l'hôte les a posés : les chemins les contournent.
+		for id in Net.world_items:
+			var def: Dictionary = Net.world_items[id]
+			var ip: Vector3 = def["pos"]
+			if Provisions.SCELLES.has(def["type"]) and rect.has_point(Vector2(ip.x, ip.z)):
+				solides.append([Items.TYPES[def["type"]]["taille"], ip])
+		# Les meubles qui se poussent sont déclarés à part : la grille saura les déplacer.
+		for b: Dictionary in Layout.buildings():
+			if b["zone"] != z["id"]:
+				continue
+			var boites := Layout.building_boxes(b)
+			var meubles := Layout.furniture(b)
+			var premier := boites.size() - meubles.size()
+			for i in boites.size():
+				if i >= premier and Physique.movable(meubles[i - premier]):
+					mobiles.append([Layout.store_key(int(b["id"]), i - premier), boites[i][0], boites[i][1]])
+				else:
+					solides.append(boites[i])
+		var grid := NavGrid.new()
+		grid.build(rect, solides, portes.filter(func(p: Vector3) -> bool: return rect.has_point(Vector2(p.x, p.z))), mobiles)
+		# Les portes : fermées, elles coûtent aux morts d'autant plus qu'elles sont solides.
+		for d: Dictionary in Layout.doors():
+			var dp: Vector3 = d["pos"]
+			if rect.has_point(Vector2(dp.x, dp.z)):
+				grid.add_door(int(d["id"]), dp, Layout.DOOR_W)
+				var etat: Dictionary = Net.doors.get(int(d["id"]), {})
+				if not etat.is_empty():
+					grid.set_door_cost(int(d["id"]), NavGrid.door_cost(etat["open"], float(etat["hp"]), int(etat["planches"])))
+		# Les fenêtres : des murs pour la grille, sauf celles qu'on peut enjamber.
+		for w: Dictionary in Windows.all():
+			var wp: Vector3 = w["pos"]
+			if rect.has_point(Vector2(wp.x, wp.z)):
+				grid.add_window(int(w["id"]), wp, w["n"])
+				grid.set_window_open(int(w["id"]), Windows.passable(Windows.state(Net.windows, int(w["id"]))))
+		_grids.append({"rect": rect, "grid": grid})
+	# Les meubles déjà poussés (partie reprise) : la grille les prend là où ils sont.
+	for key: int in Net.meubles:
+		_refresh_furniture(key, true)
+	# Les voitures déjà déplacées aussi.
+	for key: int in Net.autos:
+		_refresh_car(key)
+
+
+# --- Portes ---
+
+func _build_doors() -> void:
+	for d: Dictionary in Layout.doors():
+		var id := int(d["id"])
+		var pos: Vector3 = d["pos"]
+		var pivot := Node3D.new()
+		pivot.position = Vector3(pos.x - Layout.DOOR_W / 2.0, 0.0, pos.z)
+		add_child(pivot)
+		var leaf := StaticBody3D.new()
+		leaf.position = Vector3(Layout.DOOR_W / 2.0, Layout.DOOR_H / 2.0, 0.0)
+		leaf.set_meta("door_id", id)
+		var shape := BoxShape3D.new()
+		shape.size = Vector3(Layout.DOOR_W, Layout.DOOR_H, 0.1)
+		var col := CollisionShape3D.new()
+		col.shape = shape
+		leaf.add_child(col)
+		var mesh := MeshInstance3D.new()
+		mesh.mesh = DecorObjets.porte(Layout.DOOR_W - 0.04, Layout.DOOR_H - 0.03)    # le même battant pour toutes
+		leaf.add_child(mesh)
+		pivot.add_child(leaf)
+		var planks := Node3D.new()
+		planks.position = Vector3(pos.x, 0.0, pos.z)
+		add_child(planks)
+		var posees := Node3D.new()
+		posees.position = Vector3(pos.x, 0.0, pos.z)
+		add_child(posees)
+		_door_nodes[id] = {"pivot": pivot, "leaf": leaf, "planks": planks, "posees": posees, "dir": float(d["dir"]), "open": false}
+		_refresh_door(id, true)
+
+
+func _refresh_door(id: int, silent := false) -> void:
+	if not _door_nodes.has(id) or not Net.doors.has(id):
+		return
+	var n: Dictionary = _door_nodes[id]
+	var d: Dictionary = Net.doors[id]
+	var leaf: StaticBody3D = n["leaf"]
+	var pivot: Node3D = n["pivot"]
+	var broken := float(d["hp"]) <= 0.0
+	var open: bool = d["open"] or broken
+	# Hôte : la grille de chemins apprend ce que la porte coûte désormais aux morts.
+	for z: Dictionary in _grids:
+		if z["grid"].has_door(id):
+			z["grid"].set_door_cost(id, NavGrid.door_cost(d["open"], float(d["hp"]), int(d["planches"])))
+	leaf.visible = not broken
+	leaf.collision_layer = 0 if broken else (LAYER_OBJECTS if open else LAYER_DECOR | LAYER_OBJECTS)
+	var angle := (1.75 * float(n["dir"])) if open else 0.0
+	if silent:
+		pivot.rotation.y = angle
+	else:
+		create_tween().tween_property(pivot, "rotation:y", angle, 0.25)
+		if broken:
+			sound("porte_casse", pivot.global_position, 6.0)
+		elif open != n["open"]:
+			sound("porte", pivot.global_position)
+		elif bool(d.get("verrou", false)) != n.get("verrou", false):
+			sound("clic", pivot.global_position + Vector3(0, 1.0, 0), -4.0)    # la clé tourne
+		elif d.has("alarme") != n.get("alarme", false):
+			pass    # l'alarme part ou se tait : elle s'entend d'elle-même
+		else:
+			sound("porte_cogne", pivot.global_position, 6.0)
+	n["open"] = open
+	n["verrou"] = bool(d.get("verrou", false))
+	n["alarme"] = d.has("alarme")
+	# Les planches clouées en travers.
+	var planks: Node3D = n["planks"]
+	var voulu := int(d["planches"])
+	while planks.get_child_count() > voulu:
+		var last := planks.get_child(planks.get_child_count() - 1)
+		planks.remove_child(last)
+		last.queue_free()
+	while planks.get_child_count() < voulu:
+		var k := planks.get_child_count()
+		var mi := MeshInstance3D.new()
+		mi.mesh = DecorObjets.planche(true)
+		mi.scale.x = Layout.DOOR_W + 0.5
+		mi.position = Vector3(0.0, 0.5 + 0.55 * k, -0.09 * float(n["dir"]))
+		mi.rotation.z = [0.08, -0.06, 0.04][k % 3]
+		planks.add_child(mi)
+	# Celles qui ne sont que posées, debout contre le battant, en attendant les clous.
+	var posees: Node3D = n["posees"]
+	var appuyees := Windows.leaning(d)
+	while posees.get_child_count() > appuyees:
+		var last := posees.get_child(posees.get_child_count() - 1)
+		posees.remove_child(last)
+		last.queue_free()
+	while posees.get_child_count() < appuyees:
+		var k := posees.get_child_count()
+		var mi := MeshInstance3D.new()
+		mi.mesh = DecorObjets.planche(false)
+		mi.scale.y = Layout.DOOR_W + 0.5
+		mi.position = Vector3(-0.3 + 0.3 * k, (Layout.DOOR_W + 0.5) / 2.0 - 0.02, -0.2 * float(n["dir"]))
+		mi.rotation.x = 0.14 * float(n["dir"])
+		mi.rotation.z = [0.05, -0.04, 0.03][k % 3]
+		posees.add_child(mi)
+
+
+# --- Fenêtres ---
+
+## Chaque fenêtre a un volume qu'on vise (E, F, un coup) et qui arrête ou non les corps et le
+## regard selon son état. Ce qui se voit (vitre, éclats, planches, rideau) n'est fabriqué que
+## pour celles qui ont changé, ou qui sont proches : il y en a près de neuf cents.
+func _build_windows() -> void:
+	for w: Dictionary in Windows.all():
+		var id := int(w["id"])
+		var n: Vector3 = w["n"]
+		var pos: Vector3 = w["pos"]
+		var body := StaticBody3D.new()
+		body.position = Vector3(pos.x, float(w["y0"]) + float(w["h"]) / 2.0, pos.z)
+		body.rotation.y = atan2(n.x, n.z)     # l'axe z du volume pointe vers le dehors
+		body.set_meta("window_id", id)
+		var shape := BoxShape3D.new()
+		shape.size = Vector3(float(w["l"]), float(w["h"]), 0.1)
+		var col := CollisionShape3D.new()
+		col.shape = shape
+		body.add_child(col)
+		add_child(body)
+		_window_nodes[id] = {"body": body, "vue": null}
+		_refresh_window(id, true)
+
+
+func _refresh_window(id: int, silent := false) -> void:
+	if not _window_nodes.has(id):
+		return
+	var node: Dictionary = _window_nodes[id]
+	var s := Windows.state(Net.windows, id)
+	var body: StaticBody3D = node["body"]
+	var couches := LAYER_OBJECTS
+	if not Windows.passable(s):
+		couches |= LAYER_GLASS
+	if Windows.blocks_sight(s):
+		couches |= LAYER_DECOR
+	body.collision_layer = couches
+	# Hôte : la grille de chemins apprend qu'on peut passer, ou qu'on ne peut plus.
+	for z: Dictionary in _grids:
+		if z["grid"].has_window(id):
+			z["grid"].set_window_open(id, Windows.passable(s))
+	if decor == null:
+		return
+	if node["vue"] == null and silent and not Net.windows.has(id) and not _near_player(body.position, 60.0):
+		return    # intacte et loin : sa vitre sera posée quand un joueur approchera (_dress_windows)
+	_window_visual(id, s)
+
+
+## La vitre, les éclats, les planches et le rideau d'une fenêtre, d'après son état.
+func _window_visual(id: int, s: Dictionary) -> void:
+	var node: Dictionary = _window_nodes[id]
+	var w := Windows.get_window(id)
+	var l: float = w["l"]
+	var h: float = w["h"]
+	if node["vue"] != null:
+		(node["vue"] as Node3D).queue_free()
+	var vue := Node3D.new()
+	(node["body"] as Node3D).add_child(vue)
+	node["vue"] = vue
+	match s["etat"]:
+		"intacte":
+			_window_part(vue, Vector3(l - 0.06, h - 0.06, 0.012), Vector3.ZERO, _glass_mat())
+		"ouverte":
+			# Le battant ouvert vers l'intérieur, contre le tableau.
+			_window_part(vue, Vector3(0.012, h - 0.06, l * 0.48), Vector3(-l / 2.0 + 0.03, 0.0, -l * 0.26), _glass_mat())
+			_window_part(vue, Vector3(0.012, h - 0.06, l * 0.48), Vector3(l / 2.0 - 0.03, 0.0, -l * 0.26), _glass_mat())
+		"brisee":
+			if s["eclats"]:
+				# Des dents de verre restées dans le cadre.
+				var rng := RandomNumberGenerator.new()
+				rng.seed = id * 31 + 3
+				for k in 9:
+					var bas := k < 6
+					var x := rng.randf_range(-l / 2.0 + 0.08, l / 2.0 - 0.08)
+					var haut := rng.randf_range(0.08, 0.3)
+					# Une pointe de verre, la base prise dans le cadre : celles du haut pendent.
+					var dent := MeshInstance3D.new()
+					dent.mesh = DecorObjets.dent()
+					dent.material_override = _shard_mat()
+					dent.scale = Vector3(rng.randf_range(0.1, 0.26) * (1.0 if k % 2 == 0 else -1.0), haut * 1.5, 1.0)
+					dent.position = Vector3(x, (-h / 2.0 + 0.03) if bas else (h / 2.0 - 0.03), 0.0)
+					dent.rotation.z = rng.randf_range(-0.25, 0.25) + (0.0 if bas else PI)
+					vue.add_child(dent)
+	# Les planches clouées en travers, côté intérieur.
+	for k in int(s["planches"]):
+		var planche := _window_plank(vue, true, l + 0.5, Vector3(0.0, -h / 2.0 + h * (float(k) + 0.5) / 3.0, -0.13 - 0.01 * float(k % 2)))
+		planche.rotation.z = [0.07, -0.05, 0.04][k % 3]
+	# Celles qui ne sont que posées : debout sur l'appui, penchées contre le cadre.
+	for k in Windows.leaning(s):
+		var posee := _window_plank(vue, false, l + 0.5, Vector3(-l / 4.0 + l / 4.0 * float(k), (l + 0.5 - h) / 2.0, -0.2 - 0.02 * float(k)))
+		posee.rotation.x = -0.1
+		posee.rotation.z = [0.2, -0.15, 0.1][k % 3]
+	if s["rideau"]:
+		var rideau := MeshInstance3D.new()
+		rideau.mesh = DecorObjets.rideau()
+		rideau.scale = Vector3(l + 0.2, h + 0.2, 1.0)
+		rideau.position = Vector3(0.0, 0.0, -0.17)
+		vue.add_child(rideau)
+
+
+func _window_part(parent: Node3D, size: Vector3, pos: Vector3, mat: Material) -> MeshInstance3D:
+	var box := BoxMesh.new()
+	box.size = size
+	box.material = mat
+	var mi := MeshInstance3D.new()
+	mi.mesh = box
+	mi.position = pos
+	parent.add_child(mi)
+	return mi
+
+
+## Une planche clouée en travers (couchée) ou simplement posée (debout) : le même maillage
+## pour toutes, étiré à la longueur.
+func _window_plank(parent: Node3D, clouee: bool, longueur: float, pos: Vector3) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.mesh = DecorObjets.planche(clouee)
+	if clouee:
+		mi.scale.x = longueur
+	else:
+		mi.scale.y = longueur
+	mi.position = pos
+	parent.add_child(mi)
+	return mi
+
+
+var _verre: StandardMaterial3D
+var _eclat: StandardMaterial3D
+
+## Les dents de verre d'une vitre brisée : presque incolores. Sous la lumière chaude d'une
+## pièce, un verre laiteux virait à l'orangé ; celui-ci est plus froid et plus transparent,
+## et se voit surtout par ses reflets.
+func _shard_mat() -> StandardMaterial3D:
+	if _eclat == null:
+		_eclat = StandardMaterial3D.new()
+		_eclat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_eclat.albedo_color = Color(0.45, 0.7, 0.78, 0.34)
+		_eclat.roughness = 0.06
+		_eclat.metallic_specular = 0.9
+		_eclat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	return _eclat
+
+
+func _glass_mat() -> StandardMaterial3D:
+	if _verre == null:
+		_verre = StandardMaterial3D.new()
+		_verre.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_verre.albedo_color = Color(0.55, 0.65, 0.7, 0.22)
+		_verre.roughness = 0.08
+		_verre.metallic_specular = 0.9
+		_verre.cull_mode = BaseMaterial3D.CULL_DISABLED
+	return _verre
+
+
+## Pose la vitre des fenêtres dont un joueur s'approche (quatre fois par seconde, peu à la fois).
+func _dress_windows() -> void:
+	if decor == null or not Net.states.has(Net.my_id()):
+		return
+	var ici: Vector3 = Net.states[Net.my_id()]["pos"]
+	for w: Dictionary in Windows.near(ici, 60.0):
+		var node: Dictionary = _window_nodes.get(int(w["id"]), {})
+		if not node.is_empty() and node["vue"] == null:
+			_window_visual(int(w["id"]), Windows.state(Net.windows, int(w["id"])))
+
+
+# --- Ruines ---
+
+## Un bâtiment touché par une bombe : gravats, murs noircis, plus de toit qui protège.
+func _refresh_ruins() -> void:
+	if decor == null:
+		return
+	for id in Net.ruins:
+		if _ruin_nodes.has(id):
+			continue
+		var b := Layout.building(int(id))
+		if b.is_empty():
+			continue
+		var c: Vector3 = b["c"]
+		var g := Geo.new(900 + int(id))
+		var rng := RandomNumberGenerator.new()
+		rng.seed = int(id) * 13 + 5
+		for k in 26:
+			var s := Vector3(rng.randf_range(0.3, 1.6), rng.randf_range(0.2, 0.9), rng.randf_range(0.3, 1.4))
+			var p := Vector3(c.x + rng.randf_range(-0.6, 0.6) * float(b["w"]), s.y * 0.4, c.z + rng.randf_range(-0.6, 0.6) * float(b["d"]))
+			g.boite(s, Transform3D(Basis.from_euler(Vector3(rng.randf() * 0.6, rng.randf() * TAU, rng.randf() * 0.6)), p), "beton", Color(0.5, 0.48, 0.45))
+		# Un voile de suie sur les murs.
+		# En ville, le voile monte jusqu'au faîte : étages et toit compris.
+		var haut: float = float(b["h"]) + 0.6
+		if b.has("plan"):
+			var plan: Dictionary = Towns.PLANS[b["plan"]]
+			haut += DecorVille.ETAGE * float(plan.get("etages", 0))
+			if plan.get("toit", "plat") != "plat":
+				haut += minf(float(b["w"]), float(b["d"])) * 0.27 + 0.2
+		g.boite(Vector3(float(b["w"]) + 0.7, haut, float(b["d"]) + 0.7), Transform3D(Basis.IDENTITY, Vector3(c.x, haut / 2.0 - 0.3, c.z)), "beton", Color(0.12, 0.11, 0.1), 0.2)
+		_ruin_nodes[id] = g.poser(self, "Ruine%d" % int(id))
+
+
+# --- Le reste de la vallée (vue simple) ---
+
+func _build_valley() -> void:
+	var g := Geo.new(77)
+	var teintes := {"maison": Color(0.85, 0.82, 0.75), "magasin": Color(0.8, 0.7, 0.5), "hopital": Color(0.92, 0.94, 0.95),
+		"usine": Color(0.55, 0.58, 0.6), "universite": Color(0.75, 0.6, 0.5), "caserne": Color(0.5, 0.55, 0.45), "station": Color(0.6, 0.68, 0.72)}
+	# Sol et route au-delà du lotissement.
+	var lx := Layout.WORLD_X + 80.0
+	for cote: float in [-1.0, 1.0]:
+		var x0 := 430.0 * cote
+		var x1 := lx * cote
+		# Le sol s'interrompt sous la rivière : c'est la forêt qui dessine son lit.
+		for bande: Array in [[-350.0, Forest.BAND_Z0], [Forest.BAND_Z1, 350.0]]:
+			g.boite(Vector3(absf(x1 - x0), 0.2, float(bande[1]) - float(bande[0])), Transform3D(Basis.IDENTITY, Vector3((x0 + x1) / 2.0, -0.12, (float(bande[0]) + float(bande[1])) / 2.0)), "sol", Color(0.55, 0.6, 0.45), 0.0)
+		g.boite(Vector3(lx - 64.0, 0.06, 6.0), Transform3D(Basis.IDENTITY, Vector3(cote * (64.0 + lx) / 2.0, 0.0, 0.0)), "beton", Color(0.45, 0.45, 0.46), 0.0)
+		# Les versants de la vallée, de part et d'autre : on ne les gravit pas (mur invisible au bout de la forêt).
+		for versant: float in [-1.0, 1.0]:
+			var pente := Basis(Vector3.RIGHT, -versant * deg_to_rad(20.0))
+			g.boite(Vector3(absf(x1 - x0), 0.5, 130.0), Transform3D(pente, Vector3((x0 + x1) / 2.0, 21.0, versant * (Forest.LIMIT_Z + 60.0))), "sol", Color(0.4, 0.46, 0.34), 0.0)
+	for b: Dictionary in Layout.buildings():
+		var id := int(b["id"])
+		var c: Vector3 = b["c"]
+		var teinte: Color = teintes.get(b["kind"], Color.WHITE)
+		var meubles := Layout.furniture(b)
+		if b.has("plan"):
+			continue    # les villes ont leur propre habillage (scripts/decor_ville.gd)
+		if id >= 6:
+			var boites := Layout.building_boxes(b)
+			for i in boites.size() - meubles.size():
+				# Les murs sont percés aux fenêtres, comme les volumes qu'on ne traverse pas.
+				for piece: Array in (Windows.split_wall(boites[i][0], boites[i][1], Windows.of_building(id)) if i < 5 else [boites[i]]):
+					g.boite(piece[0], Transform3D(Basis.IDENTITY, piece[1]), "crepi", teinte if i < boites.size() - meubles.size() - 1 else Color(0.4, 0.38, 0.36), 0.02)
+			g.boite(Vector3(float(b["w"]), 0.08, float(b["d"])), Transform3D(Basis.IDENTITY, Vector3(c.x, 0.0, c.z)), "plancher", Color.WHITE, 0.0)
+			_building_dress(g, b, teinte)
+			# Une allée jusqu'à la route.
+			g.boite(Vector3(1.6, 0.05, absf(c.z) - float(b["d"]) / 2.0 - 2.5), Transform3D(Basis.IDENTITY, Vector3(c.x, 0.0, signf(c.z) * (absf(c.z) - float(b["d"]) / 2.0 + 3.0) / 2.0)), "beton", Color(0.6, 0.58, 0.55), 0.0)
+		for f: Dictionary in meubles:
+			# Dans les six maisons du lotissement, la table et l'étagère sont déjà dessinées.
+			if id < 6 and f["type"] in ["table", "etagere"]:
+				continue
+			if Physique.movable(f):
+				continue    # dessiné à part, avec son volume (_furniture_dress)
+			_furniture_visual(g, f)
+			DecorMeubles.details(g, f["type"], Vector3((f["pos"] as Vector3).x, 0.0, (f["pos"] as Vector3).z), f["size"], DecorMeubles.face(f["pos"], f["size"], b))
+	g.poser(self, "Vallee")
+	DecorVille.new().construire(self, decor)
+	# Un panneau à l'entrée de chaque lieu.
+	for z: Dictionary in Layout.ZONES:
+		for cote: float in [-1.0, 1.0]:
+			var label := Label3D.new()
+			label.text = z["nom"]
+			label.font_size = 96
+			label.pixel_size = 0.01
+			label.modulate = Color(0.1, 0.1, 0.1)
+			label.outline_modulate = Color(0.95, 0.95, 0.9)
+			label.outline_size = 24
+			label.position = Vector3(float(z["cx"]) + cote * (float(z["demi"]) + 4.0), 2.2, 4.5)
+			label.rotation.y = cote * PI / 2.0     # lisible par qui arrive
+			label.double_sided = false
+			add_child(label)
+
+
+## Ce qui donne l'air d'un bâtiment à une boîte : un toit à deux pentes pour les maisons et
+## les magasins, l'encadrement des fenêtres (les mêmes que dans sim/windows.gd : on y passe).
+func _building_dress(g: Geo, b: Dictionary, teinte: Color) -> void:
+	var c: Vector3 = b["c"]
+	var w: float = b["w"]
+	var d: float = b["d"]
+	var h: float = b["h"]
+	var dir: float = b["dir"]
+	if b["kind"] in ["maison", "magasin"]:
+		var profil := PackedVector2Array([Vector2(-w / 2.0 - 0.5, 0.0), Vector2(w / 2.0 + 0.5, 0.0), Vector2(0.0, 1.7)])
+		g.extrusion(profil, d + 0.8, Transform3D(Basis.IDENTITY, Vector3(c.x, h + 0.2, c.z)), "tuiles", Color(0.55, 0.45, 0.4))
+	# L'appui et le linteau de chaque fenêtre (la vitre, elle, change d'état : _window_visual).
+	for f: Dictionary in Windows.of_building(int(b["id"])):
+		var p: Vector3 = f["pos"]
+		var n: Vector3 = f["n"]
+		var l: float = f["l"]
+		var long := Vector3(l + 0.2, 0.08, Layout.WALL + 0.12) if f["le_long"] == "x" else Vector3(Layout.WALL + 0.12, 0.08, l + 0.2)
+		g.boite(long, Transform3D(Basis.IDENTITY, Vector3(p.x, float(f["y0"]) - 0.04, p.z) + n * 0.03), "beton", teinte.darkened(0.3), 0.0)
+		g.boite(long, Transform3D(Basis.IDENTITY, Vector3(p.x, float(f["y0"]) + float(f["h"]) + 0.04, p.z) + n * 0.03), "beton", teinte.darkened(0.3), 0.0)
+	# Une enseigne de couleur au-dessus de la porte des lieux qui comptent.
+	if b["kind"] != "maison":
+		var enseigne := Label3D.new()
+		enseigne.text = Layout.building_name(b)
+		enseigne.font_size = 64
+		enseigne.pixel_size = 0.008
+		enseigne.modulate = Color(0.12, 0.12, 0.12)
+		enseigne.outline_modulate = Color(0.92, 0.92, 0.88)
+		enseigne.outline_size = 16
+		enseigne.position = Vector3(c.x, minf(h - 0.3, Layout.DOOR_H + 0.45), c.z + dir * (d / 2.0 + Layout.WALL / 2.0 + 0.06))
+		enseigne.rotation.y = 0.0 if dir > 0.0 else PI
+		add_child(enseigne)
+
+
+func _furniture_visual(g: Geo, f: Dictionary) -> void:
+	var size: Vector3 = f["size"]
+	var pos: Vector3 = f["pos"]
+	var xf := Transform3D(Basis.IDENTITY, pos)
+	match f["type"]:
+		"lit":
+			g.boite(Vector3(size.x, 0.3, size.z), Transform3D(Basis.IDENTITY, Vector3(pos.x, 0.15, pos.z)), "bois_meuble")
+			g.boite(Vector3(size.x - 0.06, 0.2, size.z - 0.06), Transform3D(Basis.IDENTITY, Vector3(pos.x, 0.4, pos.z)), "tissu", Color(0.75, 0.75, 0.8), 0.05)
+			g.boite(Vector3(size.x - 0.2, 0.12, 0.4), Transform3D(Basis.IDENTITY, Vector3(pos.x, 0.54, pos.z - size.z / 2.0 + 0.3)), "tissu", Color(0.95, 0.95, 0.92), 0.05)
+		"evier":
+			g.boite(size, xf, "bois_meuble", Color(0.9, 0.9, 0.88))
+			g.boite(Vector3(size.x * 0.6, 0.06, size.z * 0.7), Transform3D(Basis.IDENTITY, Vector3(pos.x, size.y + 0.01, pos.z)), "email")
+			g.cylindre(Vector3(pos.x, size.y, pos.z - size.z * 0.3), Vector3(pos.x, size.y + 0.25, pos.z - size.z * 0.3), 0.02, 6, "fer_blanc")
+		"comptoir":
+			g.boite(size, xf, "bois_meuble", Color(0.8, 0.7, 0.55))
+		"cuve":
+			g.cylindre(Vector3(pos.x, 0.0, pos.z), Vector3(pos.x, size.y, pos.z), size.x / 2.0, 20, "beton", Color(0.6, 0.65, 0.68))
+			g.cylindre(Vector3(pos.x, size.y - 0.1, pos.z), Vector3(pos.x, size.y - 0.05, pos.z), size.x / 2.0 - 0.15, 20, "email", Color(0.2, 0.35, 0.4))
+		"generateur":
+			g.boite(size, xf, "peint", Color(0.8, 0.55, 0.1))
+			g.boite(Vector3(0.3, 0.2, 0.3), Transform3D(Basis.IDENTITY, Vector3(pos.x - 0.2, size.y + 0.1, pos.z)), "fer")
+		"frigo":
+			g.boite(size, xf, "email", Color(0.8, 0.8, 0.78), 0.03)
+			g.boite(Vector3(size.x + 0.01, 0.015, size.z + 0.01), Transform3D(Basis.IDENTITY, Vector3(pos.x, size.y * 0.68, pos.z)), "plastique_noir")
+		"cuisiniere":
+			g.boite(Vector3(size.x, size.y - 0.04, size.z), Transform3D(Basis.IDENTITY, Vector3(pos.x, (size.y - 0.04) / 2.0, pos.z)), "email", Color(0.8, 0.8, 0.8))
+			g.boite(Vector3(size.x + 0.02, 0.04, size.z + 0.02), Transform3D(Basis.IDENTITY, Vector3(pos.x, size.y - 0.02, pos.z)), "plastique_noir", Color(0.8, 0.8, 0.8))
+		"placard":
+			g.boite(Vector3(size.x, size.y - 0.04, size.z), Transform3D(Basis.IDENTITY, Vector3(pos.x, (size.y - 0.04) / 2.0, pos.z)), "peint", Color(0.74, 0.72, 0.66))
+			g.boite(Vector3(size.x + 0.02, 0.04, size.z + 0.02), Transform3D(Basis.IDENTITY, Vector3(pos.x, size.y - 0.02, pos.z)), "beton", Color(0.8, 0.8, 0.8))
+		"etagere":
+			for k in 4:
+				g.boite(Vector3(size.x, 0.04, size.z), Transform3D(Basis.IDENTITY, Vector3(pos.x, 0.05 + (size.y - 0.07) * k / 3.0, pos.z)), "bois_meuble")
+			for cote: float in [-1.0, 1.0]:
+				g.boite(Vector3(0.04, size.y, size.z), Transform3D(Basis.IDENTITY, Vector3(pos.x + cote * (size.x / 2.0 - 0.02), size.y / 2.0, pos.z)), "bois_meuble")
+		_:
+			g.boite(Vector3(size.x, 0.05, size.z), Transform3D(Basis.IDENTITY, Vector3(pos.x, size.y - 0.025, pos.z)), "bois_meuble")
+			for cx: float in [-1.0, 1.0]:
+				for cz: float in [-1.0, 1.0]:
+					g.boite(Vector3(0.06, size.y - 0.05, 0.06), Transform3D(Basis.IDENTITY, Vector3(pos.x + cx * (size.x / 2.0 - 0.08), (size.y - 0.05) / 2.0, pos.z + cz * (size.z / 2.0 - 0.08))), "bois_meuble")
+
+
+func _build_rain() -> void:
+	_rain = GPUParticles3D.new()
+	_rain.amount = 1400
+	_rain.lifetime = 0.9
+	_rain.visibility_aabb = AABB(Vector3(-20, -12, -20), Vector3(40, 24, 40))
+	var mat := ParticleProcessMaterial.new()
+	mat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	mat.emission_box_extents = Vector3(16, 0.5, 16)
+	mat.direction = Vector3(0.05, -1, 0)
+	mat.spread = 2.0
+	mat.initial_velocity_min = 13.0
+	mat.initial_velocity_max = 16.0
+	mat.gravity = Vector3(0, -6, 0)
+	_rain.process_material = mat
+	var goutte := QuadMesh.new()
+	goutte.size = Vector2(0.012, 0.5)
+	var gm := StandardMaterial3D.new()
+	gm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	gm.albedo_color = Color(0.75, 0.8, 0.85, 0.35)
+	gm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	gm.billboard_mode = BaseMaterial3D.BILLBOARD_FIXED_Y
+	goutte.material = gm
+	_rain.draw_pass_1 = goutte
+	_rain.emitting = false
+	add_child(_rain)
+
+
+## L'éclair au bout du canon : une étoile de feu qui ne dure qu'un instant. Le tireur local la
+## voit au bout de son arme, les autres à hauteur de ses mains.
+func muzzle_flash(pos: Vector3, seconds: float) -> void:
+	var ici := pos + Vector3(0.0, -0.22, 0.0)
+	var cam := get_viewport().get_camera_3d()
+	var moi: Node = _players.get(Net.my_id())
+	if cam != null and moi != null and cam.global_position.distance_to(pos) < 0.8 and moi.has_method("muzzle"):
+		ici = moi.muzzle()
+	var feu := MeshInstance3D.new()
+	feu.mesh = DecorObjets.eclair_de_bouche()
+	feu.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	feu.position = ici
+	feu.rotation = Vector3(randf() * TAU, randf() * TAU, randf() * TAU)
+	feu.scale = Vector3.ONE * randf_range(0.6, 0.9)
+	add_child(feu)
+	get_tree().create_timer(seconds).timeout.connect(feu.queue_free)
+
+
+func _flat_mat(color: Color, emission: float) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = color
+	m.roughness = 0.85
+	if emission > 0.0:
+		m.emission_enabled = true
+		m.emission = color
+		m.emission_energy_multiplier = emission
+	return m
+
+
+# --- Meubles qu'on pousse ---
+
+var _ville: RefCounted    # pour dessiner un meuble de ville à part (scripts/decor_ville.gd)
+
+## Le dessin d'un meuble qui se pousse, accroché à son volume : le même que s'il était fixe.
+func _furniture_dress(key: int, b: Dictionary, f: Dictionary, body: StaticBody3D) -> void:
+	var pos: Vector3 = f["pos"]
+	var g := Geo.new(4000 + key)
+	var ici: Dictionary = f.duplicate()
+	ici["pos"] = Vector3(0.0, pos.y, 0.0)
+	if b.has("plan"):
+		if _ville == null:
+			_ville = DecorVille.new()
+		var autour: Dictionary = b.duplicate()
+		autour["c"] = (b["c"] as Vector3) - Vector3(pos.x, 0.0, pos.z)
+		_ville._meuble(g, ici, autour)
+	elif int(b["id"]) < 6 and f["type"] == "table":
+		MaisonJeu.new().table_seule(g)
+	else:
+		_furniture_visual(g, ici)
+		DecorMeubles.details(g, f["type"], Vector3.ZERO, f["size"], DecorMeubles.face(pos, f["size"], b))
+	var vue := g.poser(body, "Vue")
+	vue.position.y = -pos.y
+	for mi in vue.get_children():
+		(mi as GeometryInstance3D).visibility_range_end = 90.0
+
+
+## Un meuble a été poussé, repoussé ou brisé : son volume suit, et la grille de chemins aussi.
+func _refresh_furniture(key: int, silent := false) -> void:
+	if not _furniture_nodes.has(key) or not Net.meubles.has(key):
+		return
+	var body: StaticBody3D = _furniture_nodes[key]
+	var f: Dictionary = Net.furniture_now(key)["f"]
+	var pos: Vector3 = f["pos"]
+	var casse: bool = f.get("casse", false)
+	if silent or Net.server != null:
+		body.position = pos    # chez l'hôte, tout de suite : les corps et les objets lancés butent dessus
+	else:
+		create_tween().tween_property(body, "position", pos, 0.12)
+	# Brisé, il n'arrête plus personne : il reste un tas qu'on fouille.
+	body.collision_layer = LAYER_OBJECTS if casse else LAYER_DECOR
+	var vue := body.get_node_or_null("Vue") as Node3D
+	if vue != null and casse and vue.scale.y > 0.9:
+		vue.scale = Vector3(1.08, 0.32, 1.08)
+		vue.rotation.z = 0.12
+	for z: Dictionary in _grids:
+		if z["grid"].has_furniture(key):
+			if casse:
+				z["grid"].remove_furniture(key)
+			else:
+				z["grid"].move_furniture(key, f["size"], pos, Physique.path_cost(Physique.weight(f)))
+
+
+## Le volume d'un meuble qui se pousse (pour les tests), ou null.
+func furniture_node(key: int) -> Node3D:
+	return _furniture_nodes.get(key)
+
+
+func _move_item(id: int) -> void:
+	if _item_nodes.has(id) and Net.world_items.has(id):
+		(_item_nodes[id] as Node3D).position = Net.world_items[id]["pos"]
+
+
+# --- Objets qui tombent, objets qu'on lance ---
+
+var _tombes: Dictionary = {}   # id d'objet -> {body, t, local, visual} : objets lâchés qui tombent encore (habillage)
+var _vols: Dictionary = {}     # numéro du lancer -> {body, t, calme, v, hote, type}
+
+func _physics_process(delta: float) -> void:
+	for id: int in _tombes.keys():
+		var c: Dictionary = _tombes[id]
+		var body: RigidBody3D = c["body"]
+		c["t"] = float(c["t"]) + delta
+		if c.has("fin"):
+			continue
+		if float(c["t"]) > 2.2 or (float(c["t"]) > 0.35 and body.linear_velocity.length() < 0.12):
+			_drop_end(id)
+	for n: int in _vols.keys():
+		var c: Dictionary = _vols[n]
+		var body: RigidBody3D = c["body"]
+		c["t"] = float(c["t"]) + delta
+		var v := body.linear_velocity.length()
+		if not c["hote"]:
+			if float(c["t"]) > 9.0:
+				_end_throw(n)
+			continue
+		c["calme"] = float(c["calme"]) + delta if v < 0.2 else 0.0
+		if float(c["calme"]) > 0.3 or float(c["t"]) > 6.0 or body.global_position.y < -8.0:
+			var p := body.global_position
+			var taille: Vector3 = Items.TYPES[c["type"]]["taille"]
+			Net.server.throw_landed(n, place_on_ground(Vector3(p.x, maxf(p.y, 0.0) - 0.9, p.z), Vector3.ZERO, taille.y / 2.0))
+		else:
+			c["v"] = v
+
+
+## Un objet lâché tombe de la main jusqu'à l'endroit que l'hôte a fixé : ce qu'on voit choir et
+## rouler n'est que l'habillage ; l'objet qu'on vise et qu'on ramasse est déjà à sa place.
+func _drop_fall(id: int, from: Vector3) -> void:
+	if not _item_nodes.has(id) or _tombes.has(id) or _tombes.size() >= 16:
+		return
+	var node: StaticBody3D = _item_nodes[id]
+	var type: String = Net.world_items[id]["type"]
+	var fin := node.global_position
+	if Items.TYPES[type].has("fixe") or AutonomieView.has(type) or from.distance_to(fin) > 4.0 or node.get_child_count() == 0:
+		return
+	var visual := node.get_child(0) as Node3D
+	var body := _loose_body(Items.TYPES[type]["taille"], maxf(0.05, Items.weight(type)), LAYER_DECOR)
+	body.position = from
+	var plat := Vector3(fin.x - from.x, 0.0, fin.z - from.z)
+	body.linear_velocity = plat / 0.47 + Vector3(0, 0.4, 0)
+	body.angular_velocity = Vector3(2.0, 1.0, 3.0)
+	add_child(body)
+	var local := visual.transform
+	node.remove_child(visual)
+	body.add_child(visual)
+	_tombes[id] = {"body": body, "t": 0.0, "local": local, "visual": visual}
+
+
+## L'objet s'est immobilisé (ou a trop traîné) : il glisse jusqu'à sa vraie place.
+func _drop_end(id: int) -> void:
+	var c: Dictionary = _tombes[id]
+	var body: RigidBody3D = c["body"]
+	if not _item_nodes.has(id):
+		body.queue_free()
+		_tombes.erase(id)
+		return
+	c["fin"] = true
+	body.freeze = true
+	var node: StaticBody3D = _item_nodes[id]
+	# La glissade appartient au corps qui tombe : libéré (objet ramassé entre-temps), elle meurt
+	# avec lui. Sa fin ne retient aucun nœud : elle les retrouve par le numéro de l'objet.
+	var t := body.create_tween()
+	c["glisse"] = t
+	t.tween_property(body, "global_transform", node.global_transform * (c["local"] as Transform3D) * (c["visual"] as Node3D).transform.affine_inverse(), 0.18)
+	t.tween_callback(_drop_settled.bind(id))
+
+
+## Fin de la glissade : l'objet reprend sa forme à sa vraie place, le corps qui tombait disparaît.
+func _drop_settled(id: int) -> void:
+	if not _tombes.has(id):
+		return
+	var c: Dictionary = _tombes[id]
+	_tombes.erase(id)
+	var body: Variant = c["body"]
+	var visual: Variant = c["visual"]
+	if not is_instance_valid(body):
+		return
+	if is_instance_valid(visual) and _item_nodes.has(id) and (visual as Node).get_parent() == body:
+		(body as Node).remove_child(visual)
+		(_item_nodes[id] as Node3D).add_child(visual)
+		(_item_nodes[id] as Node3D).move_child(visual, 0)
+		(visual as Node3D).transform = c["local"]
+	(body as Node).queue_free()
+
+
+## Vrai tant que cet objet lâché tombe encore (pour les tests).
+func is_falling(id: int) -> bool:
+	return _tombes.has(id)
+
+
+func _loose_body(taille: Vector3, masse: float, masque: int) -> RigidBody3D:
+	var body := RigidBody3D.new()
+	body.collision_layer = 0
+	body.collision_mask = masque
+	body.mass = masse
+	body.angular_damp = 1.5
+	var matiere := PhysicsMaterial.new()
+	matiere.friction = 0.8
+	matiere.bounce = 0.25
+	body.physics_material_override = matiere
+	var shape := BoxShape3D.new()
+	shape.size = taille
+	var col := CollisionShape3D.new()
+	col.shape = shape
+	body.add_child(col)
+	return body
+
+
+## Fait voler un objet lancé. Chez l'hôte ("hote"), c'est le vrai : là où il touche et là où il
+## s'arrête décident du bruit, de la casse et de l'endroit où l'objet restera (server.throw_hit,
+## throw_landed). Chez les autres, la même course, pour l'œil, jusqu'à ce que l'hôte dise la fin.
+func launch(n: int, type: String, from: Vector3, v: Vector3, hote: bool) -> void:
+	if _vols.has(n) or not Items.TYPES.has(type):
+		return
+	var info: Dictionary = Items.TYPES[type]
+	var body := _loose_body(info["taille"], maxf(0.05, Items.weight(type)), LAYER_DECOR | LAYER_GLASS | (8 if hote else 0))
+	body.continuous_cd = true
+	var visual: MeshInstance3D = Items.make_mesh(type)
+	if info.has("allonge"):
+		visual.rotation.x = PI / 2.0
+	body.add_child(visual)
+	body.position = from
+	body.linear_velocity = v
+	body.angular_velocity = Vector3(5.0, 1.0, 2.5)
+	if hote:
+		body.contact_monitor = true
+		body.max_contacts_reported = 4
+		body.body_entered.connect(_throw_contact.bind(n))
+	add_child(body)
+	_vols[n] = {"body": body, "t": 0.0, "calme": 0.0, "v": v.length(), "hote": hote, "type": type}
+
+
+func _throw_contact(qui: Node, n: int) -> void:
+	if not _vols.has(n) or Net.server == null:
+		return
+	var c: Dictionary = _vols[n]
+	Net.server.throw_hit(n, (c["body"] as Node3D).global_position, float(c["v"]), qui)
+
+
+func _end_throw(n: int) -> void:
+	if _vols.has(n):
+		(_vols[n]["body"] as Node).queue_free()
+		_vols.erase(n)
+
+
+## Où en est un objet lancé (pour les tests) : sa position, ou Vector3.INF s'il ne vole plus.
+func throw_pos(n: int) -> Vector3:
+	return (_vols[n]["body"] as Node3D).global_position if _vols.has(n) else Vector3.INF
+
+
+## Des éclats de verre qui volent et retombent : pour l'œil seulement.
+func _shards(pos: Vector3, elan: Vector3, combien: int) -> void:
+	if decor == null:
+		return
+	var rng := RandomNumberGenerator.new()
+	rng.seed = int(pos.x * 31.0 + pos.z * 17.0) + Time.get_ticks_msec()
+	for i in combien:
+		var taille := Vector3(rng.randf_range(0.03, 0.09), 0.006, rng.randf_range(0.03, 0.08))
+		var body := _loose_body(taille, 0.02, LAYER_DECOR)
+		var mi := MeshInstance3D.new()
+		mi.mesh = DecorObjets.eclat()
+		mi.material_override = _shard_mat()
+		mi.scale = taille * 1.3
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		body.add_child(mi)
+		body.position = pos + Vector3(rng.randf_range(-0.3, 0.3), rng.randf_range(-0.3, 0.3), rng.randf_range(-0.3, 0.3))
+		body.linear_velocity = elan + Vector3(rng.randf_range(-1.5, 1.5), rng.randf_range(0.0, 1.5), rng.randf_range(-1.5, 1.5))
+		body.angular_velocity = Vector3(rng.randf_range(-8, 8), rng.randf_range(-8, 8), rng.randf_range(-8, 8))
+		add_child(body)
+		get_tree().create_timer(6.0).timeout.connect(body.queue_free)
+
+
+# --- Voitures qui se conduisent (sim/vehicles.gd) ---
+
+## Vrai si un moteur de voiture tourne à portée d'oreille.
+func _engine_near(ici: Vector3) -> bool:
+	for key: int in Net.autos:
+		if Net.autos[key].get("marche", false) and (Net.autos[key]["pos"] as Vector3).distance_to(ici) < 45.0:
+			return true
+	return false
+
+
+## Le volume d'une voiture garée qui se conduit : on le vise et le fouille comme avant, il
+## arrête les corps et le regard, et l'hôte le déplace quand elle roule. Son avant regarde
+## vers -z.
+func _car_body(key: int) -> void:
+	var f: Dictionary = Layout.vehicles()[key]
+	var shape := BoxShape3D.new()
+	# Un peu au-dessus du sol : elle ne racle ni la chaussée ni les trottoirs.
+	shape.size = Vector3(Vehicles.LARGE, Vehicles.HAUT - 0.25, Vehicles.LONG)
+	var col := CollisionShape3D.new()
+	col.shape = shape
+	col.position.y = 0.125
+	var body := AnimatableBody3D.new()
+	body.sync_to_physics = false
+	body.add_child(col)
+	body.collision_layer = LAYER_DECOR
+	body.collision_mask = LAYER_DECOR | 8    # elle bute sur le décor, les morts et les habitants
+	body.set_meta("furniture", f["type"])
+	body.set_meta("building", -1)
+	body.set_meta("store", key)
+	_solid.add_child(body)
+	_car_nodes[key] = body
+	_car_parked[key] = true
+	var ici: Dictionary = Net.car_now(key)
+	body.position = ici["pos"]
+	body.rotation.y = float(ici["yaw"])
+	if decor != null and decor.has_method("_voiture"):
+		var g := Geo.new(7000 + key % 1000)
+		decor._voiture(g, Transform3D(Basis.IDENTITY, Vector3(0.0, -(f["pos"] as Vector3).y, 0.0)), DecorVille.CARROSSERIES[int(f.get("teinte", 0)) % DecorVille.CARROSSERIES.size()])
+		var vue := g.poser(body, "Vue")
+		for mi in vue.get_children():
+			(mi as GeometryInstance3D).visibility_range_end = 160.0
+
+
+## Le volume d'une voiture (pour les tests), ou null.
+func car_node(key: int) -> Node3D:
+	return _car_nodes.get(key)
+
+
+## Une voiture a changé (elle s'arrête, on y monte, le contact…) : son volume se met à sa
+## place, et chez l'hôte la grille de chemins la reprend là où elle est garée.
+func _refresh_car(key: int) -> void:
+	var body: Node3D = _car_nodes.get(key)
+	if body == null or not Net.autos.has(key):
+		return
+	var car: Dictionary = Net.autos[key]
+	if Net.server != null or body.position.distance_to(car["pos"]) > 6.0:
+		body.position = car["pos"]
+		body.rotation.y = float(car["yaw"])
+	if Net.server != null and absf(float(car.get("v", 0.0))) < 0.01:
+		_car_parked[key] = true
+		_car_grid(key, true)
+	_on_clock()    # un moteur qui démarre ou se tait
+
+
+## Hôte : met la voiture dans la grille de chemins de la zone où elle est garée (les morts et
+## les habitants la contournent), ou l'en retire quand elle roule.
+func _car_grid(key: int, garee: bool) -> void:
+	var ici: Dictionary = Net.car_now(key)
+	var pos: Vector3 = ici["pos"]
+	for z: Dictionary in _grids:
+		var rect: Rect2 = z["rect"]
+		if garee and rect.has_point(Vector2(pos.x, pos.z)):
+			z["grid"].place_mobile(key, ici["size"], pos, 100000.0)
+		elif z["grid"].has_furniture(key):
+			z["grid"].remove_furniture(key)
+
+
+## Hôte : déplace le volume d'une voiture de "pas", tournée vers "yaw", et dit ce qu'elle
+## heurte : {pos, mur (de 0 à 1 : à quel point elle arrive droit dessus)} ou {pos, acteur
+## (numéro du personnage)}. "ecrase" : elle va assez vite pour passer sur un corps.
+func move_car(key: int, pas: Vector3, yaw: float, ecrase := true) -> Dictionary:
+	var body: AnimatableBody3D = _car_nodes.get(key)
+	if body == null:
+		return {"pos": (Net.autos[key]["pos"] as Vector3) + pas}
+	if _car_parked.get(key, true):
+		_car_parked[key] = false
+		_car_grid(key, false)
+	body.rotation.y = yaw
+	var out := {}
+	var col := body.move_and_collide(pas)
+	if col != null:
+		var qui := col.get_collider()
+		if qui != null and qui.get("actor_id") != null:
+			out["acteur"] = int(qui.get("actor_id"))
+			if ecrase:
+				# Elle lui passe dessus : il ne l'arrête plus, le temps qu'elle soit passée.
+				body.add_collision_exception_with(qui)
+				get_tree().create_timer(1.5).timeout.connect(func() -> void:
+					if is_instance_valid(qui) and is_instance_valid(body):
+						body.remove_collision_exception_with(qui))
+				body.move_and_collide(col.get_remainder())
+		else:
+			var n := col.get_normal()
+			n.y = 0.0
+			var droit := 0.0    # un rebord sous elle n'est pas un mur
+			if n.length() > 0.01 and pas.length() > 0.0:
+				n = n.normalized()
+				droit = clampf(absf(pas.normalized().dot(n)), 0.0, 1.0)
+				var reste := col.get_remainder().slide(n)
+				reste.y = 0.0
+				if reste.length() > 0.001:
+					body.move_and_collide(reste)
+				out["mur"] = droit
+	body.position.y = Vehicles.HAUT / 2.0
+	out["pos"] = body.position
+	return out
