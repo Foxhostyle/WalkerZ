@@ -17,6 +17,7 @@ extends Node
 ##   --temps=FACTEUR       fait passer le temps du jeu plus vite (pour les tests)
 ##   --graine=NOMBRE       avec --new : graine du monde
 ##   --sans-habitants      avec --new : un monde vide (pour les tests)
+##   --sans-faune          sans bêtes sauvages (chevreuils, lapins, rats, corbeaux)
 ##   --cam=x,y,z,vx,vy,vz  pour les captures : le joueur est posé en x,z et une caméra fixe, en x,y,z,
 ##                         regarde vers vx,vy,vz
 ##   --meteo=brouillard    pour les captures, chez l'hôte : impose le temps qu'il fait

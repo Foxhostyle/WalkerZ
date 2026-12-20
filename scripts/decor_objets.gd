@@ -70,6 +70,14 @@ static func forme(type: String, info: Dictionary, en_main := false) -> ArrayMesh
 	if _formes.has(cle):
 		return _formes[cle]
 	var taille: Vector3 = info["taille"]
+	# Une bête tuée : son modèle (modeles/anim_<espèce>.glb), couché sur le flanc.
+	if DEPOUILLES.has(type) and modele_de(type) == null:
+		var c: Color = DEPOUILLES[type]
+		var bete: ArrayMesh = (load("res://scripts/vitrine/perso_maillage.gd") as Script).couche(type,
+			{"poil": c / 0.5, "poil_long": c.lerp(Color(0.9, 0.88, 0.84), 0.7) / 0.62}, taille.y / 2.0)
+		if bete != null:
+			_formes[cle] = bete
+			return bete
 	var f := Forme.new()
 	var modele := modele_de(type)
 	if modele == null:
@@ -103,6 +111,9 @@ static func forme(type: String, info: Dictionary, en_main := false) -> ArrayMesh
 # dimensions, les mêmes cinq matières (le nom de la matière dans Blender) et la couleur dans les
 # sommets. Il est lu au lancement, sans passer par l'importation de l'éditeur (le dossier porte
 # un .gdignore). Sans fichier, ou avec l'option --sans-modeles, c'est le dessin qui sert.
+
+## Les bêtes tuées et la teinte de leur pelage (le reste du modèle garde ses couleurs).
+const DEPOUILLES := {"lapin": Color(0.46, 0.38, 0.29), "rat": Color(0.33, 0.3, 0.27), "corbeau": Color(0.07, 0.07, 0.08), "chevreuil": Color(0.5, 0.33, 0.19)}
 
 const MODELES := "res://modeles/"
 static var _modeles: Dictionary = {}   # type -> ArrayMesh dans le repère du dessin, ou null

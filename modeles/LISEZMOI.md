@@ -94,8 +94,15 @@ Un seul maillage souple par espèce : les pattes, la tête et la queue plient le
 se déboîter. Le pelage est gris neutre, teint à la robe de chaque animal, plus clair dessous.
 Sans les fichiers, les anciens volumes reviennent.
 
+La faune sauvage (`scripts/bete.gd`) suit la même voie, sur le même squelette de sept os :
+chevreuil (1,15 m), lapin, rat et corbeau, d'après quatre autres modèles CC0. Le script redresse
+les pattes du chevreuil et du lapin, replie les ailes du corbeau posé ; pour le corbeau en vol, un
+second maillage garde les ailes ouvertes (`anim_corbeau_vol.glb`) et `patte_0`/`patte_2` sont alors
+les ailes. Les dépouilles posées au sol réutilisent ces maillages, couchés et figés.
+
 ```bash
 python modeles/sources/animaux_libres.py               # anim_chien.glb et anim_chat.glb
+python modeles/sources/animaux_libres.py -- chevreuil lapin rat corbeau corbeau_vol
 ```
 
 ```bash
@@ -136,6 +143,7 @@ devant et la queue derrière.
 | `perso_survivant.glb`, `perso_civil_pull.glb`, `perso_civil_veste.glb` | `sources/personnages.py` | 7 582, 7 216, 6 652 (≈ 2 900) | 19 décembre 2026 |
 | `perso_zombie.glb`, `perso_zombie_sweat.glb` | `sources/personnages.py` | 7 216, 7 582 (≈ 2 600) | 19 décembre 2026 |
 | `anim_chien.glb`, `anim_chat.glb` | `sources/animaux_libres.py` (modèles CC0) | 5 200, 3 222 (avant : trois pièces, 1 868 et 1 716 par jeu de pièces) | 20 décembre 2026 |
+| `anim_chevreuil.glb`, `anim_lapin.glb`, `anim_rat.glb`, `anim_corbeau.glb`, `anim_corbeau_vol.glb` | `sources/animaux_libres.py` (modèles CC0) | 3 264, 3 000, 2 400, 2 999, 3 000 (nouveaux) | 20 décembre 2026 |
 
 Les objets sont des créations originales pour Walker Z, écrites en Python avec Blender 5.3.1 (module `bpy`). Aucun objet ne vient d'ailleurs, et aucun modèle n'a été produit par un générateur d'images ou de modèles.
-Les personnages partent de MakeHuman et les animaux de deux modèles publics, tous CC0 : leur provenance est notée dans `sources/makehuman/LISEZMOI.md` et `sources/animaux_libres/LISEZMOI.md`.
+Les personnages partent de MakeHuman et les animaux de six modèles publics, tous CC0 : leur provenance est notée dans `sources/makehuman/LISEZMOI.md` et `sources/animaux_libres/LISEZMOI.md`.

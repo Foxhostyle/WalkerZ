@@ -337,6 +337,35 @@ static func maillage_anime(nom: String, noms: Array, teintes: Dictionary) -> Dic
 	return {"mesh": mesh, "pivots": pv}
 
 
+## Une bête morte couchée sur le flanc (dépouille posée au sol) : le modèle « anim_<nom> », sans
+## os, centré, posé sur y = 0 puis descendu de « bas » (le repère des objets). null s'il manque.
+static func couche(nom: String, teintes: Dictionary, bas: float) -> ArrayMesh:
+	var mesh := maillage_rigide(nom, teintes)
+	if mesh == null:
+		return null
+	var arrays := mesh.surface_get_arrays(0)
+	var tourne := Basis(Vector3.BACK, PI / 2.0)
+	var v: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var n: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+	var mn := Vector3(INF, INF, INF)
+	var mx := -mn
+	for i in v.size():
+		v[i] = tourne * v[i]
+		n[i] = tourne * n[i]
+		mn = mn.min(v[i])
+		mx = mx.max(v[i])
+	var decale := Vector3(-(mn.x + mx.x) / 2.0, -mn.y - bas, -(mn.z + mx.z) / 2.0)
+	for i in v.size():
+		v[i] += decale
+	arrays[Mesh.ARRAY_VERTEX] = v
+	arrays[Mesh.ARRAY_NORMAL] = n
+	var out := ArrayMesh.new()
+	out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {},
+		(Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT) | (Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM1_SHIFT))
+	out.surface_set_material(0, mesh.surface_get_material(0))
+	return out
+
+
 ## Remplit le chantier avec le corps de la tenue, porté à ce gabarit et à ces couleurs.
 func _depuis_modele(nom: String, graine: int) -> bool:
 	var mod := modele(nom)

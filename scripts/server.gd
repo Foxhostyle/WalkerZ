@@ -14,6 +14,7 @@ const Traits := preload("res://scripts/traits.gd")
 const Population := preload("res://scripts/sim/population.gd")
 const Recipes := preload("res://scripts/recipes.gd")
 const Forest := preload("res://scripts/sim/forest.gd")
+const Faune := preload("res://scripts/sim/faune.gd")
 const Windows := preload("res://scripts/sim/windows.gd")
 const Horde := preload("res://scripts/sim/horde.gd")
 const Containers := preload("res://scripts/sim/containers.gd")
@@ -109,16 +110,18 @@ func _process(delta: float) -> void:
 		_update_locks()
 
 	var vivants := []
+	var bas := []
 	var maitres := {}
 	var calme := {}
 	for peer in Net.players:
 		if Net.states.has(peer) and not Net.players[peer]["dead"]:
 			vivants.append(Net.states[peer]["pos"])
+			bas.append(bool(Net.states[peer].get("crouch", false)) or _seats.has(peer))
 			maitres[Net.players[peer]["name"]] = Net.states[peer]["pos"]
 			var pd := _data_of(peer)
 			if not pd.is_empty():
 				calme[Net.players[peer]["name"]] = Traits.factor(pd["profil"], "peur_animal")
-	pop.step(dt, time, phase, {"line_clear": _line_clear if Net.world != null else Callable(), "players": vivants, "owners": maitres, "calme": calme, "ouvert": _building_open})
+	pop.step(dt, time, phase, {"line_clear": _line_clear if Net.world != null else Callable(), "players": vivants, "bas": bas, "owners": maitres, "calme": calme, "ouvert": _building_open})
 	habitants.step(dt)
 	_slow += delta
 	if _slow >= 0.5:
@@ -193,6 +196,7 @@ func new_world() -> void:
 	foret = Forest.new(time)
 	pop = Population.new()
 	pop.populate(graine, Timeline.times(normal_hours)["annonce"])
+	pop.populate_wild(graine)
 	_apply_options()
 	save()
 
@@ -205,6 +209,8 @@ func _apply_options() -> void:
 		time_factor = float(Net.options["temps"])
 	if Net.options.has("sans-habitants"):
 		pop.actors = {}
+	if Net.options.has("sans-habitants") or Net.options.has("sans-faune"):
+		pop.no_wild()
 	phase = Timeline.phase_at(time, normal_hours)
 	flags["triche"] = Net.options.has("triche")
 
@@ -253,6 +259,8 @@ func load_world() -> bool:
 	pop.graine = graine
 	pop.rng.seed = graine + int(time) + 1
 	pop._phase = phase
+	if Net.options.has("sans-faune") or Net.options.has("sans-habitants"):
+		pop.faune = false
 	pop.after_load()
 	foret = Forest.new(Clock.START)
 	foret.load_data(data.get("foret", {}))
@@ -1218,6 +1226,12 @@ func _to_ground(peer: int, pdata: Dictionary, it: Dictionary, offset: Vector3) -
 		Net.broadcast_world_event("lache", (Net.states[peer]["pos"] as Vector3) + Vector3(0, 1.1, 0), {"id": int(it["uid"])})
 
 
+func _remove_world_item(item_id: int) -> void:
+	if items.has(item_id):
+		items.erase(item_id)
+		Net.broadcast_item_removed(item_id)
+
+
 func _add_world_item(item_id: int, type: String, pos: Vector3, etat := {}) -> void:
 	items[item_id] = {"type": type, "pos": pos, "etat": etat}
 	Net.broadcast_item_added(item_id, type, pos, etat)
@@ -2015,6 +2029,12 @@ func attack(peer: int) -> void:
 		_wear_weapon(peer, pdata)
 		_fist_risk(peer, pdata)
 		return
+	# Une bête à portée (un rat acculé, un lapin pris dans les jambes) : le coup la tue souvent.
+	for c: Dictionary in _wild_targets(feet, float(weapon["portee"]) + 0.3):
+		if _in_reach(feet, forward, eye, c["pos"], float(weapon["portee"]) + 0.3):
+			_hurt_wild(int(c["id"]), float(weapon["degats"]) * float(bras["coup"]), feet)
+			_wear_weapon(peer, pdata)
+			return
 	# Un habitant en face : il prend le coup, et tout ce qui s'ensuit (scripts/habitants.gd).
 	if habitants.hit(peer, feet, forward, eye, float(weapon["portee"]), float(weapon["degats"]) * float(bras["coup"])):
 		_wear_weapon(peer, pdata)
@@ -2235,7 +2255,7 @@ func _drain_events() -> void:
 				Net.broadcast_actor_event(id, "parti")
 			"evacue":
 				Net.broadcast_actor_event(id, "parti")
-			"meurt", "releve", "blesse", "acheve", "malade":
+			"meurt", "releve", "blesse", "acheve", "malade", "fuit", "envol":
 				Net.broadcast_actor_event(id, ev["type"])
 			"aboie":
 				if pop.actors.has(id):
@@ -2247,6 +2267,9 @@ func _drain_events() -> void:
 				Net.broadcast_actor_event(id, ev["type"])
 			"grogne":
 				Net.broadcast_actor_event(id, "grogne")
+			"bete_morte":
+				if pop.actors.has(id):
+					_wild_carcass(id)
 			"assiege":
 				_siege(id, int(ev["building"]))
 			"debout":
@@ -2732,6 +2755,8 @@ func use_placed(peer: int, item_id: int) -> void:
 	if autonomie.use_placed(peer, pdata, item_id, def):   # groupe, parcelle, collet, pompe, poêle
 		return
 	match def["type"]:
+		"chevreuil":
+			_butcher(peer, pdata, item_id, def)
 		"collecteur":
 			if float(def["etat"].get("q", 0)) < 1.0:
 				Net.notify(peer, "Le seau est à sec.")
@@ -2753,6 +2778,31 @@ func use_placed(peer: int, item_id: int) -> void:
 					_changed(peer, pdata)
 					return
 			Net.notify(peer, "Rien à y mettre.")
+
+
+## Un chevreuil abattu, trop lourd pour être emporté : il se dépèce sur place, une lame à la main
+## ou dans le sac. Six morceaux de viande, du sang jusqu'aux coudes. Un jour et demi après, il
+## n'y a plus rien à en tirer.
+func _butcher(peer: int, pdata: Dictionary, item_id: int, def: Dictionary) -> void:
+	var inv: Array = pdata["items"]
+	if time > float(def["etat"].get("frais", INF)):
+		Net.notify(peer, "Il est trop avancé. Rien à en tirer.")
+		_remove_world_item(item_id)
+		return
+	var lame := {}
+	for it: Dictionary in inv:
+		if "coupe" in Items.TYPES[it["type"]].get("outil", []):
+			lame = it
+			break
+	if lame.is_empty():
+		Net.notify(peer, "Il faudrait une lame pour le dépecer.")
+		return
+	_remove_world_item(item_id)
+	for i in Faune.VIANDE_CHEVREUIL:
+		_give(pdata, "viande", Items.new_state("viande", time), peer)
+	Hygiene.stain(pdata["corps"], pdata["items"], Hygiene.SANG_TUE)
+	Net.notify(peer, "Tu le dépèces. C'est long, et ça ne s'oublie pas.")
+	_changed(peer, pdata)
 
 
 # --- La station des eaux : le générateur, la cuve, la fin ---
@@ -4309,6 +4359,41 @@ func _car_hits_actor(id: int, car: Dictionary, degats: float, recul: float, cond
 
 
 ## Un habitant blessé par un joueur (voiture, balle) : s'il en meurt, il ne se relève pas.
+## Les bêtes à portée de ce point, comme cibles de Firearms.trace (leur taille en plus).
+func _wild_targets(feet: Vector3, portee: float) -> Array:
+	var out := []
+	for id in pop.actors:
+		var a: Dictionary = pop.actors[id]
+		if not Faune.is_wild(a["kind"]) or a["mode"] == "dead":
+			continue
+		var p: Vector3 = a["pos"]
+		if absf(p.x - feet.x) > portee or absf(p.z - feet.z) > portee:
+			continue
+		var sp := Faune.spec(a["kind"])
+		var y := Forest.ground_y(p.x, p.z) + (Faune.PERCHE if a["mode"] == "fly" else 0.0)
+		out.append({"id": int(id), "pos": Vector3(p.x, y, p.z), "terre": false, "rayon": sp["rayon"], "haut": sp["haut"]})
+	return out
+
+
+## Une bête touchée ; tuée, elle tombe et devient un objet (sim/faune.gd : « depouille »).
+func _hurt_wild(id: int, degats: float, de: Vector3) -> void:
+	if pop.hurt_wild(id, degats, de):
+		_wild_carcass(id)
+
+
+## Une bête morte (abattue, ou tombée plus loin d'avoir saigné) : elle devient un objet posé.
+func _wild_carcass(id: int) -> void:
+	var a: Dictionary = pop.actors[id]
+	var p: Vector3 = a["pos"]
+	var type: String = Faune.spec(a["kind"])["depouille"]
+	var info: Dictionary = Items.TYPES[type]
+	var haut: float = (info["taille"] as Vector3).y
+	Net.broadcast_actor_event(id, "meurt")
+	pop.remove(id)
+	_add_world_item(next_id, type, Vector3(p.x, Forest.ground_y(p.x, p.z) + haut / 2.0, p.z), Items.new_state(type, time))
+	next_id += 1
+
+
 func _hurt_bystander(id: int, degats: float, cause: String) -> void:
 	var a: Dictionary = pop.actors.get(id, {})
 	if a.is_empty() or a["kind"] != "civil" or a["mode"] == "dead":
@@ -4390,6 +4475,9 @@ func _shoot(peer: int, pdata: Dictionary, tenue: Dictionary) -> void:
 			for node in Net.world.actor_nodes(kind):
 				if not node.is_dead():
 					cibles.append({"id": int(node.actor_id), "pos": node.global_position, "terre": node.is_lying()})
+	# Les bêtes : leur fiche suffit (elles n'ont pas de corps physique), à leur taille.
+	for c: Dictionary in _wild_targets(feet, float(s["portee"])):
+		cibles.append(c)
 	for autre in Net.players:
 		if autre != peer and Net.states.has(autre) and not Net.players[autre]["dead"]:
 			cibles.append({"id": -int(autre) - 1, "pos": Net.states[autre]["pos"], "terre": false})
@@ -4411,6 +4499,9 @@ func _shoot(peer: int, pdata: Dictionary, tenue: Dictionary) -> void:
 			if node != null:
 				node.hurt(degats, feet, 0.25, peer, hit["zone"])
 				touche = true
+		elif pop.actors.has(id) and Faune.is_wild(pop.actors[id]["kind"]):
+			_hurt_wild(id, degats * (2.0 if hit["zone"] == "tete" else 1.0), feet)
+			touche = true
 		else:
 			_hurt_bystander(id, degats * (2.0 if hit["zone"] == "tete" else 1.0), "balle")
 			if pop.actors.has(id) and pop.actors[id]["kind"] == "civil":
@@ -4608,6 +4699,8 @@ func _triche_fais(peer: int, pdata: Dictionary, mots: Array) -> void:
 				a["home"] = int(maison.get("id", -1))
 				a["nom"] = "%s %s" % [Population.PRENOMS[rng.randi() % Population.PRENOMS.size()], Population.NOMS[rng.randi() % Population.NOMS.size()]]
 				a["etat"] = "maison"
+			"chevreuil", "lapin", "rat", "corbeau":
+				pop.add_wild(e["kind"], pos + devant * 8.0)
 			_:
 				pop.add_pet(e["kind"], Net.players[peer]["name"], pos)
 	Net.notify(peer, "%d × %s" % [int(c["n"]), c["mot"]])

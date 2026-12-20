@@ -6,7 +6,7 @@ extends RefCounted
 ## ou quelqu'un qui arrive par la route.
 ##
 ## Fiche d'un personnage :
-##   id, kind ("civil", "zombie", "chien", "chat"), pos, yaw, mode, hp, home (bâtiment ou -1)
+##   id, kind ("civil", "zombie", "chien", "chat", ou une bête sauvage : sim/faune.gd), pos, yaw, mode, hp, home (bâtiment ou -1)
 ##   corps     : vrai si un corps le déplace dans le monde (jamais sauvegardé à vrai)
 ##   but       : là où il va ; allure : "marche" ou "course"
 ## Civil :
@@ -27,9 +27,10 @@ const Clock := preload("res://scripts/sim/clock.gd")
 const Forest := preload("res://scripts/sim/forest.gd")
 const Horde := preload("res://scripts/sim/horde.gd")
 const Survivors := preload("res://scripts/sim/survivors.gd")
+const Faune := preload("res://scripts/sim/faune.gd")
 
-const KINDS := ["zombie", "civil", "chien", "chat"]
-const MODES := ["idle", "walk", "chase", "attack", "stagger", "dead", "flee", "hide", "sleep", "sick", "sit", "follow", "down", "climb"]
+const KINDS := ["zombie", "civil", "chien", "chat", "chevreuil", "lapin", "rat", "corbeau"]
+const MODES := ["idle", "walk", "chase", "attack", "stagger", "dead", "flee", "hide", "sleep", "sick", "sit", "follow", "down", "climb", "fly"]
 
 const ZOMBIE_HP := 100.0
 const CIVIL_HP := 60.0
@@ -68,6 +69,10 @@ var _arrival := 0.0
 var _players: Array = []      # positions des joueurs vivants
 var _grille: Dictionary = {}  # qui est où, par cases (sim/horde.gd) : évite de comparer tout le monde à tout le monde
 var _grille_t := -INF
+var _faune_rng := RandomNumberGenerator.new()   # le hasard des bêtes, à part : la vallée des hommes reste la même
+var _faune_dans := {}         # espèce -> secondes de jeu avant qu'une bête manquante revienne
+var _vivants: Array = []      # [{pos, bas}] : les joueurs vivants, accroupis ou non (pour les bêtes)
+var faune := true             # faux : pas de bêtes sauvages (essais sans habitants, --sans-faune)
 
 
 # --- Création ---
@@ -77,6 +82,7 @@ var _grille_t := -INF
 func populate(graine_partie: int, annonce: float) -> void:
 	rng.seed = graine_partie
 	graine = graine_partie
+	_faune_rng.seed = graine_partie ^ 0x0FA0E
 	annonce_t = annonce
 	actors = {}
 	next_id = 0
@@ -114,11 +120,31 @@ func populate(graine_partie: int, annonce: float) -> void:
 			a["mort_dans"] = rng.randf_range(1.5, 7.0) * Clock.HOUR
 
 
+## Les bêtes sauvages du premier jour (sim/faune.gd), tirées à part du reste.
+func populate_wild(graine_partie: int) -> void:
+	if not faune:
+		return
+	_faune_rng.seed = graine_partie ^ 0x0FA0E
+	for e: Dictionary in Faune.plan(graine_partie):
+		add_wild(e["kind"], e["pos"])
+
+
+## Une bête de plus, là (essais, scénarios, naissances).
+func add_wild(kind: String, pos: Vector3, gite := Vector3.INF) -> Dictionary:
+	var a := _new_actor(kind, pos)
+	a["hp"] = float(Faune.spec(kind)["hp"])
+	a["gite"] = Vector3(pos.x, 0.0, pos.z) if gite == Vector3.INF else gite
+	a["attente"] = _faune_rng.randf_range(0.0, 300.0)
+	a["peur"] = 0.0
+	return a
+
+
 func _new_actor(kind: String, pos: Vector3) -> Dictionary:
+	var r := _faune_rng if Faune.is_wild(kind) else rng
 	var a := {
-		"id": next_id, "kind": kind, "pos": Vector3(pos.x, 0.0, pos.z), "yaw": rng.randf() * TAU,
+		"id": next_id, "kind": kind, "pos": Vector3(pos.x, 0.0, pos.z), "yaw": r.randf() * TAU,
 		"mode": "idle", "hp": ZOMBIE_HP if kind == "zombie" else CIVIL_HP, "home": -1,
-		"corps": false, "but": Vector3(pos.x, 0.0, pos.z), "allure": "marche", "pense": rng.randf() * THINK,
+		"corps": false, "but": Vector3(pos.x, 0.0, pos.z), "allure": "marche", "pense": r.randf() * THINK,
 	}
 	if kind == "civil":
 		a.merge({"nom": "", "caractere": "casanier", "sante": "sain", "inf": 0.0, "leve": 0.0,
@@ -157,6 +183,18 @@ func spawn_stranger(pos: Vector3, age: float) -> Dictionary:
 func after_load() -> void:
 	for id in actors:
 		actors[id]["corps"] = false
+	# Une sauvegarde d'avant les bêtes sauvages : elles arrivent maintenant.
+	_faune_rng.seed = graine ^ 0x0FA0E ^ next_id
+	if faune and not actors.values().any(func(a: Dictionary) -> bool: return Faune.is_wild(a["kind"])):
+		populate_wild(graine)
+
+
+## Retire toutes les bêtes sauvages, et n'en fait plus venir.
+func no_wild() -> void:
+	faune = false
+	for id in actors.keys():
+		if Faune.is_wild(actors[id]["kind"]):
+			actors.erase(id)
 
 
 # --- Questions ---
@@ -218,6 +256,10 @@ func step(dt: float, t: float, phase: String, ctx: Dictionary) -> void:
 	_t = t
 	_phase = phase
 	_players = ctx.get("players", [])
+	_vivants = []
+	var bas: Array = ctx.get("bas", [])
+	for i in _players.size():
+		_vivants.append({"pos": _players[i], "bas": i < bas.size() and bool(bas[i])})
 	if absf(t - _grille_t) >= GRID_EVERY:
 		_grille_t = t
 		_grille = Horde.build_grid(actors)
@@ -230,7 +272,10 @@ func step(dt: float, t: float, phase: String, ctx: Dictionary) -> void:
 				_step_zombie(a, dt, ctx)
 			"chien", "chat":
 				_step_pet(a, dt, ctx)
+			_:
+				_step_wild(a, dt)
 	_arrivals(dt)
+	_wild_arrivals(dt)
 
 
 func _on_phase(phase: String) -> void:
@@ -828,6 +873,112 @@ func scare(pos: Vector3, rayon: float) -> void:
 		if a.has("peur") and (a["pos"] as Vector3).distance_to(pos) < rayon:
 			a["peur"] = minf(100.0, float(a["peur"]) + 70.0)
 			a["voix"] = 0.0
+			if Faune.is_wild(a["kind"]):
+				a["effroi"] = Vector3(pos.x, 0.0, pos.z)
+				a["pense"] = 0.0
+
+
+# --- Bêtes sauvages (règles dans sim/faune.gd) ---
+
+func _step_wild(a: Dictionary, dt: float) -> void:
+	if a["mode"] == "dead":
+		return
+	if Faune.bleed(a, dt):
+		a["mode"] = "dead"
+		events.append({"type": "bete_morte", "id": a["id"]})
+		return
+	a["pense"] = float(a["pense"]) - dt
+	if float(a["pense"]) <= 0.0:
+		var pos: Vector3 = a["pos"]
+		var pres := _near_player(pos, Faune.PRES)
+		a["pense"] = (Faune.PENSE_PRES if pres else Faune.PENSE_LOIN) * _faune_rng.randf_range(0.8, 1.2)
+		var morts := []
+		var pm := float(Faune.spec(a["kind"])["morts"])
+		if pm > 0.0 and pres:
+			for z: Dictionary in Horde.grid_near(_grille, "zombie", pos, pm):
+				morts.append(z["pos"])
+		var menace := Faune.threat(a, _vivants, morts) if pres else {}
+		var avant: String = a["mode"]
+		if Faune.decide(a, menace, _faune_rng, Faune.PENSE_PRES if pres else Faune.PENSE_LOIN) == "fuit":
+			events.append({"type": "fuit", "id": a["id"]})
+		elif a["mode"] == "fly" and avant != "fly":
+			events.append({"type": "envol", "id": a["id"]})
+	var v := Faune.speed(a)
+	if v <= 0.0:
+		return
+	var pos: Vector3 = a["pos"]
+	var but: Vector3 = a["but"]
+	var to := Vector3(but.x - pos.x, 0.0, but.z - pos.z)
+	var dist := to.length()
+	if dist < 0.05:
+		return
+	var dir := to / dist
+	# Dans les bois, elle contourne les troncs (sauf en vol) ; loin des joueurs, on ne regarde pas.
+	if a["mode"] != "fly" and a["kind"] != "rat" and _near_player(pos, 60.0):
+		dir = Forest.steer(pos, dir, 0.25)
+		if dir.length_squared() < 0.0001:
+			dir = to / dist
+	var pas := minf(dist, v * dt / Clock.SCALE)
+	a["pos"] = pos + dir * pas
+	a["yaw"] = atan2(-dir.x, -dir.z)
+
+
+## Une bête touchée : rend vrai si elle en meurt. Blessée, elle détale loin de « de ».
+func hurt_wild(id: int, degats: float, de: Vector3) -> bool:
+	var a: Dictionary = actors.get(id, {})
+	if a.is_empty() or not Faune.is_wild(a["kind"]) or a["mode"] == "dead":
+		return false
+	a["hp"] = float(a["hp"]) - degats
+	if float(a["hp"]) <= 0.0:
+		a["mode"] = "dead"
+		return true
+	a["peur"] = 100.0
+	a["saigne"] = float(a.get("saigne", 0.0)) + degats * Faune.SAIGNE
+	a["effroi"] = Vector3(de.x, 0.0, de.z)
+	a["pense"] = 0.0
+	events.append({"type": "blesse", "id": id})
+	return false
+
+
+## Retire une bête morte : elle devient un objet posé (l'hôte s'en charge).
+func remove(id: int) -> void:
+	actors.erase(id)
+
+
+## Quand une espèce manque (chassée, partie), une autre bête arrive, loin des joueurs.
+func _wild_arrivals(dt: float) -> void:
+	if _players.is_empty() or not faune:
+		return
+	for kind: String in Faune.KINDS:
+		_faune_dans[kind] = float(_faune_dans.get(kind, Faune.renouvelle(kind) * Clock.HOUR)) - dt
+		if float(_faune_dans[kind]) > 0.0:
+			continue
+		_faune_dans[kind] = Faune.renouvelle(kind) * Clock.HOUR * _faune_rng.randf_range(0.7, 1.3)
+		var jours := maxf(0.0, (_t - annonce_t) / Clock.DAY) if _phase != "normal" else 0.0
+		var corps := []
+		if kind == "corbeau":
+			for id in actors:
+				var c: Dictionary = actors[id]
+				if c["mode"] == "dead" and c["kind"] in ["zombie", "civil"] and Layout.building_at(c["pos"]).is_empty():
+					corps.append(c["pos"])
+		if alive_count(kind) >= Faune.target(kind, jours, corps.size()):
+			continue
+		var p := Vector3.INF
+		var gite := Vector3.INF
+		match kind:
+			"rat":
+				p = Faune.rat_spot(_faune_rng, _players)
+			"corbeau":
+				if not corps.is_empty():
+					gite = corps[_faune_rng.randi() % corps.size()]
+					if not _near_player(gite, Faune.LOIN_DES_JOUEURS * 0.6):
+						p = gite + Vector3(_faune_rng.randf_range(-2.0, 2.0), 0.0, _faune_rng.randf_range(-2.0, 2.0))
+				else:
+					p = Faune.forest_spot(_faune_rng, _players)
+			_:
+				p = Faune.forest_spot(_faune_rng, _players)
+		if p != Vector3.INF:
+			add_wild(kind, p, gite)
 
 
 # --- Arrivées par la route ---

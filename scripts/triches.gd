@@ -12,7 +12,7 @@ const COMMANDES := {
 	"aide": "aide : cette liste",
 	"donne": "donne OBJET [NOMBRE] : met des objets sur toi (ex. donne hache, donne conserve 5)",
 	"objets": "objets [MOT] : les noms d'objets qui contiennent ce mot",
-	"fais": "fais ENTITE [NOMBRE] : fait apparaître devant toi un mort, un vif, un rampant, un habitant, un chien ou un chat",
+	"fais": "fais ENTITE [NOMBRE] : fait apparaître devant toi un mort, un vif, un rampant, un habitant, un chien, un chat ou une bête (chevreuil, lapin, rat, corbeau)",
 	"vol": "vol : voler à travers tout (espace monte, Ctrl descend, Maj va vite) ; encore une fois pour redescendre",
 	"invisible": "invisible : les morts et les habitants ne te voient ni ne t'entendent plus",
 	"invincible": "invincible : plus rien ne te blesse ni ne te tue",
@@ -39,6 +39,8 @@ const ENTITES := {
 	"habitant": {"kind": "civil", "genre": ""}, "civil": {"kind": "civil", "genre": ""},
 	"survivant": {"kind": "civil", "genre": ""},
 	"chien": {"kind": "chien", "genre": ""}, "chat": {"kind": "chat", "genre": ""},
+	"chevreuil": {"kind": "chevreuil", "genre": ""}, "biche": {"kind": "chevreuil", "genre": ""},
+	"lapin": {"kind": "lapin", "genre": ""}, "rat": {"kind": "rat", "genre": ""}, "corbeau": {"kind": "corbeau", "genre": ""},
 }
 
 const MAX_OBJETS := 50

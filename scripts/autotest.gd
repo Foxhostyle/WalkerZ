@@ -97,6 +97,7 @@ const Items := preload("res://scripts/items.gd")
 const Layout := preload("res://scripts/layout.gd")
 const Clock := preload("res://scripts/sim/clock.gd")
 const Forest := preload("res://scripts/sim/forest.gd")
+const Faune := preload("res://scripts/sim/faune.gd")
 const Body := preload("res://scripts/sim/body.gd")
 const Wounds := preload("res://scripts/sim/wounds.gd")
 const Containers := preload("res://scripts/sim/containers.gd")
@@ -247,6 +248,8 @@ func _ready() -> void:
 			await _voiture_suite()
 		"armes":
 			await _armes()
+		"faune":
+			await _faune()
 		"interactions":
 			await _interactions()
 		"survivants":
@@ -6287,6 +6290,147 @@ func _voiture_suite() -> void:
 	await _wait(1.0)
 	_check("on descend a cote", Net.seat_of(moi).is_empty() and not Vehicles.covers(Net.autos[key], _me().global_position) and Vehicles.distance(Net.autos[key], _me().global_position) < 1.6)
 
+
+
+# --- La faune sauvage : fuir, tirer, dépecer, s'envoler ---
+
+## Pose une bête ici ; « calme », elle ne réfléchit plus d'elle-même (une peur la réveille).
+func _bete_proche(calme: bool, kind: String, pos: Vector3) -> Dictionary:
+	var a: Dictionary = Net.server.pop.add_wild(kind, pos)
+	a["pense"] = 1e9 if calme else 0.0
+	return a
+
+
+func _faune() -> void:
+	if not _host_only():
+		return
+	var server: Node = Net.server
+	var pop = server.pop
+	pop.faune = true
+	if pop.actors.values().filter(func(a: Dictionary) -> bool: return Faune.is_wild(a["kind"])).is_empty():
+		pop.populate_wild(server.graine)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 77
+	# Un coin de bois loin des murs de la vallée, d'où l'on voit à dix mètres devant soi (-z côté
+	# route, +z côté montagne : on regarde vers le milieu du bois).
+	var ici := Vector3.INF
+	for essai in 60:
+		var p := Faune.forest_spot(rng)
+		if p == Vector3.INF or absf(p.z) > Forest.LIMIT_Z - 30.0 or absf(p.z) < Forest.VERGE + 15.0:
+			continue
+		var y := Forest.ground_y(p.x, p.z)
+		var loin := p + Vector3(0.0, 0.0, -10.0)
+		if Net.world.line_clear(Vector3(p.x, y + 1.6, p.z), Vector3(loin.x, Forest.ground_y(loin.x, loin.z) + 0.6, loin.z)) \
+				and Net.world.line_clear(Vector3(p.x, y + 1.6, p.z), Vector3(p.x, y + 0.3, p.z - 1.0)):
+			ici = p
+			break
+	_check("un coin de bois pour l'essai", ici != Vector3.INF)
+	if ici == Vector3.INF:
+		return
+	_goto(Vector3(ici.x, Forest.ground_y(ici.x, ici.z) + 0.2, ici.z))
+	await _wait(0.8)
+	ici = _me().global_position
+	var coin := ici
+	var pdata: Dictionary = server.players[Net.my_name]
+	server._skills(pdata)["xp"]["tir"] = 100000.0
+	pdata["corps"]["panique"] = 0.0
+
+	# Un chevreuil à vingt mètres : il lève la tête et détale.
+	var vif := _bete_proche(false, "chevreuil", ici + Vector3(20.0, 0.0, 0.0))
+	await _wait(1.0)
+	_check("la bete a un corps pres du joueur", Net.world.actor_node(int(vif["id"])) != null)
+	var t := 0.0
+	while vif["mode"] != "flee" and t < 6.0:
+		await _wait(0.2)
+		t += 0.2
+	_check("un chevreuil a vingt metres s'enfuit (%s)" % vif["mode"], vif["mode"] == "flee")
+	_check("on l'entend detaler", _actor_events.has([int(vif["id"]), "fuit"]))
+	var depart: Vector3 = vif["pos"]
+	await _wait(2.0)
+	_check("il s'eloigne du joueur", Vector2(vif["pos"].x - ici.x, vif["pos"].z - ici.z).length() > Vector2(depart.x - ici.x, depart.z - ici.z).length() + 2.0)
+	pop.remove(int(vif["id"]))
+
+	# Un chevreuil immobile à dix mètres et un lapin plus loin : le coup de fusil.
+	var cible := _bete_proche(true, "chevreuil", ici + Vector3(0.0, 0.0, -10.0))
+	var lapin := _bete_proche(true, "lapin", ici + Vector3(-18.0, 0.0, 6.0))
+	_donner("fusil", {"charge": 2})
+	_donner("cartouches")
+	await _wait(0.3)
+	await _prendre_en_main("fusil")
+	await _wait(0.8)
+	var pc: Vector3 = cible["pos"]
+	await _aim(Vector3(pc.x, Forest.ground_y(pc.x, pc.z) + 0.75, pc.z))
+	var cid := int(cible["id"])
+	for coup in 2:
+		if pop.actors.has(cid) and cible["mode"] != "flee":
+			await _tirer_net(1.2)
+	# Touché sans être tué, il détale et saigne : il tombe plus loin, on suit sa trace.
+	var blesse: bool = pop.actors.has(cid)
+	var t_tombe := 0.0
+	while pop.actors.has(cid) and t_tombe < 40.0:
+		await _wait(0.5)
+		t_tombe += 0.5
+	print("TEST (chevreuil %s, tombe en %.1f s)" % ["blesse puis tombe plus loin" if blesse else "abattu sur place", t_tombe])
+	_check("le chevreuil abattu n'est plus une bete", not pop.actors.has(cid))
+	_check("l'annonce de sa mort", _actor_events.has([cid, "meurt"]))
+	var carcasse := _find("chevreuil")
+	_check("il reste couche la ou il est tombe", carcasse >= 0 and (Net.world_items[carcasse]["pos"] as Vector3).distance_to(pc) < (90.0 if blesse else 1.5))
+	_check("le coup de feu a fait fuir le lapin", float(lapin["pense"]) < 1e8)
+
+	# Le dépecer : sans lame, non ; avec un couteau, six morceaux et du sang.
+	if carcasse >= 0:
+		var cp: Vector3 = Net.world_items[carcasse]["pos"]
+		_goto(cp + Vector3(0.0, 0.2, 1.0))
+		await _wait(0.5)
+		await _ranger("fusil")
+		_notices.clear()
+		Net.request("use_placed", [carcasse])
+		await _wait(0.5)
+		_check("sans lame, on ne le depece pas", Net.world_items.has(carcasse) and _noticed("lame"))
+		var au_sol := func() -> int:
+			return Net.world_items.values().filter(func(d: Dictionary) -> bool: return d["type"] == "viande" and (d["pos"] as Vector3).distance_to(_me().global_position) < 4.0).size()
+		var avant: int = _count("viande") + au_sol.call()
+		_donner("couteau")
+		await _wait(0.3)
+		Net.request("use_placed", [carcasse])
+		await _wait(0.6)
+		_check("avec un couteau : six morceaux de viande (dans les poches ou a ses pieds)", _count("viande") + au_sol.call() - avant == Faune.VIANDE_CHEVREUIL)
+		_check("la carcasse est partie", not Net.world_items.has(carcasse))
+
+	ici = _me().global_position
+	# Un corbeau à six mètres s'envole ; un rat dans les jambes se tue au couteau.
+	ici = _me().global_position
+	var corbeau := _bete_proche(false, "corbeau", ici + Vector3(6.0, 0.0, 0.0))
+	t = 0.0
+	while corbeau["mode"] != "fly" and t < 6.0:
+		await _wait(0.2)
+		t += 0.2
+	_check("le corbeau s'envole quand on approche", corbeau["mode"] == "fly")
+	await _wait(1.0)
+	var nc: Node = Net.world.actor_node(int(corbeau["id"]))
+	_check("on le voit en l'air", nc != null and float(nc._alt) > 0.5)
+	pop.remove(int(corbeau["id"]))
+
+	await _prendre_en_main("couteau")
+	var avant_rat := _find("rat")
+	var rat := _bete_proche(true, "rat", ici + Vector3(0.0, 0.0, -1.0))
+	var rid := int(rat["id"])
+	await _wait(0.5)
+	await _aim(Vector3(ici.x, Forest.ground_y(ici.x, ici.z - 1.0) + 0.05, ici.z - 1.0))
+	for coup in 4:
+		if pop.actors.has(rid):
+			Net.request_attack()
+			await _wait(0.8)
+	_check("un rat dans les jambes se tue d'un coup", not pop.actors.has(rid))
+	_check("il reste par terre, a ramasser", _find("rat") >= 0 and _find("rat") != avant_rat)
+
+	# Ailleurs, loin des joueurs, la vallée reste peuplée.
+	var compte := {}
+	for id in pop.actors:
+		var k: String = pop.actors[id]["kind"]
+		if Faune.is_wild(k):
+			compte[k] = int(compte.get(k, 0)) + 1
+	_check("des chevreuils et des lapins dans la vallee (%s)" % str(compte), int(compte.get("chevreuil", 0)) >= 10 and int(compte.get("lapin", 0)) >= 10)
 
 # --- Armes à feu ---
 

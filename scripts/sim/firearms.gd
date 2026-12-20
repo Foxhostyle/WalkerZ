@@ -133,8 +133,8 @@ static func trace(origine: Vector3, dir: Vector3, cibles: Array, portee: float) 
 	for c: Dictionary in cibles:
 		var p: Vector3 = c["pos"]
 		var couche: bool = c.get("terre", false)
-		var rayon := A_TERRE_RAYON if couche else CORPS_RAYON
-		var haut := A_TERRE_HAUT if couche else CORPS_HAUT
+		var rayon: float = c.get("rayon", A_TERRE_RAYON if couche else CORPS_RAYON)
+		var haut: float = c.get("haut", A_TERRE_HAUT if couche else CORPS_HAUT)
 		var vers := Vector2(p.x - origine.x, p.z - origine.z)
 		var t := 0.0
 		if horizontal > 0.001:

@@ -34,6 +34,7 @@ Simulation d'épidémie de zombies en coopération (jusqu'à 6 joueurs), à la p
 | `scripts/sim/horde.gd`, `windows.gd` | Variétés de morts, coups, groupes et bruit ; fenêtres (places, états, passage) |
 | `scripts/sim/physique.gd`, `scripts/chute.gd` | Poids et poussée des meubles, porte calée, effort des morts, lancer (règles pures) ; chute articulée d'un corps (habillage) |
 | `scripts/sim/locks.gd`, `vehicles.gd`, `firearms.gd` | Serrures, clés et alarmes ; voitures (contact, essence, chocs) ; armes à feu (tir, précision, enrayement) |
+| `scripts/sim/faune.gd`, `scripts/bete.gd` | Faune sauvage (chevreuil, lapin, rat, corbeau) : où elles vivent, fuite, saignement, renouvellement (règles pures, déplacées en données par la population) ; leur habillage, sans corps physique |
 | `scripts/sim/survivors.gd`, `scripts/habitants.gd` | Survivants après la chute : réserves, sorties, foyers, tempérament, confiance, échanges (règles pures) ; leur vie chez l'hôte, étalée sur les images |
 | `scripts/sim/skills.gd`, `mood.gd` | Savoir-faire qui viennent en pratiquant, lecture des livres ; moral (panique, abattement, ennui) |
 | `scripts/sim/power.gd`, `garden.gd`, `provisions.gd`, `scripts/autonomie.gd`, `autonomie_view.gd` | Groupe électrogène par bâtiment, potager, pêche, collets, conserves, eau, bois ; leur état chez l'hôte et leur habillage |
@@ -42,7 +43,7 @@ Simulation d'épidémie de zombies en coopération (jusqu'à 6 joueurs), à la p
 | `scripts/sim/forest.gd`, `forest_view.gd` | Forêt, rivière, sentiers, cueillette (calcul pur, mêmes arbres chez tous) ; leur habillage |
 | `scripts/traits.gd` | Métiers, traits, défauts, animaux |
 | `scripts/recipes.gd`, `gestes.gd` | Recettes et livres ; reconnaissance des gestes de souris |
-| `scripts/actor.gd` | Zombie, habitant, chien, chat : comportement chez l'hôte, marionnette chez les autres |
+| `scripts/actor.gd` | Zombie, habitant, chien, chat (les bêtes sauvages sont dans `bete.gd`) : comportement chez l'hôte, marionnette chez les autres |
 | `scripts/player.gd` | Le joueur : déplacement, souffle, visée, actions |
 | `scripts/sounds.gd` | Sons fabriqués par le code |
 | `scripts/grid.gd`, `inventory_ui.gd`, `items.gd`, `hud.gd` | Inventaire à contenants (poches, sacs, deux mains), poids, établi, objets, affichage |
@@ -51,7 +52,7 @@ Simulation d'épidémie de zombies en coopération (jusqu'à 6 joueurs), à la p
 | `scripts/decor_mains.gd` | Mains et avant-bras à la première personne |
 | `scripts/decor_objets.gd`, `decor_meubles.gd` | Forme de chaque objet (un maillage par type, mis en cache, cinq matières en tout) ; détails des meubles |
 | `scripts/triches.gd`, `console.gd` | Mode test (`Tester.bat`, `--triche`) : console ² ou F1, donner, faire apparaître, voler, invisible, invincible… ; commandes reconnues (règles pures) et console à l'écran |
-| `modeles/` | Objets modélisés avec Blender, animaux (`anim_chien.glb`, `anim_chat.glb`, d'après des modèles CC0, `modeles/sources/animaux_libres.py`), personnages (`perso_*.glb`, cinq tenues) faits à partir de MakeHuman, CC0 (`modeles/sources/makehuman.py` et ses données) : même repère, mêmes matières que les dessins, même squelette que `perso_maillage.gd` ; `--sans-modeles` les retire pour comparer |
+| `modeles/` | Objets modélisés avec Blender, animaux (`anim_chien.glb`, `anim_chat.glb`, `anim_chevreuil.glb`, `anim_lapin.glb`, `anim_rat.glb`, `anim_corbeau.glb`, `anim_corbeau_vol.glb`, d'après des modèles CC0, `modeles/sources/animaux_libres.py`), personnages (`perso_*.glb`, cinq tenues) faits à partir de MakeHuman, CC0 (`modeles/sources/makehuman.py` et ses données) : même repère, mêmes matières que les dessins, même squelette que `perso_maillage.gd` ; `--sans-modeles` les retire pour comparer |
 | `scripts/autotest.gd` | Scénarios de test joués à la place du joueur |
 | `scripts/autotest_vues.gd`, `autotest_perf.gd` | Planches d'images (`--test=vue-objets`, `vue-equipements`, `vue-scenes`) ; mesures (`--test=perf`, lignes `PERF`) |
 | `docs/etude-design.md` | Direction du jeu, piliers, étapes à venir, décisions en attente |
@@ -62,7 +63,7 @@ Simulation d'épidémie de zombies en coopération (jusqu'à 6 joueurs), à la p
 
 Les options du jeu se passent après `--` (liste en tête de `scripts/main.gd`) ; celles de la vitrine sont en tête de `scripts/vitrine/vitrine.gd`.
 
-**Tests** (tests unitaires puis quarante-six étapes de scénarios, sans fenêtre, cinquante minutes) :
+**Tests** (tests unitaires puis quarante-sept étapes de scénarios, sans fenêtre, cinquante minutes) :
 
 - Windows : `powershell -ExecutionPolicy Bypass -File tests\lancer-tests.ps1`
 - Linux : `GODOT=/chemin/vers/godot tests/lancer-tests.sh` (ajouter `--tout` pour voir aussi les réussites)

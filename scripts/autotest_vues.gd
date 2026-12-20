@@ -448,8 +448,8 @@ func _tenir_les_joueurs() -> void:
 		await test.get_tree().process_frame
 
 
-## Trois images seulement, pour juger vite les personnages et les animaux : un groupe sur la
-## route (morts, joueurs, habitant), les visages de près, un chien et un chat.
+## Quatre images seulement, pour juger vite les personnages et les animaux : un groupe sur la
+## route (morts, joueurs, habitant), les visages de près, un chien et un chat, la faune au bois.
 func vue_portraits() -> void:
 	if Net.server == null:
 		return
@@ -482,7 +482,58 @@ func vue_portraits() -> void:
 	await prise(d + Vector3(0.4, 1.55, dir * 5.0), d + Vector3(0.4, 1.0, 0.0), 46.0, "groupe")
 	await prise(d + Vector3(1.3, 1.66, dir * 1.25), d + Vector3(1.4, 1.58, 0.0), 40.0, "visages")
 	await prise(d + Vector3(1.5, 0.75, dir * 3.3), d + Vector3(1.4, 0.3, dir * 1.6), 44.0, "animaux")
+	await _faune_au_bois()
 	_mes_yeux()
+
+
+## La faune dans les bois : un chevreuil et une biche, un lapin, un rat, un corbeau posé et un
+## autre en vol, et deux dépouilles au sol. Les bêtes ne pensent plus (elles fuiraient la caméra).
+func _faune_au_bois() -> void:
+	var server: Node = Net.server
+	var pop = server.pop
+	var Faune := preload("res://scripts/sim/faune.gd")
+	var Forest := preload("res://scripts/sim/forest.gd")
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 2024
+	var ici := Vector3.INF
+	for essai in 200:
+		var p := Faune.forest_spot(rng)
+		if p == Vector3.INF or absf(p.z) > Forest.LIMIT_Z - 25.0:
+			continue
+		var cote := signf(p.z)
+		var cam := p + Vector3(0.0, 0.0, -cote * 6.5)
+		var y := Forest.ground_y(cam.x, cam.z)
+		var libre := Forest.in_forest(cam)
+		for dx: float in [-2.5, 0.0, 2.5]:
+			for dz: float in [-1.0, 1.5]:
+				var q := p + Vector3(dx, 0.0, cote * dz)
+				if libre and not Net.world.line_clear(cam + Vector3(0, y + 1.4, 0), Vector3(q.x, Forest.ground_y(q.x, q.z) + 0.4, q.z)):
+					libre = false
+		if libre:
+			ici = p
+			break
+	if ici == Vector3.INF:
+		print("TEST (pas de coin de bois degage pour la faune)")
+		return
+	var c := signf(ici.z)
+	var places := [["chevreuil", Vector3(-1.4, 0, c * 1.6), 0.9], ["chevreuil", Vector3(0.3, 0, c * 2.4), 2.0],
+		["lapin", Vector3(1.4, 0, c * -0.6), 4.0], ["rat", Vector3(-0.4, 0, c * -1.4), 0.4],
+		["corbeau", Vector3(2.2, 0, c * 0.6), 2.6], ["corbeau", Vector3(0.9, 0, c * 1.2), 1.4]]
+	for i in places.size():
+		var e: Array = places[i]
+		var a: Dictionary = pop.add_wild(e[0], ici + (e[1] as Vector3))
+		a["pense"] = 1e9
+		a["mode"] = "fly" if i == places.size() - 1 else "idle"
+		a["yaw"] = float(e[2])
+	for e: Array in [["chevreuil", Vector3(2.6, 0, c * 2.2)], ["lapin", Vector3(-2.2, 0, c * -0.3)]]:
+		var q: Vector3 = ici + (e[1] as Vector3)
+		var haut: float = (Items.TYPES[e[0]]["taille"] as Vector3).y
+		server._add_world_item(server.next_id, e[0], Vector3(q.x, Forest.ground_y(q.x, q.z) + haut / 2.0, q.z), Items.new_state(e[0], server.time))
+		server.next_id += 1
+	test._goto(ici + Vector3(0.0, 0.2, -c * 30.0))
+	await _wait(6.0)
+	var y0 := Forest.ground_y(ici.x, ici.z)
+	await prise(ici + Vector3(0.2, y0 + 1.5, -c * 6.5), ici + Vector3(0.3, y0 + 0.5, c * 0.6), 50.0, "faune")
 
 
 ## Ce qu'on voit de ses mains, par ses yeux : poings, outils, armes, charges, manches ; et les

@@ -25,6 +25,7 @@ const NAMES: Array[String] = [
 	"pas", "pas_herbe", "pas_feuilles", "pas_eau", "riviere", "frappe_air", "coup", "chute",
 	"rale", "grogne_zombie", "cri", "toux", "vomit",
 	"aboie", "grogne_chien", "couine", "miaule",
+	"croasse", "chevreuil", "couine_rat", "envol",
 	"porte", "porte_cogne", "porte_casse", "vitre", "vitre_cogne",
 	"explosion", "avion", "sirene", "radio", "tinte",
 	"mange", "boit", "robinet", "ramasse", "tissu",
@@ -38,7 +39,7 @@ const NAMES: Array[String] = [
 const QUIET := {
 	"pas": 0.5, "pas_herbe": 0.4, "pas_feuilles": 0.45, "pas_eau": 0.5, "riviere": 0.4, "ramasse": 0.35, "tissu": 0.4, "page": 0.4,
 	"frappe_air": 0.5, "craft_frotte": 0.5, "craft_tourne": 0.5, "craft_taille": 0.5,
-	"craft_ok": 0.6, "mange": 0.5, "boit": 0.5, "robinet": 0.5, "battement": 0.7, "clic": 0.4, "demarreur": 0.7,
+	"craft_ok": 0.6, "couine_rat": 0.35, "envol": 0.5, "mange": 0.5, "boit": 0.5, "robinet": 0.5, "battement": 0.7, "clic": 0.4, "demarreur": 0.7,
 	"pluie": 0.5, "vent": 0.5, "feu": 0.5, "moteur": 0.6, "nuit": 0.15,
 }
 
@@ -533,6 +534,45 @@ func _build(sound: String) -> PackedFloat32Array:
 			_mix(b, over, 0.2)
 			_mix(b, _noise(0.5, 1500.0, 4000.0), 0.04)
 			_bump(b, 0.9)
+			return b
+		"croasse":
+			# Deux ou trois « croa » rauques : une voix nasale, cassée, qui porte loin.
+			var b := _silence(1.1)
+			for k in 3:
+				var cri := _tone(0.24, [620.0, 560.0, 470.0], true, 30.0, 0.05)
+				_bandpass(cri, 700.0, 2600.0)
+				_rough(cri, 60.0, 1.0)
+				var gorge := _noise(0.24, 900.0, 3000.0)
+				_rough(gorge, 60.0, 0.9)
+				_mix(cri, gorge, 0.35)
+				_bump(cri, 0.8)
+				_mix(b, cri, 1.0 - 0.15 * k, 0.33 * k)
+			return b
+		"chevreuil":
+			# L'aboiement d'alarme du chevreuil : un « bô » rauque, sec, grave, répété.
+			var b := _silence(1.0)
+			for at: float in [0.0, 0.55]:
+				var cri := _tone(0.22, [260.0, 310.0, 200.0], true)
+				_lowpass(cri, 1400.0)
+				_rough(cri, 45.0, 0.9)
+				_mix(cri, _noise(0.22, 300.0, 1800.0), 0.35)
+				_decay(cri, 0.02, 0.5)
+				_mix(b, cri, 1.0, at)
+			return b
+		"couine_rat":
+			var b := _silence(0.35)
+			for at: float in [0.0, 0.14]:
+				var cri := _tone(0.09, [3200.0, 4200.0, 3600.0], false, 40.0, 0.05)
+				_bump(cri, 1.0)
+				_mix(b, cri, 0.9, at)
+			return b
+		"envol":
+			# Des battements d'ailes qui s'éloignent : des souffles brefs, de plus en plus faibles.
+			var b := _silence(0.9)
+			for k in 6:
+				var aile := _noise(0.08, 250.0, 1800.0)
+				_decay(aile, 0.01, 0.8)
+				_mix(b, aile, 1.0 - 0.13 * k, 0.12 * k)
 			return b
 		"miaule":
 			var path: Array[float] = [500.0, 800.0, 780.0, 450.0]

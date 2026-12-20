@@ -4,6 +4,8 @@ extends Node3D
 
 const Player := preload("res://scripts/player.gd")
 const Actor := preload("res://scripts/actor.gd")
+const Bete := preload("res://scripts/bete.gd")
+const Faune := preload("res://scripts/sim/faune.gd")
 const Hud := preload("res://scripts/hud.gd")
 const Items := preload("res://scripts/items.gd")
 const Layout := preload("res://scripts/layout.gd")
@@ -30,6 +32,8 @@ const Vehicles := preload("res://scripts/sim/vehicles.gd")
 const EMBODY_RANGE := 70.0    # hôte : un personnage prend corps à cette distance d'un joueur
 const DISEMBODY_RANGE := 85.0 # … et le perd au-delà
 const MAX_BODIES := 70
+const BETE_RANGE := 70.0       # une bête sauvage ne se dessine que près d'un joueur
+const MAX_BETES := 32          # … et pas plus de tant à la fois (elles ne comptent pas parmi les corps)
 const ITEM_SIGHT := 300.0     # un objet posé se voit jusqu'à 300 fois sa plus grande dimension (60 m au moins)
 const LAYER_DECOR := 1
 const LAYER_OBJECTS := 2      # visé par le regard, pas par les pieds
@@ -288,20 +292,39 @@ func _on_player_event(peer: int, what: String) -> void:
 ## Donne un corps aux personnages proches, le retire à ceux qui s'éloignent ou disparaissent.
 func _sync_actors() -> void:
 	var host := Net.server != null
+	var betes := 0
 	for id in _actors.keys():
 		var node: Node3D = _actors[id]
 		var gone: bool = not Net.actors.has(id) or Net.actors[id]["kind"] != node.kind
-		if not gone and host and not _near_player(Net.actors[id]["pos"], DISEMBODY_RANGE):
+		var sauvage := Faune.is_wild(node.kind)
+		if not gone and (host or sauvage) and not _near_player(Net.actors[id]["pos"], BETE_RANGE + 10.0 if sauvage else DISEMBODY_RANGE):
 			gone = true
 		if gone:
 			node.queue_free()
 			_actors.erase(id)
-	if _actors.size() >= MAX_BODIES:
+		elif sauvage:
+			betes += 1
+	# Les bêtes : un simple habillage qui suit leur fiche, chez l'hôte comme chez les autres.
+	for id in Net.actors:
+		if betes >= MAX_BETES:
+			break
+		var a: Dictionary = Net.actors[id]
+		if _actors.has(id) or not Faune.is_wild(a["kind"]) or a["mode"] == "dead" or not _near_player(a["pos"], BETE_RANGE):
+			continue
+		var bete: Node3D = Bete.new()
+		bete.actor_id = id
+		bete.name = "Bete%d" % id
+		add_child(bete)
+		_actors[id] = bete
+		betes += 1
+	if _actors.size() - betes >= MAX_BODIES:
 		return
 	for id in Net.actors:
 		if _actors.has(id):
 			continue
 		var a: Dictionary = Net.actors[id]
+		if Faune.is_wild(a["kind"]):
+			continue
 		if host and not _near_player(a["pos"], EMBODY_RANGE):
 			continue
 		var node: CharacterBody3D = Actor.new()
@@ -314,7 +337,7 @@ func _sync_actors() -> void:
 		node.rotation.y = a["yaw"]
 		add_child(node)
 		_actors[id] = node
-		if _actors.size() >= MAX_BODIES:
+		if _actors.size() - betes >= MAX_BODIES:
 			break
 
 

@@ -87,7 +87,7 @@ func _extra_tests() -> Array:
 		"test_survivors_naissance", "test_survivors_ventre", "test_survivors_decisions", "test_survivors_rencontre", "test_survivors_echange",
 		"test_survivors_paroles", "test_survivors_population", "test_reglages_plaies", "test_reglages_corps", "test_reglages_deux_mains",
 		"test_reglages_lueurs", "test_reglages_grille", "test_triches", "test_modeles",
-		"test_personnages_modeles", "test_animaux_modeles"]
+		"test_personnages_modeles", "test_animaux_modeles", "test_faune"]
 
 
 func ok(condition: bool, label: String) -> void:
@@ -792,6 +792,8 @@ func test_recipes_books() -> bool:
 		"cuire_poisson": ["conserves", ["le poisson se grille", "tournant"]],
 		"fumer_poisson": ["conserves", ["poisson fumé quinze"]],
 		"depecer": ["armes", ["lapin", "couteau", "entailles", "deux morceaux"]],
+		"depecer_rat": ["armes", ["un rat se dépèce pareil", "qu'un morceau"]],
+		"plumer_corbeau": ["armes", ["corbeau se plume", "frottant", "un morceau"]],
 		"hamecon": ["armes", ["clou", "marteau", "coups secs"]],
 		"canne": ["armes", ["bâton souple", "fil à coudre", "hameçon", "tournant"]],
 		"collet_fil": ["armes", ["fil de fer", "nœud coulant", "tournant"]],
@@ -1635,6 +1637,7 @@ func _keep_zones(pop: RefCounted, zones: Array) -> void:
 func _empty_pop(graine := 1) -> RefCounted:
 	var pop := Population.new()
 	pop.rng.seed = graine
+	pop.faune = false    # les bêtes sauvages ont leurs propres essais (test_faune)
 	return pop
 
 
@@ -8347,7 +8350,10 @@ func test_personnages_modeles() -> bool:
 ## légère ; la patte part de sa hanche (l'origine) et touche le sol.
 func test_animaux_modeles() -> bool:
 	var Fab := preload("res://scripts/vitrine/perso_maillage.gd")
-	for espece in ["chien", "chat"]:
+	# Hauteur de chaque bête, debout (le corbeau en vol : ailes ouvertes, bien plus large que haut).
+	var hauteurs := {"chien": [0.45, 0.85], "chat": [0.22, 0.5], "chevreuil": [0.8, 1.4], "lapin": [0.15, 0.35],
+		"rat": [0.04, 0.12], "corbeau": [0.2, 0.45], "corbeau_vol": [0.15, 0.45]}
+	for espece: String in hauteurs:
 		var a: Dictionary = Fab.maillage_anime(espece, Fab.OS_ANIMAL, {})
 		ok(not a.is_empty(), "anim_%s.glb se lit, avec ses sept os" % espece)
 		if a.is_empty():
@@ -8361,10 +8367,10 @@ func test_animaux_modeles() -> bool:
 		for v: Vector3 in arr[Mesh.ARRAY_VERTEX]:
 			b = b.expand(v)
 		ok(absf(b.position.y) < 0.01, "%s : les pattes touchent le sol" % espece)
-		ok(b.size.y > (0.45 if espece == "chien" else 0.22) and b.size.y < (0.85 if espece == "chien" else 0.5), "%s : à sa taille (%.2f)" % [espece, b.size.y])
+		ok(b.size.y > float(hauteurs[espece][0]) and b.size.y < float(hauteurs[espece][1]), "%s : à sa taille (%.2f)" % [espece, b.size.y])
 		# Avant vers -z, gauche vers -x : les pattes 0 et 1 à gauche, 0 et 2 devant.
 		ok(pv[2].x < 0 and pv[3].x < 0 and pv[4].x > 0 and pv[5].x > 0, "%s : pattes gauches à gauche" % espece)
-		ok(pv[2].z < pv[3].z and pv[4].z < pv[5].z, "%s : pattes avant devant" % espece)
+		ok(pv[2].z < pv[3].z and pv[4].z < pv[5].z, "%s : pattes avant (ailes) devant" % espece)
 		ok(pv[1].z < pv[0].z and pv[6].z > pv[0].z, "%s : la tête devant, la queue derrière" % espece)
 		var os_vus := {}
 		var bb: PackedInt32Array = arr[Mesh.ARRAY_BONES]
@@ -8373,6 +8379,103 @@ func test_animaux_modeles() -> bool:
 			if ww[k] > 0.5:
 				os_vus[bb[k]] = true
 		ok(os_vus.size() == 7, "%s : chaque os porte une partie du corps" % espece)
+	return true
+
+
+## La faune sauvage (sim/faune.gd) : où elle vit, ce qui l'effraie, comment elle fuit, ce qu'elle
+## devient quand on l'abat, et ce qu'elle coûte à faire vivre.
+func test_faune() -> bool:
+	var Faune := preload("res://scripts/sim/faune.gd")
+	var Forest := preload("res://scripts/sim/forest.gd")
+	var Reseau := preload("res://scripts/net.gd")
+	var plan: Array = Faune.plan(7)
+	ok(str(plan) == str(Faune.plan(7)), "même graine : les mêmes bêtes aux mêmes endroits")
+	var par := {}
+	for e: Dictionary in plan:
+		par[e["kind"]] = int(par.get(e["kind"], 0)) + 1
+		var p: Vector3 = e["pos"]
+		if e["kind"] in ["chevreuil", "lapin"]:
+			ok(Forest.in_forest(p) and not Forest.in_water(p), "%s : dans les bois, pas dans l'eau (%.0f, %.0f)" % [e["kind"], p.x, p.z])
+		elif e["kind"] == "rat":
+			ok(Layout.building_at(p).is_empty() and Layout.zone_at(p) != {}, "rat : dehors, dans un lieu habité (%.0f, %.0f)" % [p.x, p.z])
+	ok(int(par.get("chevreuil", 0)) >= Faune.CHEVREUILS - 4 and int(par.get("lapin", 0)) >= Faune.LAPINS - 6, "assez de chevreuils et de lapins (%s)" % str(par))
+	ok(int(par.get("rat", 0)) >= Faune.RATS_AVANT / 2 and int(par.get("corbeau", 0)) >= 1, "des rats et quelques corbeaux (%s)" % str(par))
+	for kind: String in Faune.KINDS:
+		ok(Items.TYPES.has(Faune.spec(kind)["depouille"]), "%s : devient un objet qui existe" % kind)
+		ok(Population.KINDS.has(kind) and Reseau.KINDS.has(kind), "%s : connu de la population et du réseau" % kind)
+	ok(Population.KINDS == Reseau.KINDS and Population.MODES == Reseau.MODES, "population et réseau rangent les genres et les modes pareil")
+	ok(Items.TYPES["chevreuil"].has("fixe") and not Items.TYPES["lapin"].has("fixe"), "un chevreuil ne s'emporte pas, un lapin si")
+	ok(Recipes.find(["rat", "couteau"], "tailler", Items) == "depecer_rat" and Recipes.find(["corbeau", "couteau"], "frotter", Items) == "plumer_corbeau", "un rat se dépèce, un corbeau se plume")
+	ok(Faune.target("rat", 5.0, 0) > Faune.target("rat", 0.0, 0) and Faune.target("rat", 100.0, 0) == Faune.RATS_MAX, "les rats prolifèrent après la chute, jusqu'à un plafond")
+	ok(Faune.target("corbeau", 0.0, 20) > Faune.target("corbeau", 0.0, 0), "les corbeaux viennent avec les morts")
+	# Ce qui l'effraie : debout de loin, accroupi de plus près ; le rat ne craint pas les morts.
+	var ici := Vector3(300.0, 0.0, -70.0)
+	var biche := {"kind": "chevreuil", "pos": ici, "mode": "idle", "but": ici, "gite": ici, "attente": 0.0, "peur": 0.0}
+	ok(not Faune.threat(biche, [{"pos": ici + Vector3(25, 0, 0), "bas": false}], []).is_empty(), "un chevreuil voit un homme debout à 25 m")
+	ok(Faune.threat(biche, [{"pos": ici + Vector3(25, 0, 0), "bas": true}], []).is_empty(), "accroupi à 25 m, il ne le remarque pas")
+	ok(not Faune.threat(biche, [{"pos": ici + Vector3(10, 0, 0), "bas": true}], []).is_empty(), "accroupi à 10 m, si")
+	ok(not Faune.threat(biche, [], [ici + Vector3(8, 0, 0)]).is_empty(), "un mort à 8 m le fait fuir")
+	var rat := {"kind": "rat", "pos": ici, "mode": "idle", "but": ici, "gite": ici, "attente": 0.0, "peur": 0.0}
+	ok(Faune.threat(rat, [], [ici + Vector3(1, 0, 0)]).is_empty(), "un rat ne craint pas les morts")
+	# Il fuit à l'opposé, loin, et le dit une fois.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 3
+	var menace := {"pos": ici + Vector3(20, 0, 0), "d": 20.0}
+	ok(Faune.decide(biche, menace, rng, 15.0) == "fuit" and biche["mode"] == "flee", "il détale")
+	ok((biche["but"] as Vector3).x < ici.x - 20.0, "à l'opposé de ce qui l'effraie, loin")
+	ok(Faune.decide(biche, menace, rng, 15.0) == "", "il ne crie qu'une fois")
+	ok(Faune.speed(biche) > 8.0, "à pleine course")
+	var corbeau := {"kind": "corbeau", "pos": ici, "mode": "idle", "but": ici, "gite": ici, "attente": 0.0, "peur": 0.0}
+	Faune.decide(corbeau, {"pos": ici + Vector3(5, 0, 0), "d": 5.0}, rng, 15.0)
+	ok(corbeau["mode"] == "fly", "un corbeau s'envole")
+	# Un coup de feu entendu, même sans rien voir.
+	var lapin := {"kind": "lapin", "pos": ici, "mode": "idle", "but": ici, "gite": ici, "attente": 0.0, "peur": 80.0, "effroi": ici + Vector3(0, 0, 30)}
+	ok(Faune.decide(lapin, {}, rng, 15.0) == "fuit" and (lapin["but"] as Vector3).z < ici.z, "un coup de feu : il fuit à l'opposé")
+	# Une bête des bois ne traverse pas la route et ne va pas dans l'eau.
+	var b := Faune.keep_home({"kind": "chevreuil", "pos": Vector3(300, 0, 40)}, Vector3(300, 0, -40))
+	ok(b.z > 0.0, "un chevreuil reste de son côté de la route")
+	# Dans la population : elles bougent, fuient un joueur, meurent sous les coups.
+	var pop := Population.new()
+	pop.graine = 7
+	pop.populate_wild(7)
+	var n0 := pop.actors.size()
+	ok(n0 >= 40, "la vallée a ses bêtes (%d)" % n0)
+	var vise: Dictionary = pop.of_kind("chevreuil")[0]
+	var joueur: Vector3 = (vise["pos"] as Vector3) + Vector3(12, 0, 0)
+	var avant: Vector3 = vise["pos"]
+	var t0 := Clock.START
+	var depart := Time.get_ticks_usec()
+	for i in 20:
+		pop.step(15.0, t0 + i * 15.0, "normal", {"players": [joueur], "bas": [false]})
+	var cout := (Time.get_ticks_usec() - depart) / 20.0
+	ok((vise["pos"] as Vector3).distance_to(joueur) > avant.distance_to(joueur) + 5.0, "le chevreuil fuit le joueur (%.0f m)" % (vise["pos"] as Vector3).distance_to(joueur))
+	ok(pop.events.any(func(e: Dictionary) -> bool: return e["type"] == "fuit" and int(e["id"]) == int(vise["id"])), "et on l'entend détaler")
+	ok(cout < 4000.0, "faire vivre toutes les bêtes coûte peu (%.0f µs par pas)" % cout)
+	var id := int(vise["id"])
+	ok(not pop.hurt_wild(id, 10.0, joueur) and pop.actors[id]["hp"] < float(Faune.spec("chevreuil")["hp"]), "blessé, il tient debout")
+	ok(pop.hurt_wild(id, 100.0, joueur), "puis il tombe")
+	pop.remove(id)
+	# Touché sans être tué, il fuit, saigne et tombe plus loin.
+	var touche := pop.add_wild("chevreuil", vise["pos"])
+	var tid := int(touche["id"])
+	pop.events.clear()
+	ok(not pop.hurt_wild(tid, 35.0, joueur), "une décharge mal placée : il détale encore")
+	var tombe := -1.0
+	for i in 200:
+		pop.step(Clock.SCALE * 0.5, t0 + i * 15.0, "normal", {"players": [joueur], "bas": [false]})
+		if pop.events.any(func(e: Dictionary) -> bool: return e["type"] == "bete_morte" and int(e["id"]) == tid):
+			tombe = i * 0.5
+			break
+	ok(tombe > 2.0 and tombe < 40.0, "il saigne et tombe plus loin (%.0f s)" % tombe)
+	ok((touche["pos"] as Vector3).distance_to(vise["pos"]) > 10.0, "elle tombe à quelques dizaines de mètres (%.0f m)" % (touche["pos"] as Vector3).distance_to(vise["pos"]))
+	ok(Faune.bleed({"hp": 5.0, "mode": "idle"}, 1000.0) == false, "une bête indemne ne saigne pas")
+	pop.remove(tid)
+	ok(not pop.actors.has(id), "et devient une dépouille (l'hôte la pose)")
+	# Sans faune : plus aucune bête, et il n'en revient pas.
+	pop.no_wild()
+	for i in 40:
+		pop.step(600.0, t0 + i * 600.0, "survie", {"players": [joueur]})
+	ok(not pop.actors.values().any(func(a: Dictionary) -> bool: return Faune.is_wild(a["kind"])), "--sans-faune : plus une bête dans la vallée")
 	return true
 
 

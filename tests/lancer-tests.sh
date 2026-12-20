@@ -204,6 +204,9 @@ demarrer_hote --host --name=Hote --save=user://test_survivants.sav --sans-habita
 jouer --join=127.0.0.1 --name=Ami --test=survivants-suite
 arreter_hote
 
+echo "=== 47. La faune : le chevreuil qui detale, le coup de fusil, depecer, le corbeau qui s'envole, le rat au couteau ==="
+seul faune --sans-habitants
+
 echo "=== 46. Le mode test : donner, faire apparaître, invisible, invincible, tuer, voler, aller ailleurs, l'heure, se soigner ; refusé hors du mode test ==="
 seul triches --sans-habitants --triche
 

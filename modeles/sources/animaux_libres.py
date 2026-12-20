@@ -1,5 +1,7 @@
-"""Le chien et le chat, d'après deux modèles libres (CC0, voir animaux_libres/LISEZMOI.md) :
-un Jack Russell gréé (crownjoshua) et le chat de Quaternius.
+"""Les animaux, d'après des modèles libres (CC0, voir animaux_libres/LISEZMOI.md) : un Jack
+Russell et un chevreuil gréés (crownjoshua), le chat de Quaternius, un lapin (cdmir), un rat
+(djonvincent) et un corbeau (tehbucket), celui-ci en deux poses : posé (ailes repliées) et en vol.
+Pour le corbeau, « patte_0 » et « patte_2 » sont les ailes, « patte_1 » et « patte_3 » les pattes.
 
 Chaque animal devient un seul maillage souple, lié à sept os sans parent que le jeu anime
 (scripts/actor.gd) : « corps », « tete », « patte_0 » à « patte_3 » (avant gauche, arrière gauche,
@@ -12,7 +14,8 @@ Le pelage principal est gris neutre (« poil », teint par le jeu à la robe), l
 claires (« poil_long »), la truffe et les yeux « lisse », l'intérieur des oreilles « peau ».
 L'alpha des couleurs porte l'ombre des creux.
 
-	python modeles/sources/animaux_libres.py     # écrit modeles/anim_chien.glb, anim_chat.glb
+	python modeles/sources/animaux_libres.py            # tous
+	python modeles/sources/animaux_libres.py -- lapin   # un seul
 """
 import os
 import sys
@@ -33,7 +36,152 @@ CLAIR = (0.62, 0.62, 0.62)
 ESPECES = {
 	"chien": {"longueur": 0.78, "triangles": 5200},
 	"chat": {"longueur": 0.47, "triangles": 4000},
+	"chevreuil": {"longueur": 1.15, "triangles": 3400},
+	"lapin": {"longueur": 0.34, "triangles": 3000},
+	"rat": {"longueur": 0.2, "triangles": 2400},
+	"corbeau": {"longueur": 0.36, "triangles": 3000},
+	"corbeau_vol": {"longueur": 0.36, "triangles": 3000},
 }
+
+# Les modèles gréés : fichier, maillage, squelette, quart de tour pour regarder vers +y,
+# os du modèle -> nos os (le premier préfixe qui convient), pivots (os du modèle), pattes à redresser.
+GREES = {
+	"chevreuil": {"fichier": "chevreuil_crownjoshua.blend", "maillage": "Deer", "squelette": "Deer Rig",
+		"tour": math.pi / 2,
+		"regles": [("Head", {"tete": 1.0}), ("Neck Base", {"tete": 0.35, "corps": 0.65}), ("Neck", {"tete": 1.0}),
+			("Front Thigh.L", {"patte_0": 1.0}), ("Front Sheen.L", {"patte_0": 1.0}),
+			("Front Thigh.R", {"patte_2": 1.0}), ("Front Sheen.R", {"patte_2": 1.0}),
+			("Back Thigh.L", {"patte_1": 1.0}), ("Back Sheen.L", {"patte_1": 1.0}), ("Back Leg Pol Target.L", {"patte_1": 1.0}),
+			("Back Thigh.R", {"patte_3": 1.0}), ("Back Sheen.R", {"patte_3": 1.0}), ("Back Leg Pol Target.R", {"patte_3": 1.0})],
+		"pivots": {"corps": "Back Spine", "tete": "Neck Base", "patte_0": "Front Thigh.L", "patte_2": "Front Thigh.R",
+			"patte_1": "Back Thigh.L", "patte_3": "Back Thigh.R"},
+		"couleurs": {"deer skin": ("poil", POIL), "deer horn": ("lisse", (0.62, 0.55, 0.44)), "Deer hoaves": ("lisse", (0.08, 0.07, 0.06))},
+		"redresser": [0, 1, 2, 3]},
+	"lapin": {"fichier": "lapin_cdmir.blend", "maillage": "Rabbit", "squelette": "Armature", "tour": math.pi,
+		"regles": [("Head", {"tete": 1.0}), ("Ear", {"tete": 1.0}), ("Neck", {"tete": 0.5, "corps": 0.5}),
+			("Front", None), ("Back", None), ("Tail", {"queue": 1.0})],
+		"pivots": {"corps": "Spine", "tete": "Neck", "patte_0": "FrontUpLeg_L", "patte_2": "FrontUpLeg_R",
+			"patte_1": "BackUpLeg_L", "patte_3": "BackUpLeg_R", "queue": "Tail"},
+		"couleurs": {}, "redresser": []},
+	"corbeau": {"fichier": "corbeau_tehbucket.blend", "maillage": "raven_mesh", "squelette": "raven_armature", "tour": 0.0,
+		"regles": [("beak", {"tete": 1.0}), ("Bone.001_", None), ("leg", None), ("toe", None),
+			("Bone.004", {"queue": 1.0}), ("Bone.005", {"queue": 1.0}), ("Bone.00", {"corps": 1.0}), ("Bone", {"tete": 1.0})],
+		"pivots": {"corps": "Bone.002", "tete": "Bone", "patte_0": "Bone.001_R", "patte_2": "Bone.001_L",
+			"patte_1": "leg.R", "patte_3": "leg.L", "queue": "Bone.004"},
+		"couleurs": {}, "redresser": [], "ailes": True},
+}
+GREES["corbeau_vol"] = dict(GREES["corbeau"], replier=False)
+GREES["corbeau"]["replier"] = True
+REGION_GROUPE = {"corbeau": {"beak": ("lisse", (0.05, 0.05, 0.055))}, "corbeau_vol": {"beak": ("lisse", (0.05, 0.05, 0.055))}}
+
+
+def _patte(nom):
+	"""Os d'une patte d'après son nom : avant ou arrière, gauche ou droite (corrigé plus tard si
+	le modèle appelle « gauche » ce qui est à sa droite). Ailes du corbeau : patte_0 et patte_2."""
+	gauche = nom.endswith(("_L", ".L")) or "_L." in nom
+	if nom.startswith("Bone.001_"):
+		return {"patte_0" if gauche else "patte_2": 1.0}
+	avant = nom.startswith("Front")
+	k = (0 if avant else 1) + (0 if gauche else 2)
+	return {"patte_%d" % k: 1.0}
+
+
+def charger_gree(espece):
+	"""Un modèle gréé : maillage (miroir appliqué), poids reportés sur nos os, pivots."""
+	g = GREES[espece]
+	with bpy.data.libraries.load(os.path.join(ICI, g["fichier"]), link=False) as (src, dst):
+		dst.objects = [n for n in src.objects if n in (g["maillage"], g["squelette"])]
+	for o in dst.objects:
+		bpy.context.scene.collection.objects.link(o)
+	bpy.context.view_layer.update()
+	ob = bpy.data.objects[g["maillage"]]
+	rig = bpy.data.objects[g["squelette"]]
+	bpy.context.view_layer.objects.active = ob
+	for m in list(ob.modifiers):
+		if m.type == "MIRROR":
+			bpy.ops.object.modifier_apply(modifier=m.name)
+		elif m.type != "ARMATURE":
+			ob.modifiers.remove(m)
+	me = ob.data
+	tour = Matrix.Rotation(g["tour"], 4, "Z")
+	mw = ob.matrix_world.copy()
+	pos = [tour @ mw @ v.co for v in me.vertices]
+	vers = {}
+	for vg in ob.vertex_groups:
+		for prefixe, cible in g["regles"]:
+			if vg.name.startswith(prefixe):
+				vers[vg.index] = cible if cible is not None else _patte(vg.name)
+				break
+		else:
+			vers[vg.index] = {"corps": 1.0}
+	poids = []
+	for v in me.vertices:
+		d = {}
+		for x in v.groups:
+			for o, f in vers.get(x.group, {"corps": 1.0}).items():
+				d[o] = d.get(o, 0.0) + x.weight * f
+		t = sum(d.values())
+		poids.append({k: w / t for k, w in d.items()} if t > 0 else {"corps": 1.0})
+	pivots = {k: tour @ rig.matrix_world @ rig.data.bones[n].head_local for k, n in g["pivots"].items()}
+	couleurs = g["couleurs"]
+	faces = []
+	par_groupe = REGION_GROUPE.get(espece, {})
+	gidx = {vg.index: vg.name for vg in ob.vertex_groups}
+	for p in me.polygons:
+		nom = me.materials[p.material_index].name if me.materials else ""
+		reg = couleurs.get(nom, ("poil", POIL))
+		for gn, rc in par_groupe.items():
+			if all(any(gidx.get(x.group) == gn and x.weight > 0.5 for x in me.vertices[vi].groups) for vi in p.vertices):
+				reg = rc
+		faces.append((list(p.vertices), reg))
+	for o in list(bpy.data.objects):
+		bpy.data.objects.remove(o)
+	# La gauche du modèle doit être en -x (la gauche du jeu) : sinon on échange les côtés.
+	gx = [pos[i].x for i, d in enumerate(poids) if d.get("patte_1", 0) > 0.5]
+	if gx and sum(gx) / len(gx) > 0:
+		ech = {"patte_0": "patte_2", "patte_2": "patte_0", "patte_1": "patte_3", "patte_3": "patte_1"}
+		poids = [{ech.get(k, k): w for k, w in d.items()} for d in poids]
+		pivots = {ech.get(k, k): v for k, v in pivots.items()}
+	if "queue" not in pivots:
+		queue_par_forme(pos, poids, pivots)
+	if g.get("replier"):
+		replier_ailes(pos, poids, pivots)
+	return pos, faces, poids, pivots
+
+
+def queue_par_forme(pos, poids, pivots):
+	"""Pas d'os de queue (le chevreuil) : la queue est le haut de l'arrière du tronc."""
+	corps = [p for i, p in enumerate(pos) if poids[i].get("corps", 0) > 0.5]
+	ymin = min(p.y for p in corps)
+	ymax = max(p.y for p in corps)
+	L = ymax - ymin
+	dos = max(p.z for p in corps)
+	pivots["queue"] = Vector((0, ymin + L * 0.06, dos * 0.93))
+	for i, p in enumerate(pos):
+		w = ss(ymin + L * 0.06, ymin + L * 0.01, p.y) * ss(dos * 0.8, dos * 0.88, p.z) * poids[i].get("corps", 0)
+		if w > 0:
+			d = poids[i]
+			d["corps"] = d["corps"] - w
+			d["queue"] = d.get("queue", 0) + w
+
+
+def replier_ailes(pos, poids, pivots):
+	"""Le corbeau du modèle a les ailes ouvertes : on les replie le long du corps. L'envergure
+	part vers l'arrière, la corde (l'avant de l'aile) monte, l'aile se plaque contre le flanc."""
+	larg = max((abs(p.x) for i, p in enumerate(pos) if poids[i].get("corps", 0) > 0.9 and abs(p.z - pivots["patte_0"].z) < 0.15), default=0.2)
+	for k, signe in (("patte_0", -1.0), ("patte_2", 1.0)):
+		pv = pivots[k]
+		for i, p in enumerate(pos):
+			w = poids[i].get(k, 0.0)
+			if w <= 0:
+				continue
+			envergure = max(0.0, (p.x - pv.x) * signe)
+			corde = p.y - pv.y
+			epais = p.z - pv.z
+			pli = Vector((signe * (larg * 0.95 + epais * 0.4 + envergure * 0.03), pv.y - envergure * 0.52 + corde * 0.25,
+				pv.z + corde * 0.55 - envergure * 0.12))
+			pos[i] = p.lerp(pli, min(1.0, w))
+
 
 
 def ss(a, b, x):
@@ -116,6 +264,68 @@ def charger_chat():
 	return pos, faces, poids, pivots
 
 
+def charger_rat():
+	"""Le rat (djonvincent) : des groupes de sommets sans squelette. On les reconnaît à leur place
+	(tête devant, queue derrière, pattes aux quatre coins) ; les pivots sont pris sur les groupes.
+	La queue, longue et nue, est peinte en peau."""
+	with bpy.data.libraries.load(os.path.join(ICI, "rat_djonvincent.blend"), link=False) as (src, dst):
+		dst.objects = list(src.objects)
+	ob = [o for o in dst.objects if o is not None and o.type == "MESH"][0]
+	me = ob.data
+	# Pas lié à la scène : sa matrice « monde » n'est pas calculée, on part de sa pose propre.
+	pos = [ob.matrix_basis @ v.co for v in me.vertices]
+	zmin = min(p.z for p in pos)
+	pos = [p - Vector((0, 0, zmin)) for p in pos]
+	vers = {}
+	for vg in ob.vertex_groups:
+		n = vg.name
+		if n in ("Bone", "Bone.001", "Bone.002", "Bone.003", "Bone.004", "Bone.005"):
+			vers[vg.index] = "queue"
+		elif n in ("Bone.008", "Bone.009", "Bone.016"):
+			vers[vg.index] = "tete"
+		elif n in ("Bone.018", "Bone.020", "Bone.022"):
+			vers[vg.index] = "patte_0"
+		elif n in ("Bone.017", "Bone.019", "Bone.021"):
+			vers[vg.index] = "patte_2"
+		elif n in ("Bone.010", "Bone.012", "Bone.014"):
+			vers[vg.index] = "patte_1"
+		elif n in ("Bone.011", "Bone.013", "Bone.015"):
+			vers[vg.index] = "patte_3"
+		else:
+			vers[vg.index] = "corps"
+	poids = []
+	for v in me.vertices:
+		d = {}
+		for x in v.groups:
+			o = vers.get(x.group, "corps")
+			d[o] = d.get(o, 0.0) + x.weight
+		t = sum(d.values())
+		poids.append({k: w / t for k, w in d.items()} if t > 0.05 else {"corps": 1.0})
+
+	def centre(nom, seuil=0.9):
+		sel = [pos[i] for i, d in enumerate(poids) if d.get(nom, 0) > seuil]
+		return sum(sel, Vector()) / len(sel)
+
+	dos = max(p.z for p, d in zip(pos, poids) if d.get("corps", 0) > 0.5)
+	pivots = {"corps": centre("corps")}
+	for k in ("patte_0", "patte_1", "patte_2", "patte_3"):
+		sel = [pos[i] for i, d in enumerate(poids) if d.get(k, 0) > 0.5]
+		haut = max(p.z for p in sel)
+		c = centre(k, 0.5)
+		pivots[k] = Vector((c.x * 0.8, c.y, haut))
+	sel_t = [p for p, d in zip(pos, poids) if d.get("tete", 0) > 0.5]
+	pivots["tete"] = Vector((0, min(p.y for p in sel_t), dos * 0.75))
+	sel_q = [p for p, d in zip(pos, poids) if d.get("queue", 0) > 0.5]
+	pivots["queue"] = Vector((0, max(p.y for p in sel_q), sum(p.z for p in sel_q) / len(sel_q)))
+	faces = []
+	for p in me.polygons:
+		q = all(poids[vi].get("queue", 0) > 0.5 for vi in p.vertices)
+		faces.append((list(p.vertices), ("peau", (0.7, 0.55, 0.52)) if q else ("poil", POIL)))
+	for o in list(bpy.data.objects):
+		bpy.data.objects.remove(o)
+	return pos, faces, poids, pivots
+
+
 def poids_par_forme(pos):
 	"""Pattes sous le ventre (quatre quarts), queue derrière la croupe, tête devant le cou."""
 	zs = [p.z for p in pos]
@@ -168,9 +378,9 @@ def poids_par_forme(pos):
 	return poids, pivots
 
 
-def redresser(pos, poids, pivots):
+def redresser(pos, poids, pivots, quelles=(0, 1, 2, 3)):
 	"""Chaque patte tourne autour de son pivot pour que la patte tombe droit dessous."""
-	for k in range(4):
+	for k in quelles:
 		nom = "patte_%d" % k
 		pv = pivots[nom]
 		sel = [(i, p) for i, p in enumerate(pos) if poids[i].get(nom, 0) > 0.95]
@@ -191,8 +401,17 @@ def redresser(pos, poids, pivots):
 
 def fabriquer(espece):
 	vide()
-	pos, faces, poids, pivots = charger_chien() if espece == "chien" else charger_chat()
-	redresser(pos, poids, pivots)
+	if espece == "chien":
+		pos, faces, poids, pivots = charger_chien()
+		redresser(pos, poids, pivots)
+	elif espece == "chat":
+		pos, faces, poids, pivots = charger_chat()
+		redresser(pos, poids, pivots)
+	elif espece == "rat":
+		pos, faces, poids, pivots = charger_rat()
+	else:
+		pos, faces, poids, pivots = charger_gree(espece)
+		redresser(pos, poids, pivots, GREES[espece]["redresser"])
 	# Mise au sol, au centre, à la taille voulue (sans la queue).
 	corps = [p for i, p in enumerate(pos) if poids[i].get("queue", 0) < 0.5]
 	ymin = min(p.y for p in corps)
@@ -204,6 +423,17 @@ def fabriquer(espece):
 	pos = [(p - origine) * ech for p in pos]
 	pivots = {k: (v - origine) * ech for k, v in pivots.items()}
 	pivots = {k: Vector((0 if k in ("corps", "tete", "queue") else v.x, v.y, v.z)) for k, v in pivots.items()}
+	# Symétrie gauche-droite des pivots des pattes (les modèles ne sont pas tout à fait centrés).
+	for a, b in (("patte_0", "patte_2"), ("patte_1", "patte_3")):
+		x = (abs(pivots[a].x) + abs(pivots[b].x)) / 2
+		y = (pivots[a].y + pivots[b].y) / 2
+		z = (pivots[a].z + pivots[b].z) / 2
+		pivots[a] = Vector((-x, y, z))
+		pivots[b] = Vector((x, y, z))
+	# Le pivot du corps au milieu des quatre pattes (les modèles le mettent où ils veulent).
+	if espece not in ("chien", "chat"):
+		ps = [pivots["patte_%d" % k] for k in range(4)]
+		pivots["corps"] = Vector((0, sum(p.y for p in ps) / 4, sum(p.z for p in ps) / 4))
 
 	me = bpy.data.meshes.new(espece)
 	me.from_pydata([tuple(p) for p in pos], [], [f for f, _ in faces])
@@ -253,7 +483,7 @@ def fabriquer(espece):
 	me = ob.data
 	ob.vertex_groups.remove(ob.vertex_groups["bord"])
 	# Couleur au coin, ombre des creux dans l'alpha.
-	ombre = occlusion(me, portee=0.08 if espece == "chien" else 0.05)
+	ombre = occlusion(me, portee=0.1 * ESPECES[espece]["longueur"])
 	src = [tuple(me.color_attributes["Col"].data[k].color) for k in range(len(me.vertices))]
 	me.color_attributes.remove(me.color_attributes["Col"])
 	attr = me.color_attributes.new("Col", "FLOAT_COLOR", "CORNER")
