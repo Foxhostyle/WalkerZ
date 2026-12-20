@@ -3695,7 +3695,9 @@ func _autonomie_suite() -> void:
 	await _wait(0.8)
 	parcelle = _pose("parcelle")
 	_check("arroser a distance : la terre a bu, ou elle etait detrempee", float(parcelle["def"]["etat"].get("eau", 0.0)) > avant or _noticed("détrempée"))
-	_check("le jerrican a perdu une gorgee, ou rien si la terre n'en voulait pas", int(_item("jerrican_eau")["etat"]["q"]) == gorgees - (0 if _noticed("détrempée") else 1))
+	# La dernière gorgée versée, le jerrican redevient vide (il change de type).
+	var reste := int(_item("jerrican_eau").get("etat", {}).get("q", 0))
+	_check("le jerrican a perdu une gorgee, ou rien si la terre n'en voulait pas", reste == gorgees - (0 if _noticed("détrempée") else 1))
 	_goto(Layout.doorstep(chez, 3.0) + Vector3(1.5, 0.2, 0.0))
 	await _wait(0.5)
 	Net.request("use_placed", [int(g["id"])])
