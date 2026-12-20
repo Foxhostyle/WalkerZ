@@ -190,6 +190,8 @@ Avec écran, en rendu logiciel : des images fixes de la maison, des rues des qua
 
 **Personnages MakeHuman (19 décembre).** Les ressources libres de droits sont désormais permises. Les cinq tenues partent maintenant du corps et des vêtements de MakeHuman, publiés sous licence CC0 (`modeles/sources/makehuman.py`, données et provenance dans `modeles/sources/makehuman/`) : survivant en veste et jean avec des bottes, habitant en chemise et jean, habitante en chemisier et jupe avec une queue-de-cheval, mort en salopette, mort en t-shirt et jean. Visages, mains et proportions sont ceux d'un vrai corps ; les vêtements ont leur volume, leur col, leurs poches et leurs ourlets. Mêmes os, mêmes animations, mêmes couleurs tirées par personnage et même matière vivante qu'avant ; 7 600 triangles par corps. Comparaison dans la même scène : `simulation/planche-personnages-makehuman.jpg`. Tests unitaires et scénarios combat et horde passés ; la fluidité reste à vérifier sur un vrai PC.
 
+**Animaux libres (20 décembre).** Le chien (un jack russell) et le chat partent maintenant de deux modèles publics CC0 trouvés sur OpenGameArt (provenance dans `modeles/sources/animaux_libres/LISEZMOI.md`). `modeles/sources/animaux_libres.py` les relit avec Blender et en fait un seul maillage souple par espèce, porté par sept os (corps, tête, quatre pattes, queue) : au trot, les pattes et la queue plient le pelage au lieu de se déboîter ; assis, les pattes arrière se replient sous la croupe ; tapi, la tête baisse. Le pelage reste teint à la robe de chaque animal. Chien 5 200 triangles, chat 3 222. Comparaison dans la même scène : `simulation/planche-animaux-libres.jpg` ; aperçu Blender (au repos et au trot) : `simulation/apercu-animaux-libres.jpg`. Tests unitaires et scénarios combat, horde et animal passés.
+
 ## Ce qui n'a pas été vérifié
 
 - **La fluidité avec le nouveau décor** : les villes ajoutent environ 1,1 million de triangles et la forêt 132 000 arbres et plantes. Jamais essayé sur une carte graphique.
@@ -224,7 +226,7 @@ Avec écran, en rendu logiciel : des images fixes de la maison, des rues des qua
 - Pour boire à la rivière il faut viser l'eau de près, donc regarder vers le bas depuis la berge.
 - Dans une ancienne sauvegarde, cinq poêles sont au milieu du passage et les fours sont vides. Se laver à l'eau contaminée du robinet est sans conséquence.
 - Une clé de maison ne dit pas quelle maison elle ouvre. L'ambulance ne se conduit pas. Les passagers sont vus debout et abaissés, pas assis ; ni portière qui s'ouvre ni roues qui tournent. Les balles ne brisent pas les vitres. Entre deux lieux, personne ne contourne une voiture garée. Les employés qui dorment dans un commerce repoussent la porte qu'on vient de forcer.
-- Les animaux sont faits de blocs. Un fusil posé sur une table par la scène d'images dépassait du bord (à vérifier en jeu).
+- Un fusil posé sur une table par la scène d'images dépassait du bord (à vérifier en jeu).
 - La viande cuite par un cuisinier compte deux parts. Les actions à un meuble proche (évier, lit) ne vérifient que la distance, pas la vue.
 - L'occlusion ambiante reste active en qualité basse ; les distances d'affichage de la forêt ne dépendent pas de la qualité ; le chargement avec fenêtre prend une vingtaine de secondes sur la machine du cloud.
 - Le corps d'un joueur qui ne se relève pas ne disparaît jamais. Le contenu d'un mort ordinaire fouillé disparaît quand il pourrit. Un avertissement « ObjectDB instances leaked at exit » apparaît parfois à la fermeture.

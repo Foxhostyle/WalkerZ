@@ -855,12 +855,40 @@ var _pattes: Array[MeshInstance3D] = []
 var _queue: MeshInstance3D
 var _trot := 0.0
 var _prev := Vector3.ZERO
+var _os_animal: Skeleton3D      # l'animal souple (modèle libre), ou null : les pièces rigides
+
+const OS_ANIMAL := PersoMaillage.OS_ANIMAL
+const OS_TETE := 1
+const OS_QUEUE := 6
 
 func _build_pet() -> void:
 	_animal = Node3D.new()
 	add_child(_animal)
 	var chien := kind == "chien"
 	var robe := actor_id % ROBES.size()
+	_prev = global_position
+	# Le modèle souple : un maillage qui plie aux hanches, au cou et à la queue.
+	var robe_c: Color = ROBES[robe]
+	var cle := "souple:%s:%d" % [kind, robe]
+	if not _pet_meshes.has(cle):
+		_pet_meshes[cle] = PersoMaillage.maillage_anime("chien" if chien else "chat", OS_ANIMAL, {
+			"poil": robe_c / 0.5, "poil_long": robe_c.lerp(Color(0.92, 0.9, 0.86), 0.8) / 0.62})
+	var anime: Dictionary = _pet_meshes[cle]
+	if not anime.is_empty():
+		_os_animal = Skeleton3D.new()
+		var pv: Array[Vector3] = anime["pivots"]
+		for k in OS_ANIMAL.size():
+			_os_animal.add_bone(OS_ANIMAL[k])
+			_os_animal.set_bone_rest(k, Transform3D(Basis.IDENTITY, pv[k]))
+			_os_animal.set_bone_pose_position(k, pv[k])
+		_animal.add_child(_os_animal)
+		var mi := MeshInstance3D.new()
+		mi.mesh = anime["mesh"]
+		(mi.mesh as ArrayMesh).custom_aabb = AABB(Vector3(-0.8, -0.3, -0.8), Vector3(1.6, 1.3, 1.6))   # les os bougent
+		_os_animal.add_child(mi)
+		mi.skin = _os_animal.create_skin_from_rest_transforms()
+		mi.skeleton = NodePath("..")
+		return
 	var l := 0.7 if chien else 0.42
 	var h := 0.5 if chien else 0.26
 	var e := 0.24 if chien else 0.14
@@ -879,7 +907,6 @@ func _build_pet() -> void:
 	_queue.mesh = _pet_mesh("queue", chien, robe)
 	_queue.position = Vector3(0, h + e * 0.22, l * 0.46)
 	_animal.add_child(_queue)
-	_prev = global_position
 
 
 const ROBES := [Color(0.45, 0.3, 0.18), Color(0.15, 0.13, 0.12), Color(0.75, 0.68, 0.55), Color(0.5, 0.5, 0.52)]
@@ -950,10 +977,29 @@ func _animate_pet(delta: float) -> void:
 	for i in _pattes.size():
 		var signe := 1.0 if i % 3 == 0 else -1.0
 		_pattes[i].rotation.x = sin(_trot) * 0.5 * signe * clampf(v, 0.0, 1.0)
+	if _os_animal != null:
+		# Assis : le corps bascule en arrière (plus bas), les pattes avant restent droites, les
+		# pattes arrière se replient vers l'avant sous la croupe.
+		var assis := clampf(_animal.rotation.x / 0.35, 0.0, 1.0)
+		# Pattes en diagonale (avant gauche avec arrière droite), la tête qui suit le pas.
+		for i in 4:
+			var signe := 1.0 if i % 3 == 0 else -1.0
+			var a := sin(_trot) * 0.45 * signe * clampf(v, 0.0, 1.0)
+			a += (-0.35 if i % 2 == 0 else 0.71) * assis
+			_os_animal.set_bone_pose_rotation(2 + i, Quaternion(Vector3.RIGHT, a))
+		var hoche := sin(_trot * 2.0) * 0.05 * clampf(v, 0.0, 1.0)
+		var baisse := -0.25 if mode == "hide" else 0.0
+		_os_animal.set_bone_pose_rotation(OS_TETE, Quaternion(Vector3.RIGHT, baisse + hoche - 0.2 * assis))
 	# Assis quand il attend, tapi quand il a peur.
 	var cible := 0.0
 	if mode == "hide":
 		cible = -0.12
+	elif _os_animal != null:
+		cible = -0.035 * clampf(_animal.rotation.x / 0.35, 0.0, 1.0)
 	_animal.position.y = lerpf(_animal.position.y, cible, minf(1.0, 6.0 * delta))
 	_animal.rotation.x = lerpf(_animal.rotation.x, 0.35 if mode == "sit" and v < 0.1 else 0.0, minf(1.0, 6.0 * delta))
-	_queue.rotation.y = sin(Time.get_ticks_msec() / 90.0) * (0.5 if mode != "hide" and kind == "chien" else 0.05)
+	var remue := sin(Time.get_ticks_msec() / 90.0) * (0.5 if mode != "hide" and kind == "chien" else 0.05)
+	if _os_animal != null:
+		_os_animal.set_bone_pose_rotation(OS_QUEUE, Quaternion(Vector3.UP, remue))
+	else:
+		_queue.rotation.y = remue

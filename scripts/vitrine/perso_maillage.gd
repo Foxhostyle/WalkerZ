@@ -145,6 +145,9 @@ func construire(type: String, graine: int, sac := true) -> void:
 
 const TENUES_SURVIVANT := ["survivant", "civil_pull", "civil_veste"]
 const TENUES_ZOMBIE := ["zombie", "zombie_sweat"]
+## Les os d'un animal souple, dans l'ordre du fichier (modeles/sources/animaux_libres.py) :
+## des pivots sans parent ; pattes 0 à 3 : avant gauche, arrière gauche, avant droite, arrière droite.
+const OS_ANIMAL := ["corps", "tete", "patte_0", "patte_1", "patte_2", "patte_3", "queue"]
 const PALETTES := {
 	"haut": [Color(0.2, 0.205, 0.155), Color(0.12, 0.17, 0.3), Color(0.45, 0.16, 0.14), Color(0.3, 0.3, 0.32),
 		Color(0.16, 0.25, 0.2), Color(0.5, 0.42, 0.3), Color(0.1, 0.1, 0.11), Color(0.55, 0.5, 0.42), Color(0.35, 0.22, 0.3)],
@@ -205,7 +208,7 @@ static func poses(mes: Dictionary) -> Array[Transform3D]:
 
 ## Le modèle de référence d'une tenue, lu une fois : sommets, normales, couleurs, os (dans l'ordre
 ## de NOMS), poids, triangles et région de chaque sommet. {} si le fichier manque (ou --sans-modeles).
-static func modele(nom: String, prefixe := "perso_") -> Dictionary:
+static func modele(nom: String, prefixe := "perso_", noms: Array = NOMS) -> Dictionary:
 	if _modeles.has(prefixe + nom):
 		return _modeles[prefixe + nom]
 	var out := {}
@@ -213,12 +216,12 @@ static func modele(nom: String, prefixe := "perso_") -> Dictionary:
 	var arbre := Engine.get_main_loop() as SceneTree
 	var sans: bool = arbre != null and arbre.root.has_node("Net") and arbre.root.get_node("Net").options.has("sans-modeles")
 	if not sans and FileAccess.file_exists(chemin):
-		out = _lire(chemin)
+		out = _lire(chemin, noms)
 	_modeles[prefixe + nom] = out
 	return out
 
 
-static func _lire(chemin: String) -> Dictionary:
+static func _lire(chemin: String, noms: Array = NOMS) -> Dictionary:
 	var doc := GLTFDocument.new()
 	var etat := GLTFState.new()
 	if doc.append_from_file(chemin, etat) != OK:
@@ -236,14 +239,17 @@ static func _lire(chemin: String) -> Dictionary:
 		pile.append_array(n.get_children())
 	var out := {}
 	if mi != null:
-		# Les os du fichier, rangés dans l'ordre de NOMS (aucun pour une pièce rigide).
+		# Les os du fichier, rangés dans l'ordre de « noms » (aucun pour une pièce rigide), et leur
+		# place au repos (les pivots d'un animal).
 		var sq := mi.get_node_or_null(mi.skeleton) as Skeleton3D
 		var vers := PackedInt32Array()
+		var pivots := {}
 		for i in (mi.skin.get_bind_count() if mi.skin != null else 0):
 			var nom := mi.skin.get_bind_name(i)
 			if nom == "" and sq != null:
 				nom = sq.get_bone_name(mi.skin.get_bind_bone(i))
-			vers.append(maxi(0, NOMS.find(nom)))
+			vers.append(maxi(0, noms.find(nom)))
+			pivots[nom] = mi.skin.get_bind_pose(i).affine_inverse().origin
 		var v := PackedVector3Array()
 		var nn := PackedVector3Array()
 		var c := PackedColorArray()
@@ -272,15 +278,15 @@ static func _lire(chemin: String) -> Dictionary:
 				r.append(region)
 			for i: int in (a[Mesh.ARRAY_INDEX] as PackedInt32Array):
 				ix.append(debut + i)
-		out = {"v": v, "n": nn, "c": c, "b": b, "w": w, "i": ix, "r": r}
+		out = {"v": v, "n": nn, "c": c, "b": b, "w": w, "i": ix, "r": r, "pivots": pivots}
 	scene.free()
 	return out
 
 
 ## Une pièce rigide faite avec Blender (un animal : modeles/anim_<nom>.glb), avec la matière
 ## vivante. « teintes » : région -> facteur de couleur (la robe). null si le fichier manque.
-static func maillage_rigide(nom: String, teintes: Dictionary) -> ArrayMesh:
-	var mod := modele(nom, "anim_")
+static func maillage_rigide(nom: String, teintes: Dictionary, noms: Array = []) -> ArrayMesh:
+	var mod := modele(nom, "anim_", noms if not noms.is_empty() else NOMS)
 	if mod.is_empty():
 		return null
 	var mv: PackedVector3Array = mod["v"]
@@ -305,6 +311,9 @@ static func maillage_rigide(nom: String, teintes: Dictionary) -> ArrayMesh:
 	arrays[Mesh.ARRAY_NORMAL] = mn
 	arrays[Mesh.ARRAY_COLOR] = c
 	arrays[Mesh.ARRAY_INDEX] = mod["i"]
+	if not noms.is_empty():
+		arrays[Mesh.ARRAY_BONES] = mod["b"]
+		arrays[Mesh.ARRAY_WEIGHTS] = mod["w"]
 	arrays[Mesh.ARRAY_CUSTOM0] = r
 	arrays[Mesh.ARRAY_CUSTOM1] = rn
 	var mesh := ArrayMesh.new()
@@ -312,6 +321,20 @@ static func maillage_rigide(nom: String, teintes: Dictionary) -> ArrayMesh:
 		(Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT) | (Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM1_SHIFT))
 	mesh.surface_set_material(0, Matieres.get_mat("vivant"))
 	return mesh
+
+
+## Un animal souple (modeles/anim_<espèce>.glb) : maillage lié aux os « noms » (des pivots sans
+## parent), matière vivante, couleurs teintes par région. {} si le fichier manque.
+## Rend {"mesh": ArrayMesh, "pivots": Array[Vector3] dans l'ordre de « noms »}.
+static func maillage_anime(nom: String, noms: Array, teintes: Dictionary) -> Dictionary:
+	var mod := modele(nom, "anim_", noms)
+	if mod.is_empty() or (mod["pivots"] as Dictionary).size() != noms.size():
+		return {}
+	var mesh := maillage_rigide(nom, teintes, noms)
+	var pv: Array[Vector3] = []
+	for n: String in noms:
+		pv.append(mod["pivots"][n])
+	return {"mesh": mesh, "pivots": pv}
 
 
 ## Remplit le chantier avec le corps de la tenue, porté à ce gabarit et à ces couleurs.

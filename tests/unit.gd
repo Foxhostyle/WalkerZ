@@ -8348,18 +8348,31 @@ func test_personnages_modeles() -> bool:
 func test_animaux_modeles() -> bool:
 	var Fab := preload("res://scripts/vitrine/perso_maillage.gd")
 	for espece in ["chien", "chat"]:
-		var h := 0.5 if espece == "chien" else 0.26
-		var e := 0.24 if espece == "chien" else 0.14
-		for piece in ["corps", "patte", "queue"]:
-			var m: ArrayMesh = Fab.maillage_rigide("%s_%s" % [espece, piece], {})
-			ok(m != null, "anim_%s_%s.glb se lit" % [espece, piece])
-			if m == null:
-				continue
-			ok(m.surface_get_material(0) == Fab.Matieres.get_mat("vivant"), "%s %s : la matière vivante" % [espece, piece])
-			ok((m.surface_get_arrays(0)[Mesh.ARRAY_INDEX] as PackedInt32Array).size() / 3 <= 2500, "%s %s reste léger" % [espece, piece])
-			if piece == "patte":
-				var b := m.get_aabb()
-				ok(absf(b.position.y + (h - e * 0.1)) < 0.01, "%s : la patte touche le sol" % espece)
+		var a: Dictionary = Fab.maillage_anime(espece, Fab.OS_ANIMAL, {})
+		ok(not a.is_empty(), "anim_%s.glb se lit, avec ses sept os" % espece)
+		if a.is_empty():
+			continue
+		var m: ArrayMesh = a["mesh"]
+		var pv: Array[Vector3] = a["pivots"]
+		var arr := m.surface_get_arrays(0)
+		ok(m.surface_get_material(0) == Fab.Matieres.get_mat("vivant"), "%s : la matière vivante" % espece)
+		ok((arr[Mesh.ARRAY_INDEX] as PackedInt32Array).size() / 3 <= 6000, "%s reste léger" % espece)
+		var b := AABB((arr[Mesh.ARRAY_VERTEX] as PackedVector3Array)[0], Vector3.ZERO)
+		for v: Vector3 in arr[Mesh.ARRAY_VERTEX]:
+			b = b.expand(v)
+		ok(absf(b.position.y) < 0.01, "%s : les pattes touchent le sol" % espece)
+		ok(b.size.y > (0.45 if espece == "chien" else 0.22) and b.size.y < (0.85 if espece == "chien" else 0.5), "%s : à sa taille (%.2f)" % [espece, b.size.y])
+		# Avant vers -z, gauche vers -x : les pattes 0 et 1 à gauche, 0 et 2 devant.
+		ok(pv[2].x < 0 and pv[3].x < 0 and pv[4].x > 0 and pv[5].x > 0, "%s : pattes gauches à gauche" % espece)
+		ok(pv[2].z < pv[3].z and pv[4].z < pv[5].z, "%s : pattes avant devant" % espece)
+		ok(pv[1].z < pv[0].z and pv[6].z > pv[0].z, "%s : la tête devant, la queue derrière" % espece)
+		var os_vus := {}
+		var bb: PackedInt32Array = arr[Mesh.ARRAY_BONES]
+		var ww: PackedFloat32Array = arr[Mesh.ARRAY_WEIGHTS]
+		for k in bb.size():
+			if ww[k] > 0.5:
+				os_vus[bb[k]] = true
+		ok(os_vus.size() == 7, "%s : chaque os porte une partie du corps" % espece)
 	return true
 
 

@@ -72,7 +72,7 @@ Le sac et la batte restent dessinés par le code. Sans les fichiers (ou avec `--
 l'ancien corps dessiné revient. Au plus 8 000 triangles par corps (7 600 aujourd'hui ; seuls les
 proches ont un corps). Le crâne et les cheveux montent jusqu'à 26 cm au-dessus de l'os de la tête.
 
-**Ombre des plis.** `personnages.py`, `makehuman.py` et `animaux.py` lancent des rayons sur le maillage pour
+**Ombre des plis.** `personnages.py`, `makehuman.py` et `animaux_libres.py` lancent des rayons sur le maillage pour
 chaque sommet (aisselles, entrejambe, sous la capuche, orbites) et rangent le résultat dans
 l'alpha de la couleur. Le jeu s'en sert comme occlusion ambiante.
 
@@ -85,11 +85,18 @@ bouge. La « saleté » se règle par personnage (`salete`, plus forte chez les 
 
 ## Animaux
 
-`sources/animaux.py` écrit le chien et le chat en trois pièces chacun (`anim_<espèce>_corps`,
-`_patte`, `_queue`), aux mesures et aux pivots que `scripts/actor.gd` anime : tronc, cou, crâne,
-museau, truffe, yeux et oreilles d'un seul tenant ; la patte part de la hanche et touche le sol ;
-la queue part de son attache. Le pelage est gris neutre, teint à la robe de chaque animal, plus
-clair dessous. Sans les fichiers, les anciens volumes reviennent.
+Le chien (un jack russell) et le chat viennent de deux modèles publics CC0 (provenance dans
+`sources/animaux_libres/LISEZMOI.md`). `sources/animaux_libres.py` les relit, les tourne dans le
+repère du jeu, remplace leur squelette par les sept os que `scripts/actor.gd` anime (corps, tête,
+quatre pattes, queue ; chaque sommet porté par quatre os au plus), redresse les pattes, les met à
+la taille du jeu (chien 78 cm de long, chat 47 cm), adoucit, allège et calcule l'ombre des plis.
+Un seul maillage souple par espèce : les pattes, la tête et la queue plient le pelage au lieu de
+se déboîter. Le pelage est gris neutre, teint à la robe de chaque animal, plus clair dessous.
+Sans les fichiers, les anciens volumes reviennent.
+
+```bash
+python modeles/sources/animaux_libres.py               # anim_chien.glb et anim_chat.glb
+```
 
 ```bash
 python modeles/sources/personnages.py                  # les cinq tenues
@@ -98,13 +105,14 @@ python modeles/sources/personnages.py -- zombie        # une seule
 python modeles/sources/outil_skill.py /tmp/perso_zombie.blend .claude/skills/blender-character-rigging/scripts/rig_check.py -- --armature squelette
 ```
 
-Contrôles du 19 décembre : `qa_check` sans erreur sur les cinq tenues et les six pièces d'animaux, `rig_check` sans erreur (chaque
+Contrôles du 19 décembre : `qa_check` sans erreur sur les cinq tenues , `rig_check` sans erreur (chaque
 sommet porté par quatre os au plus, poids normalisés, symétriques) ; `check_export` relit un
 maillage lié à 18 os. Alertes voulues : les 18 os n'ont pas de parent (c'est le squelette du jeu,
 dont la chute anime chaque os à part) ; le bonnet est vu « enfermé » parce que son centre tombe
 dans le crâne. Un test unitaire (`test_personnages_modeles`) vérifie que chaque tenue se lit et
 qu'à chaque graine le corps garde les pieds au sol et la tête à sa hauteur ; `test_animaux_modeles`,
-que chaque pièce d'animal se lit avec la matière vivante et que la patte touche le sol.
+que chaque animal se lit avec la matière vivante, garde ses sept os, a les pattes au sol, la tête
+devant et la queue derrière.
 
 ## Provenance
 
@@ -127,6 +135,7 @@ que chaque pièce d'animal se lit avec la matière vivante et que la patte touch
 
 | `perso_survivant.glb`, `perso_civil_pull.glb`, `perso_civil_veste.glb` | `sources/personnages.py` | 7 582, 7 216, 6 652 (≈ 2 900) | 19 décembre 2026 |
 | `perso_zombie.glb`, `perso_zombie_sweat.glb` | `sources/personnages.py` | 7 216, 7 582 (≈ 2 600) | 19 décembre 2026 |
-| `anim_chien_*.glb`, `anim_chat_*.glb` (corps, patte, queue) | `sources/animaux.py` | chien 1 400 + 288 + 180, chat 1 208 + 288 + 220 | 19 décembre 2026 |
+| `anim_chien.glb`, `anim_chat.glb` | `sources/animaux_libres.py` (modèles CC0) | 5 200, 3 222 (avant : trois pièces, 1 868 et 1 716 par jeu de pièces) | 20 décembre 2026 |
 
-Tous sont des créations originales pour Walker Z, écrites en Python avec Blender 5.3.1 (module `bpy`). Aucun modèle, aucune texture ni aucun morceau ne vient d'ailleurs, et aucun n'a été produit par un générateur d'images ou de modèles.
+Les objets sont des créations originales pour Walker Z, écrites en Python avec Blender 5.3.1 (module `bpy`). Aucun objet ne vient d'ailleurs, et aucun modèle n'a été produit par un générateur d'images ou de modèles.
+Les personnages partent de MakeHuman et les animaux de deux modèles publics, tous CC0 : leur provenance est notée dans `sources/makehuman/LISEZMOI.md` et `sources/animaux_libres/LISEZMOI.md`.
