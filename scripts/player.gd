@@ -67,6 +67,20 @@ var _swing: Tween
 var _stride := 0.0
 var _limp := 0.0              # phase du pas, quand on boite
 var _shake := 0.0
+# Sensation à la première personne (joueur local) : rien de ceci ne compte pour la partie.
+const ACCELERATION := 26.0     # m/s² au sol : on atteint la marche en un huitième de seconde
+const FREINAGE := 30.0
+const EN_L_AIR := 5.0          # en l'air, on infléchit à peine sa course
+var _vue: Node3D               # porte les mains : balance avec le pas et traîne derrière le regard
+var _fov := 75.0
+var _souris := Vector2.ZERO    # déplacement de la souris depuis la dernière image
+var _traine := Vector2.ZERO    # vitesse de la souris, lissée : les mains suivent le regard avec retard
+var _pas_n := 0                # nombre de pas faits : la vue penche d'un côté puis de l'autre
+var _pas_long := 1.5
+var _balance := 0.0            # de 0 (immobile) à 1 et plus (course) : ampleur du balancement
+var _atterri := 0.0            # la vue s'enfonce en retombant
+var _recul := Vector3.ZERO     # à-coup de la vue (tangage, lacet) quand on frappe ou qu'on touche
+var _coup_a := -10.0           # instant du dernier coup donné
 const MASQUE_COLLISION := 1 | 8 | 32
 var _gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity")
 
@@ -93,9 +107,13 @@ func _ready() -> void:
 		_camera.far = 1200.0
 		_head.add_child(_camera)
 		_camera.make_current()
-		_camera.add_child(_hand)
+		_fov = _camera.fov
+		# Les mains et ce qu'elles tiennent pendent à un même nœud : c'est lui qui balance.
+		_vue = Node3D.new()
+		_camera.add_child(_vue)
+		_vue.add_child(_hand)
 		_hand2 = Node3D.new()
-		_camera.add_child(_hand2)
+		_vue.add_child(_hand2)
 		for k in 2:
 			var paire := [MeshInstance3D.new(), MeshInstance3D.new()]
 			for mi: MeshInstance3D in paire:
@@ -299,7 +317,41 @@ func _process(delta: float) -> void:
 		_fists -= delta
 		if _fists <= 0.0:
 			_raise_fists(false)
+	_balancer_mains(delta)
 	_pose_arms()
+
+
+## Les mains traînent un peu derrière le regard, montent et descendent avec le pas, et
+## s'enfoncent quand on retombe.
+func _balancer_mains(delta: float) -> void:
+	if _vue == null or delta <= 0.0:
+		return
+	_traine = _traine.lerp(_souris / delta, minf(1.0, 10.0 * delta))
+	_souris = Vector2.ZERO
+	var t := (_traine * 0.00005).limit_length(0.07)
+	var phase := (float(_pas_n) + clampf(_stride / _pas_long, 0.0, 1.0)) * PI
+	_vue.rotation = Vector3(t.y - _recul.x * 0.5, t.x - _recul.y * 0.5, t.x * 0.5)
+	_vue.position = Vector3(sin(phase) * 0.009, (0.5 - absf(cos(phase))) * -0.012, 0.0) * _balance + Vector3(0.0, -_atterri * 0.09, 0.0)
+
+
+## L'hôte vient de dire qu'un coup a porté, là : si c'est le mien, la vue et le geste le marquent.
+func coup_porte(ou: Vector3) -> void:
+	if not is_local or _dead:
+		return
+	var depuis := Time.get_ticks_msec() / 1000.0 - _coup_a
+	if depuis > 0.7 or ou.distance_to(global_position) > 4.0:
+		return
+	_recul += Vector3(0.035, randf_range(-0.02, 0.02), 0.0)
+	_shake = maxf(_shake, 0.22)
+	if _swing != null and _swing.is_valid() and _swing.is_running():
+		# Le geste bute un instant sur ce qu'il touche.
+		_swing.pause()
+		var geste := _swing
+		get_tree().create_timer(0.07).timeout.connect(func() -> void:
+			if geste == _swing and geste.is_valid():
+				geste.play())
+	if hud != null and hud.has_method("coup_porte"):
+		hud.coup_porte()
 
 
 ## Pose chaque main là où elle tient (un manche, le volant) et tire l'avant-bras vers le coude.
@@ -500,6 +552,7 @@ func play_attack() -> void:
 			(_hand if k == 0 else _hand2).position = _rests[k][0]
 			(_hand if k == 0 else _hand2).rotation_degrees = _rests[k][1]
 	_swing = create_tween()
+	_coup_a = Time.get_ticks_msec() / 1000.0
 	if _weapon == "":
 		# Les poings se lèvent, et l'un part : la main libre d'abord, l'une puis l'autre si les deux le sont.
 		_fists = FISTS_UP
@@ -512,14 +565,34 @@ func play_attack() -> void:
 			k = 1
 		var holder: Node3D = _hand if k == 0 else _hand2
 		var rest: Vector3 = _rests[k][0]
-		_swing.tween_property(holder, "position", rest + Vector3(-0.08 if k == 0 else 0.08, 0.06, -0.35), 0.1)
-		_swing.tween_property(holder, "position", rest, 0.25)
+		var cote := -1.0 if k == 0 else 1.0
+		# Le poing recule d'abord, part droit devant en se recentrant, puis revient.
+		_swing.tween_property(holder, "position", rest + Vector3(-cote * 0.03, -0.01, 0.07), 0.06).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+		_swing.tween_property(holder, "position", rest + Vector3(cote * 0.11, 0.07, -0.4), 0.09).set_trans(Tween.TRANS_QUART).set_ease(Tween.EASE_IN)
+		_swing.tween_property(holder, "position", rest + Vector3(cote * 0.09, 0.05, -0.33), 0.05)
+		_swing.tween_property(holder, "position", rest, 0.24).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+		_recul += Vector3(0.006, cote * 0.012, 0.0)
 	else:
 		# L'arme est dans la main droite, ou dans la gauche si la droite tient autre chose.
 		var k := 1 if _shown[0] != _weapon and _shown[1] == _weapon else 0
 		var holder: Node3D = _hand if k == 0 else _hand2
-		_swing.tween_property(holder, "rotation_degrees", BAT_STRIKE if k == 0 else Vector3(BAT_STRIKE.x, -BAT_STRIKE.y, -BAT_STRIKE.z), 0.13)
-		_swing.tween_property(holder, "rotation_degrees", _rests[k][1], 0.35)
+		var cote := 1.0 if k == 0 else -1.0
+		var repos: Vector3 = _rests[k][1]
+		var place: Vector3 = _rests[k][0]
+		var fin := BAT_STRIKE if k == 0 else Vector3(BAT_STRIKE.x, -BAT_STRIKE.y, -BAT_STRIKE.z)
+		# On arme en arrière, le coup fouette en travers de l'écran, dépasse un peu, puis l'arme revient.
+		_swing.set_parallel(true)
+		_swing.tween_property(holder, "rotation_degrees", repos + (repos - fin) * 0.22, 0.07).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+		_swing.tween_property(holder, "position", place + Vector3(cote * 0.05, 0.04, 0.05), 0.07).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+		_swing.chain().tween_property(holder, "rotation_degrees", fin, 0.09).set_trans(Tween.TRANS_QUART).set_ease(Tween.EASE_IN)
+		_swing.tween_property(holder, "position", place + Vector3(-cote * 0.24, -0.06, -0.16), 0.09).set_trans(Tween.TRANS_QUART).set_ease(Tween.EASE_IN)
+		_swing.chain().tween_property(holder, "rotation_degrees", fin + (fin - repos) * 0.08, 0.08).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+		_swing.tween_property(holder, "position", place + Vector3(-cote * 0.28, -0.1, -0.12), 0.08).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+		_swing.chain().tween_property(holder, "rotation_degrees", repos, 0.36).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+		_swing.tween_property(holder, "position", place, 0.36).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+		# La vue accompagne : un rien à contre-sens pendant l'armé, puis dans le sens du coup.
+		_recul += Vector3(0.008, -cote * 0.018, 0.0)
+		get_tree().create_timer(0.1).timeout.connect(func() -> void: _recul += Vector3(-0.012, cote * 0.04, 0.0))
 
 
 ## Une explosion proche secoue la vue.
@@ -569,6 +642,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:
 		if captured and not _dead and not _asleep():
 			rotate_y(-event.relative.x * MOUSE_SENSITIVITY)
+			_souris += event.relative
 			_head.rotation.x = clampf(_head.rotation.x - event.relative.y * MOUSE_SENSITIVITY, -1.5, 1.5)
 	elif event.is_action_pressed("ui_cancel"):
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -585,6 +659,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 var _push := 0.0
+var _sprint := false
 var _ouvrage := 0.0            # délai avant de redemander un coup de marteau, touche tenue
 var _ouvrage_geste := ""       # le geste de barricade commencé ("clouer", "arracher")
 
@@ -682,9 +757,21 @@ func _physics_process(delta: float) -> void:
 			stamina = minf(100.0, stamina + STAMINA_GAIN * endurance * delta)
 			if stamina > 30.0:
 				_winded = false
-		velocity.x = dir.x * speed
-		velocity.z = dir.z * speed
+		# On ne part ni ne s'arrête d'un bloc.
+		var plat := Vector2(velocity.x, velocity.z)
+		var voulu := Vector2(dir.x, dir.z) * speed
+		var taux := EN_L_AIR if not is_on_floor() else (ACCELERATION if voulu.length() > 0.01 else FREINAGE)
+		plat = plat.move_toward(voulu, taux * delta)
+		velocity.x = plat.x
+		velocity.z = plat.y
+		var en_l_air := not is_on_floor()
+		var tombe := -velocity.y
 		move_and_slide()
+		if en_l_air and is_on_floor() and tombe > 2.0:
+			_atterri = clampf(tombe * 0.07, 0.0, 0.6)
+			if Net.world != null:
+				Net.world.sound("pas", null, clampf(-12.0 + tombe * 1.5, -12.0, 0.0))
+		_sprint = sprinting
 
 	var flat_speed := Vector2(velocity.x, velocity.z).length()
 	Net.send_state(global_position, rotation.y, _head.rotation.x, flat_speed, _crouch)
@@ -798,6 +885,21 @@ func _view(delta: float, effets: Dictionary, flat_speed: float) -> void:
 	_shake = maxf(0.0, _shake - delta * 1.5)
 	_camera.h_offset = randf_range(-1.0, 1.0) * tremble
 	_camera.v_offset = randf_range(-1.0, 1.0) * tremble
+	# Le pas : la vue descend quand le pied se pose et va d'un côté puis de l'autre.
+	_pas_long = 2.2 if flat_speed > 4.5 else 1.5
+	_balance = lerpf(_balance, clampf(flat_speed / WALK_SPEED, 0.0, 1.7) if is_on_floor() else 0.0, minf(1.0, 8.0 * delta))
+	var phase := (float(_pas_n) + clampf(_stride / _pas_long, 0.0, 1.0)) * PI
+	_camera.v_offset += (0.5 - absf(cos(phase))) * 0.026 * _balance
+	_camera.h_offset += sin(phase) * 0.011 * _balance
+	# Retomber enfonce la vue, qui remonte aussitôt.
+	_atterri = lerpf(_atterri, 0.0, minf(1.0, 7.0 * delta))
+	_camera.v_offset -= _atterri * 0.4
+	# Courir élargit un peu le champ.
+	_camera.fov = lerpf(_camera.fov, _fov + (5.0 if _sprint and flat_speed > 4.5 else 0.0), minf(1.0, 6.0 * delta))
+	# L'à-coup d'un coup donné ou reçu.
+	_recul = _recul.lerp(Vector3.ZERO, minf(1.0, 9.0 * delta))
+	_camera.rotation.x = _recul.x
+	_camera.rotation.y = _recul.y
 	# La boiterie : à chaque pas sur la jambe blessée, la vue plonge et penche.
 	var boite := float(effets.get("boite", 0.0))
 	var appui := 0.0
@@ -808,8 +910,9 @@ func _view(delta: float, effets: Dictionary, flat_speed: float) -> void:
 	_camera.rotation.z = lerpf(_camera.rotation.z, -appui * 0.07, minf(1.0, 12.0 * delta))
 	if is_on_floor() and flat_speed > 0.5:
 		_stride += flat_speed * delta
-		if _stride > (2.2 if flat_speed > 4.5 else 1.5):
+		if _stride > _pas_long:
 			_stride = 0.0
+			_pas_n += 1
 			if Net.world != null:
 				var dehors := Layout.building_at(global_position).is_empty() and absf(global_position.z) > 3.2
 				var dedans := not Layout.building_at(global_position).is_empty()

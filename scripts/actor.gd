@@ -710,6 +710,9 @@ func play_event(what: String) -> void:
 				_perso.direction_coup = Vector3.ZERO
 				_perso.jouer("encaisse")
 			Net.world.sound("coup", global_position)
+			var moi := get_tree().get_first_node_in_group("local_player")
+			if moi != null and moi.has_method("coup_porte"):
+				moi.coup_porte(global_position)
 		"meurt":
 			mode = "dead"
 			_corpse()
