@@ -1,5 +1,6 @@
 extends Node
-## Tous les sons du jeu, fabriqués par le code : aucun fichier son n'est importé.
+## Les sons du jeu. La plupart sont fabriqués par le code ; ceux qui ont des fichiers dans sons/
+## (pas, coups, râles, portes, verre…) sont des enregistrements libres, lus à la place.
 ##
 ## Chaque son est calculé échantillon par échantillon (bruit filtré, sinus, dent de
 ## scie, enveloppes) la première fois qu'on le demande, puis gardé en mémoire.
@@ -22,7 +23,7 @@ const LOOPS: Array[String] = ["pluie", "vent", "feu", "moteur", "nuit", "riviere
 
 ## Tous les noms connus.
 const NAMES: Array[String] = [
-	"pas", "pas_herbe", "pas_feuilles", "pas_eau", "riviere", "frappe_air", "coup", "chute",
+	"pas", "pas_route", "pas_herbe", "pas_feuilles", "pas_eau", "riviere", "frappe_air", "coup", "chute",
 	"rale", "grogne_zombie", "cri", "toux", "vomit",
 	"aboie", "grogne_chien", "couine", "miaule",
 	"croasse", "chevreuil", "couine_rat", "envol",
@@ -37,7 +38,7 @@ const NAMES: Array[String] = [
 
 ## Niveau de crête des sons qui doivent rester discrets (les autres : PEAK).
 const QUIET := {
-	"pas": 0.5, "pas_herbe": 0.4, "pas_feuilles": 0.45, "pas_eau": 0.5, "riviere": 0.4, "ramasse": 0.35, "tissu": 0.4, "page": 0.4,
+	"pas": 0.5, "pas_route": 0.5, "pas_herbe": 0.4, "pas_feuilles": 0.45, "pas_eau": 0.5, "riviere": 0.4, "ramasse": 0.35, "tissu": 0.4, "page": 0.4,
 	"frappe_air": 0.5, "craft_frotte": 0.5, "craft_tourne": 0.5, "craft_taille": 0.5,
 	"craft_ok": 0.6, "couine_rat": 0.35, "envol": 0.5, "mange": 0.5, "boit": 0.5, "robinet": 0.5, "battement": 0.7, "clic": 0.4, "demarreur": 0.7,
 	"pluie": 0.5, "vent": 0.5, "feu": 0.5, "moteur": 0.6, "nuit": 0.15,
@@ -70,7 +71,11 @@ func _ready() -> void:
 
 ## Joue un son une fois. `pos` : un Vector3 pour le placer dans l'espace, sinon null.
 func play(sound: String, pos: Variant = null, volume_db := 0.0) -> void:
-	var stream := _get_stream(sound)
+	var stream: AudioStream = _enregistre(sound)
+	if stream != null:
+		volume_db += linear_to_db(float(QUIET.get(sound, PEAK)) / PEAK) + float(NIVEAUX.get(sound, 0.0))
+	else:
+		stream = _get_stream(sound)
 	if stream == null:
 		return
 	var pitch := randf_range(0.92, 1.08)
@@ -116,7 +121,48 @@ func loop(sound: String, on: bool, volume_db := 0.0) -> void:
 
 
 func has_sound(sound: String) -> bool:
-	return NAMES.has(sound)
+	return NAMES.has(sound) or not _fichiers(sound).is_empty()
+
+
+# ─── Sons enregistrés ────────────────────────────────────────────────────────
+#
+# Un son dont le dossier sons/ contient des fichiers « nom_1.ogg », « nom_2.ogg »… est joué à
+# partir d'eux (un au hasard, jamais deux fois le même de suite) à la place du son calculé.
+# Provenance et licences : sons/LISEZMOI.md. Option --sans-sons : tout est calculé, comme avant.
+
+const DOSSIER := "res://sons/"
+## Réglage de niveau (dB) de certains sons enregistrés, tous ramenés au même volume à la conversion.
+const NIVEAUX := {"rale": -4.0, "grogne_zombie": -2.0, "porte": -6.0, "coup": 2.0, "vitre": 2.0, "porte_casse": 2.0}
+
+var _enregistres := {}     # nom -> Array[AudioStream] ([] : aucun fichier)
+var _dernier := {}         # nom -> rang du dernier fichier joué
+
+
+func _fichiers(sound: String) -> Array:
+	if _enregistres.has(sound):
+		return _enregistres[sound]
+	var liste: Array = []
+	var net := get_node_or_null("/root/Net")
+	if net == null or not net.options.has("sans-sons"):
+		var i := 1
+		while FileAccess.file_exists("%s%s_%d.ogg" % [DOSSIER, sound, i]):
+			var flux := AudioStreamOggVorbis.load_from_file("%s%s_%d.ogg" % [DOSSIER, sound, i])
+			if flux != null:
+				liste.append(flux)
+			i += 1
+	_enregistres[sound] = liste
+	return liste
+
+
+func _enregistre(sound: String) -> AudioStream:
+	var liste := _fichiers(sound)
+	if liste.is_empty():
+		return null
+	var k := randi() % liste.size()
+	if liste.size() > 1 and k == int(_dernier.get(sound, -1)):
+		k = (k + 1) % liste.size()
+	_dernier[sound] = k
+	return liste[k]
 
 
 # ─── Lecteurs ────────────────────────────────────────────────────────────────
@@ -390,7 +436,7 @@ func _click(seconds: float, lo: float, hi: float, sharp := 1.5) -> PackedFloat32
 
 func _build(sound: String) -> PackedFloat32Array:
 	match sound:
-		"pas":
+		"pas", "pas_route":
 			var b := _click(0.12, 0.0, 900.0, 2.0)
 			_mix(b, _thump(0.1, 95.0, 50.0), 0.8)
 			_mix(b, _click(0.02, 1500.0, 4000.0), 0.15)

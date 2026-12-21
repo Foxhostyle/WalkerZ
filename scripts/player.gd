@@ -812,7 +812,8 @@ func _view(delta: float, effets: Dictionary, flat_speed: float) -> void:
 			_stride = 0.0
 			if Net.world != null:
 				var dehors := Layout.building_at(global_position).is_empty() and absf(global_position.z) > 3.2
-				var pas: String = {"eau": "pas_eau", "feuilles": "pas_feuilles"}.get(Forest.ground(global_position), "pas_herbe" if dehors else "pas")
+				var dedans := not Layout.building_at(global_position).is_empty()
+				var pas: String = {"eau": "pas_eau", "feuilles": "pas_feuilles"}.get(Forest.ground(global_position), "pas_herbe" if dehors else ("pas" if dedans else "pas_route"))
 				Net.world.sound(pas, null, -18.0 if _crouch else (-6.0 if flat_speed > 4.5 else -11.0))
 
 
