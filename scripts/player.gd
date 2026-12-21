@@ -368,6 +368,8 @@ func set_look(vu: Dictionary) -> void:
 	var main: String = vu.get("main", "")
 	# La batte du personnage est sculptée avec lui ; tout le reste est un objet du jeu qu'on accroche.
 	_model.batte_visible = main in ["batte", "batte_cloutee"]
+	# Ce qu'il tient décide du geste : un objet se balance, les mains vides donnent un coup de poing.
+	_model.arme = "feu" if main != "" and Items.TYPES.has(main) and Items.TYPES[main].has("feu") else ("objet" if main != "" else "")
 	_model.boiterie = float(vu.get("boite", 0.0))
 	_model.penche = 1.0 if int(vu.get("fouille", -1)) >= 0 else 0.0
 	for quoi: String in ["main", "main2", "sac"]:
@@ -534,6 +536,7 @@ func apply_state(state: Dictionary, delta: float) -> void:
 		global_position = global_position.lerp(target, minf(1.0, 15.0 * delta))
 	rotation.y = lerp_angle(rotation.y, state["yaw"], minf(1.0, 15.0 * delta))
 	_head.rotation.x = state["pitch"]
+	_model.accroupi = 1.0 if bool(state.get("crouch", false)) else 0.0
 	# Assis dans une voiture : le corps est tourné comme elle, les pieds devant le siège, quel
 	# que soit le côté où l'on regarde.
 	var auto: Node3D = Net.world.car_node(int(_look.get("voiture", -1))) if Net.world != null and int(_look.get("voiture", -1)) >= 0 else null

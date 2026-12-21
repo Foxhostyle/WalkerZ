@@ -25,6 +25,7 @@ signal impact
 signal action_finie(action: String)
 
 const M := preload("res://scripts/vitrine/perso_maillage.gd")
+const Clips := preload("res://scripts/vitrine/clips.gd")
 
 var type := "zombie"
 var graine := 0
@@ -39,6 +40,8 @@ var avec_sac := true      # à régler avant d'entrer dans la scène : faux, le 
 var boiterie := 0.0       # de 0 à 1 : il boite, le corps plonge à chaque appui sur la jambe droite
 var penche := 0.0         # de 0 à 1 : penché en avant, les genoux fléchis (il fouille)
 var assis := 0.0          # de 0 à 1 : assis (dans une voiture) : le bassin bas, un demi-mètre en arrière des pieds, sans faire de pas
+var accroupi := 0.0       # de 0 à 1 : accroupi (clips seulement)
+var arme := ""            # ce qu'il tient en main droite : "" (rien, ou la batte sculptée), "objet", "feu" (clips seulement)
 var mains := ""           # assis : "cuisses" (les mains posées sur les cuisses) ou "volant" (elles le tiennent) ; "" : sur la batte
 var volant := Transform3D.IDENTITY    # … le repère du volant dans le monde (x à droite, y vers le haut du cercle)
 ## Vrai : le corps tombe pour de bon (scripts/chute.gd), sa pose vient du moteur physique et
@@ -179,6 +182,12 @@ func _ready() -> void:
 	_sq = _fab.squelette
 	add_child(_sq)
 	_os.resize(M.NOMS.size())
+	_clips = Clips.disponible()
+	if _clips:
+		_cl_pose = Clips.Pose.new()
+		_cl_autre = Clips.Pose.new()
+		_cl_trois = Clips.Pose.new()
+		_cl_phase = fposmod(float(graine) * 0.37, 1.0)
 	_pieds[0].cote = -1.0
 	_pieds[1].cote = 1.0
 	if type == "zombie":
@@ -264,6 +273,10 @@ func jouer(action: String, depart := 0.0) -> void:
 	_action = action
 	_act = a
 	_ta = depart
+	if _clips and depart > 0.0:
+		# "depart" est compté sur l'ancien geste : on garde le même délai avant l'impact.
+		_ta = maxf(0.0, float(a.get("impact", 0.0)) - maxf(0.0, float(a.get("ancien", 0.0)) - depart))
+	_cl_act = 0.0
 	_evt = 0
 	_pousse_av = 0.0
 	_fini_emis = false
@@ -392,6 +405,14 @@ func _process(delta: float) -> void:
 
 func _calculer(dt: float) -> void:
 	_t += dt
+	if _clips:
+		if dt > 0.0:
+			_maj_action(dt)
+			if not _chute:
+				_maj_deplacement(dt)
+		_maj_clips(dt)
+		_ecrire()
+		return
 	if dt > 0.0:
 		_maj_action(dt)
 		if not _chute:
@@ -1325,6 +1346,8 @@ var _fini_emis := false
 
 
 func _definir_action(nom: String) -> Dictionary:
+	if _clips:
+		return _action_clip(nom)
 	var z := Vector3.ZERO
 	if nom == "frappe" and type == "survivant":
 		# Coup de batte de droitier : armer à droite, les hanches partent avant les épaules,
@@ -1365,3 +1388,198 @@ func _definir_action(nom: String) -> Dictionary:
 			"c_torsion": [[0.0, z], [0.3, Vector3(0.05, 0.2, 0.3)], [0.9, Vector3(0.2, 0.35, 0.3)], [1.3, Vector3(0.3, 0.3, 0.55)], [1.7, Vector3(0.3, 0.28, 0.75)], [2.6, Vector3(0.3, 0.28, 0.75)]],
 		}, "evts": []}
 	return {}
+
+
+# --- Animation par clips (scripts/vitrine/clips.gd) ---
+#
+# Les jambes jouent une boucle (sur place, marche, course) dont l'avance suit la distance
+# parcourue : le pied posé ne glisse pas. Un geste (coup, encaissement) se joue par-dessus,
+# sur tout le corps à l'arrêt, sur le haut du corps seulement en marchant.
+
+var _clips := false
+var _cl_pose: Clips.Pose
+var _cl_autre: Clips.Pose
+var _cl_trois: Clips.Pose
+var _cl_phase := 0.0       # avance dans le cycle de pas, de 0 à 1 (0 : le pied gauche se pose)
+var _cl_marche := 0.0      # de 0 (sur place) à 1 (en marche)
+var _cl_bas := 0.0         # de 0 (debout) à 1 (accroupi)
+var _cl_act := 0.0         # poids du geste en cours
+var _cl_regard := Vector2.ZERO
+var _cl_coups := 0
+
+## Prise de la main droite : l'objet tenu, dans le repère de l'os de la main (y le long des doigts).
+const PRISE := Transform3D(Basis(Vector3(1, 0, 0), Vector3(0, 0, -1), Vector3(0, 1, 0)), Vector3(0.0, 0.08, 0.1))
+
+## Gestes : la suite de clips [nom, vitesse de lecture], l'instant de l'impact, et celui de
+## l'ancien geste calculé ("ancien") pour garder les délais du jeu.
+func _action_clip(nom: String) -> Dictionary:
+	var suite: Array = []
+	var impact_t := -1.0
+	var fige := false
+	var ancien := 0.5
+	var zombie := type == "zombie"
+	match nom:
+		"frappe":
+			if zombie:
+				suite = [["Zombie_Scratch", 1.25]]
+				impact_t = 0.44
+				ancien = 0.52
+			elif batte_visible or arme == "objet":
+				_cl_coups += 1
+				var lettre := "A" if _cl_coups % 2 == 1 else "B"
+				suite = [["Sword_Regular_" + lettre, 1.0], ["Sword_Regular_" + lettre + "_Rec", 1.2]]
+				impact_t = 0.27
+			else:
+				_cl_coups += 1
+				suite = [["Punch_Cross", 1.1]] if _cl_coups % 2 == 1 else [["Punch_Jab", 1.1]]
+				impact_t = 0.23 if _cl_coups % 2 == 1 else 0.15
+		"encaisse":
+			suite = [["Hit_Knockback", 1.0]] if zombie else [["Hit_Chest", 0.8]]
+		"chute":
+			suite = [["Death01", 1.0]]
+			fige = true
+		"ramasse":
+			suite = [["PickUp_Table", 1.0]]
+		"agit":
+			suite = [["Interact", 1.3]]
+		"boit":
+			suite = [["Consume", 1.0]]
+		"lance":
+			suite = [["OverhandThrow", 1.1]]
+			impact_t = 0.35
+		"tire":
+			suite = [["Pistol_Shoot", 1.0]]
+			impact_t = 0.05
+		"recharge":
+			suite = [["Pistol_Reload", 1.0]]
+	var clips: Array = []
+	var t := 0.0
+	for e: Array in suite:
+		if not Clips.a(e[0]):
+			continue
+		var d := Clips.duree(e[0]) / float(e[1])
+		clips.append([e[0], t, float(e[1]), d])
+		t += d
+	if clips.is_empty():
+		return {}
+	var evts: Array = []
+	if impact_t >= 0.0:
+		evts.append([impact_t, "impact"])
+	return {"duree": t, "pistes": {}, "evts": evts, "clips": clips, "fige": fige, "impact": maxf(impact_t, 0.0), "ancien": ancien}
+
+
+func _maj_clips(dt: float) -> void:
+	var zombie := type == "zombie"
+	var hh: float = float(_m["bassin_y"]) - float(_m["hanche_bas"])
+	var p := _cl_pose
+	var v := _vitesse
+	var bouge := v > 0.15 and not _chute and assis <= 0.0
+	_cl_marche = move_toward(_cl_marche, 1.0 if bouge else 0.0, dt * (5.0 if bouge else 4.0))
+	_cl_bas = move_toward(_cl_bas, clampf(accroupi, 0.0, 1.0), dt * 5.0)
+	var bas := _cl_bas > 0.5 and not zombie
+	var sur_place := "Zombie_Idle_Loop" if zombie else ("Crouch_Idle_Loop" if bas else "Idle_Loop")
+	var lent := "Zombie_Walk_Fwd_Loop" if zombie else ("Crouch_Fwd_Loop" if bas else "Walk_Loop")
+	Clips.lire(sur_place, _t + float(graine) * 0.61, p)
+	if _cl_marche > 0.0:
+		var vl := Clips.vitesse(lent) * hh
+		var vr := Clips.vitesse("Jog_Fwd_Loop") * hh
+		var vs := Clips.vitesse("Sprint_Loop") * hh
+		var w1 := 0.0 if bas else smoothstep(vl * 1.5, vl * 2.7, v)      # de la marche à la course
+		var w2 := 0.0 if bas else smoothstep(vr * 0.95, vs * 0.85, v)    # de la course au sprint
+		var v0 := lerpf(lerpf(vl, vr, w1), vs, w2)
+		var d0 := lerpf(lerpf(Clips.duree(lent), Clips.duree("Jog_Fwd_Loop"), w1), Clips.duree("Sprint_Loop"), w2)
+		# Plus vite que le clip : un peu plus de cadence et un peu plus de foulée.
+		var r := maxf(v, 0.05) / maxf(v0, 0.05)
+		var cadence := clampf(sqrt(r), 0.7, 1.4)
+		var foulee := clampf(r / cadence, 0.4, 1.3)
+		cadence = clampf(r / foulee, 0.3, 2.2)
+		var sens := -1.0 if pilote and _vel.dot(_avant()) < -0.3 * v else 1.0
+		_cl_phase = fposmod(_cl_phase + sens * cadence * dt / d0, 1.0)
+		var pm := _cl_autre
+		Clips.lire(lent, (_cl_phase + Clips.pose_pied(lent)) * Clips.duree(lent), pm)
+		if w1 > 0.0:
+			Clips.lire("Jog_Fwd_Loop", (_cl_phase + Clips.pose_pied("Jog_Fwd_Loop")) * Clips.duree("Jog_Fwd_Loop"), _cl_trois)
+			if zombie:
+				# Un mort qui court garde ses bras et son buste de mort.
+				for j: int in Clips.HAUT:
+					_cl_trois.q[j] = _cl_trois.q[j].slerp(pm.q[j], 0.75)
+			Clips.meler(pm, _cl_trois, w1)
+		if w2 > 0.0:
+			Clips.lire("Sprint_Loop", (_cl_phase + Clips.pose_pied("Sprint_Loop")) * Clips.duree("Sprint_Loop"), _cl_trois)
+			Clips.meler(pm, _cl_trois, w2 * (0.5 if zombie else 1.0))
+		for k in 2:
+			pm.c[k].z *= foulee
+		if boiterie > 0.0:
+			# Il plonge à chaque appui sur la jambe droite.
+			var appui := maxf(0.0, sin(TAU * (_cl_phase + 0.5))) * boiterie
+			pm.b.y -= 0.05 * appui
+			pm.q[M.POITRINE] = Quaternion(Vector3.FORWARD, -0.12 * appui) * pm.q[M.POITRINE]
+		Clips.meler(p, pm, _cl_marche)
+	# Postures tenues.
+	if assis > 0.0 and not _chute:
+		var siege := "Driving_Loop" if mains == "volant" else "Sitting_Idle_Loop"
+		Clips.lire(siege, _t, _cl_autre)
+		Clips.meler(p, _cl_autre, assis)
+		# Le bassin sur le siège : bas, un demi-mètre en arrière de la place imposée.
+		var dec := Vector3(0.0, -0.6 / hh - p.b.y, 0.5 / hh - p.b.z) * assis
+		p.b += dec
+		p.c[0] += dec
+		p.c[1] += dec
+	if penche > 0.0 and not _chute:
+		Clips.lire("Interact", fposmod(_t, Clips.duree("Interact")), _cl_autre)
+		Clips.meler(p, _cl_autre, penche * 0.85, Clips.HAUT)
+		p.q[M.VENTRE] = Quaternion(Vector3.RIGHT, -0.35 * penche) * p.q[M.VENTRE]
+		p.q[M.POITRINE] = Quaternion(Vector3.RIGHT, -0.5 * penche) * p.q[M.POITRINE]
+		p.b.y -= 0.12 * penche / hh
+	# Le geste en cours.
+	if _action != "" and _act.has("clips"):
+		var duree: float = _act["duree"]
+		var seg: Array = _act["clips"][0]
+		for e: Array in _act["clips"]:
+			if _ta >= float(e[1]):
+				seg = e
+		Clips.lire(seg[0], (_ta - float(seg[1])) * float(seg[2]), _cl_autre)
+		var w := 1.0
+		if not _chute:
+			w = clampf(minf(_ta / 0.1, (duree - _ta) / 0.22), 0.0, 1.0)
+		_cl_act = w
+		if _chute or (_cl_marche < 0.4 and assis <= 0.0):
+			Clips.meler(p, _cl_autre, w)
+		else:
+			Clips.meler(p, _cl_autre, w, Clips.HAUT)
+	# Le regard : la tête d'abord, le cou et la poitrine accompagnent.
+	var vise := Vector2.ZERO
+	if _regarde and not _chute:
+		var ici_inv := Transform3D(Basis(Vector3.UP, _cap), _pos).affine_inverse()
+		var d := ici_inv * _regard - Vector3(0.0, float(_m["bassin_y"]) + 0.62, 0.0)
+		if d.length() > 0.2:
+			d = d.normalized()
+			vise = Vector2(clampf(atan2(-d.x, -d.z), -1.2, 1.2), clampf(asin(clampf(d.y, -1.0, 1.0)), -0.9, 0.8))
+	_cl_regard = _cl_regard.lerp(vise, minf(1.0, 8.0 * dt)) if dt > 0.0 else vise
+	if _cl_regard.length() > 0.005:
+		for e: Array in [[M.POITRINE, 0.15], [M.COU, 0.35], [M.TETE, 0.5]]:
+			var tour := Basis(Vector3.UP, _cl_regard.x * float(e[1])) * Basis(Vector3.RIGHT, _cl_regard.y * float(e[1]))
+			p.q[e[0]] = Quaternion(tour) * p.q[e[0]]
+	var ici := Transform3D(Basis(Vector3.UP, _cap), _pos)
+	var sol: Array = []
+	if not pilote and not _chute:
+		# Sur un terrain en pente, chaque pied trouve le sol sous lui.
+		var bas_sol := 0.0
+		for k in 2:
+			var ou := ici * Vector3(p.c[k].x * hh, 0.0, p.c[k].z * hh)
+			sol.append(clampf(_sol(ou.x, ou.z) - _pos.y, -0.35, 0.35))
+			bas_sol = minf(bas_sol, float(sol[k]))
+		p.b.y += bas_sol / hh
+	Clips.poser(p, ici, _m, _fab.repos, _os, sol)
+	_os[M.BATTE] = _os[M.MAIN_D] * PRISE
+	_dbg["bassin"] = _os[M.BASSIN].origin
+	_dbg["poitrine"] = _os[M.POITRINE].origin
+	_dbg["tete"] = _os[M.TETE].origin + _os[M.TETE].basis * Vector3(0, 0.075, 0)
+	_dbg["phase"] = _cl_phase
+	_dbg["marche"] = _cl_marche > 0.5
+	for k in 2:
+		var cle := "g" if k == 0 else "d"
+		_dbg["hanche_" + cle] = _os[M.CUISSE_G + k].origin
+		_dbg["genou_" + cle] = _os[M.TIBIA_G + k].origin
+		_dbg["cheville_" + cle] = _os[M.PIED_G + k].origin
+		_dbg["pose_" + cle] = p.c[k].y < 0.03
