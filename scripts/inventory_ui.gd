@@ -11,6 +11,7 @@ extends Control
 ## L'affichage ne décide de rien : il envoie des demandes, et montre l'inventaire tel que l'hôte le renvoie.
 
 const Items := preload("res://scripts/items.gd")
+const Interface := preload("res://scripts/interface.gd")
 const Grid := preload("res://scripts/grid.gd")
 const Recipes := preload("res://scripts/recipes.gd")
 const Gestes := preload("res://scripts/gestes.gd")
@@ -75,7 +76,8 @@ var _by_store := false           # l'inventaire s'est ouvert tout seul, en ouvra
 
 
 func _ready() -> void:
-	_font = ThemeDB.fallback_font
+	_font = Interface.police()
+	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	visible = false
@@ -662,7 +664,7 @@ func _draw_store(titre_y: float) -> void:
 	var comps := _store_comps()
 	var poches := Containers.pockets(genre)
 	var gauche := _panel_rect().end.x - PAD - STORE_W
-	_text(str(Containers.MEUBLES[genre]["nom"]).to_upper(), Vector2(gauche, titre_y), 15, C_TEXT)
+	_titre(str(Containers.MEUBLES[genre]["nom"]).to_upper(), Vector2(gauche, titre_y))
 	var bas := _origin().y
 	for i in comps.size():
 		var r: Rect2 = comps[i]
@@ -837,15 +839,21 @@ func _draw() -> void:
 	var etabli := bench_rect()
 	var cadre := pad_rect()
 	var blocks := _layout()
-	draw_rect(panel, C_PANEL)
-	draw_rect(panel, C_LINE, false, 1.0)
+	var fond := StyleBoxFlat.new()
+	fond.bg_color = C_PANEL
+	fond.border_color = C_LINE
+	fond.set_border_width_all(1)
+	fond.set_corner_radius_all(6)
+	fond.shadow_color = Color(0, 0, 0, 0.5)
+	fond.shadow_size = 18
+	draw_style_box(fond, panel)
 	var titre_y := panel.position.y + PAD + 14.0
-	_text("SUR TOI", Vector2(origin.x, titre_y), 15, C_TEXT)
-	_text("POCHES ET SACS", Vector2(milieu.position.x, titre_y), 15, C_TEXT)
+	_titre("SUR TOI", Vector2(origin.x, titre_y))
+	_titre("POCHES ET SACS", Vector2(milieu.position.x, titre_y))
 	if _fouille():
 		_draw_store(titre_y)
 	else:
-		_text("ÉTABLI", Vector2(etabli.position.x, titre_y), 15, C_TEXT)
+		_titre("ÉTABLI", Vector2(etabli.position.x, titre_y))
 	var dragging := not _drag.is_empty()
 
 	# Les deux mains.
@@ -1065,14 +1073,26 @@ static func time_text() -> String:
 	return "%s, jour %d" % [moment, Clock.day(Net.time)]
 
 
+func _titre(text: String, pos: Vector2) -> void:
+	draw_string(Interface.police(true), pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Interface.C_ACCENT)
+
+
 func _text(text: String, pos: Vector2, font_size: int, color: Color) -> void:
 	draw_string(_font, pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, color)
 
 
+func _tuile(tile: Rect2, alpha: float) -> void:
+	var boite := StyleBoxFlat.new()
+	boite.bg_color = Color(0.175, 0.18, 0.195, alpha)
+	boite.border_color = Color(0.4, 0.41, 0.43, alpha)
+	boite.set_border_width_all(1)
+	boite.set_corner_radius_all(3)
+	draw_style_box(boite, tile)
+
+
 func _draw_item(rect: Rect2, type: String, alpha: float) -> void:
 	var tile := rect.grow(-2.0)
-	draw_rect(tile, Color(0.17, 0.18, 0.2, alpha))
-	draw_rect(tile, Color(0.42, 0.44, 0.47, alpha), false, 1.0)
+	_tuile(tile, alpha)
 	# Le nom court ne s'écrit que s'il tient ; sinon le dessin seul, et l'infobulle dit le reste.
 	var court: String = Items.TYPES[type]["court"]
 	var ecrit := _font.get_string_size(court, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x <= tile.size.x - 6.0
@@ -1090,8 +1110,7 @@ func _draw_item(rect: Rect2, type: String, alpha: float) -> void:
 ## Ce qu'on tient dans une main : le dessin à gauche, le nom en entier à côté.
 func _draw_held(rect: Rect2, it: Dictionary, alpha: float) -> void:
 	var tile := rect.grow(-2.0)
-	draw_rect(tile, Color(0.17, 0.18, 0.2, alpha))
-	draw_rect(tile, Color(0.42, 0.44, 0.47, alpha), false, 1.0)
+	_tuile(tile, alpha)
 	var type: String = it["type"]
 	var dessin := Rect2(tile.position + Vector2(6.0, 5.0), Vector2(64.0, tile.size.y - 10.0))
 	if Items.is_bag(type):
@@ -1101,8 +1120,29 @@ func _draw_held(rect: Rect2, it: Dictionary, alpha: float) -> void:
 	draw_string(_font, tile.position + Vector2(80.0, tile.size.y / 2.0 + 5.0), Items.nom(type), HORIZONTAL_ALIGNMENT_LEFT, tile.size.x - 86.0, 13, Color(0.88, 0.88, 0.82, alpha))
 
 
+## L'image de l'objet (interface/icones/, rendue depuis sa forme), tournée d'un quart de tour si
+## elle tient mieux ainsi dans la tuile. Faux s'il n'y a pas d'image : le petit dessin sert alors.
+func _draw_image(type: String, r: Rect2, a: float) -> bool:
+	var tex := Interface.icone(type)
+	if tex == null:
+		return false
+	var s := tex.get_size()
+	var tourne := (s.y > s.x * 1.25 and r.size.x > r.size.y * 1.25) or (s.x > s.y * 1.25 and r.size.y > r.size.x * 1.25)
+	var boite := Vector2(r.size.y, r.size.x) if tourne else r.size
+	var t := s * minf(boite.x / s.x, boite.y / s.y)
+	if tourne:
+		draw_set_transform(r.get_center(), -PI / 2.0, Vector2.ONE)
+		draw_texture_rect(tex, Rect2(-t * 0.5, t), false, Color(1, 1, 1, a))
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	else:
+		draw_texture_rect(tex, Rect2(r.get_center() - t * 0.5, t), false, Color(1, 1, 1, a))
+	return true
+
+
 ## Un sac : le corps, le rabat, la poche avant, les bretelles.
 func _draw_bag(type: String, r: Rect2, a: float) -> void:
+	if _draw_image(type, r, a):
+		return
 	var c: Color = Items.TYPES[type]["couleur"]
 	c.a = a
 	var cote := minf(r.size.x, r.size.y)
@@ -1120,6 +1160,8 @@ func _draw_bag(type: String, r: Rect2, a: float) -> void:
 
 ## Petit dessin de l'objet, orienté selon la forme de sa tuile.
 func _draw_icon(type: String, r: Rect2, a: float) -> void:
+	if _draw_image(type, r, a):
+		return
 	var h := r.size.x > r.size.y
 	var c: Color = Items.TYPES[type]["couleur"]
 	c.a = a

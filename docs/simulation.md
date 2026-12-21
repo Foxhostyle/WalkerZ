@@ -215,6 +215,23 @@ Avec écran, en rendu logiciel : des images fixes de la maison, des rues des qua
 - **Du 18 décembre** : aucune partie n'a encore été jouée avec les survivants : leur rythme (faim, sorties, confiance) est réglé au jugé. Les mains à la première personne en mouvement, la vue au volant en roulant, l'éclair de bouche sur une vraie carte graphique. Les corps tombés se chevauchent un peu ; un autre joueur ne met pas son arme en joue (l'éclair part de la hanche) ; un fusil ne tient pas posé sur une table (la règle ne tourne pas les objets).
 - **Le lanceur de tests Windows** (`tests\lancer-tests.ps1`) a été réécrit sans pouvoir être lancé.
 
+### Ajouts du 21 décembre : animations, sons, sensation, interface — rien n'a été vu ni entendu en mouvement
+
+Faits depuis une machine sans carte graphique ni haut-parleur ; les tests passent, des images
+fixes ont été regardées, mais **le mouvement, le son et le ressenti restent à essayer sur un PC**.
+
+- **Animations par clips** (marche, course, coups, encaisser, mort, assis, accroupi, zombies) :
+  poses vues sur des planches fixes seulement. Le mort qui rampe et la chute articulée n'ont pas
+  été regardés avec les clips. `--sans-clips` pour comparer.
+- **Sons enregistrés** (pas, coups, râles, portes, verre) : choisis d'après leur nom et leur
+  durée, jamais écoutés. `--sans-sons` pour comparer ; un son raté se retire de `sons/`.
+- **Première personne** : inertie au départ et à l'arrêt, balancement de la vue et des mains,
+  vue qui s'enfonce en retombant, coup armé puis fouetté, à-coup et arrêt bref quand il porte.
+  Les réglages (`ACCELERATION`, amplitudes dans `player.gd`) sont des valeurs de départ.
+- **Interface** : police, icônes rendues depuis les objets, invite à cartouches, point de visée.
+  Vus sur deux captures (fouille d'un placard, porte) ; le menu et l'écran du livre n'ont pas
+  été regardés.
+
 ## Défauts connus
 
 - Les sauvegardes d'avant le 14 décembre 2026 ne sont plus compatibles (les bâtiments des villes ont changé de numéro).

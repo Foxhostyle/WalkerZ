@@ -39,6 +39,9 @@ var _radio_until := 0.0
 var _pulse := 0.0
 
 
+var _viseur: Control
+
+
 func _ready() -> void:
 	# Voile sombre quand la vue se brouille (fatigue, soif, fièvre).
 	_vision = ColorRect.new()
@@ -69,26 +72,28 @@ func _ready() -> void:
 	add_child(_flash)
 	_flash.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
-	var cross := _label("+", Control.PRESET_CENTER)
-	cross.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	cross.modulate.a = 0.6
-
+	# Le point de visée et l'invite se dessinent (hud_viseur.gd) ; ce texte-ci ne se voit pas,
+	# il garde ce que l'invite dit.
+	_viseur = preload("res://scripts/hud_viseur.gd").new()
+	add_child(_viseur)
 	_prompt = _label("", Control.PRESET_CENTER)
-	_prompt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_prompt.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	_prompt.position.y += 40
+	_prompt.visible = false
 
 	_players = _label("", Control.PRESET_TOP_RIGHT)
 	_players.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_players.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	_players.position += Vector2(-16, 12)
 
-	var hint := _label("Tab : sac et établi    E / F : agir    Clic : frapper    Maj : courir    Ctrl : s'accroupir    F4 : lampe", Control.PRESET_BOTTOM_RIGHT)
+	# Le rappel des touches : là au début, puis il s'efface (Tab le rappelle, voir l'inventaire).
+	var hint := _label("Tab  sac et établi      E / F  agir      Clic  frapper      Maj  courir      Ctrl  s'accroupir      F4  lampe", Control.PRESET_BOTTOM_RIGHT)
 	hint.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	hint.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	hint.position += Vector2(-16, -12)
-	hint.modulate.a = 0.45
-	hint.add_theme_font_size_override("font_size", 12)
+	hint.position += Vector2(-18, -14)
+	hint.modulate.a = 0.5
+	hint.add_theme_font_size_override("font_size", 13)
+	var efface := hint.create_tween()
+	efface.tween_interval(40.0)
+	efface.tween_property(hint, "modulate:a", 0.0, 6.0)
 
 	_build_state_column()
 	_build_radio()
@@ -106,6 +111,10 @@ func _ready() -> void:
 	console = preload("res://scripts/console.gd").new()   # mode test : rien tant qu'il n'est pas ouvert
 	add_child(console)
 
+	# Un calque coupe l'héritage du thème de la fenêtre : on le pose sur chaque écran.
+	for c in get_children():
+		if c is Control:
+			(c as Control).theme = preload("res://scripts/interface.gd").theme()
 	Net.players_changed.connect(_refresh_players)
 	Net.health_changed.connect(_on_health_changed)
 	Net.status_changed.connect(_refresh_state)
@@ -170,6 +179,7 @@ func show_target(target: Dictionary, asleep: bool) -> void:
 	var text := ""
 	if asleep or target.is_empty():
 		_prompt.text = ""
+		_viseur.montrer("")
 		return
 	match target["kind"]:
 		"item":
@@ -253,6 +263,12 @@ func show_target(target: Dictionary, asleep: bool) -> void:
 				elif a["kind"] in ["chien", "chat"]:
 					text = "[E] Caresser, nourrir    [F] Reste / viens"
 	_prompt.text = text
+	_viseur.montrer(text)
+
+
+## Un coup du joueur vient de porter : le point de visée le marque.
+func coup_porte() -> void:
+	_viseur.coup_porte()
 
 
 ## Le souffle ne se montre que lorsqu'il manque.
@@ -286,8 +302,8 @@ func _label(text: String, preset: Control.LayoutPreset) -> Label:
 
 
 func _outline(l: Label) -> void:
-	l.add_theme_color_override("font_outline_color", Color.BLACK)
-	l.add_theme_constant_override("outline_size", 6)
+	l.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
+	l.add_theme_constant_override("outline_size", 5)
 
 
 ## En bas à gauche : les messages, puis l'état du corps en quelques mots, puis le souffle.

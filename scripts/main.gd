@@ -51,6 +51,7 @@ var _triche_box: CheckBox
 
 
 func _ready() -> void:
+	get_tree().root.theme = preload("res://scripts/interface.gd").theme()
 	_setup_inputs()
 	_build_menu()
 	_load_settings()
@@ -96,7 +97,9 @@ func _build_menu() -> void:
 	var title := Label.new()
 	title.text = "WALKER Z"
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 48)
+	title.add_theme_font_size_override("font_size", 64)
+	title.add_theme_font_override("font", preload("res://scripts/interface.gd").police(true))
+	title.add_theme_color_override("font_color", Color(0.86, 0.72, 0.42))
 	box.add_child(title)
 
 	_name_edit = LineEdit.new()
