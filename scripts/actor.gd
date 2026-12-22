@@ -9,6 +9,8 @@ const Clock := preload("res://scripts/sim/clock.gd")
 const Locks := preload("res://scripts/sim/locks.gd")
 const Layout := preload("res://scripts/layout.gd")
 const Forest := preload("res://scripts/sim/forest.gd")
+const Survivors := preload("res://scripts/sim/survivors.gd")
+const Gens := preload("res://scripts/sim/gens.gd")
 const DecorObjets := preload("res://scripts/decor_objets.gd")
 const Personnage := preload("res://scripts/vitrine/personnage.gd")
 const PersoMaillage := preload("res://scripts/vitrine/perso_maillage.gd")
@@ -603,12 +605,75 @@ func _can_hit(target_pos: Vector3) -> bool:
 ## La population décide où il va et à quelle allure ; son corps s'y rend en contournant les murs.
 func _civil(delta: float) -> Vector3:
 	_door_check -= delta
-	if mode in ["idle", "sleep", "hide", "sick", "sit"]:
+	_cooldown = maxf(0.0, _cooldown - delta)
+	if _stagger > 0.0:
+		# Un coup reçu le pousse d'un pas.
+		_stagger -= delta
+		_windup = 0.0
+		_knock = _knock.move_toward(Vector3.ZERO, 6.0 * delta)
+		return _knock
+	if mode != "flee":
+		if _data.get("etat", "") == "agresse":
+			return _bagarre(delta)
+		if float(_data.get("parle", 0.0)) > 0.0 or float(_data.get("recule", 0.0)) > 0.0:
+			return _ecoute(delta)
+	if mode in ["idle", "sleep", "hide", "sick", "sit", "terre"]:
 		if _door_check <= 0.0:
 			_door_check = 2.0
 			_close_home_door()
 		return Vector3.ZERO
-	var but: Vector3 = _data["but"]
+	return _avance(_data["but"], delta)
+
+
+## Il s'est arrêté pour quelqu'un : tourné vers lui, et s'écartant de son arme s'il la pointe.
+func _ecoute(delta: float) -> Vector3:
+	mode = "idle"
+	var peer: int = Net.server.habitants._peer_of(_data.get("parle_a", ""))
+	if peer == 0:
+		return Vector3.ZERO
+	var vers := _flat(Net.states[peer]["pos"] - global_position)
+	_face(vers, delta * 0.6)
+	if float(_data.get("recule", 0.0)) > 0.0 and vers.length() > 0.1:
+		return -vers.normalized() * 0.9
+	return Vector3.ZERO
+
+
+## Il se bat contre un joueur, à coups de poing. Le bras s'arme d'abord : on a le temps de reculer.
+func _bagarre(delta: float) -> Vector3:
+	var peer: int = Net.server.habitants._peer_of(_data.get("proie", ""))
+	if peer == 0:
+		mode = "idle"
+		_windup = 0.0
+		return Vector3.ZERO
+	var vers := _flat(Net.states[peer]["pos"] - global_position)
+	if _windup > 0.0:
+		mode = "idle"
+		_face(vers, delta)
+		_windup -= delta
+		if _windup <= 0.0:
+			Net.server.habitants.strike(_data, peer)
+		return Vector3.ZERO
+	if vers.length() <= Survivors.COUP_PORTEE * 0.85 and Net.world.line_clear(global_position + EYE, global_position + EYE + vers):
+		mode = "idle"
+		_face(vers, delta)
+		if _cooldown <= 0.0:
+			_cooldown = Survivors.COUP_DELAI
+			_windup = Gens.ELAN
+			Net.broadcast_actor_event(actor_id, "cogne")
+		return Vector3.ZERO
+	mode = "walk"
+	return _avance(Net.states[peer]["pos"], delta)
+
+
+## Un coup reçu : il est poussé, et le geste qu'il préparait est perdu.
+func flinch(de: Vector3) -> void:
+	_stagger = 0.35
+	_windup = 0.0
+	_cooldown = maxf(_cooldown, 0.5)
+	_knock = _flat(global_position - de).normalized() * 1.8
+
+
+func _avance(but: Vector3, delta: float) -> Vector3:
 	var dir := _steer(but, delta)
 	if dir == Vector3.ZERO:
 		return Vector3.ZERO
@@ -636,7 +701,7 @@ func _close_home_door() -> void:
 	var home := int(_data.get("home", -1))
 	if home < 0 or home == Layout.PLAYER_HOME or not Net.doors.has(home) or not Net.doors[home]["open"]:
 		return
-	if mode in ["sleep", "hide", "sick"] and Layout.inside(Layout.building(home), global_position, -0.5) and not Net.server.habitants.welcoming(home):
+	if mode in ["sleep", "hide", "sick", "terre"] and Layout.inside(Layout.building(home), global_position, -0.5) and not Net.server.habitants.welcoming(home):
 		Net.server.set_door(home, false)
 
 
@@ -712,6 +777,8 @@ func _process(delta: float) -> void:
 	elif kind == "zombie" and _perso != null:
 		_posture()
 	if _perso != null:
+		if kind == "civil":
+			_attitude(delta)
 		if _host and mode != "dead" and global_position.distance_squared_to(_place_avant) < 1.0:
 			# Entre deux pas de calcul, on le montre là où il passe (écrans de plus de 60 Hz).
 			var f := clampf(Engine.get_physics_interpolation_fraction(), 0.0, 1.0)
@@ -723,6 +790,49 @@ func _process(delta: float) -> void:
 		_animate_pet(delta)
 
 
+var _mains_t := 0.0     # temps qu'il garde encore les mains levées
+var _regard_t := 0.0
+var _parle_t := 0.0      # il parle, ou écoute : il ne quitte pas l'autre des yeux
+var _curieux := 0.0
+
+## Ce que fait un habitant de sa tête et de ses bras : il regarde qui lui parle, jette un œil à
+## qui passe, se tasse quand il a peur, lève les mains devant une arme.
+func _attitude(delta: float) -> void:
+	_mains_t = maxf(0.0, _mains_t - delta)
+	_parle_t = maxf(0.0, _parle_t - delta)
+	_perso.mains_levees = move_toward(_perso.mains_levees, 1.0 if _mains_t > 0.0 and mode != "dead" else 0.0, 4.0 * delta)
+	_perso.accroupi = 1.0 if mode == "terre" else 0.0
+	_regard_t -= delta
+	_curieux -= delta
+	if _regard_t > 0.0:
+		return
+	_regard_t = 0.1
+	if mode in ["dead", "sleep", "flee", "terre"]:
+		_perso.regarder_devant()
+		return
+	var qui := 0
+	var au_plus := 6.0
+	for peer in Net.states:
+		if not Net.players.has(peer) or Net.players[peer]["dead"]:
+			continue
+		var d := global_position.distance_to(Net.states[peer]["pos"])
+		if d < au_plus:
+			au_plus = d
+			qui = peer
+	if qui == 0:
+		_curieux = 3.0
+		_perso.regarder_devant()
+		return
+	if _curieux < -6.0:
+		_curieux = randf_range(1.5, 4.0)    # un coup d'œil, puis il retourne à ce qu'il faisait
+	var vers := _flat(Net.states[qui]["pos"] - global_position)
+	var devant := (-global_transform.basis.z).dot(vers.normalized()) > -0.2
+	if devant and (_parle_t > 0.0 or _curieux > 0.0 or au_plus < 1.8):
+		_perso.regarder((Net.states[qui]["pos"] as Vector3) + Vector3(0, 1.0 if Net.states[qui].get("crouch", false) else 1.55, 0))
+	else:
+		_perso.regarder_devant()
+
+
 ## Réaction visuelle et sonore à un événement annoncé par l'hôte.
 func play_event(what: String) -> void:
 	match what:
@@ -731,6 +841,16 @@ func play_event(what: String) -> void:
 				# Le coup du personnage touche à 0,52 s : on part un peu plus loin pour tomber sur ATTACK_WINDUP.
 				_perso.jouer("frappe", 0.52 - ATTACK_WINDUP)
 			Net.world.sound("grogne_zombie", global_position)
+		"parle":
+			_parle_t = 6.0
+			if _perso != null:
+				_perso.jouer("parle")
+		"cogne":
+			if _perso != null:
+				_perso.jouer("cogne")
+		"mains":
+			_mains_t = 4.5
+			_parle_t = 4.5
 		"touche", "blesse":
 			if _perso != null:
 				_perso.direction_coup = Vector3.ZERO

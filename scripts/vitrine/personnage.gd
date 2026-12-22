@@ -40,6 +40,7 @@ var avec_sac := true      # à régler avant d'entrer dans la scène : faux, le 
 var boiterie := 0.0       # de 0 à 1 : il boite, le corps plonge à chaque appui sur la jambe droite
 var penche := 0.0         # de 0 à 1 : penché en avant, les genoux fléchis (il fouille)
 var assis := 0.0          # de 0 à 1 : assis (dans une voiture) : le bassin bas, un demi-mètre en arrière des pieds, sans faire de pas
+var mains_levees := 0.0   # de 0 à 1 : les mains en l'air, devant une arme (clips seulement)
 var accroupi := 0.0       # de 0 à 1 : accroupi (clips seulement)
 var rampe := 0.0          # à 1 : il rampe à plat ventre, tiré par les bras (clips seulement)
 var pas_faits := 0        # combien de fois un pied s'est posé (clips seulement) : le jeu en tire le bruit des pas
@@ -1468,6 +1469,12 @@ func _action_clip(nom: String) -> Dictionary:
 			# Une secousse ajoutée à ce qu'il fait (voir _secousse) : Hit_Knockback est une chute.
 			_cl_coups += 1
 			return {"duree": 0.55, "pistes": {}, "evts": [], "secousse": true, "fige": false, "impact": 0.0, "ancien": 0.0}
+		"parle":
+			suite = [["Idle_Talking_Loop", 1.0]]
+		"cogne":
+			# Le poing s'arme, puis part : l'impact tombe sur sim/gens.gd (ELAN).
+			suite = [["Punch_Enter", 2.1], ["Punch_Cross", 1.1]]
+			impact_t = 0.62
 		"chute":
 			suite = [["Death01", 1.0]]
 			fige = true
@@ -1677,6 +1684,16 @@ func _maj_clips(dt: float) -> void:
 				p.c[1] = p.c[1].lerp(_cl_autre.c[1], w * jambes)
 	elif _action != "" and _act.has("secousse"):
 		_secousse(p, hh)
+	if mains_levees > 0.0 and not _chute:
+		# Les bras montent sur les côtés, les avant-bras droits, paumes vers l'arme.
+		for k in 2:
+			var cote := 1.0 if k == 0 else -1.0
+			var haut := Quaternion(Vector3.FORWARD, 1.75 * cote)
+			var bout := Quaternion(Vector3.FORWARD, 2.95 * cote)
+			var bras: Quaternion = Quaternion(_fab.repos[M.BRAS_G + k].basis.orthonormalized())
+			p.q[M.BRAS_G + k] = p.q[M.BRAS_G + k].slerp(haut * bras, mains_levees)
+			p.q[M.AVANT_G + k] = p.q[M.AVANT_G + k].slerp(bout * bras, mains_levees)
+			p.q[M.MAIN_G + k] = p.q[M.MAIN_G + k].slerp(bout * bras, mains_levees)
 	# Le regard : la tête d'abord, le cou et la poitrine accompagnent.
 	var vise := Vector2.ZERO
 	if _regarde and not _chute:

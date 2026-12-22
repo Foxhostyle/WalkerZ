@@ -207,6 +207,9 @@ Invoke-Solo 'triches' @('--sans-habitants', '--triche')
 "=== 48. Le confort : menu d'Echap et pause, reglages, vue lissee, d'ou vient un coup, un mur etouffe les sons ==="
 Invoke-Solo 'confort' @('--sans-habitants')
 
+"=== 49. Les gens : s'arreter quand on leur parle, fuir ou se defendre, les temoins, l'arme pointee, le coup de feu ==="
+Invoke-Solo 'gens' @('--sans-habitants')
+
 Remove-Item "$env:APPDATA\Godot\app_userdata\Walker Z\test*.sav" -ErrorAction SilentlyContinue
 "=== Total des echecs : $total ==="
 exit $total

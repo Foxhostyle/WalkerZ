@@ -36,7 +36,7 @@ const Vehicles := preload("res://scripts/sim/vehicles.gd")
 const MAX_CLIENTS := 5  # 6 joueurs avec l'hôte
 const ACTOR_RANGE := 110.0   # un joueur ne reçoit que les personnages proches de lui
 const KINDS := ["zombie", "civil", "chien", "chat", "chevreuil", "lapin", "rat", "corbeau"]
-const MODES := ["idle", "walk", "chase", "attack", "stagger", "dead", "flee", "hide", "sleep", "sick", "sit", "follow", "down", "climb", "fly"]
+const MODES := ["idle", "walk", "chase", "attack", "stagger", "dead", "flee", "hide", "sleep", "sick", "sit", "follow", "down", "climb", "fly", "terre"]
 
 var port := 24565
 var my_name := "Survivant"

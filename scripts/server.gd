@@ -20,6 +20,7 @@ const Horde := preload("res://scripts/sim/horde.gd")
 const Containers := preload("res://scripts/sim/containers.gd")
 const Autonomie := preload("res://scripts/autonomie.gd")
 const Habitants := preload("res://scripts/habitants.gd")
+const Rencontres := preload("res://scripts/rencontres.gd")
 const Skills := preload("res://scripts/sim/skills.gd")
 const Mood := preload("res://scripts/sim/mood.gd")
 const Physique := preload("res://scripts/sim/physique.gd")
@@ -57,6 +58,7 @@ var players: Dictionary = {}   # pseudo -> fiche (voir player_data)
 var pop := Population.new()
 var foret := Forest.new()      # la cueillette : ce qui a été pris, ce qui repousse
 var habitants := Habitants.new(self)   # les survivants : ce qu'ils font chez eux et devant un joueur (scripts/habitants.gd)
+var rencontres := Rencontres.new(self)   # parler, frapper, menacer : ce que font les gens (scripts/rencontres.gd)
 var autonomie := Autonomie.new(self)   # courant par bâtiment, potager, pêche, collets… (scripts/autonomie.gd)
 var voitures := Voitures.new(self)
 var manutention := Manutention.new(self)
@@ -134,6 +136,7 @@ func _process(delta: float) -> void:
 		_slow = 0.0
 		_alarms()
 		habitants.tick()
+		rencontres.tick()
 		_forage(vivants)
 		_forget_corpses()
 	_drain_events()
@@ -2881,6 +2884,9 @@ func talk(peer: int, actor_id: int) -> void:
 		return
 	if a["kind"] != "civil" or a["mode"] == "dead":
 		return
+	if rencontres.hail(a, peer):
+		return
+	rencontres.listen(a, peer)
 	if habitants.talk(peer, pdata, a):
 		return
 	var nom: String = a["nom"]
@@ -2909,6 +2915,7 @@ func offer(peer: int, actor_id: int) -> void:
 		return
 	if not _reaches(peer, (a["pos"] as Vector3) + Vector3(0, 1.2, 0)):
 		return
+	rencontres.listen(a, peer)
 	habitants.offer(peer, pdata, a)
 
 
@@ -3889,6 +3896,7 @@ func _shoot(peer: int, pdata: Dictionary, tenue: Dictionary) -> void:
 	# Un coup de feu s'entend d'un bout à l'autre d'une ville : tout ce qui l'entend vient voir.
 	noise(feet, float(s["bruit"]))
 	pop.scare(feet, float(s["bruit"]) * 0.4)
+	rencontres.gunshot(feet, peer)
 	Net.broadcast_world_event("tir", eye + devant * 0.6, {"arme": tenue["type"]})
 	_practice(peer, pdata, "tir", Firearms.GAIN_TIR + (Firearms.GAIN_TOUCHE if touche else 0.0))
 	_changed(peer, pdata)

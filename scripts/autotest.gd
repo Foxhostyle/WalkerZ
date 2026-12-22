@@ -260,6 +260,8 @@ func _ready() -> void:
 			await _survivants_suite()
 		"triches":
 			await _triches()
+		"gens":
+			await _gens()
 		"confort":
 			await _confort()
 		"vue-chute":
@@ -7118,6 +7120,7 @@ func _vues() -> RefCounted:
 # --- Les survivants ---
 
 const Survivors := preload("res://scripts/sim/survivors.gd")
+const Gens := preload("res://scripts/sim/gens.gd")
 const Lights := preload("res://scripts/sim/lights.gd")
 const Timeline := preload("res://scripts/sim/timeline.gd")
 
@@ -7440,15 +7443,25 @@ func _survivants() -> void:
 	_donner("batte")
 	await _en_main("batte")
 	server.players[moi]["hp"] = 100.0
-	_check("le joueur l'abat a la batte", await _fight(int(bruno["id"]), 25.0))
+	# Mal en point, il lâche et s'enfuit : le joueur le rattrape à chaque pas.
+	var abattu := false
+	for essai in 12:
+		abattu = await _fight(int(bruno["id"]), 2.0)
+		if abattu:
+			break
+		var ecart: Vector3 = _me().global_position - (bruno["pos"] as Vector3)
+		ecart.y = 0.0
+		if ecart.length() > 1.6:
+			_goto((bruno["pos"] as Vector3) + ecart.normalized() * 1.2)
+	_check("le joueur l'abat a la batte", abattu)
 	await _wait(0.4)
 	_check("Bruno est mort sous les coups, il ne se relevera pas", bruno["mode"] == "dead" and bruno.get("cause_mort", "") == "coups" and float(bruno["leve"]) <= 0.0)
 	_check("Chloe porte le deuil et tient le joueur pour un ennemi", chloe.has("deuil") and Survivors.band(Survivors.trust(chloe, moi)) == "ennemi")
 	t = 0.0
-	while t < 8.0 and chloe["mode"] != "flee" and (chloe["pos"] as Vector3).distance_to(_me().global_position) < Survivors.VOIT:
+	while t < 8.0 and not chloe["mode"] in ["flee", "terre"] and (chloe["pos"] as Vector3).distance_to(_me().global_position) < Survivors.VOIT:
 		await _wait(0.25)
 		t += 0.25
-	_check("elle s'enfuit devant lui (%s, a %.1f m)" % [chloe["mode"], (chloe["pos"] as Vector3).distance_to(_me().global_position)], chloe["mode"] == "flee" or (chloe["pos"] as Vector3).distance_to(_me().global_position) >= Survivors.VOIT)
+	_check("elle s'enfuit devant lui (%s, a %.1f m)" % [chloe["mode"], (chloe["pos"] as Vector3).distance_to(_me().global_position)], chloe["mode"] in ["flee", "terre"] or (chloe["pos"] as Vector3).distance_to(_me().global_position) >= Survivors.VOIT)
 	# Ce que Bruno portait se retrouve sur son corps.
 	bruno["sac"] = [{"type": "antibiotiques", "etat": Items.new_state("antibiotiques", server.time)}]
 	# Du côté de la pièce : il a pu tomber contre un mur.
@@ -7789,3 +7802,171 @@ func _confort() -> void:
 	await _wait(0.4)
 	_check("dehors, elle ne resonne plus", not sons._piece)
 	_check("dans la rue, rien n'etouffe", not sons._derriere_un_mur(me.global_position + Vector3(6, 0.5, 0)))
+
+
+# --- Les gens : leur parler, les frapper, les menacer (scripts/rencontres.gd) ---
+
+## Un habitant d'avant l'annonce, dehors, de ce tempérament. "hardi" : prêt à se battre, ou non.
+func _passant(nom: String, temp: String, ou: Vector3, hardi: bool, maison := -1) -> Dictionary:
+	var a: Dictionary
+	for essai in 60:
+		a = Net.server.pop._new_actor("civil", ou)
+		a["temp"] = temp
+		if temp == "apeure" or Gens.dares(a) == hardi:
+			break
+		Net.server.pop.actors.erase(int(a["id"]))
+	a.merge({"nom": nom, "home": maison, "etat": "pause", "attente": 1.0e9, "mode": "idle", "conf": {}}, true)
+	return a
+
+
+func _loin_de(a: Dictionary) -> float:
+	var v: Vector3 = (a["pos"] as Vector3) - _me().global_position
+	return Vector2(v.x, v.z).length()
+
+
+func _vers_nous(a: Dictionary) -> float:
+	var v: Vector3 = _me().global_position - (a["pos"] as Vector3)
+	v.y = 0.0
+	var yaw := float(a["yaw"])
+	return Vector3(-sin(yaw), 0, -cos(yaw)).dot(v.normalized())
+
+
+func _gens() -> void:
+	if not _host_only():
+		return
+	var server: Node = Net.server
+	var moi: String = Net.my_name
+	server.time = 10.0 * Clock.HOUR
+	var ici := Vector3(-14.0, 0.2, 3.8)
+	_check("la vie ordinaire", Net.phase == "normal")
+
+	# 1. Il passe ; on lui parle : il s'arrête, se tourne, écoute, et repart.
+	_goto(ici)
+	var paul := _passant("Test Paul", "serviable", ici + Vector3(-3.0, 0, 0.0), false)
+	paul["etat"] = "dehors"
+	paul["mode"] = "walk"
+	paul["but"] = ici + Vector3(14.0, 0, -0.9)
+	await _wait(1.2)
+	var avant: Vector3 = paul["pos"]
+	await _wait(0.5)
+	_check("Paul marche (%.2f m en une demi-seconde)" % avant.distance_to(paul["pos"]), avant.distance_to(paul["pos"]) > 0.3)
+	_actor_events.clear()
+	var n := _notices.size()
+	await _aim((paul["pos"] as Vector3) + Vector3(0, 1.4, 0))
+	Net.request("talk", [int(paul["id"])])
+	await _wait(1.0)
+	avant = paul["pos"]
+	_check("il repond, et on le voit parler", _sv_parle("Test Paul", n) and _actor_events.has([int(paul["id"]), "parle"]))
+	for i in 10:
+		await _aim((paul["pos"] as Vector3) + Vector3(0, 1.4, 0))
+		await _wait(0.9)
+	_check("il s'arrete tant qu'on reste devant lui (%.2f m en dix secondes)" % avant.distance_to(paul["pos"]), avant.distance_to(paul["pos"]) < 0.1)
+	_check("tourne vers nous (%.2f)" % _vers_nous(paul), _vers_nous(paul) > 0.95)
+	_goto(ici + Vector3(-9.0, 0, 0))
+	await _wait(2.5)
+	_check("on s'en va : il reprend sa route (%.1f m)" % avant.distance_to(paul["pos"]), avant.distance_to(paul["pos"]) > 0.8)
+	server.pop.remove(int(paul["id"]))
+
+	# 2. Un apeuré frappé en pleine rue, près de chez lui : il court s'enfermer. Une passante a tout vu.
+	var maison := Layout.building(SV_ALINE)
+	var seuil := Layout.doorstep(maison, 1.5)
+	var dehors := Layout.doorstep(maison, 3.5)
+	_goto(Layout.doorstep(maison, 5.0))
+	var luc := _passant("Test Luc", "apeure", dehors, false, SV_ALINE)
+	var marie := _passant("Test Marie", "apeure", Layout.doorstep(maison, 5.0) + Vector3(5.0, 0, 0), false)
+	await _wait(1.0)
+	_actor_events.clear()
+	n = _notices.size()
+	await _aim((luc["pos"] as Vector3) + Vector3(0, 1.3, 0))
+	Net.request_attack()
+	await _wait(0.4)
+	_check("Luc encaisse et proteste (%.0f)" % float(luc["hp"]), float(luc["hp"]) < 60.0 and _sv_dit("Test Luc", "coup", n) and _actor_events.has([int(luc["id"]), "blesse"]))
+	_check("il crie", _actor_events.has([int(luc["id"]), "cri"]))
+	_check("il s'enfuit (%s)" % luc["mode"], luc["mode"] == "flee")
+	_check("Marie a tout vu : elle s'enfuit aussi (%s)" % marie["mode"], marie["mode"] == "flee" and Survivors.trust(marie, moi) < -30.0)
+	var t := 0.0
+	while t < 12.0 and luc["mode"] != "terre":
+		await _wait(0.25)
+		t += 0.25
+	_check("il se terre chez lui (%s, %.0f s)" % [luc["mode"], t], luc["mode"] == "terre" and Layout.inside(maison, luc["pos"]))
+	await _wait(2.6)
+	_check("la porte refermee derriere lui", not Net.doors[SV_ALINE]["open"])
+	_check("Marie est loin (%.1f m)" % _loin_de(marie), _loin_de(marie) > 12.0)
+	# La peur passée, il ne se laisse plus approcher.
+	luc["fuite"] = 1.0
+	await _wait(1.2)
+	_tenir(int(luc["id"]), seuil)
+	luc["etat"] = "pause"
+	luc["mode"] = "idle"
+	luc["attente"] = 1.0e9
+	_goto(dehors)
+	await _wait(1.6)
+	_check("plus tard, il fuit encore celui qui l'a frappe (%s)" % luc["mode"], luc["mode"] in ["flee", "terre"])
+	server.pop.remove(int(luc["id"]))
+	server.pop.remove(int(marie["id"]))
+
+	# 3. Un hargneux : il rend les coups. On voit le poing s'armer, et l'on peut reculer.
+	_goto(ici)
+	server.players[moi]["hp"] = 100.0
+	var rene := _passant("Test Rene", "hostile", ici + Vector3(1.5, 0, 0), true)
+	await _wait(0.8)
+	await _aim((rene["pos"] as Vector3) + Vector3(0, 1.3, 0))
+	_actor_events.clear()
+	Net.request_attack()
+	await _wait(0.3)
+	_check("Rene se defend (%s)" % rene["etat"], rene["etat"] == "agresse" and rene.get("proie", "") == moi)
+	var esquives := 0
+	t = 0.0
+	while t < 14.0 and esquives < 2:
+		await get_tree().physics_frame
+		t += get_physics_process_delta_time()
+		if _actor_events.has([int(rene["id"]), "cogne"]):
+			_actor_events.clear()
+			var vie := float(server.players[moi]["hp"])
+			await _wait(0.15)
+			var arriere: Vector3 = _me().global_position - (rene["pos"] as Vector3)
+			arriere.y = 0.0
+			for i in 20:
+				_me().global_position += arriere.normalized() * 0.09
+				await get_tree().physics_frame
+			await _wait(0.4)
+			if float(server.players[moi]["hp"]) >= vie:
+				esquives += 1
+			t += 0.9
+	_check("reculer a temps evite ses coups (%d)" % esquives, esquives >= 2)
+	t = 0.0
+	while t < 8.0 and float(server.players[moi]["hp"]) >= 99.0:
+		await _wait(0.1)
+		t += 0.1
+	_check("rester devant lui fait mal (%.0f)" % float(server.players[moi]["hp"]), float(server.players[moi]["hp"]) < 99.0 and _noticed("Test Rene te frappe."))
+	rene["hp"] = 14.0
+	await _aim((rene["pos"] as Vector3) + Vector3(0, 1.3, 0))
+	server.habitants.struck(rene, Net.my_id(), false)
+	await _wait(0.6)
+	_check("mal en point, il lache et s'enfuit (%s)" % rene["mode"], rene["mode"] == "flee" and rene["etat"] != "agresse")
+	server.pop.remove(int(rene["id"]))
+
+	# 4. Une arme à feu pointée : les mains en l'air, il recule. Un tir : la rue se vide.
+	_goto(ici)
+	server.players[moi]["hp"] = 100.0
+	_donner("pistolet", {"charge": 4})
+	await _wait(0.3)
+	await _prendre_en_main("pistolet")
+	var anne := _passant("Test Anne", "serviable", ici + Vector3(3.5, 0, 0), false)
+	var loin := _passant("Test Loin", "serviable", ici + Vector3(-22.0, 0, 0), false)
+	_actor_events.clear()
+	await _wait(0.6)
+	var d0 := _loin_de(anne)
+	await _aim((anne["pos"] as Vector3) + Vector3(0, 1.3, 0))
+	await _wait(1.6)
+	_check("Anne leve les mains et recule (%.1f m puis %.1f m)" % [d0, _loin_de(anne)], _actor_events.has([int(anne["id"]), "mains"]) and _loin_de(anne) > d0 + 0.5)
+	_check("sans nous tourner le dos (%.2f)" % _vers_nous(anne), _vers_nous(anne) > 0.9)
+	_me().rotation.y += PI * 0.5
+	await _wait(0.4)
+	Net.request_attack()
+	await _wait(0.8)
+	_check("un coup de feu : tous courent (%s, %s)" % [anne["mode"], loin["mode"]], anne["mode"] == "flee" and loin["mode"] == "flee")
+	await _wait(3.0)
+	_check("ils sont loin (%.0f m, %.0f m)" % [_loin_de(anne), _loin_de(loin)], _loin_de(anne) > 9.0 and _loin_de(loin) > 28.0)
+	server.pop.remove(int(anne["id"]))
+	server.pop.remove(int(loin["id"]))

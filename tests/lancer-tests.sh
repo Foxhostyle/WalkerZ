@@ -213,6 +213,9 @@ seul triches --sans-habitants --triche
 echo "=== 48. Le confort : menu d'Échap et pause, réglages, vue lissée, d'où vient un coup, un mur étouffe les sons ==="
 seul confort --sans-habitants
 
+echo "=== 49. Les gens : s'arrêter quand on leur parle, fuir ou se défendre, les témoins, l'arme pointée, le coup de feu ==="
+seul gens --sans-habitants
+
 rm -f "${XDG_DATA_HOME:-$HOME/.local/share}/godot/app_userdata/Walker Z"/test*.sav
 rm -rf "$tmp"
 echo "=== Total des échecs : $total ==="

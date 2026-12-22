@@ -30,7 +30,7 @@ const Survivors := preload("res://scripts/sim/survivors.gd")
 const Faune := preload("res://scripts/sim/faune.gd")
 
 const KINDS := ["zombie", "civil", "chien", "chat", "chevreuil", "lapin", "rat", "corbeau"]
-const MODES := ["idle", "walk", "chase", "attack", "stagger", "dead", "flee", "hide", "sleep", "sick", "sit", "follow", "down", "climb", "fly"]
+const MODES := ["idle", "walk", "chase", "attack", "stagger", "dead", "flee", "hide", "sleep", "sick", "sit", "follow", "down", "climb", "fly", "terre"]
 
 const ZOMBIE_HP := 100.0
 const CIVIL_HP := 60.0
@@ -327,6 +327,9 @@ func _step_civil(a: Dictionary, dt: float, ctx: Dictionary) -> void:
 			if _phase == "annonce" and rng.randf() < dt / Clock.HOUR * 0.012:
 				a["sante"] = "incube"
 				a["inf"] = rng.randf_range(3.0, 9.0) * Clock.HOUR
+	for quoi: String in ["parle", "recule"]:
+		if float(a.get(quoi, 0.0)) > 0.0:
+			a[quoi] = float(a[quoi]) - dt
 	a["pense"] = float(a["pense"]) - dt
 	if float(a["pense"]) <= 0.0:
 		a["pense"] = THINK
@@ -370,6 +373,11 @@ func _think_civil(a: Dictionary, ctx: Dictionary) -> void:
 		a["fuite"] = float(a["fuite"]) - THINK
 		if float(a["fuite"]) > 0.0:
 			return
+	if a["etat"] == "agresse":
+		return    # il se bat : l'hôte le mène (scripts/habitants.gd)
+	if float(a.get("parle", 0.0)) > 0.0 and a["etat"] != "suit":
+		a["mode"] = "idle"    # il écoute (scripts/rencontres.gd)
+		return
 	if a.has("but_avant"):
 		a["but"] = a["but_avant"]
 		a.erase("but_avant")
@@ -1028,7 +1036,7 @@ func _arrivals(dt: float) -> void:
 # --- Outils ---
 
 func _move_abstract(a: Dictionary, dt: float, speed: float) -> void:
-	if a["mode"] in ["idle", "sleep", "hide", "sick", "sit", "dead", "attack", "stagger", "down", "climb"]:
+	if a["mode"] in ["idle", "sleep", "hide", "sick", "sit", "terre", "dead", "attack", "stagger", "down", "climb"]:
 		return
 	var pos: Vector3 = a["pos"]
 	var but: Vector3 = a["but"]

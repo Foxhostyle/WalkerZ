@@ -64,6 +64,12 @@ func _initialize() -> void:
 		"test_physique_lancer", "test_physique_chute", "test_navgrid_meubles", "test_physique_plan"])
 	for extra: String in _extra_tests():
 		tests.append(extra)
+	# « -- --part=2/4 » : le deuxième quart seulement, pour les jouer sur plusieurs cœurs à la fois.
+	for arg: String in OS.get_cmdline_user_args():
+		if arg.begins_with("--part="):
+			var part := arg.trim_prefix("--part=").split("/")
+			var n := maxi(1, int(part[1]))
+			tests = range(int(part[0]) - 1, tests.size(), n).map(func(i: int) -> String: return tests[i])
 	for t: String in tests:
 		_current = t
 		_current_failed = false
@@ -86,7 +92,7 @@ func _extra_tests() -> Array:
 		"test_etats_demandes", "test_serrures_decision", "test_voiture_assaut", "test_taches_outil", "test_pansement_refuse", "test_tailles_objets", "test_cueillette_reprise",
 		"test_survivors_naissance", "test_survivors_ventre", "test_survivors_decisions", "test_survivors_rencontre", "test_survivors_echange",
 		"test_survivors_paroles", "test_survivors_population", "test_reglages_plaies", "test_reglages_corps", "test_reglages_deux_mains",
-		"test_reglages_lueurs", "test_reglages_grille", "test_triches", "test_reglages_joueur", "test_foule_arrivee", "test_modeles",
+		"test_reglages_lueurs", "test_reglages_grille", "test_triches", "test_reglages_joueur", "test_foule_arrivee", "test_gens_rencontres", "test_modeles",
 		"test_personnages_modeles", "test_animaux_modeles", "test_faune"]
 
 
@@ -8258,6 +8264,42 @@ func test_reglages_joueur() -> bool:
 	ok(R.valeurs["souris"] == R.DEFAUTS["souris"], "un fichier abîmé ne casse rien")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(f))
 	R.charger("user://fichier_qui_n_existe_pas.cfg")
+	return true
+
+
+## Les gens : écouter, se défendre ou fuir, secourir, où courir (sim/gens.gd).
+func test_gens_rencontres() -> bool:
+	var Gens: GDScript = load("res://scripts/sim/gens.gd")
+	ok(Gens.listens({"mode": "walk", "etat": "dehors"}) > 5.0, "un passant s'arrête pour qui lui parle")
+	ok(Gens.listens({"mode": "flee", "etat": "dehors"}) == 0.0, "pas celui qui fuit")
+	ok(Gens.listens({"mode": "walk", "etat": "part"}) < 3.0, "celui qui quitte la ville, à peine")
+	var combien := {}
+	for temp: String in Gens.COURAGE:
+		combien[temp] = 0
+		for i in 400:
+			var a := {"id": i, "temp": temp, "hp": 60.0, "home": 3}
+			if Gens.respond(a, 60.0) == "defendre":
+				combien[temp] += 1
+				ok(Gens.respond(a, 60.0) == "defendre", "le même homme répond pareil")
+				a["hp"] = 15.0
+				ok(Gens.respond(a, 60.0) == "fuir", "mal en point, il ne se bat plus")
+	ok(combien["apeure"] == 0, "un apeuré ne se bat jamais")
+	ok(combien["hostile"] > 320 and combien["mefiant"] > 120 and combien["mefiant"] < 240, "un hostile presque toujours, un méfiant parfois (%s)" % combien)
+	var armes := 0
+	for i in 400:
+		armes += 1 if Gens.dares({"id": i, "temp": "hostile"}, true) else 0
+	ok(armes < combien["hostile"] / 2, "devant une arme à feu, bien moins (%d)" % armes)
+	var proches := 0
+	var autres := 0
+	for i in 400:
+		var a := {"id": i, "temp": "mefiant", "hp": 60.0, "home": 3}
+		proches += 1 if Gens.witness(a, {"home": 3}, 60.0) == "aider" else 0
+		autres += 1 if Gens.witness(a, {"home": 4}, 60.0) == "aider" else 0
+	ok(proches > autres and autres > 0, "on défend plutôt les siens (%d contre %d)" % [proches, autres])
+	var chez := Vector3(5, 0, 0)
+	ok(Gens.flee_to(Vector3(3, 0, 0), Vector3(-4, 0, 0), chez, chez) == chez, "chez lui s'il y est avant l'autre")
+	var ailleurs: Vector3 = Gens.flee_to(Vector3(3, 0, 0), Vector3(5, 0, 1), chez, chez)
+	ok(ailleurs.distance_to(Vector3(5, 0, 1)) > 15.0, "sinon, à l'opposé")
 	return true
 
 

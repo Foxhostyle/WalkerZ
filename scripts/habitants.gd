@@ -36,7 +36,6 @@ var _du := 0.0                    # ce qu'il reste à faire passer (fraction de 
 var _foyers: Dictionary = {}      # bâtiment -> [id des vivants qui y habitent]
 var _menes: Dictionary = {}       # id -> vrai : ceux qui suivent, gardent ou frappent (vus deux fois par seconde)
 var _vus: Dictionary = {}         # "id|joueur" -> heure (ms) avant laquelle il ne réagit plus à ce joueur
-var _coups: Dictionary = {}       # id -> heure (ms) de son dernier coup
 var _frappes: Dictionary = {}     # id réseau -> heure (ms) du dernier coup à une porte
 var _accueils: Dictionary = {}    # porte -> heure (ms) jusqu'à laquelle on la laisse ouverte à celui qui a frappé
 var _pret := false
@@ -549,7 +548,10 @@ func _rejoint(a: Dictionary, reserves: Array) -> void:
 
 
 func _rentre(a: Dictionary) -> void:
-	a["etat"] = "rentre"
+	a["etat"] = "rentre" if srv.phase != "normal" else "retour"
+	if srv.phase == "normal":
+		var home := Layout.building(int(a.get("home", -1)))
+		a["but"] = Layout.standing_spot(home, int(a["id"])) if not home.is_empty() else a["pos"]
 	a["mode"] = "walk"
 	a["allure"] = "marche"
 	a.erase("suit")
@@ -580,6 +582,7 @@ func died(a: Dictionary) -> void:
 
 func tick() -> void:
 	if srv.phase == "normal":
+		_menent(Time.get_ticks_msec())
 		return
 	if not _pret:
 		_refill()
@@ -595,6 +598,11 @@ func tick() -> void:
 			var d := (a["pos"] as Vector3).distance_to(ppos)
 			if d <= Survivors.VOIT:
 				_devant(a, peer, pdata, d, now)
+	_menent(now)
+
+
+## Ceux qu'on mène pas à pas : ils suivent quelqu'un, gardent un lieu, ou se battent.
+func _menent(now: int) -> void:
 	for id: int in _menes.keys():
 		var a: Dictionary = srv.pop.actors.get(id, {})
 		if a.is_empty() or a["mode"] == "dead" or a["kind"] != "civil":
@@ -643,7 +651,7 @@ func _arme(pdata: Dictionary, state: Dictionary, apos: Vector3) -> Dictionary:
 
 func _devant(a: Dictionary, peer: int, pdata: Dictionary, d: float, now: int) -> void:
 	var pseudo: String = Net.players[peer]["name"]
-	if a.get("suit", "") == pseudo:
+	if a.get("suit", "") == pseudo or a["mode"] in ["flee", "terre"]:
 		return
 	var cle := "%d|%d" % [int(a["id"]), peer]
 	if now < int(_vus.get(cle, 0)):
@@ -672,17 +680,9 @@ func _devant(a: Dictionary, peer: int, pdata: Dictionary, d: float, now: int) ->
 		a["avert"] = avert
 	match r["agir"]:
 		"fuir":
-			var loin: Vector3 = (a["pos"] as Vector3) - (state["pos"] as Vector3)
-			loin.y = 0.0
-			if loin.length() < 0.1:
-				loin = Vector3(1, 0, 0)
-			if not a.has("but_avant"):
-				a["but_avant"] = a["but"]
-			a["but"] = srv.pop._clamp_zone((a["pos"] as Vector3) + loin.normalized() * 18.0)
-			a["fuite"] = Survivors.FUITE_JOUEUR
-			a["mode"] = "flee"
-			a["allure"] = "course"
-			a.erase("dort")
+			srv.rencontres.flee(a, state["pos"], pseudo)
+		"reculer":
+			srv.rencontres.back_off(a, peer)
 		"attaquer":
 			a["etat"] = "agresse"
 			a["proie"] = pseudo
@@ -707,7 +707,8 @@ func _suit(a: Dictionary) -> void:
 		a["mode"] = "idle"
 
 
-func _agresse(a: Dictionary, now: int) -> void:
+## Il poursuit quelqu'un ; son corps court et cogne (actor.gd). Ici, on décide seulement s'il lâche.
+func _agresse(a: Dictionary, _now: int) -> void:
 	var peer := _peer_of(a.get("proie", ""))
 	var pdata: Dictionary = srv._alive(peer) if peer != 0 else {}
 	if pdata.is_empty():
@@ -719,10 +720,19 @@ func _agresse(a: Dictionary, now: int) -> void:
 		_rentre(a)
 		return
 	a["but"] = Vector3(ppos.x, 0.0, ppos.z)
-	a["mode"] = "walk"
 	a["allure"] = "course"
-	if d <= Survivors.COUP_PORTEE and now - int(_coups.get(int(a["id"]), 0)) >= int(Survivors.COUP_DELAI * 1000.0) and _voit(a, ppos):
-		_coups[int(a["id"])] = now
+	if not a["corps"]:
+		a["mode"] = "walk"
+
+
+## Son coup arrive : il touche si l'on n'a pas eu le temps de reculer.
+func strike(a: Dictionary, peer: int) -> void:
+	var pdata: Dictionary = srv._alive(peer)
+	if pdata.is_empty() or not Net.states.has(peer) or srv.cheat(peer, "invincible"):
+		return
+	var ppos: Vector3 = Net.states[peer]["pos"]
+	if (a["pos"] as Vector3).distance_to(Vector3(ppos.x, 0.0, ppos.z)) <= Survivors.COUP_PORTEE and _voit(a, ppos):
+		Net.broadcast_world_event("blesse", a["pos"], {"peer": peer})
 		Wounds.add(pdata["corps"], Wounds.random_part(srv.rng), "contusion", 0.4, pdata["profil"])
 		Net.notify(peer, "%s te frappe." % a["nom"])
 		Net.broadcast_world_event("choc", ppos + Vector3(0, 1.2, 0), {})
@@ -947,13 +957,14 @@ func struck(a: Dictionary, peer: int, mort: bool) -> void:
 			if v["kind"] == "civil" and v["mode"] != "dead" and int(v.get("home", -1)) == int(a.get("home", -2)) and int(v["id"]) != int(a["id"]):
 				Survivors.repair(v, srv.graine)
 				Survivors.shift(v, pseudo, float(Survivors.ACTES[acte]))
+		if acte != "acheve":
+			srv.rencontres.seen(a, peer)
 		died(a)
 		return
-	if srv.phase != "normal":
-		_say(peer, a, "coup")
-		_vus.erase("%d|%d" % [int(a["id"]), peer])
-		if a.get("etat", "") in ["suit", "garde"]:
-			_rentre(a)
+	_say(peer, a, "coup")
+	_vus["%d|%d" % [int(a["id"]), peer]] = Time.get_ticks_msec() + 3000
+	srv.rencontres.hurt(a, peer)
+	srv.rencontres.seen(a, peer)
 
 
 ## Un coup porté dans le vide des morts : un habitant en face le reçoit. Renvoie vrai s'il y en avait un.
