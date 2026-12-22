@@ -86,7 +86,7 @@ func _extra_tests() -> Array:
 		"test_etats_demandes", "test_serrures_decision", "test_voiture_assaut", "test_taches_outil", "test_pansement_refuse", "test_tailles_objets", "test_cueillette_reprise",
 		"test_survivors_naissance", "test_survivors_ventre", "test_survivors_decisions", "test_survivors_rencontre", "test_survivors_echange",
 		"test_survivors_paroles", "test_survivors_population", "test_reglages_plaies", "test_reglages_corps", "test_reglages_deux_mains",
-		"test_reglages_lueurs", "test_reglages_grille", "test_triches", "test_modeles",
+		"test_reglages_lueurs", "test_reglages_grille", "test_triches", "test_reglages_joueur", "test_modeles",
 		"test_personnages_modeles", "test_animaux_modeles", "test_faune"]
 
 
@@ -8222,6 +8222,44 @@ func test_reglages_grille() -> bool:
 # --- Le mode test (triches.gd) ---
 
 const Triches := preload("res://scripts/triches.gd")
+
+## Les réglages du joueur : gardés d'une partie à l'autre, bornés, touches échangées sans en perdre.
+func test_reglages_joueur() -> bool:
+	var R: GDScript = load("res://scripts/reglages.gd")
+	var f := "user://test_reglages_joueur.cfg"
+	for a: String in R.ACTIONS:
+		if not InputMap.has_action(a):
+			InputMap.add_action(a)
+			var ev := InputEventKey.new()
+			ev.physical_keycode = (KEY_A + (R.ACTIONS as Dictionary).keys().find(a)) as Key
+			InputMap.action_add_event(a, ev)
+	R.charger("user://fichier_qui_n_existe_pas.cfg")
+	ok(R.valeurs == R.DEFAUTS, "sans fichier : réglages d'origine")
+	R.valeurs["souris"] = 2.5
+	R.valeurs["champ"] = 400.0
+	R.appliquer_touches()
+	var e: int = R.touche("interagir")
+	var x: int = R.touche("echanger")
+	R.changer_touche("interagir", x)
+	ok(R.touche("interagir") == x and R.touche("echanger") == e, "une touche déjà prise s'échange")
+	ok(R.cartouche("E") == R.nom_touche("interagir"), "l'invite montre la touche choisie")
+	ok(R.cartouche("?") == "?", "une lettre inconnue reste telle quelle")
+	R.enregistrer(f)
+	R.charger(f)
+	ok(is_equal_approx(R.valeurs["souris"], 2.5), "la sensibilité est gardée")
+	ok(R.valeurs["champ"] <= 100.0, "un champ de vision impossible est ramené dans ses bornes")
+	ok(int(R.touches.get("interagir", 0)) == x, "les touches sont gardées")
+	R.touches_d_origine()
+	ok(R.touche("interagir") == e and R.touche("echanger") == x, "retour aux touches d'origine")
+	var cfg := ConfigFile.new()
+	cfg.set_value("reglages", "souris", "vite")
+	cfg.save(f)
+	R.charger(f)
+	ok(R.valeurs["souris"] == R.DEFAUTS["souris"], "un fichier abîmé ne casse rien")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(f))
+	R.charger("user://fichier_qui_n_existe_pas.cfg")
+	return true
+
 
 func test_triches() -> bool:
 	ok(Triches.parse("donne hache")["cmd"] == "donne", "« donne » reconnu")

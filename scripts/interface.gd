@@ -7,6 +7,7 @@ extends RefCounted
 ## par l'importation de l'éditeur. Sans ces fichiers, on retombe sur la police de Godot et sur
 ## les petits dessins de l'inventaire.
 
+const Reglages := preload("res://scripts/reglages.gd")
 const DOSSIER := "res://interface/"
 const C_FOND := Color(0.075, 0.08, 0.085, 0.94)
 const C_BORD := Color(0.32, 0.33, 0.35)
@@ -83,6 +84,17 @@ static func theme() -> Theme:
 	for genre: String in ["OptionButton"]:
 		for etat: String in ["normal", "hover", "pressed", "disabled", "focus"]:
 			t.set_stylebox(etat, genre, t.get_stylebox(etat, "Button"))
+	# Cases à cocher : une case et son texte, sans cadre de bouton autour.
+	for etat: String in ["normal", "hover", "pressed", "hover_pressed", "disabled", "focus"]:
+		var vide := StyleBoxEmpty.new()
+		vide.set_content_margin_all(1.0)
+		vide.content_margin_left = 2.0
+		t.set_stylebox(etat, "CheckBox", vide)
+	t.set_font("font", "CheckBox", police(false))
+	t.set_color("checkbox_unchecked_color", "CheckBox", Color(0.75, 0.75, 0.75))
+	t.set_color("checkbox_checked_color", "CheckBox", C_ACCENT)
+	t.set_icon("unchecked", "CheckBox", _case(false))
+	t.set_icon("checked", "CheckBox", _case(true))
 	# Champs de saisie.
 	t.set_stylebox("normal", "LineEdit", _boite(Color(0.05, 0.052, 0.058, 0.95), C_BORD, 3, 7.0))
 	t.set_stylebox("focus", "LineEdit", _boite(Color(0.05, 0.052, 0.058, 0.95), C_ACCENT, 3, 7.0))
@@ -114,7 +126,7 @@ static func morceaux(invite: String) -> Array:
 			var suite := reste.substr(b + 1)
 			var fin := suite.find("[")
 			var texte := (suite if fin < 0 else suite.substr(0, fin)).strip_edges()
-			res.append({"touche": reste.substr(a + 1, b - a - 1), "texte": texte, "debut": premier})
+			res.append({"touche": Reglages.cartouche(reste.substr(a + 1, b - a - 1)), "texte": texte, "debut": premier})
 			premier = false
 			reste = "" if fin < 0 else suite.substr(fin)
 	return res
@@ -157,3 +169,13 @@ static func dessiner_invite(sur: CanvasItem, parts: Array, ou: Vector2, taille: 
 		sur.draw_string_outline(police(), Vector2(x, ou.y + taille * 0.34), texte, HORIZONTAL_ALIGNMENT_LEFT, -1, taille, 5, Color(0, 0, 0, 0.85 * alpha))
 		sur.draw_string(police(), Vector2(x, ou.y + taille * 0.34), texte, HORIZONTAL_ALIGNMENT_LEFT, -1, taille, Color(C_TEXTE, alpha))
 		x += police().get_string_size(texte, HORIZONTAL_ALIGNMENT_LEFT, -1, taille).x
+
+
+## Une case à cocher dessinée : un carré clair, plein quand elle est cochée.
+static func _case(cochee: bool) -> ImageTexture:
+	var im := Image.create(16, 16, false, Image.FORMAT_RGBA8)
+	im.fill_rect(Rect2i(1, 1, 14, 14), Color(1, 1, 1, 0.75))
+	im.fill_rect(Rect2i(2, 2, 12, 12), Color(0.05, 0.052, 0.058, 1.0))
+	if cochee:
+		im.fill_rect(Rect2i(4, 4, 8, 8), Color.WHITE)
+	return ImageTexture.create_from_image(im)

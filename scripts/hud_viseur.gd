@@ -9,6 +9,7 @@ var _cible := 0.0        # de 0 (rien devant) à 1 (quelque chose à portée) : 
 var _voulu := 0.0
 var _touche := 0.0       # un coup vient de porter : quatre traits autour du point
 var _texte := ""
+var _plaies: Array = []  # coups reçus : [angle, force qui s'éteint]
 
 
 func _ready() -> void:
@@ -31,7 +32,19 @@ func coup_porte() -> void:
 	queue_redraw()
 
 
+func blesse(angle: float) -> void:
+	_plaies.append([angle, 1.0])
+	if _plaies.size() > 4:
+		_plaies.pop_front()
+	queue_redraw()
+
+
 func _process(delta: float) -> void:
+	if not _plaies.is_empty():
+		for p: Array in _plaies:
+			p[1] = float(p[1]) - delta * 0.9
+		_plaies = _plaies.filter(func(p: Array) -> bool: return float(p[1]) > 0.0)
+		queue_redraw()
 	var avant := _cible
 	_cible = move_toward(_cible, _voulu, delta * 7.0)
 	if _touche > 0.0:
@@ -43,6 +56,12 @@ func _process(delta: float) -> void:
 
 func _draw() -> void:
 	var c := (size * 0.5).floor()
+	# Les coups reçus : une traînée rouge du côté d'où ils viennent.
+	for p: Array in _plaies:
+		var a: float = float(p[0]) - PI / 2.0
+		var r := minf(size.x, size.y) * 0.4
+		for k in 3:
+			draw_arc(c, r + k * 9.0, a - 0.34 + k * 0.07, a + 0.34 - k * 0.07, 20, Color(0.62, 0.05, 0.03, 0.5 * float(p[1]) * (1.0 - k * 0.22)), 10.0, true)
 	# Le point, discret ; l'anneau s'ouvre quand il y a quelque chose à faire.
 	draw_circle(c, 2.6, Color(0, 0, 0, 0.35))
 	draw_circle(c, 1.6, Color(0.95, 0.95, 0.9, 0.7))

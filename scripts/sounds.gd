@@ -14,6 +14,7 @@ extends Node
 ## ne fait que jouer ce qu'on lui demande, chez le joueur qui l'appelle.
 
 const RATE := 22050
+const Layout := preload("res://scripts/layout.gd")
 const POOL_3D := 16
 const POOL_FLAT := 8
 const POOL_PAS := 8          # les pas des autres ont leurs lecteurs : une foule ne coupe pas les autres sons
@@ -56,9 +57,11 @@ var _rng := RandomNumberGenerator.new()
 
 
 func _ready() -> void:
+	_bus()
+	(load("res://scripts/reglages.gd") as Script).appliquer()
 	for i in POOL_3D:
 		var p := AudioStreamPlayer3D.new()
-		p.bus = &"Master"
+		p.bus = &"Effets"
 		p.unit_size = 6.0
 		p.max_distance = 70.0
 		p.attenuation_model = AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE
@@ -66,7 +69,7 @@ func _ready() -> void:
 		_pool_3d.append(p)
 	for i in POOL_PAS:
 		var p := AudioStreamPlayer3D.new()
-		p.bus = &"Master"
+		p.bus = &"Effets"
 		p.unit_size = 4.0
 		p.max_distance = 25.0
 		p.attenuation_model = AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE
@@ -74,7 +77,7 @@ func _ready() -> void:
 		_pool_pas.append(p)
 	for i in POOL_FLAT:
 		var p := AudioStreamPlayer.new()
-		p.bus = &"Master"
+		p.bus = &"Effets"
 		add_child(p)
 		_pool_flat.append(p)
 
@@ -97,6 +100,7 @@ func play(sound: String, pos: Variant = null, volume_db := 0.0) -> void:
 		p3.volume_db = volume_db
 		p3.pitch_scale = pitch
 		p3.position = pos
+		p3.bus = &"Etouffe" if _derriere_un_mur(pos) else &"Effets"
 		p3.play()
 	else:
 		if _pool_flat.is_empty():
@@ -106,6 +110,74 @@ func play(sound: String, pos: Variant = null, volume_db := 0.0) -> void:
 		p.volume_db = volume_db
 		p.pitch_scale = pitch
 		p.play()
+
+
+# ─── Mixage ──────────────────────────────────────────────────────────────────
+#
+# Master
+#  ├─ Ambiance : les boucles (pluie, vent, moteur…)
+#  └─ Effets   : tout le reste, avec l'écho de la pièce quand on est à l'intérieur
+#      └─ Etouffe : ce qu'un mur sépare de nous, sans ses aigus
+
+static func _bus() -> void:
+	for b: Array in [["Ambiance", "Master"], ["Effets", "Master"], ["Etouffe", "Effets"]]:
+		if AudioServer.get_bus_index(b[0]) >= 0:
+			continue
+		var i := AudioServer.bus_count
+		AudioServer.add_bus(i)
+		AudioServer.set_bus_name(i, b[0])
+		AudioServer.set_bus_send(i, b[1])
+		if b[0] == "Effets":
+			var echo := AudioEffectReverb.new()
+			echo.room_size = 0.35
+			echo.damping = 0.7
+			echo.spread = 0.6
+			echo.hipass = 0.2
+			echo.dry = 1.0
+			echo.wet = 0.0
+			AudioServer.add_bus_effect(i, echo)
+		elif b[0] == "Etouffe":
+			var filtre := AudioEffectLowPassFilter.new()
+			filtre.cutoff_hz = 900.0
+			AudioServer.add_bus_effect(i, filtre)
+	var limite := false
+	for k in AudioServer.get_bus_effect_count(0):
+		limite = limite or AudioServer.get_bus_effect(0, k) is AudioEffectHardLimiter
+	if not limite:
+		AudioServer.add_bus_effect(0, AudioEffectHardLimiter.new())    # une foule qui râle ne sature pas
+
+
+var _dedans := 0.0          # de 0 (dehors) à 1 (dans une pièce), lissé
+
+func _process(delta: float) -> void:
+	var cam := get_viewport().get_camera_3d()
+	if cam == null:
+		return
+	_dans_quoi -= delta
+	if _dans_quoi <= 0.0:
+		_dans_quoi = 0.25
+		_piece = not Layout.building_at(cam.global_position).is_empty()
+	var avant := _dedans
+	_dedans = move_toward(_dedans, 1.0 if _piece else 0.0, delta * 2.0)
+	if avant != _dedans:
+		var i := AudioServer.get_bus_index("Effets")
+		if i >= 0 and AudioServer.get_bus_effect_count(i) > 0:
+			(AudioServer.get_bus_effect(i, 0) as AudioEffectReverb).wet = 0.16 * _dedans
+
+var _dans_quoi := 0.0
+var _piece := false
+
+
+## Vrai si un mur (ou une porte fermée) se dresse entre nous et ce bruit.
+func _derriere_un_mur(pos: Vector3) -> bool:
+	var cam := get_viewport().get_camera_3d()
+	var monde := get_parent()
+	if cam == null or monde == null or not monde.has_method("line_clear"):
+		return false
+	var vers := pos + Vector3(0, 0.6, 0) - cam.global_position
+	var l := vers.length()
+	# On s'arrête un peu avant : le bruit d'une porte ou d'une vitre naît dans le mur lui-même.
+	return l > 1.5 and not monde.line_clear(cam.global_position, cam.global_position + vers * ((l - 0.7) / l))
 
 
 ## Un pas de quelqu'un d'autre. Quand tous les lecteurs de pas sont pris, il ne s'entend pas.
@@ -122,6 +194,7 @@ func play_step(sound: String, pos: Vector3, volume_db: float) -> void:
 		p.volume_db = volume_db
 		p.pitch_scale = randf_range(0.88, 1.05)
 		p.position = pos
+		p.bus = &"Etouffe" if _derriere_un_mur(pos) else &"Effets"
 		p.play()
 		return
 
@@ -139,7 +212,7 @@ func loop(sound: String, on: bool, volume_db := 0.0) -> void:
 		if stream == null or not is_inside_tree():
 			return
 		player = AudioStreamPlayer.new()
-		player.bus = &"Master"
+		player.bus = &"Ambiance"
 		player.stream = stream
 		add_child(player)
 		_loop_players[sound] = player

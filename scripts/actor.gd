@@ -132,6 +132,8 @@ func is_dead() -> bool:
 # --- Hôte ---
 
 func _physics_process(delta: float) -> void:
+	_place_avant = global_position
+	_cap_avant = rotation.y
 	if _data.get("kind", kind) != kind:
 		return   # il vient de changer de nature : le monde va refaire ce corps
 	mode = _data["mode"]
@@ -510,7 +512,7 @@ func _strike() -> void:
 		return
 	var tpos := _target_pos()
 	if _reach(tpos, ATTACK_REACH):
-		Net.server.zombie_hits(_target, ATTACK_DAMAGE * (0.6 if Horde.crawls(_data) else 1.0))
+		Net.server.zombie_hits(_target, ATTACK_DAMAGE * (0.6 if Horde.crawls(_data) else 1.0), "", global_position)
 
 
 ## Il reçoit un coup (appelé par l'hôte). "zone" : là où le coup porte (sim/horde.gd).
@@ -695,7 +697,12 @@ func _process(delta: float) -> void:
 	elif kind == "zombie" and _perso != null:
 		_posture()
 	if _perso != null:
-		_perso.suivre(global_position, rotation.y)
+		if _host and mode != "dead" and global_position.distance_squared_to(_place_avant) < 1.0:
+			# Entre deux pas de calcul, on le montre là où il passe (écrans de plus de 60 Hz).
+			var f := clampf(Engine.get_physics_interpolation_fraction(), 0.0, 1.0)
+			_perso.suivre(_place_avant.lerp(global_position, f), lerp_angle(_cap_avant, rotation.y, f))
+		else:
+			_perso.suivre(global_position, rotation.y)
 		_bruit_de_pas()
 	elif _animal != null:
 		_animate_pet(delta)
@@ -748,6 +755,8 @@ func _impact(fatal: bool) -> void:
 
 
 var _pas_entendus := 0
+var _place_avant := Vector3.ZERO    # où il était, et tourné vers où, au pas de calcul précédent
+var _cap_avant := 0.0
 var _leve := 0.0      # temps qu'il lui faut encore pour se remettre debout
 
 ## Ses pas, quand il est assez près pour qu'on les entende.

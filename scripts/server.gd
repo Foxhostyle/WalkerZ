@@ -983,6 +983,7 @@ func pickup(peer: int, item_id: int) -> void:
 		pdata["argent"] = int(pdata["argent"]) - prix
 		Net.notify(peer, "%s : %d €. Il te reste %d €." % [Items.nom(type), prix, int(pdata["argent"])])
 	Net.broadcast_item_removed(item_id)
+	Net.broadcast_player_event(peer, "ramasse")
 	_changed(peer, pdata)
 
 
@@ -1047,6 +1048,7 @@ func use_item(peer: int, uid: int) -> void:
 	var body: Dictionary = pdata["corps"]
 	var profil: Dictionary = pdata["profil"]
 	if info.has("mange"):
+		Net.broadcast_player_event(peer, "mange")
 		var m: Dictionary = info["mange"]
 		var avarie: bool = Items.is_spoiled(etat, time) or m.get("cru", false)
 		var evs: Array = Body.eat(body, float(m["faim"]), float(m["eau"]), avarie, profil, rng)
@@ -1057,6 +1059,7 @@ func use_item(peer: int, uid: int) -> void:
 		_meal(peer, pdata, type, etat)
 		_consume(inv, it)
 	elif info.has("boit"):
+		Net.broadcast_player_event(peer, "boit")
 		var source: String = etat.get("eau", "sure")
 		var evs: Array = Body.drink(body, float(info["boit"]), source, float(TAP_RISK[phase]), profil, rng)
 		if etat.get("robinet", false) and source != "robinet":
@@ -1398,6 +1401,7 @@ func toggle_door(peer: int, door_id: int) -> void:
 			habitants.knock(peer, door_id)    # quelqu'un vit peut-être derrière
 			return
 		Locks.turn(d, false)
+	Net.broadcast_player_event(peer, "agit")
 	set_door(door_id, not d["open"])
 	noise(pos, 4.0)
 
@@ -2095,7 +2099,8 @@ func _in_reach(feet: Vector3, forward: Vector3, eye: Vector3, target: Vector3, p
 
 ## Un zombie touche une cible : un joueur (identifiant positif) ou un habitant (négatif).
 ## "part" : la partie du corps visée (voir Wounds.PARTIES) ; au hasard si elle n'est pas dite.
-func zombie_hits(target: int, damage: float, part := "") -> void:
+## "de" : d'où vient le coup, pour que le joueur le sente venir de là (Vector3.INF : on ne sait pas).
+func zombie_hits(target: int, damage: float, part := "", de := Vector3.INF) -> void:
 	if target < 0:
 		pop.hurt_civil(-target - 1, damage)
 		return
@@ -2117,6 +2122,8 @@ func zombie_hits(target: int, damage: float, part := "") -> void:
 				_car_changed(key)
 			return
 		part = r0["part"]
+	if de != Vector3.INF:
+		Net.broadcast_world_event("blesse", de, {"peer": target})
 	if not Wounds.PARTIES.has(part):
 		part = Wounds.random_part(rng)
 	# Les vêtements qui couvrent l'endroit arrêtent une partie des dents et des griffes, et s'abîment.
@@ -3678,6 +3685,7 @@ func sip(peer: int, uid: int) -> void:
 	var it := _find(pdata["items"], uid)
 	if it.is_empty() or it["type"] != "alcool":
 		return
+	Net.broadcast_player_event(peer, "boit")
 	Net.notify(peer, Mood.drink(pdata["corps"]))
 	_consume(pdata["items"], it)
 	_changed(peer, pdata)
@@ -4458,7 +4466,7 @@ func _shoot(peer: int, pdata: Dictionary, tenue: Dictionary) -> void:
 				Net.notify(peer, "Le coup ne part pas : elle s'est enrayée.")
 				_changed(peer, pdata)
 			return
-	Net.broadcast_player_event(peer, "attaque")
+	Net.broadcast_player_event(peer, "tire")
 	var yaw: float = state["yaw"]
 	var pitch := clampf(float(state.get("pitch", 0.0)), -1.4, 1.4)
 	var assis: bool = _seats.has(peer) or state.get("crouch", false)
@@ -4548,6 +4556,7 @@ func reload(peer: int) -> void:
 	Net.notify(peer, r["mot"])
 	if float(r["secondes"]) > 0.0:
 		_recharges[peer] = now + int(float(r["secondes"]) * 1000.0)
+		Net.broadcast_player_event(peer, "recharge")
 		Mood.busy(pdata["corps"])
 		if Net.states.has(peer):
 			noise(Net.states[peer]["pos"], 3.0)

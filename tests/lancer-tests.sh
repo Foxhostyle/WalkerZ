@@ -210,6 +210,9 @@ seul faune --sans-habitants
 echo "=== 46. Le mode test : donner, faire apparaître, invisible, invincible, tuer, voler, aller ailleurs, l'heure, se soigner ; refusé hors du mode test ==="
 seul triches --sans-habitants --triche
 
+echo "=== 48. Le confort : menu d'Échap et pause, réglages, vue lissée, d'où vient un coup, un mur étouffe les sons ==="
+seul confort --sans-habitants
+
 rm -f "${XDG_DATA_HOME:-$HOME/.local/share}/godot/app_userdata/Walker Z"/test*.sav
 rm -rf "$tmp"
 echo "=== Total des échecs : $total ==="

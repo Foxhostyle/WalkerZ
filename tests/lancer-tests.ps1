@@ -204,6 +204,9 @@ Invoke-Solo 'faune' @('--sans-habitants')
 "=== 46. Le mode test : donner, faire apparaitre, invisible, invincible, tuer, voler, aller ailleurs, l'heure, se soigner ; refuse hors du mode test ==="
 Invoke-Solo 'triches' @('--sans-habitants', '--triche')
 
+"=== 48. Le confort : menu d'Echap et pause, reglages, vue lissee, d'ou vient un coup, un mur etouffe les sons ==="
+Invoke-Solo 'confort' @('--sans-habitants')
+
 Remove-Item "$env:APPDATA\Godot\app_userdata\Walker Z\test*.sav" -ErrorAction SilentlyContinue
 "=== Total des echecs : $total ==="
 exit $total

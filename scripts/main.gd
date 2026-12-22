@@ -21,6 +21,7 @@ extends Node
 ##   --cam=x,y,z,vx,vy,vz  pour les captures : le joueur est posé en x,z et une caméra fixe, en x,y,z,
 ##                         regarde vers vx,vy,vz
 ##   --meteo=brouillard    pour les captures, chez l'hôte : impose le temps qu'il fait
+##   --reglages[=pause]    ouvre les réglages (ou le menu d'Échap) au lancement (pour les captures)
 ##   --fiche               ouvre la fiche de personnage au lancement (pour les captures)
 ##   --sans-modeles        les objets dessinés par le code, sans les modèles de modeles/ (pour comparer)
 ##   --sans-clips          les personnages animés par le calcul, sans les clips de modeles/animations.bin (pour comparer)
@@ -28,6 +29,7 @@ extends Node
 ##   --triche              chez l'hôte : mode test, console ² ou F1 (voir scripts/triches.gd)
 
 const World := preload("res://scripts/world.gd")
+const Reglages := preload("res://scripts/reglages.gd")
 const Traits := preload("res://scripts/traits.gd")
 const SETTINGS_FILE := "user://reglages.cfg"
 
@@ -48,10 +50,18 @@ var _metier_pick: OptionButton
 var _animal_pick: OptionButton
 var _profile_button: Button
 var _triche_box: CheckBox
+var _pause: CanvasLayer        # menu d'Échap et réglages (scripts/menu_pause.gd)
 
 
 func _ready() -> void:
 	_setup_inputs()
+	Reglages.charger()
+	Reglages.appliquer()
+	_pause = preload("res://scripts/menu_pause.gd").new()
+	add_child(_pause)
+	_pause.quitter_partie.connect(func() -> void:
+		Net.leave()    # l'hôte enregistre en partant
+		_back_to_menu(""))
 	_build_menu()
 	_load_settings()
 	Net.started.connect(_on_started)
@@ -140,6 +150,16 @@ func _build_menu() -> void:
 	join_button.pressed.connect(_on_join_pressed)
 	box.add_child(join_button)
 
+	var bas := HBoxContainer.new()
+	bas.add_theme_constant_override("separation", 10)
+	for paire: Array in [["Réglages", func() -> void: _pause.ouvrir(true)], ["Quitter", func() -> void: get_tree().quit()]]:
+		var b := Button.new()
+		b.text = paire[0]
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.pressed.connect(paire[1])
+		bas.add_child(b)
+	box.add_child(bas)
+
 	_status = Label.new()
 	_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -204,7 +224,7 @@ func _build_sheet() -> void:
 		var t: Dictionary = Traits.TRAITS[id]
 		var check := CheckBox.new()
 		check.text = "%s (%+d) — %s" % [t["nom"], -int(t["cout"]), t["desc"]]
-		check.add_theme_font_size_override("font_size", 13)
+		check.add_theme_font_size_override("font_size", 14)
 		check.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		check.add_theme_color_override("font_color", Color(0.72, 0.72, 0.7))
 		check.add_theme_color_override("font_pressed_color", Color(1.0, 0.86, 0.55))
@@ -317,6 +337,7 @@ func _on_started() -> void:
 
 
 func _back_to_menu(message: String) -> void:
+	_pause.fermer()
 	if _world != null:
 		_world.queue_free()
 		_world = null
@@ -336,6 +357,7 @@ func _load_settings() -> void:
 
 func _save_settings() -> void:
 	var cfg := ConfigFile.new()
+	cfg.load(SETTINGS_FILE)    # ne pas effacer ce que d'autres y ont écrit
 	cfg.set_value("joueur", "pseudo", _name_edit.text)
 	cfg.set_value("joueur", "adresse", _ip_edit.text)
 	cfg.set_value("joueur", "profil", _profile)
@@ -373,6 +395,8 @@ func _handle_args() -> void:
 		_status.text = Net.join(args["join"])
 	if args.has("fiche"):
 		_open_sheet()
+	if args.has("reglages"):
+		_pause.ouvrir(args["reglages"] != "pause")
 	if args.has("cam"):
 		_place_camera(str(args["cam"]), str(args.get("meteo", "")))
 	if args.has("screenshot") and not args.has("test"):

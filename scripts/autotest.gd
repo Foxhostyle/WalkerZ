@@ -18,6 +18,8 @@ extends Node
 ##                  temps passe, changer le pansement, attelle fabriquée et posée, boiterie, coup affaibli
 ##   blesse, soigneur : à deux. L'hôte (blesse) attend, mordu au bras ; celui qui a rejoint
 ##                  (soigneur) le nettoie et le panse
+##   confort      : Échap ouvre le menu et arrête le temps (seul), les réglages s'appliquent, la vue est
+##                  lissée entre deux pas de calcul, un coup reçu dit d'où il vient, un mur étouffe les sons
 ##   vue-sante    : capture du panneau de santé avec plusieurs blessures
 ##   vue-livre    : capture du livre de premiers secours ouvert
 ##   fouille      : viser un placard, l'ouvrir, attendre de voir, prendre, ranger, s'éloigner, revenir ;
@@ -142,7 +144,7 @@ func _ready() -> void:
 	Net.notice.connect(func(text: String) -> void: _notices.append(text))
 	Net.climbed.connect(func(_to: Vector3, _seconds: float) -> void: _climbs += 1)
 	Net.player_event.connect(func(_peer: int, what: String) -> void:
-		if what == "attaque":
+		if what in ["attaque", "tire"]:    # un coup de feu est annoncé à part, pour son geste
 			_attaques += 1)
 	await Net.started
 	await _wait(1.0)
@@ -258,6 +260,8 @@ func _ready() -> void:
 			await _survivants_suite()
 		"triches":
 			await _triches()
+		"confort":
+			await _confort()
 		"vue-chute":
 			await _vue_chute()
 		"vue-barrage":
@@ -7639,3 +7643,112 @@ func _triches() -> void:
 	_check("la reponse s'affiche dans la console", (console._journal as Label).text.contains("Pomme"))
 	console._ferme()
 	_check("la console se ferme", not _me().hud.console_open())
+
+
+# --- Confort : menu d'Échap, réglages, vue lissée, coup reçu, sons derrière un mur ---
+
+func _touche_menu(code: Key) -> void:
+	for appui: bool in [true, false]:
+		var ev := InputEventKey.new()
+		ev.keycode = code
+		ev.physical_keycode = code
+		ev.pressed = appui
+		Input.parse_input_event(ev)
+		await get_tree().process_frame
+		await get_tree().process_frame
+
+
+func _confort() -> void:
+	if not _host_only():
+		return
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	var Reglages: GDScript = load("res://scripts/reglages.gd")
+	var garde: Dictionary = Reglages.valeurs.duplicate()
+	var menu: CanvasLayer = get_parent()._pause
+	var me := _me()
+
+	# La fiche de personnage et les réglages tiennent dans l'écran de base (1280 × 720).
+	var jeu: Node = get_parent()
+	jeu._menu.show()
+	jeu._sheet.show()
+	menu._montrer(true)
+	for i in 4:
+		await get_tree().process_frame
+	var fiche: Vector2 = (jeu._sheet.get_child(0).get_child(0) as Control).get_combined_minimum_size()
+	_check("la fiche tient a l'ecran (%s)" % fiche, fiche.y > 200.0 and fiche.y <= 700.0 and fiche.x <= 1260.0)
+	var page: Vector2 = (menu._page.get_child(0) as Control).get_combined_minimum_size()
+	_check("les reglages aussi (%s)" % page, page.y > 200.0 and page.y <= 700.0 and page.x <= 1260.0)
+	jeu._sheet.hide()
+	jeu._menu.hide()
+
+	# Échap : le menu, et le temps s'arrête puisqu'on est seul.
+	await _touche_menu(KEY_ESCAPE)
+	_check("Echap ouvre le menu", menu.est_ouvert())
+	_check("seul, le jeu est en pause", get_tree().paused)
+	var t0: float = Net.server.time
+	for i in 20:
+		await get_tree().process_frame
+	_check("l'heure du jeu n'avance plus", is_equal_approx(Net.server.time, t0))
+	Net.players[99] = {"name": "Ami", "weapon": "", "dead": false}
+	Net.players_changed.emit()
+	_check("un ami arrive : la partie reprend derriere le menu", menu.est_ouvert() and not get_tree().paused)
+	Net.players.erase(99)
+	Net.players_changed.emit()
+	_check("il repart : pause de nouveau", get_tree().paused)
+	await _touche_menu(KEY_ESCAPE)
+	_check("Echap le referme, le jeu repart", not menu.est_ouvert() and not get_tree().paused)
+	await _wait(0.3)
+	_check("l'heure repart", Net.server.time > t0)
+
+	# Le volume et le champ de vision s'appliquent tout de suite.
+	Reglages.valeurs["son"] = 0.0
+	Reglages.valeurs["champ"] = 90.0
+	Reglages.appliquer()
+	_check("volume a zero : muet", AudioServer.is_bus_mute(0))
+	await _wait(1.0)
+	_check("champ de vision (%.0f)" % me._camera.fov, absf(me._camera.fov - 90.0) < 1.0)
+	Reglages.valeurs = garde
+	Reglages.appliquer()
+	_check("volume rendu", not AudioServer.is_bus_mute(0))
+
+	# La vue passe par là où le corps est passé, jamais ailleurs, et y revient à l'arrêt.
+	_goto(Vector3(0, 0.2, 0))
+	await _wait(0.5)
+	_check("a l'arret, la tete est sur le corps", Vector2(me._head.position.x, me._head.position.z).length() < 0.001)
+	Input.action_press("avancer")
+	var pire := 0.0
+	for i in 40:
+		await get_tree().process_frame
+		pire = maxf(pire, Vector2(me._head.position.x, me._head.position.z).length())
+	Input.action_release("avancer")
+	_check("en marchant, la tete suit de pres (%.3f m)" % pire, pire < 0.12)
+	_goto(Vector3(6, 0.2, 0))
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check("deplace d'un coup, la tete ne traine pas", Vector2(me._head.position.x, me._head.position.z).length() < 0.12)
+
+	# Un coup venu de droite se montre à droite.
+	await _wait(0.5)
+	var viseur: Control = me.hud._viseur
+	viseur._plaies.clear()
+	Net.server.zombie_hits(Net.my_id(), 1.0, "", me.global_position + me.global_transform.basis.x * 1.2)
+	await get_tree().process_frame
+	_check("un coup recu laisse une marque", viseur._plaies.size() == 1)
+	if viseur._plaies.size() == 1:
+		_check("du bon cote (%.2f)" % viseur._plaies[0][0], absf(float(viseur._plaies[0][0]) - PI / 2.0) < 0.2)
+	await _wait(2.0)
+	_check("elle s'efface", viseur._plaies.is_empty())
+
+	# Un mur entre le bruit et l'oreille l'étouffe ; en plein air, non.
+	var sons: Node = Net.world._sounds
+	var maison := Layout.building(Layout.PLAYER_HOME)
+	_goto(Layout.standing_spot(maison, 0))
+	await _wait(0.4)
+	_check("a l'interieur, la piece resonne", sons._piece)
+	var dehors: Vector3 = (maison["c"] as Vector3) + Vector3(0, 0, -40)
+	_check("un bruit dehors est etouffe par le mur", sons._derriere_un_mur(dehors))
+	_check("un bruit a cote de soi ne l'est pas", not sons._derriere_un_mur(me.global_position + Vector3(0.4, 0.5, 0)))
+	_goto(Vector3(0, 0.2, 0))
+	await _wait(0.4)
+	_check("dehors, elle ne resonne plus", not sons._piece)
+	_check("dans la rue, rien n'etouffe", not sons._derriere_un_mur(me.global_position + Vector3(6, 0.5, 0)))

@@ -3,6 +3,7 @@ extends CharacterBody3D
 ## les autres sont des "marionnettes" déplacées d'après le réseau.
 
 const Items := preload("res://scripts/items.gd")
+const Reglages := preload("res://scripts/reglages.gd")
 const Chute := preload("res://scripts/chute.gd")
 const Traits := preload("res://scripts/traits.gd")
 const Layout := preload("res://scripts/layout.gd")
@@ -72,7 +73,10 @@ const ACCELERATION := 26.0     # m/s² au sol : on atteint la marche en un huiti
 const FREINAGE := 30.0
 const EN_L_AIR := 5.0          # en l'air, on infléchit à peine sa course
 var _vue: Node3D               # porte les mains : balance avec le pas et traîne derrière le regard
-var _fov := 75.0
+var _oeil := EYE_HEIGHT        # hauteur des yeux
+var _place_avant := Vector3.ZERO    # où était le corps au pas de calcul précédent
+var _vue_effets: Dictionary = {}    # ce dont la vue a besoin, noté à chaque pas de calcul
+var _vue_allure := 0.0
 var _souris := Vector2.ZERO    # déplacement de la souris depuis la dernière image
 var _traine := Vector2.ZERO    # vitesse de la souris, lissée : les mains suivent le regard avec retard
 var _pas_n := 0                # nombre de pas faits : la vue penche d'un côté puis de l'autre
@@ -107,7 +111,7 @@ func _ready() -> void:
 		_camera.far = 1200.0
 		_head.add_child(_camera)
 		_camera.make_current()
-		_fov = _camera.fov
+		_camera.fov = float(Reglages.lire("champ"))
 		# Les mains et ce qu'elles tiennent pendent à un même nœud : c'est lui qui balance.
 		_vue = Node3D.new()
 		_camera.add_child(_vue)
@@ -317,6 +321,9 @@ func _process(delta: float) -> void:
 		_fists -= delta
 		if _fists <= 0.0:
 			_raise_fists(false)
+	if _climb <= 0.0:
+		_view(delta, _vue_effets, _vue_allure)
+	_lisser()
 	_balancer_mains(delta)
 	_pose_arms()
 
@@ -352,6 +359,25 @@ func coup_porte(ou: Vector3, fatal := false) -> void:
 				geste.play())
 	if hud != null and hud.has_method("coup_porte"):
 		hud.coup_porte()
+
+
+## Un mort vient de le toucher, depuis "de" : la vue est jetée de l'autre côté et le bord de
+## l'écran rougit par là. Chez les autres, on le voit encaisser.
+func blesse(de: Vector3) -> void:
+	if _dead:
+		return
+	if Net.world != null:
+		Net.world.sound("coup", null if is_local else global_position + Vector3(0, 1.2, 0), -4.0)
+	if not is_local:
+		_model.direction_coup = global_position - de
+		_model.jouer("encaisse")
+		return
+	var vers := global_transform.basis.inverse() * (de - global_position)
+	var angle := atan2(vers.x, -vers.z)    # 0 : devant, positif : à droite
+	_recul += Vector3(0.05 * cos(angle), 0.07 * sin(angle), 0.0)
+	_shake = maxf(_shake, 0.4)
+	if hud != null and hud.has_method("blesse"):
+		hud.blesse(angle)
 
 
 ## Pose chaque main là où elle tient (un manche, le volant) et tire l'avant-bras vers le coude.
@@ -539,6 +565,14 @@ func set_dead(dead: bool) -> void:
 		_label.visible = not dead
 
 
+## Un geste vu de l'extérieur : ramasser, boire, ouvrir, lancer, tirer, recharger.
+func play_geste(nom: String) -> void:
+	if not is_local and not _dead:
+		if nom in ["lance", "tire"] and not _model.clips_actifs():
+			nom = "frappe"    # sans les clips, seul ce geste-là est dessiné
+		_model.jouer(nom)
+
+
 ## Geste d'attaque (coup de batte ou coup de poing).
 func play_attack() -> void:
 	if not is_local:
@@ -645,11 +679,11 @@ func _unhandled_input(event: InputEvent) -> void:
 	var captured := Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
 	if event is InputEventMouseMotion:
 		if captured and not _dead and not _asleep():
-			rotate_y(-event.relative.x * MOUSE_SENSITIVITY)
+			var vif := MOUSE_SENSITIVITY * float(Reglages.lire("souris"))
+			var sens := -1.0 if Reglages.lire("souris_inversee") else 1.0
+			rotate_y(-event.relative.x * vif)
 			_souris += event.relative
-			_head.rotation.x = clampf(_head.rotation.x - event.relative.y * MOUSE_SENSITIVITY, -1.5, 1.5)
-	elif event.is_action_pressed("ui_cancel"):
-		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+			_head.rotation.x = clampf(_head.rotation.x - event.relative.y * vif * sens, -1.5, 1.5)
 	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		if captured:
 			_try_attack()
@@ -713,6 +747,7 @@ func _try_attack() -> void:
 
 
 func _physics_process(delta: float) -> void:
+	_place_avant = global_position
 	if _climb > 0.0:
 		_climbing(delta)
 		return
@@ -722,7 +757,7 @@ func _physics_process(delta: float) -> void:
 		return
 	_seat_key = -1
 	var effets: Dictionary = Net.status.get("effets", {})
-	var tape: bool = hud != null and hud.console_open()    # on écrit dans la console du mode test
+	var tape: bool = Reglages.menu_ouvert or (hud != null and hud.console_open())    # le menu, ou la console du mode test
 	var libre: bool = not _dead and not _asleep() and not tape
 	var vol := not _dead and not _asleep() and _cheat("vol")
 	if vol != _vol:
@@ -782,7 +817,8 @@ func _physics_process(delta: float) -> void:
 
 	var flat_speed := Vector2(velocity.x, velocity.z).length()
 	Net.send_state(global_position, rotation.y, _head.rotation.x, flat_speed, _crouch)
-	_view(delta, effets, 0.0 if vol else flat_speed)
+	_vue_effets = effets
+	_vue_allure = 0.0 if vol else flat_speed
 
 	var target := {}
 	if libre and not _ui_open():
@@ -878,6 +914,20 @@ func _myopia(on: bool) -> void:
 	_camera.attributes = attr
 
 
+## Le corps avance soixante fois par seconde, l'écran peut aller plus vite : entre deux pas de
+## calcul, la tête est placée là où le corps passe. Sans cela, la vue saccade au-delà de 60 Hz.
+func _lisser() -> void:
+	var ecart := _place_avant - global_position
+	if _dead or ecart.length_squared() > 1.0:
+		ecart = Vector3.ZERO    # mort, ou déplacé d'un coup
+	ecart *= 1.0 - clampf(Engine.get_physics_interpolation_fraction(), 0.0, 1.0)
+	var ici := global_transform.basis.inverse() * ecart
+	_head.position.x = ici.x
+	_head.position.z = ici.z
+	if not _dead:
+		_head.position.y = _oeil + ici.y
+
+
 ## Hauteur des yeux, tremblements, secousses, bruits de pas.
 func _view(delta: float, effets: Dictionary, flat_speed: float) -> void:
 	if _dead:
@@ -885,7 +935,8 @@ func _view(delta: float, effets: Dictionary, flat_speed: float) -> void:
 	var hauteur := CROUCH_EYE if _crouch else EYE_HEIGHT
 	if _asleep():
 		hauteur = 0.6
-	_head.position.y = lerpf(_head.position.y, hauteur, minf(1.0, 10.0 * delta))
+	_oeil = lerpf(_oeil, hauteur, minf(1.0, 10.0 * delta))
+	_head.position.y = _oeil
 	var tremble := float(effets.get("tremble", 0.0)) * 0.006 + _shake * 0.05
 	_light()
 	_myopia(effets.get("myope", false))
@@ -896,13 +947,14 @@ func _view(delta: float, effets: Dictionary, flat_speed: float) -> void:
 	_pas_long = 2.2 if flat_speed > 4.5 else 1.5
 	_balance = lerpf(_balance, clampf(flat_speed / WALK_SPEED, 0.0, 1.7) if is_on_floor() else 0.0, minf(1.0, 8.0 * delta))
 	var phase := (float(_pas_n) + clampf(_stride / _pas_long, 0.0, 1.0)) * PI
-	_camera.v_offset += (0.5 - absf(cos(phase))) * 0.026 * _balance
-	_camera.h_offset += sin(phase) * 0.011 * _balance
+	if Reglages.lire("balancement"):
+		_camera.v_offset += (0.5 - absf(cos(phase))) * 0.026 * _balance
+		_camera.h_offset += sin(phase) * 0.011 * _balance
 	# Retomber enfonce la vue, qui remonte aussitôt.
 	_atterri = lerpf(_atterri, 0.0, minf(1.0, 7.0 * delta))
 	_camera.v_offset -= _atterri * 0.4
 	# Courir élargit un peu le champ.
-	_camera.fov = lerpf(_camera.fov, _fov + (5.0 if _sprint and flat_speed > 4.5 else 0.0), minf(1.0, 6.0 * delta))
+	_camera.fov = lerpf(_camera.fov, float(Reglages.lire("champ")) + (5.0 if _sprint and flat_speed > 4.5 else 0.0), minf(1.0, 6.0 * delta))
 	# L'à-coup d'un coup donné ou reçu.
 	_recul = _recul.lerp(Vector3.ZERO, minf(1.0, 9.0 * delta))
 	_camera.rotation.x = _recul.x
@@ -925,7 +977,7 @@ func _view(delta: float, effets: Dictionary, flat_speed: float) -> void:
 
 
 func _ui_open() -> bool:
-	return hud != null and hud.inventory.visible
+	return Reglages.menu_ouvert or (hud != null and hud.inventory.visible)
 
 
 func _on_respawned(pos: Vector3) -> void:
@@ -934,6 +986,7 @@ func _on_respawned(pos: Vector3) -> void:
 	rotation.y = PI / 2.0 if pos.x > 0.0 else -PI / 2.0
 	_head.rotation.x = 0.0
 	stamina = 100.0
+	_oeil = EYE_HEIGHT
 
 
 ## L'hôte nous fait enjamber une fenêtre : on passe lentement, sans pouvoir rien faire d'autre.
@@ -956,7 +1009,8 @@ func _climbing(delta: float) -> void:
 	var p := _climb_from.lerp(_climb_to, smoothstep(0.0, 1.0, k))
 	p.y = _climb_from.y + sin(k * PI) * 0.55
 	global_position = p
-	_head.position.y = lerpf(_head.position.y, CROUCH_EYE, minf(1.0, 8.0 * delta))   # on passe courbé
+	_oeil = lerpf(_oeil, CROUCH_EYE, minf(1.0, 8.0 * delta))
+	_head.position.y = _oeil   # on passe courbé
 	Net.send_state(global_position, rotation.y, _head.rotation.x, 0.6, true)
 	if hud != null:
 		hud.show_target({}, false)
@@ -1069,7 +1123,10 @@ func _seated(delta: float, siege: Dictionary) -> void:
 	if stamina > 30.0:
 		_winded = false
 	Net.send_state(global_position, rotation.y, _head.rotation.x, 0.0, true)
-	_view(delta, Net.status.get("effets", {}), 0.0)
+	_vue_effets = Net.status.get("effets", {})
+	_vue_allure = 0.0
+	_sprint = false
+	_place_avant = global_position    # la voiture n'est pas lissée : la tête doit bouger avec elle
 	var libre := not _asleep() and not _ui_open()
 	if hud != null:
 		hud.show_target({"kind": "siege", "key": key, "siege": int(siege["siege"])} if libre else {}, _asleep())

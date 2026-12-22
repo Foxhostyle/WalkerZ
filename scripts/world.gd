@@ -299,8 +299,12 @@ func _on_player_event(peer: int, what: String) -> void:
 				sound("frappe_air", p.global_position + Vector3(0, 1.3, 0))
 		"lance":
 			if peer != Net.my_id():
-				p.play_attack()
+				p.play_geste("lance")
 			sound("frappe_air", p.global_position)
+		"ramasse", "boit", "mange", "recharge", "agit", "tire":
+			# Le joueur local fait déjà ces gestes avec ses propres mains.
+			if peer != Net.my_id():
+				p.play_geste("boit" if what == "mange" else what)
 		"toux":
 			sound("toux", p.global_position)
 		"vomit":
@@ -472,6 +476,11 @@ func _on_world_event(what: String, pos: Vector3, _data: Dictionary) -> void:
 			# Le coup qui abat : le corps tombera dans ce sens (scripts/chute.gd).
 			if _actors.has(int(_data["a"])):
 				_actors[int(_data["a"])].coup = {"de": _data["de"], "f": float(_data["f"]), "z": str(_data["z"]), "t": Time.get_ticks_msec()}
+		"blesse":
+			# Un mort vient de toucher un joueur : lui sent d'où ça vient, les autres le voient encaisser.
+			var qui: Node3D = _players.get(int(_data["peer"]))
+			if qui != null:
+				qui.blesse(pos)
 		"force":
 			sound("porte_casse" if _data.get("cede", false) else "craft_taille", pos + Vector3(0, 0.9, 0), 4.0)    # la tôle qui grince, puis la serrure
 		"alarme":

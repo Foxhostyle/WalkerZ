@@ -3,6 +3,7 @@ extends CanvasLayer
 ## et quelques mots sur son état quand quelque chose ne va pas. Pas de jauges.
 ## S'y ajoutent les messages, la radio, l'écran de mort, le sommeil et l'inventaire.
 
+const Reglages := preload("res://scripts/reglages.gd")
 const Clock := preload("res://scripts/sim/clock.gd")
 const Items := preload("res://scripts/items.gd")
 const Layout := preload("res://scripts/layout.gd")
@@ -84,8 +85,9 @@ func _ready() -> void:
 	_players.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	_players.position += Vector2(-16, 12)
 
-	# Le rappel des touches : là au début, puis il s'efface (Tab le rappelle, voir l'inventaire).
-	var hint := _label("Tab  sac et établi      E / F  agir      Clic  frapper      Maj  courir      Ctrl  s'accroupir      F4  lampe", Control.PRESET_BOTTOM_RIGHT)
+	# Le rappel des touches : là au début, puis il s'efface (les touches sont dans les réglages, Échap).
+	var hint := _label("%s  sac et établi      %s / %s  agir      Clic  frapper      %s  courir      %s  s'accroupir      F4  lampe      Échap  réglages" % [
+		Reglages.nom_touche("inventaire"), Reglages.nom_touche("interagir"), Reglages.nom_touche("interagir2"), Reglages.nom_touche("courir"), Reglages.nom_touche("accroupi")], Control.PRESET_BOTTOM_RIGHT)
 	hint.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	hint.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	hint.position += Vector2(-18, -14)
@@ -264,6 +266,11 @@ func show_target(target: Dictionary, asleep: bool) -> void:
 					text = "[E] Caresser, nourrir    [F] Reste / viens"
 	_prompt.text = text
 	_viseur.montrer(text)
+
+
+## On vient d'être touché depuis cette direction (0 : devant, positif : à droite).
+func blesse(angle: float) -> void:
+	_viseur.blesse(angle)
 
 
 ## Un coup du joueur vient de porter : le point de visée le marque.
