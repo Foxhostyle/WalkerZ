@@ -264,6 +264,10 @@ cesse ceux qui s'étaient calmés. Désormais, toucher un mort arrivé sur un br
 un mort qui a déjà fouillé un endroit n'y est rappelé que si le voisin voit quelqu'un
 (`Horde.already_there`). Vérifié dans 24 mondes : plus aucun des soixante-dix ne marche au bout de dix secondes.
 
+La série complète rejouée ensuite passe, sauf « faune », qui échouait déjà à l'identique avant l'audit
+(6 mondes sur 9) : le test comptait sur un tir chanceux, attendait 40 secondes une bête qui en met 41 à
+tomber, et tuait le rat au fusil en croyant tenir le couteau. Test corrigé, 18 mondes sur 18.
+
 ## Défauts connus
 
 - Les sauvegardes d'avant le 14 décembre 2026 ne sont plus compatibles (les bâtiments des villes ont changé de numéro).

@@ -6366,16 +6366,26 @@ func _faune() -> void:
 	await _wait(0.3)
 	await _prendre_en_main("fusil")
 	await _wait(0.8)
+	# La gerbe tremble avec la main : il arrive que tout passe à côté, et la bête détale sans
+	# une égratignure. On en reprend alors une autre : c'est ce qui suit une touche qu'on vérifie.
 	var pc: Vector3 = cible["pos"]
-	await _aim(Vector3(pc.x, Forest.ground_y(pc.x, pc.z) + 0.75, pc.z))
 	var cid := int(cible["id"])
-	for coup in 2:
-		if pop.actors.has(cid) and cible["mode"] != "flee":
-			await _tirer_net(1.2)
-	# Touché sans être tué, il détale et saigne : il tombe plus loin, on suit sa trace.
+	for essai in 6:
+		await _aim(Vector3(pc.x, Forest.ground_y(pc.x, pc.z) + 0.75, pc.z))
+		await _tirer_net(1.2)
+		if not pop.actors.has(cid) or float(cible["hp"]) < 45.0:
+			break
+		print("TEST (le coup est passe a cote : on recommence avec une autre bete)")
+		pop.remove(cid)
+		_arme_tenue()["etat"]["charge"] = 2
+		cible = _bete_proche(true, "chevreuil", pc)
+		cid = int(cible["id"])
+		await _wait(0.3)
+	# Touché sans être tué, il détale et saigne : il tombe plus loin, on suit sa trace. À peine
+	# touché (un tiers de sa vie), il tient une quarantaine de secondes.
 	var blesse: bool = pop.actors.has(cid)
 	var t_tombe := 0.0
-	while pop.actors.has(cid) and t_tombe < 40.0:
+	while pop.actors.has(cid) and t_tombe < 60.0:
 		await _wait(0.5)
 		t_tombe += 0.5
 	print("TEST (chevreuil %s, tombe en %.1f s)" % ["blesse puis tombe plus loin" if blesse else "abattu sur place", t_tombe])
@@ -6390,7 +6400,8 @@ func _faune() -> void:
 		var cp: Vector3 = Net.world_items[carcasse]["pos"]
 		_goto(cp + Vector3(0.0, 0.2, 1.0))
 		await _wait(0.5)
-		await _ranger("fusil")
+		Net.request_drop(int(_item("fusil")["uid"]))    # trop long pour une poche
+		await _wait(0.3)
 		_notices.clear()
 		Net.request("use_placed", [carcasse])
 		await _wait(0.5)
@@ -6419,7 +6430,7 @@ func _faune() -> void:
 	_check("on le voit en l'air", nc != null and float(nc._alt) > 0.5)
 	pop.remove(int(corbeau["id"]))
 
-	await _prendre_en_main("couteau")
+	_check("le couteau en main", await _prendre_en_main("couteau"))
 	var avant_rat := _find("rat")
 	var rat := _bete_proche(true, "rat", ici + Vector3(0.0, 0.0, -1.0))
 	var rid := int(rat["id"])
