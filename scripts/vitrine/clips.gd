@@ -120,6 +120,19 @@ static func meler(pose: Pose, autre: Pose, w: float, os: Array = []) -> void:
 			pose.q[j] = pose.q[j].slerp(autre.q[j], w)
 
 
+## La pose dans laquelle est un corps, retrouvée d'après ses os dans le monde (l'inverse de
+## poser) : sert à fondre d'une chute ou d'un geste coupé vers la suite.
+static func relever_pose(os: Array[Transform3D], ici: Transform3D, m: Dictionary, repos: Array[Transform3D], vers: Pose) -> void:
+	var hh: float = float(m["bassin_y"]) - float(m["hanche_bas"])
+	var inv := ici.affine_inverse()
+	for j in NB_OS:
+		vers.q[j] = (inv.basis * os[j].basis).orthonormalized().get_rotation_quaternion()
+	vers.b = (inv * os[M.BASSIN].origin - repos[M.BASSIN].origin) / hh
+	for k in 2:
+		var c := inv * os[M.PIED_G + k].origin
+		vers.c[k] = Vector3(c.x, c.y - float(m["cheville"]), c.z) / hh
+
+
 static func _arc(de: Vector3, vers: Vector3) -> Basis:
 	var axe := de.cross(vers)
 	if axe.length() < 0.00001:

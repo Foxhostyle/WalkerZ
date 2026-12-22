@@ -189,6 +189,26 @@ func sound(sound_name: String, pos: Variant = null, volume_db := 0.0) -> void:
 		_sounds.play(sound_name, pos, volume_db)
 
 
+## Un pas de quelqu'un d'autre, d'après le sol qu'il foule. Trop loin, il ne s'entend pas.
+func footstep(pos: Vector3, volume_db: float) -> void:
+	var cam := get_viewport().get_camera_3d()
+	if _sounds == null or cam == null or cam.global_position.distance_squared_to(pos) > 22.0 * 22.0:
+		return
+	_sounds.play_step(step_sound(pos), pos + Vector3(0, 0.1, 0), volume_db)
+
+
+## Le bruit d'un pas à cet endroit : plancher, route, herbe, feuilles, eau.
+static func step_sound(pos: Vector3) -> String:
+	var sol: String = Forest.ground(pos)
+	if sol == "eau":
+		return "pas_eau"
+	if sol == "feuilles":
+		return "pas_feuilles"
+	if not Layout.building_at(pos).is_empty():
+		return "pas"
+	return "pas_herbe" if absf(pos.z) > 3.2 else "pas_route"
+
+
 func sound_loop(sound_name: String, on: bool, volume_db := 0.0) -> void:
 	if _sounds != null:
 		_sounds.loop(sound_name, on, volume_db)
@@ -273,10 +293,10 @@ func _on_player_event(peer: int, what: String) -> void:
 	var p: Node3D = _players[peer]
 	match what:
 		"attaque":
-			# Le joueur local a déjà joué son geste au moment du clic.
+			# Le joueur local a déjà joué son geste, et entendu son arme, au moment du clic.
 			if peer != Net.my_id():
 				p.play_attack()
-			sound("frappe_air", p.global_position)
+				sound("frappe_air", p.global_position + Vector3(0, 1.3, 0))
 		"lance":
 			if peer != Net.my_id():
 				p.play_attack()

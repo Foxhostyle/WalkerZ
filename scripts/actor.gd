@@ -173,6 +173,9 @@ func _zombie(delta: float) -> Vector3:
 	if _groan <= 0.0:
 		_groan = randf_range(8.0, 30.0)
 		Net.broadcast_actor_event(actor_id, "rale")
+	if _leve > 0.0:
+		_leve -= delta    # il se relève : ni pas ni coup avant d'être debout
+		return Vector3.ZERO
 	if _stagger > 0.0:
 		# Sonné par un coup : il recule et ne fait rien d'autre.
 		_stagger -= delta
@@ -693,6 +696,7 @@ func _process(delta: float) -> void:
 		_posture()
 	if _perso != null:
 		_perso.suivre(global_position, rotation.y)
+		_bruit_de_pas()
 	elif _animal != null:
 		_animate_pet(delta)
 
@@ -709,11 +713,10 @@ func play_event(what: String) -> void:
 			if _perso != null:
 				_perso.direction_coup = Vector3.ZERO
 				_perso.jouer("encaisse")
-			Net.world.sound("coup", global_position)
-			var moi := get_tree().get_first_node_in_group("local_player")
-			if moi != null and moi.has_method("coup_porte"):
-				moi.coup_porte(global_position)
+			_impact(false)
 		"meurt":
+			if mode != "dead" or not coup.is_empty():
+				_impact(true)
 			mode = "dead"
 			_corpse()
 			if _perso != null and not _lying:
@@ -734,6 +737,28 @@ func play_event(what: String) -> void:
 			Net.world.sound("miaule" if kind == "chat" else "couine", global_position)
 
 
+## Le coup s'entend, et celui qui l'a donné le sent (scripts/player.gd). "fatal" : il l'a abattu.
+func _impact(fatal: bool) -> void:
+	if fatal and (coup.is_empty() or Time.get_ticks_msec() - int(coup["t"]) > 1500):
+		return    # mort d'autre chose que d'un coup
+	Net.world.sound("coup", global_position + Vector3(0, 1.2, 0), 3.0 if fatal else 0.0)
+	var moi := get_tree().get_first_node_in_group("local_player")
+	if moi != null and moi.has_method("coup_porte"):
+		moi.coup_porte(global_position, fatal)
+
+
+var _pas_entendus := 0
+var _leve := 0.0      # temps qu'il lui faut encore pour se remettre debout
+
+## Ses pas, quand il est assez près pour qu'on les entende.
+func _bruit_de_pas() -> void:
+	if _perso.pas_faits == _pas_entendus:
+		return
+	_pas_entendus = _perso.pas_faits
+	if not _lying:
+		Net.world.footstep(global_position, -9.0 if kind == "zombie" else -12.0)
+
+
 ## Un mort à terre se voit : sonné, il gît ; rampant, il se traîne à plat ventre, la tête en avant.
 func _posture() -> void:
 	var rampe: bool = Horde.crawls(_data) if _host else bool(_data.get("rampe", false))
@@ -745,15 +770,25 @@ func _posture() -> void:
 			if a_terre:
 				_lie_pos = global_position
 				_lie_yaw = rotation.y
-				if rampe and mode != "down":
+				if rampe and mode != "down" and _perso.clips_actifs():
+					pass    # il se met à ramper là où il est (plus bas)
+				elif rampe and mode != "down":
 					_perso.direction_coup = Vector3.ZERO
 					_perso.jouer("chute")    # un rampant se couche d'un bloc : on le traîne dans cette pose
 				else:
 					_tomber()
 			else:
 				_debout()
+				_perso.rampe = 0.0
 				_perso.relever(global_position, rotation.y)
-	if _lying and rampe and mode != "dead" and mode != "down":
+				_perso.jouer("leve")
+				_leve = 0.9
+	if _lying and rampe and mode != "dead" and mode != "down" and _perso.clips_actifs():
+		if _perso.rampe <= 0.0:
+			_debout()
+			_perso.relever(global_position, rotation.y)
+			_perso.rampe = 1.0
+	elif _lying and rampe and mode != "dead" and mode != "down":
 		if _chute != null:
 			# Tombé pour de bon, il se met à ramper : on reprend la pose couchée qu'on sait traîner.
 			_debout()

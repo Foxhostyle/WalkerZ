@@ -16,6 +16,7 @@ extends Node
 const RATE := 22050
 const POOL_3D := 16
 const POOL_FLAT := 8
+const POOL_PAS := 8          # les pas des autres ont leurs lecteurs : une foule ne coupe pas les autres sons
 const PEAK := 0.8
 
 ## Sons en boucle : durée exacte et fondu enchaîné entre la fin et le début.
@@ -46,6 +47,7 @@ const QUIET := {
 
 var _cache := {}
 var _pool_3d: Array[AudioStreamPlayer3D] = []
+var _pool_pas: Array[AudioStreamPlayer3D] = []
 var _pool_flat: Array[AudioStreamPlayer] = []
 var _next_3d := 0
 var _next_flat := 0
@@ -62,6 +64,14 @@ func _ready() -> void:
 		p.attenuation_model = AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE
 		add_child(p)
 		_pool_3d.append(p)
+	for i in POOL_PAS:
+		var p := AudioStreamPlayer3D.new()
+		p.bus = &"Master"
+		p.unit_size = 4.0
+		p.max_distance = 25.0
+		p.attenuation_model = AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE
+		add_child(p)
+		_pool_pas.append(p)
 	for i in POOL_FLAT:
 		var p := AudioStreamPlayer.new()
 		p.bus = &"Master"
@@ -96,6 +106,24 @@ func play(sound: String, pos: Variant = null, volume_db := 0.0) -> void:
 		p.volume_db = volume_db
 		p.pitch_scale = pitch
 		p.play()
+
+
+## Un pas de quelqu'un d'autre. Quand tous les lecteurs de pas sont pris, il ne s'entend pas.
+func play_step(sound: String, pos: Vector3, volume_db: float) -> void:
+	for p in _pool_pas:
+		if p.playing:
+			continue
+		var stream: AudioStream = _enregistre(sound)
+		if stream != null:
+			volume_db += linear_to_db(float(QUIET.get(sound, PEAK)) / PEAK)
+		else:
+			stream = _get_stream(sound)
+		p.stream = stream
+		p.volume_db = volume_db
+		p.pitch_scale = randf_range(0.88, 1.05)
+		p.position = pos
+		p.play()
+		return
 
 
 ## Démarre ou arrête un son en boucle, non spatialisé. Le rappeler alors qu'il

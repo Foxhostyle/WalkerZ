@@ -51,7 +51,6 @@ var _triche_box: CheckBox
 
 
 func _ready() -> void:
-	get_tree().root.theme = preload("res://scripts/interface.gd").theme()
 	_setup_inputs()
 	_build_menu()
 	_load_settings()
@@ -81,6 +80,7 @@ func _setup_inputs() -> void:
 
 func _build_menu() -> void:
 	_menu = ColorRect.new()
+	_menu.theme = preload("res://scripts/interface.gd").theme()    # posé ici : un nœud ordinaire n'en transmet pas
 	_menu.color = Color(0.07, 0.08, 0.08)
 	add_child(_menu)
 	_menu.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -153,6 +153,7 @@ func _build_menu() -> void:
 ## La fiche ne sert qu'à la création du personnage dans un monde ; ensuite, il reste ce qu'il est.
 func _build_sheet() -> void:
 	_sheet = ColorRect.new()
+	_sheet.theme = preload("res://scripts/interface.gd").theme()
 	(_sheet as ColorRect).color = Color(0.07, 0.08, 0.08)
 	_menu.add_child(_sheet)
 	_sheet.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)

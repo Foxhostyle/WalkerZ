@@ -335,19 +335,19 @@ func _balancer_mains(delta: float) -> void:
 
 
 ## L'hôte vient de dire qu'un coup a porté, là : si c'est le mien, la vue et le geste le marquent.
-func coup_porte(ou: Vector3) -> void:
+func coup_porte(ou: Vector3, fatal := false) -> void:
 	if not is_local or _dead:
 		return
 	var depuis := Time.get_ticks_msec() / 1000.0 - _coup_a
 	if depuis > 0.7 or ou.distance_to(global_position) > 4.0:
 		return
-	_recul += Vector3(0.035, randf_range(-0.02, 0.02), 0.0)
-	_shake = maxf(_shake, 0.22)
+	_recul += Vector3(0.035, randf_range(-0.02, 0.02), 0.0) * (1.6 if fatal else 1.0)
+	_shake = maxf(_shake, 0.35 if fatal else 0.22)
 	if _swing != null and _swing.is_valid() and _swing.is_running():
 		# Le geste bute un instant sur ce qu'il touche.
 		_swing.pause()
 		var geste := _swing
-		get_tree().create_timer(0.07).timeout.connect(func() -> void:
+		get_tree().create_timer(0.11 if fatal else 0.07).timeout.connect(func() -> void:
 			if geste == _swing and geste.is_valid():
 				geste.play())
 	if hud != null and hud.has_method("coup_porte"):
@@ -625,6 +625,10 @@ func apply_state(state: Dictionary, delta: float) -> void:
 		_model.suivre(global_position - auto.global_transform.basis.z * 0.5, auto.rotation.y)
 	else:
 		_model.suivre(global_position, rotation.y)
+	if _model.pas_faits != _pas_entendus:
+		_pas_entendus = _model.pas_faits
+		if not _dead and auto == null:
+			Net.world.footstep(global_position, -20.0 if bool(state.get("crouch", false)) else (-5.0 if float(state.get("speed", 0.0)) > 4.5 else -10.0))
 	var pitch: float = state["pitch"]
 	var devant := -global_transform.basis.z
 	_model.regarder(global_position + Vector3(0, EYE_HEIGHT, 0) + (devant * cos(pitch) + Vector3.UP * sin(pitch)) * 6.0)
@@ -658,6 +662,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		Net.request_respawn()
 
 
+var _pas_entendus := 0
 var _push := 0.0
 var _sprint := false
 var _ouvrage := 0.0            # délai avant de redemander un coup de marteau, touche tenue
@@ -701,6 +706,8 @@ func _try_attack() -> void:
 	if stamina <= 0.0:
 		_winded = true
 	play_attack()
+	if Net.world != null:
+		Net.world.sound("frappe_air", null, -7.0)    # pendant l'élan, pas à l'impact
 	await get_tree().create_timer(HIT_DELAY).timeout
 	Net.request_attack()
 
@@ -770,7 +777,7 @@ func _physics_process(delta: float) -> void:
 		if en_l_air and is_on_floor() and tombe > 2.0:
 			_atterri = clampf(tombe * 0.07, 0.0, 0.6)
 			if Net.world != null:
-				Net.world.sound("pas", null, clampf(-12.0 + tombe * 1.5, -12.0, 0.0))
+				Net.world.sound(Net.world.step_sound(global_position), null, clampf(-12.0 + tombe * 1.5, -12.0, 0.0))
 		_sprint = sprinting
 
 	var flat_speed := Vector2(velocity.x, velocity.z).length()
@@ -914,10 +921,7 @@ func _view(delta: float, effets: Dictionary, flat_speed: float) -> void:
 			_stride = 0.0
 			_pas_n += 1
 			if Net.world != null:
-				var dehors := Layout.building_at(global_position).is_empty() and absf(global_position.z) > 3.2
-				var dedans := not Layout.building_at(global_position).is_empty()
-				var pas: String = {"eau": "pas_eau", "feuilles": "pas_feuilles"}.get(Forest.ground(global_position), "pas_herbe" if dehors else ("pas" if dedans else "pas_route"))
-				Net.world.sound(pas, null, -18.0 if _crouch else (-6.0 if flat_speed > 4.5 else -11.0))
+				Net.world.sound(Net.world.step_sound(global_position), null, -18.0 if _crouch else (-6.0 if flat_speed > 4.5 else -11.0))
 
 
 func _ui_open() -> bool:

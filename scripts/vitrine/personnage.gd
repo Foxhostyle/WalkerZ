@@ -41,6 +41,8 @@ var boiterie := 0.0       # de 0 à 1 : il boite, le corps plonge à chaque appu
 var penche := 0.0         # de 0 à 1 : penché en avant, les genoux fléchis (il fouille)
 var assis := 0.0          # de 0 à 1 : assis (dans une voiture) : le bassin bas, un demi-mètre en arrière des pieds, sans faire de pas
 var accroupi := 0.0       # de 0 à 1 : accroupi (clips seulement)
+var rampe := 0.0          # à 1 : il rampe à plat ventre, tiré par les bras (clips seulement)
+var pas_faits := 0        # combien de fois un pied s'est posé (clips seulement) : le jeu en tire le bruit des pas
 var arme := ""            # ce qu'il tient en main droite : "" (rien, ou la batte sculptée), "objet", "feu" (clips seulement)
 var mains := ""           # assis : "cuisses" (les mains posées sur les cuisses) ou "volant" (elles le tiennent) ; "" : sur la batte
 var volant := Transform3D.IDENTITY    # … le repère du volant dans le monde (x à droite, y vers le haut du cercle)
@@ -187,6 +189,7 @@ func _ready() -> void:
 		_cl_pose = Clips.Pose.new()
 		_cl_autre = Clips.Pose.new()
 		_cl_trois = Clips.Pose.new()
+		_cl_avant = Clips.Pose.new()
 		_cl_phase = fposmod(float(graine) * 0.37, 1.0)
 	_pieds[0].cote = -1.0
 	_pieds[1].cote = 1.0
@@ -277,6 +280,8 @@ func jouer(action: String, depart := 0.0) -> void:
 		# "depart" est compté sur l'ancien geste : on garde le même délai avant l'impact.
 		_ta = maxf(0.0, float(a.get("impact", 0.0)) - maxf(0.0, float(a.get("ancien", 0.0)) - depart))
 	_cl_act = 0.0
+	if _clips:
+		_fondre({"frappe": 0.08, "leve": 0.35, "chute": 0.2}.get(action, 0.12))
 	_evt = 0
 	_pousse_av = 0.0
 	_fini_emis = false
@@ -325,6 +330,7 @@ func coucher() -> void:
 		return
 	direction_coup = Vector3.ZERO
 	jouer("chute")
+	_cl_fondu = 0.0
 	_ta = float(_act["duree"])
 	for i in 50:
 		_calculer(0.04)
@@ -332,6 +338,11 @@ func coucher() -> void:
 
 ## Remet debout un personnage tombé (réapparition).
 func relever(ou: Vector3, cap_impose: float) -> void:
+	if _clips and (_chute or desarticule):
+		# Il part de la pose où il gît, vue depuis sa nouvelle place.
+		_pos = ou
+		_cap = cap_impose
+		_fondre(0.45)
 	desarticule = false
 	mort = false
 	_chute = false
@@ -1406,6 +1417,22 @@ var _cl_bas := 0.0         # de 0 (debout) à 1 (accroupi)
 var _cl_act := 0.0         # poids du geste en cours
 var _cl_regard := Vector2.ZERO
 var _cl_coups := 0
+var _cl_avant: Clips.Pose     # la pose d'où l'on vient, quand un geste en coupe un autre
+var _cl_fondu := 0.0          # temps qui reste pour la quitter
+var _cl_fondu_total := 0.1
+
+
+func clips_actifs() -> bool:
+	return _clips
+
+
+## Garde la pose affichée : la suite s'y fondra pendant "duree" secondes.
+func _fondre(duree: float) -> void:
+	if _os[M.BASSIN].basis.determinant() < 0.5 or _os[M.BASSIN].origin.distance_to(_pos) > 3.0:
+		return    # pas encore posé, ou tombé trop loin
+	Clips.relever_pose(_os, Transform3D(Basis(Vector3.UP, _cap), _pos), _m, _fab.repos, _cl_avant)
+	_cl_fondu = duree
+	_cl_fondu_total = duree
 
 ## Prise de la main droite : l'objet tenu, dans le repère de l'os de la main (y le long des doigts).
 const PRISE := Transform3D(Basis(Vector3(1, 0, 0), Vector3(0, 0, -1), Vector3(0, 1, 0)), Vector3(0.0, 0.08, 0.1))
@@ -1425,19 +1452,27 @@ func _action_clip(nom: String) -> Dictionary:
 				impact_t = 0.44
 				ancien = 0.52
 			elif batte_visible or arme == "objet":
+				# Sur place : les clips "Sword_Regular" avancent d'un mètre, ils ne conviennent pas.
 				_cl_coups += 1
-				var lettre := "A" if _cl_coups % 2 == 1 else "B"
-				suite = [["Sword_Regular_" + lettre, 1.0], ["Sword_Regular_" + lettre + "_Rec", 1.2]]
-				impact_t = 0.27
+				if _cl_coups % 3 == 0:
+					suite = [["Sword_Attack", 1.25, 0.1]]
+					impact_t = 0.27
+				else:
+					suite = [["TreeChopping_Loop", 1.0, 0.82]]    # armé d'abord, puis le coup
+					impact_t = 0.3
 			else:
 				_cl_coups += 1
 				suite = [["Punch_Cross", 1.1]] if _cl_coups % 2 == 1 else [["Punch_Jab", 1.1]]
 				impact_t = 0.23 if _cl_coups % 2 == 1 else 0.15
 		"encaisse":
-			suite = [["Hit_Knockback", 1.0]] if zombie else [["Hit_Chest", 0.8]]
+			# Une secousse ajoutée à ce qu'il fait (voir _secousse) : Hit_Knockback est une chute.
+			_cl_coups += 1
+			return {"duree": 0.55, "pistes": {}, "evts": [], "secousse": true, "fige": false, "impact": 0.0, "ancien": 0.0}
 		"chute":
 			suite = [["Death01", 1.0]]
 			fige = true
+		"leve":
+			suite = [["LayToIdle", 1.7]]
 		"ramasse":
 			suite = [["PickUp_Table", 1.0]]
 		"agit":
@@ -1458,7 +1493,7 @@ func _action_clip(nom: String) -> Dictionary:
 		if not Clips.a(e[0]):
 			continue
 		var d := Clips.duree(e[0]) / float(e[1])
-		clips.append([e[0], t, float(e[1]), d])
+		clips.append([e[0], t, float(e[1]), d, float(e[2]) if e.size() > 2 else 0.0])
 		t += d
 	if clips.is_empty():
 		return {}
@@ -1468,12 +1503,61 @@ func _action_clip(nom: String) -> Dictionary:
 	return {"duree": t, "pistes": {}, "evts": evts, "clips": clips, "fige": fige, "impact": maxf(impact_t, 0.0), "ancien": ancien}
 
 
+const BAS := [M.BASSIN, M.CUISSE_G, M.CUISSE_D, M.TIBIA_G, M.TIBIA_D, M.PIED_G, M.PIED_D]
+
+
+## Un coup reçu : le buste plie dans le sens du coup, la tête suit avec un temps de retard, les
+## bras s'ouvrent. S'ajoute à la pose, debout comme en marche : il ne tombe pas.
+func _secousse(p: Clips.Pose, hh: float) -> void:
+	var f := smoothstep(0.0, 0.07, _ta) * (1.0 - smoothstep(0.12, 0.55, _ta))
+	var tete := smoothstep(0.03, 0.13, _ta) * (1.0 - smoothstep(0.18, 0.55, _ta))
+	var sens := Vector3(_coup_local.x, 0.0, -_coup_local.y)
+	if sens.length() < 0.1:
+		sens = Vector3.BACK
+	var axe := Vector3.UP.cross(sens).normalized()
+	var vrille := 0.3 if _cl_coups % 2 == 0 else -0.3
+	var ventre := Quaternion(axe, 0.22 * f) * Quaternion(Vector3.UP, vrille * 0.4 * f)
+	var buste := Quaternion(axe, 0.5 * f) * Quaternion(Vector3.UP, vrille * f)
+	var crane := Quaternion(axe, 0.25 * f + 0.55 * tete) * Quaternion(Vector3.UP, vrille * 1.6 * tete)
+	p.q[M.VENTRE] = ventre * p.q[M.VENTRE]
+	p.q[M.POITRINE] = buste * p.q[M.POITRINE]
+	p.q[M.COU] = buste * p.q[M.COU]
+	p.q[M.TETE] = crane * p.q[M.TETE]
+	for k in 2:
+		var ouvre := Quaternion(Vector3.FORWARD, (0.45 if k == 0 else -0.45) * f)
+		for j: int in [M.BRAS_G + k, M.AVANT_G + k, M.MAIN_G + k]:
+			p.q[j] = buste * ouvre * p.q[j]
+	p.b += (sens * 0.09 + Vector3(0.0, -0.05, 0.0)) * f / hh
+
+
+## Ramper : le corps à plat ventre (d'après le clip de nage), traîné par un bras puis par
+## l'autre, les jambes qui suivent sans servir.
+func _pose_rampe(p: Clips.Pose, hh: float) -> void:
+	const NAGE := "Swim_Fwd_Loop"
+	Clips.lire(NAGE, 0.5, p)
+	for k in 2:
+		Clips.lire(NAGE, 0.38 + (0.5 - 0.5 * cos(TAU * (_cl_phase + 0.5 * k))) * 0.45, _cl_autre)
+		for j: int in [M.BRAS_G + k, M.AVANT_G + k, M.MAIN_G + k]:
+			p.q[j] = _cl_autre.q[j]
+	var roule := sin(TAU * _cl_phase)
+	var tour := Quaternion(Vector3.UP, 0.12 * roule) * Quaternion(Vector3.FORWARD, 0.14 * roule)
+	for j: int in [M.VENTRE, M.POITRINE]:
+		p.q[j] = Quaternion(Vector3.RIGHT, 0.12) * tour * p.q[j]
+	# Le ventre au sol, les pieds aussi ; le milieu du corps sur sa place.
+	var bas := Vector3(0.0, (0.21 - float(_fab.repos[M.BASSIN].origin.y)) / hh, 0.35 / hh)
+	var avant := p.b
+	p.b = bas
+	for k in 2:
+		p.c[k] = Vector3(p.c[k].x * 1.3 - avant.x, 0.05 / hh, bas.z + 0.9 + 0.05 * (roule if k == 0 else -roule))
+		p.q[M.PIED_G + k] = p.q[M.TIBIA_G + k]
+
+
 func _maj_clips(dt: float) -> void:
 	var zombie := type == "zombie"
 	var hh: float = float(_m["bassin_y"]) - float(_m["hanche_bas"])
 	var p := _cl_pose
 	var v := _vitesse
-	var bouge := v > 0.15 and not _chute and assis <= 0.0
+	var bouge := v > 0.15 and not _chute and assis <= 0.0 and rampe <= 0.0
 	_cl_marche = move_toward(_cl_marche, 1.0 if bouge else 0.0, dt * (5.0 if bouge else 4.0))
 	_cl_bas = move_toward(_cl_bas, clampf(accroupi, 0.0, 1.0), dt * 5.0)
 	var bas := _cl_bas > 0.5 and not zombie
@@ -1494,7 +1578,10 @@ func _maj_clips(dt: float) -> void:
 		var foulee := clampf(r / cadence, 0.4, 1.3)
 		cadence = clampf(r / foulee, 0.3, 2.2)
 		var sens := -1.0 if pilote and _vel.dot(_avant()) < -0.3 * v else 1.0
+		var phase0 := _cl_phase
 		_cl_phase = fposmod(_cl_phase + sens * cadence * dt / d0, 1.0)
+		if bouge and int(phase0 * 2.0) != int(_cl_phase * 2.0):
+			pas_faits += 1
 		var pm := _cl_autre
 		Clips.lire(lent, (_cl_phase + Clips.pose_pied(lent)) * Clips.duree(lent), pm)
 		if w1 > 0.0:
@@ -1515,6 +1602,9 @@ func _maj_clips(dt: float) -> void:
 			pm.b.y -= 0.05 * appui
 			pm.q[M.POITRINE] = Quaternion(Vector3.FORWARD, -0.12 * appui) * pm.q[M.POITRINE]
 		Clips.meler(p, pm, _cl_marche)
+	if rampe > 0.0 and not _chute:
+		_cl_phase = fposmod(_cl_phase + v * dt / 0.7, 1.0)    # une traction tous les 35 cm
+		_pose_rampe(p, hh)
 	# Postures tenues.
 	if assis > 0.0 and not _chute:
 		var siege := "Driving_Loop" if mains == "volant" else "Sitting_Idle_Loop"
@@ -1538,15 +1628,24 @@ func _maj_clips(dt: float) -> void:
 		for e: Array in _act["clips"]:
 			if _ta >= float(e[1]):
 				seg = e
-		Clips.lire(seg[0], (_ta - float(seg[1])) * float(seg[2]), _cl_autre)
+		Clips.lire(seg[0], (_ta - float(seg[1])) * float(seg[2]) + float(seg[4]), _cl_autre)
 		var w := 1.0
 		if not _chute:
-			w = clampf(minf(_ta / 0.1, (duree - _ta) / 0.22), 0.0, 1.0)
+			w = clampf((duree - _ta) / 0.22, 0.0, 1.0)    # l'entrée est fondue par _cl_avant
 		_cl_act = w
-		if _chute or (_cl_marche < 0.4 and assis <= 0.0):
+		# Tout le corps à l'arrêt, le haut seulement en marche : on passe de l'un à l'autre en douceur.
+		var jambes := 1.0 if _chute or _action == "leve" else (0.0 if assis > 0.0 else 1.0 - smoothstep(0.1, 0.7, _cl_marche))
+		if jambes >= 1.0:
 			Clips.meler(p, _cl_autre, w)
 		else:
 			Clips.meler(p, _cl_autre, w, Clips.HAUT)
+			if jambes > 0.0:
+				Clips.meler(p, _cl_autre, w * jambes, BAS)
+				p.b = p.b.lerp(_cl_autre.b, w * jambes)
+				p.c[0] = p.c[0].lerp(_cl_autre.c[0], w * jambes)
+				p.c[1] = p.c[1].lerp(_cl_autre.c[1], w * jambes)
+	elif _action != "" and _act.has("secousse"):
+		_secousse(p, hh)
 	# Le regard : la tête d'abord, le cou et la poitrine accompagnent.
 	var vise := Vector2.ZERO
 	if _regarde and not _chute:
@@ -1560,6 +1659,9 @@ func _maj_clips(dt: float) -> void:
 		for e: Array in [[M.POITRINE, 0.15], [M.COU, 0.35], [M.TETE, 0.5]]:
 			var tour := Basis(Vector3.UP, _cl_regard.x * float(e[1])) * Basis(Vector3.RIGHT, _cl_regard.y * float(e[1]))
 			p.q[e[0]] = Quaternion(tour) * p.q[e[0]]
+	if _cl_fondu > 0.0:
+		_cl_fondu = maxf(0.0, _cl_fondu - dt)
+		Clips.meler(p, _cl_avant, smoothstep(0.0, 1.0, _cl_fondu / _cl_fondu_total))
 	var ici := Transform3D(Basis(Vector3.UP, _cap), _pos)
 	var sol: Array = []
 	if not pilote and not _chute:
