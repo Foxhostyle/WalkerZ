@@ -5,6 +5,7 @@ extends RefCounted
 ## échanges, avertissements) reste dans habitants.gd.
 
 const Gens := preload("res://scripts/sim/gens.gd")
+const Lampes := preload("res://scripts/sim/lampes.gd")
 const Survivors := preload("res://scripts/sim/survivors.gd")
 const Layout := preload("res://scripts/layout.gd")
 const Horde := preload("res://scripts/sim/horde.gd")
@@ -167,6 +168,7 @@ func tick() -> void:
 	_tick_ecoute()
 	if srv.phase == "normal":
 		_tick_mefiance()
+		_tick_causeries()
 
 
 func _tick_fuite() -> void:
@@ -194,6 +196,60 @@ func _tick_fuite() -> void:
 			_cours(a, f["de"])
 		else:
 			a["mode"] = "idle"     # assez loin : il souffle, et se retourne
+
+
+## Deux personnes qui se croisent s'arrêtent parfois pour causer ; d'autres se saluent. Ne
+## concerne que ceux qu'on peut voir : les autres n'ont pas de corps.
+func _tick_causeries() -> void:
+	var t: float = srv.time
+	var la := []
+	for id in srv.pop.actors:
+		var a: Dictionary = srv.pop.actors[id]
+		if a["kind"] != "civil" or not a["corps"] or a["mode"] == "dead":
+			continue
+		if float(a.get("cause", 0.0)) > 0.0:
+			var autre: Dictionary = srv.pop.actors.get(int(a.get("avec", -1)), {})
+			if a["mode"] == "flee" or float(a.get("parle", 0.0)) > 0.0 or autre.is_empty() or float(autre.get("cause", 0.0)) <= 0.0 or autre["mode"] in ["dead", "flee"]:
+				a["cause"] = 0.0
+			elif int(a["id"]) < int(autre["id"]) and t > float(a.get("dit", 0.0)):
+				a["dit"] = t + srv.rng.randf_range(70.0, 170.0)
+				Net.broadcast_actor_event(int(a["id"]) if srv.rng.randf() < 0.5 else int(autre["id"]), "cause")
+			continue
+		if a["mode"] in ["idle", "walk", "oeuvre", "sit"] and float(a.get("parle", 0.0)) <= 0.0 and float(a["fuite"]) <= 0.0 and a["sante"] != "malade" and a["etat"] != "agresse" and t > float(a.get("bavard", 0.0)):
+			la.append(a)
+	for i in la.size():
+		var a: Dictionary = la[i]
+		if float(a.get("cause", 0.0)) > 0.0:
+			continue
+		for peer in Net.states:
+			if a["mode"] != "oeuvre" and Net.players.has(peer) and not Net.players[peer]["dead"] and (Net.states[peer]["pos"] as Vector3).distance_to(a["pos"]) < 3.2 \
+					and Survivors.trust(a, Net.players[peer]["name"]) > -10.0 and _voit(a, Net.states[peer]["pos"]):
+				a["bavard"] = t + srv.rng.randf_range(1800.0, 3600.0)
+				Net.broadcast_actor_event(int(a["id"]), "salue")
+				break
+		for j in range(i + 1, la.size()):
+			var b: Dictionary = la[j]
+			if float(b.get("cause", 0.0)) > 0.0 or a["mode"] in ["oeuvre", "sit"] or b["mode"] in ["oeuvre", "sit"] or (a["pos"] as Vector3).distance_to(b["pos"]) > Gens.CAUSE_PRES or (a["pos"] as Vector3).distance_to(b["pos"]) < 0.6:
+				continue
+			if Lampes.room_at(a["pos"]) != Lampes.room_at(b["pos"]):
+				continue    # un mur les sépare
+			var dure: float = srv.rng.randf_range(12.0, 40.0) * Gens.REEL if srv.rng.randf() < 0.6 else 0.0
+			for x: Array in [[a, b], [b, a]]:
+				x[0]["bavard"] = t + dure + srv.rng.randf_range(1200.0, 4500.0)
+				if dure > 0.0:
+					x[0]["cause"] = dure
+					x[0]["avec"] = int(x[1]["id"])
+					x[0]["mode"] = "idle"
+				else:
+					Net.broadcast_actor_event(int(x[0]["id"]), "salue")
+			break
+
+
+func _voit(a: Dictionary, pos: Vector3) -> bool:
+	var v: Vector3 = pos - (a["pos"] as Vector3)
+	v.y = 0.0
+	return Vector3(-sin(float(a["yaw"])), 0, -cos(float(a["yaw"]))).dot(v.normalized()) > 0.3 \
+			and (Net.world == null or Net.world.line_clear((a["pos"] as Vector3) + Vector3(0, 1.5, 0), pos + Vector3(0, 1.5, 0)))
 
 
 func _tick_ecoute() -> void:

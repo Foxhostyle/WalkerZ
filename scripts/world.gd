@@ -89,6 +89,7 @@ func _ready() -> void:
 	Net.world_event.connect(_on_world_event)
 	Net.door_changed.connect(_refresh_door)
 	Net.window_changed.connect(_refresh_window)
+	Net.lamps_changed.connect(_update_light)
 	Net.furniture_changed.connect(_refresh_furniture)
 	Net.car_changed.connect(_refresh_car)
 	Net.item_moved.connect(_move_item)
@@ -536,8 +537,7 @@ func _on_clock() -> void:
 		decor.set_power(Net.flags.get("courant", true))
 	var ici: Vector3 = Net.states[Net.my_id()]["pos"] if Net.states.has(Net.my_id()) else Vector3.INF
 	sound_loop("moteur", (float(Net.flags.get("generateur", 0.0)) > Net.time and _local_zone() == "station") or AutonomieView.motor_near(ici, Net.world_items) or _engine_near(ici), -6.0)
-	if DisplayServer.get_name() != "headless":
-		AutonomieView.sync_power(self, Net.flags)   # les pièces d'une maison branchée sur un groupe
+	_update_light()
 
 
 func _local_zone() -> String:
@@ -554,7 +554,7 @@ func _update_light() -> void:
 			_rain.global_position = cam.global_position + Vector3(0, 9, 0)
 	var h := Clock.hour(Net.time)
 	if eclairage != null:
-		eclairage.regler(h, Net.flags.get("courant", true), Net.windows, Net.ruins, Net.flags.get("lueurs", []))
+		eclairage.regler(h, Net.flags, Net.windows, Net.ruins, Net.lampes)
 	if decor == null:
 		return
 	var voulu := "nuit"

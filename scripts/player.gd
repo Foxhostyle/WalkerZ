@@ -9,6 +9,7 @@ const Traits := preload("res://scripts/traits.gd")
 const Layout := preload("res://scripts/layout.gd")
 const Forest := preload("res://scripts/sim/forest.gd")
 const Windows := preload("res://scripts/sim/windows.gd")
+const Lampes := preload("res://scripts/sim/lampes.gd")
 const Grid := preload("res://scripts/grid.gd")
 const Containers := preload("res://scripts/sim/containers.gd")
 const Locks := preload("res://scripts/sim/locks.gd")
@@ -1043,6 +1044,9 @@ func _looked() -> Dictionary:
 		return vise
 	if collider.get("actor_id") != null:
 		return {"kind": "actor", "id": int(collider.get("actor_id"))}
+	var bouton := Lampes.switch_at(hit["position"])    # une plaque au mur, sans corps à elle
+	if bouton >= 0:
+		return {"kind": "lamp", "id": bouton}
 	return {}
 
 
@@ -1187,6 +1191,9 @@ func _interact(target: Dictionary, second: bool) -> void:
 				Net.request("unboard", ["porte", target["id"]])    # sans outil en main : l'hôte dit ce qui manque
 			else:
 				_lock_work(int(target["id"]))    # la serrure : la forcer, la fermer, l'ouvrir
+		"lamp":
+			if not second:
+				Net.request("switch_lamp", [target["id"]])
 		"window":
 			# E : ouvrir, fermer, dégager le verre. F : la barricade ; sinon l'enjamber si on
 			# peut, sinon le rideau.

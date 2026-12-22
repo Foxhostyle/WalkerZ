@@ -19,6 +19,7 @@ signal actor_event(actor_id: int, kind: String)
 signal world_event(kind: String, pos: Vector3, data: Dictionary)
 signal door_changed(door_id: int)
 signal window_changed(window_id: int)
+signal lamps_changed
 signal furniture_changed(key: int)
 signal car_changed(key: int)
 signal item_moved(item_id: int)
@@ -36,7 +37,7 @@ const Vehicles := preload("res://scripts/sim/vehicles.gd")
 const MAX_CLIENTS := 5  # 6 joueurs avec l'hôte
 const ACTOR_RANGE := 110.0   # un joueur ne reçoit que les personnages proches de lui
 const KINDS := ["zombie", "civil", "chien", "chat", "chevreuil", "lapin", "rat", "corbeau"]
-const MODES := ["idle", "walk", "chase", "attack", "stagger", "dead", "flee", "hide", "sleep", "sick", "sit", "follow", "down", "climb", "fly", "terre"]
+const MODES := ["idle", "walk", "chase", "attack", "stagger", "dead", "flee", "hide", "sleep", "sick", "sit", "follow", "down", "climb", "fly", "terre", "oeuvre"]
 
 var port := 24565
 var my_name := "Survivant"
@@ -54,6 +55,7 @@ var states: Dictionary = {}       # id réseau -> {pos, yaw, pitch, speed, crouc
 var actors: Dictionary = {}       # id -> {kind, pos, yaw, mode} : habitants, zombies, animaux
 var doors: Dictionary = {}        # id de porte -> {open, hp, planches} (+ posees, clous, arrache : barricade en cours, sim/windows.gd)
 var windows: Dictionary = {}      # id de fenêtre -> {etat, planches, eclats, rideau} ; seulement celles qui ont changé (sim/windows.gd)
+var lampes: Dictionary = {}       # numéro de pièce -> vrai : son interrupteur est levé (sim/lampes.gd)
 var meubles: Dictionary = {}      # numéro de meuble (Layout.store_key) -> {pos, tenue, casse} ; seulement ceux qu'on a déplacés (sim/physique.gd)
 var autos: Dictionary = {}        # numéro de voiture -> sa fiche (sim/vehicles.gd) ; seulement celles auxquelles on a touché
 var ruins: Dictionary = {}        # id de bâtiment -> vrai s'il est détruit
@@ -111,6 +113,7 @@ func host(new_world := false) -> String:
 	actors = server.pop.actors
 	doors = server.doors
 	windows = server.windows
+	lampes = server.interrupteurs.leves
 	meubles = server.meubles
 	autos = server.autos
 	ruins = server.ruins
@@ -151,6 +154,7 @@ func leave() -> void:
 	actors = {}
 	doors = {}
 	windows = {}
+	lampes = {}
 	meubles = {}
 	autos = {}
 	ruins = {}
@@ -197,7 +201,7 @@ func send_state(pos: Vector3, yaw: float, pitch: float, speed: float, crouch := 
 ## Envoie une demande à l'hôte : "methode" est une fonction de server.gd, appelée avec l'id du
 ## joueur puis "args". Seules les demandes de la liste REQUESTS sont acceptées.
 const REQUESTS := ["pickup", "move_item", "use_item", "drop_item", "attack", "respawn", "sleep", "tap",
-	"toggle_door", "craft", "use_placed", "use_furniture", "talk", "offer", "pet_stay", "light", "care", "uncare", "toggle_window", "climb_window",
+	"toggle_door", "switch_lamp", "craft", "use_placed", "use_furniture", "talk", "offer", "pet_stay", "light", "care", "uncare", "toggle_window", "climb_window",
 	"open_store", "close_store", "store_take", "store_put", "store_move", "read", "sip", "swap_hands", "unboard", "board", "nail", "put_on",
 	"push_furniture", "throw_item", "force_car", "wash",
 	"lock_door", "force_door", "car_enter", "car_leave", "car_ignite", "car_drive", "car_refuel", "reload", "triche"]
@@ -215,7 +219,7 @@ func spawn_rank(id: int) -> int:
 ## « triche » (le mode test, voir triches.gd) se demande dans tous les états.
 const SI_MORT := ["respawn", "close_store", "triche"]
 const SI_DORT := ["sleep", "close_store", "triche"]
-const PAS_ASSIS := ["pickup", "craft", "use_placed", "use_furniture", "tap", "wash", "toggle_door", "toggle_window",
+const PAS_ASSIS := ["pickup", "craft", "use_placed", "use_furniture", "tap", "wash", "toggle_door", "switch_lamp", "toggle_window",
 	"climb_window", "open_store", "store_take", "store_put", "store_move", "board", "nail", "unboard", "put_on",
 	"push_furniture", "throw_item", "force_car", "lock_door", "force_door", "car_enter", "car_refuel", "sleep", "offer"]
 
@@ -292,6 +296,11 @@ func broadcast_world_event(kind: String, pos: Vector3, data: Dictionary) -> void
 
 func broadcast_door(door_id: int, d: Dictionary) -> void:
 	_door.rpc(door_id, d)
+
+
+## Des interrupteurs ont changé : numéros des pièces qu'on allume, et de celles qu'on éteint.
+func broadcast_lamps(leves: Array, baisses: Array) -> void:
+	_lamps.rpc(leves, baisses)
 
 
 func broadcast_window(window_id: int, w: Dictionary) -> void:
@@ -454,6 +463,7 @@ func _register(pname: String, profil: Dictionary) -> void:
 	var pdata := _add_player(id, pname, profil)
 	var depart: Variant = pdata.get("pos")
 	_furniture_all.rpc_id(id, meubles)    # avant l'accueil : le monde se bâtit avec les meubles là où ils sont
+	_lamps_all.rpc_id(id, lampes.keys())
 	_cars_all.rpc_id(id, autos)           # … et les voitures là où on les a laissées
 	_welcome.rpc_id(id, players, world_items, doors, windows, ruins, depart if depart != null else Vector3.INF)
 	_clock.rpc_id(id, server.time, server.phase, server.meteo, time_rate, flags)
@@ -632,6 +642,24 @@ func _window(window_id: int, w: Dictionary) -> void:
 	if server == null:
 		windows[window_id] = w
 	window_changed.emit(window_id)
+
+
+@rpc("authority", "call_local", "reliable")
+func _lamps(leves: Array, baisses: Array) -> void:
+	if server == null:
+		for id: int in leves:
+			lampes[id] = true
+		for id: int in baisses:
+			lampes.erase(id)
+	lamps_changed.emit()
+
+
+@rpc("authority", "call_remote", "reliable")
+func _lamps_all(leves: Array) -> void:
+	lampes = {}
+	for id: int in leves:
+		lampes[id] = true
+	lamps_changed.emit()
 
 
 @rpc("authority", "call_remote", "reliable")

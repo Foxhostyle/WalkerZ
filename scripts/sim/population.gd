@@ -12,8 +12,10 @@ extends RefCounted
 ## Civil :
 ##   nom, caractere ("casanier", "fuyard", "pillard"), sante ("sain", "incube", "malade", "mort")
 ##   inf       : secondes avant le stade suivant ; leve : secondes avant de se relever
-##   etat      : ce qu'il fait ("maison", "dehors", "retour", "dort", "cache", "part", "pille" ;
+##   etat      : ce qu'il fait ("maison", "dehors", "retour", "travail", "cache", "part", "pille" ;
 ##               après la chute : "cherche", "rentre", "suit", "garde", "agresse", voir sim/survivors.gd)
+##   poste     : où il se tient chez lui ou au travail (sim/quotidien.gd) ; cap : vers où il regarde ;
+##               occupe : secondes avant qu'il change de place ; cause, avec : il discute avec un autre
 ##   temp      : tempérament, tiré à la naissance ; faim, soif, sac, conf… (sim/survivors.gd)
 ## Zombie :
 ##   age       : secondes depuis qu'il s'est relevé (il se dégrade en vieillissant)
@@ -28,9 +30,10 @@ const Forest := preload("res://scripts/sim/forest.gd")
 const Horde := preload("res://scripts/sim/horde.gd")
 const Survivors := preload("res://scripts/sim/survivors.gd")
 const Faune := preload("res://scripts/sim/faune.gd")
+const Quotidien := preload("res://scripts/sim/quotidien.gd")
 
 const KINDS := ["zombie", "civil", "chien", "chat", "chevreuil", "lapin", "rat", "corbeau"]
-const MODES := ["idle", "walk", "chase", "attack", "stagger", "dead", "flee", "hide", "sleep", "sick", "sit", "follow", "down", "climb", "fly", "terre"]
+const MODES := ["idle", "walk", "chase", "attack", "stagger", "dead", "flee", "hide", "sleep", "sick", "sit", "follow", "down", "climb", "fly", "terre", "oeuvre"]
 
 const ZOMBIE_HP := 100.0
 const CIVIL_HP := 60.0
@@ -335,7 +338,7 @@ func _step_civil(a: Dictionary, dt: float, ctx: Dictionary) -> void:
 		a["pense"] = THINK
 		_think_civil(a, ctx)
 	if not a["corps"]:
-		_move_abstract(a, dt, RUN if a["allure"] == "course" else WALK)
+		_move_abstract(a, dt, RUN if a["allure"] == "course" else WALK * Quotidien.pace(int(a["id"])))
 
 
 func _think_civil(a: Dictionary, ctx: Dictionary) -> void:
@@ -378,6 +381,10 @@ func _think_civil(a: Dictionary, ctx: Dictionary) -> void:
 	if float(a.get("parle", 0.0)) > 0.0 and a["etat"] != "suit":
 		a["mode"] = "idle"    # il écoute (scripts/rencontres.gd)
 		return
+	if float(a.get("cause", 0.0)) > 0.0 and _phase == "normal":
+		a["cause"] = float(a["cause"]) - THINK
+		a["mode"] = "idle"    # il discute avec quelqu'un (scripts/rencontres.gd)
+		return
 	if a.has("but_avant"):
 		a["but"] = a["but_avant"]
 		a.erase("but_avant")
@@ -393,18 +400,32 @@ func _think_civil(a: Dictionary, ctx: Dictionary) -> void:
 			_panic(a)
 
 
-## Une journée ordinaire : chez soi, un tour dehors, retour, et au lit la nuit.
+## Une journée ordinaire : on s'occupe chez soi, on va travailler, on sort faire un tour ou une
+## course, on rentre le soir, et au lit. Chacun ses heures (sim/quotidien.gd).
 func _routine(a: Dictionary) -> void:
 	var h := Clock.hour(_t)
-	if h >= 22.0 or h < 6.5:
+	var id := int(a["id"])
+	if Quotidien.asleep(id, h):
+		_quitte_poste(a)
 		_go_home(a, "sleep")
 		return
+	if a["mode"] == "sleep":
+		a["mode"] = "idle"
+		a["etat"] = "maison"
+		a["attente"] = rng.randf_range(900.0, 5400.0)
+	var rentre: bool = Quotidien.evening_in(id, h)
+	if rentre and a["etat"] in ["dehors", "pause", "travail"]:
+		_quitte_poste(a)
+		_go_home(a, "idle")
+		a["etat"] = "retour"
 	var pos: Vector3 = a["pos"]
 	var but: Vector3 = a["but"]
 	match a["etat"]:
 		"dehors", "retour":
 			if _arrived(pos, but):
-				if a["etat"] == "dehors":
+				if a["etat"] == "dehors" and a.has("travaille") and Quotidien.at_work(id, h):
+					a["etat"] = "travail"
+				elif a["etat"] == "dehors":
 					a["etat"] = "pause"
 					a["attente"] = rng.randf_range(120.0, 900.0)
 					a["mode"] = "idle"
@@ -420,17 +441,69 @@ func _routine(a: Dictionary) -> void:
 				a["etat"] = "retour"
 				_go_home(a, "idle")
 				a["etat"] = "retour"
+		"travail":
+			if Quotidien.at_work(id, h):
+				_s_occupe(a, int(a["travaille"]))
+			else:
+				_quitte_poste(a)
+				_go_home(a, "idle")
+				a["etat"] = "retour"
 		_:
 			a["attente"] = float(a["attente"]) - THINK
-			a["mode"] = "idle"
-			if float(a["attente"]) <= 0.0:
+			if float(a["attente"]) <= 0.0 and not rentre:
+				_quitte_poste(a)
 				a["etat"] = "dehors"
 				a["mode"] = "walk"
 				a["but"] = _stroll_point(a)
+				a.erase("travaille")
+				if Quotidien.at_work(id, h):
+					var lieu := Quotidien.work_of(id, int(a["home"]))
+					if lieu >= 0:
+						a["travaille"] = lieu
+						a["but"] = Layout.standing_spot(Layout.building(lieu), id)
+			else:
+				_s_occupe(a, int(a["home"]))
+
+
+## Chez soi ou au travail : il choisit une place (le canapé, l'évier, la fenêtre…), y reste un
+## moment, puis en change.
+func _s_occupe(a: Dictionary, lieu: int) -> void:
+	a["occupe"] = float(a.get("occupe", 0.0)) - THINK
+	if float(a["occupe"]) <= 0.0 or not a.has("poste"):
+		var prises := []
+		for autre: Dictionary in Horde.grid_near(_grille, "civil", a["pos"], 16.0):
+			if autre.has("poste"):
+				prises.append(autre["poste"]["pos"])     # la sienne aussi : il en change
+		var p := Quotidien.pick(lieu, prises, rng)
+		if p.is_empty():
+			a["mode"] = "idle"
+			return
+		a["poste"] = p
+		a["but"] = p["pos"]
+		a.erase("cap")
+		a["occupe"] = rng.randf_range(500.0, 2400.0) * (1.6 if p["mode"] == "sit" else 1.0)
+	var poste: Dictionary = a["poste"]
+	a["but"] = poste["pos"]
+	if _arrived(a["pos"], poste["pos"]):
+		a["mode"] = poste["mode"]
+		a["cap"] = float(poste["yaw"])
+		if not a["corps"]:
+			a["pos"] = poste["pos"]
+			a["yaw"] = float(poste["yaw"])
+	else:
+		a["mode"] = "walk"
+
+
+func _quitte_poste(a: Dictionary) -> void:
+	a.erase("poste")
+	a.erase("cap")
+	a["occupe"] = 0.0
 
 
 ## Après l'annonce : chacun réagit selon son caractère.
 func _panic(a: Dictionary) -> void:
+	if a.has("poste"):
+		_quitte_poste(a)
 	var pos: Vector3 = a["pos"]
 	var but: Vector3 = a["but"]
 	if a["etat"] == "alerte":
@@ -512,6 +585,8 @@ func _go_home(a: Dictionary, mode_arrive: String) -> void:
 		a["mode"] = mode_arrive
 		return
 	var spot := Layout.standing_spot(home, int(a["id"]))
+	if mode_arrive == "sleep" and not Quotidien.bed_of(int(home["id"]), int(a["id"])).is_empty():
+		spot = Quotidien.bed_of(int(home["id"]), int(a["id"]))["pos"]
 	a["but"] = spot
 	if _arrived(a["pos"], spot):
 		a["mode"] = mode_arrive
@@ -1036,7 +1111,7 @@ func _arrivals(dt: float) -> void:
 # --- Outils ---
 
 func _move_abstract(a: Dictionary, dt: float, speed: float) -> void:
-	if a["mode"] in ["idle", "sleep", "hide", "sick", "sit", "terre", "dead", "attack", "stagger", "down", "climb"]:
+	if a["mode"] in ["idle", "sleep", "hide", "sick", "sit", "oeuvre", "terre", "dead", "attack", "stagger", "down", "climb"]:
 		return
 	var pos: Vector3 = a["pos"]
 	var but: Vector3 = a["but"]

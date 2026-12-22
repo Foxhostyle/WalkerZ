@@ -227,69 +227,7 @@ static func _stove(etat: Dictionary) -> MeshInstance3D:
 	return poele
 
 
-# --- La maison branchée sur un groupe ---
-
-## Allume les pièces des bâtiments alimentés par un groupe (flags["alimentes"]) et éteint les
-## autres. "monde" : le nœud qui porte les lumières.
-static func sync_power(monde: Node3D, flags: Dictionary) -> void:
-	var voulu: Array = flags.get("alimentes", [])
-	if flags.get("courant", true):
-		voulu = []     # tant que le réseau marche, l'éclairage ordinaire s'en charge
-	var porte: Node3D = monde.get_node_or_null("CourantDesGroupes")
-	if porte == null:
-		if voulu.is_empty():
-			return
-		porte = Node3D.new()
-		porte.name = "CourantDesGroupes"
-		monde.add_child(porte)
-	if porte.get_meta("alimentes", []) == voulu:
-		return
-	porte.set_meta("alimentes", voulu.duplicate())
-	for n in porte.get_children():
-		n.queue_free()
-	for id: int in voulu:
-		var b := Layout.building(id)
-		if b.is_empty():
-			continue
-		var c: Vector3 = b["c"]
-		var w := float(b["w"])
-		var d := float(b["d"])
-		var places := [Vector3(c.x, 2.35, c.z)] if w < 10.0 else [Vector3(c.x - w / 4.0, 2.35, c.z), Vector3(c.x + w / 4.0, 2.35, c.z)]
-		for p: Vector3 in places:
-			var lampe := OmniLight3D.new()
-			lampe.light_color = Color(1.0, 0.8, 0.55)
-			lampe.light_energy = 2.6
-			lampe.omni_range = maxf(w, d) * 0.75 + 3.0
-			lampe.omni_attenuation = 1.2
-			lampe.shadow_enabled = true
-			lampe.position = p
-			porte.add_child(lampe)
-			# L'ampoule elle-même, qu'on voit par la fenêtre.
-			var ampoule := MeshInstance3D.new()
-			ampoule.mesh = _ampoule()
-			ampoule.position = p + Vector3(0.0, 0.2, 0.0)
-			ampoule.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			porte.add_child(ampoule)
-
-
-static var _boule: SphereMesh
-
-## L'ampoule nue d'une pièce éclairée : la même pour toutes.
-static func _ampoule() -> SphereMesh:
-	if _boule == null:
-		_boule = SphereMesh.new()
-		_boule.radius = 0.06
-		_boule.height = 0.12
-		_boule.radial_segments = 10
-		_boule.rings = 5
-		var m := StandardMaterial3D.new()
-		m.albedo_color = Color(1.0, 0.85, 0.6)
-		m.emission_enabled = true
-		m.emission = Color(1.0, 0.85, 0.6)
-		m.emission_energy_multiplier = 6.0
-		_boule.material = m
-	return _boule
-
+# --- Le bruit du groupe ---
 
 ## Vrai si un groupe tourne assez près de ce point pour qu'on l'entende.
 static func motor_near(pos: Vector3, objets: Dictionary) -> bool:

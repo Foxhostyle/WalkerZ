@@ -6,6 +6,7 @@ extends RefCounted
 ## passe, et le soleil y donne.
 
 const Items := preload("res://scripts/items.gd")
+const Lampes := preload("res://scripts/sim/lampes.gd")
 const Layout := preload("res://scripts/layout.gd")
 const Containers := preload("res://scripts/sim/containers.gd")
 
@@ -937,3 +938,103 @@ func vue_personnages() -> void:
 	await prise(Vector3(-9.6, 1.5, 4.6), Vector3(-6.0, 0.6, 1.6), 50.0, "epave")
 	await prise(Vector3(-5.2, 1.3, 4.4), Vector3(-6.0, 0.8, 1.6), 50.0, "epave-pres")
 	_mes_yeux()
+
+
+## Les pièces éclairées : chez soi le jour et la nuit, une maison à plusieurs pièces, une
+## supérette, l'hôpital, puis la rue le soir (à lancer avec --test=vue-lumieres).
+func vue_lumieres() -> void:
+	if Net.server == null:
+		return
+	var server: Node = Net.server
+	await _wait(3.0)
+	_cacher_hud()
+	if Net.world.decor != null:
+		Net.world.decor._torche_voulue = false
+	var chez := Layout.building(Layout.PLAYER_HOME)
+	var moi: Node3D = test.get_tree().get_first_node_in_group("local_player")
+	var maison: Dictionary = Layout.buildings().filter(func(b: Dictionary) -> bool: return b.get("plan", "") == "m_moyenne")[0]
+	server.time = 13.0 * 3600.0
+	server.interrupteurs.tout()
+	if not Net.options.has("gens"):
+		await _dedans(Layout.nearest_building("superette", Vector3.ZERO), "superette")
+	# Une famille chez elle, le soir : l'une assise, l'un à la cuisine, l'autre au lit.
+	server.time = 20.5 * 3600.0
+	for p: Dictionary in Lampes.of_building(int(maison["id"])):
+		server.interrupteurs.leves[int(p["id"])] = true
+		server.interrupteurs._voulu[int(p["id"])] = 1
+	Net.broadcast_lamps([], [])
+	var n := 0
+	for quoi: String in ["canape", "cuisiniere"]:
+		for p: Dictionary in test.Quotidien.places(int(maison["id"])):
+			if p["quoi"] == quoi:
+				var a: Dictionary = test._passant("Test %d" % n, "serviable", p["pos"], false, int(maison["id"]))
+				a.merge({"etat": "maison", "attente": 1.0e9, "poste": p, "occupe": 1.0e9, "cap": p["yaw"], "but": p["pos"], "mode": p["mode"], "yaw": p["yaw"]}, true)
+				n += 1
+				break
+	var lit: Dictionary = test.Quotidien.beds(int(maison["id"]))[0]
+	if not Net.options.has("lit"):
+		await _dedans(maison, "famille")
+	for quoi: String in ([] if Net.options.has("lit") else ["canape", "cuisiniere"]):
+		for p: Dictionary in test.Quotidien.places(int(maison["id"])):
+			if p["quoi"] == quoi:
+				_regarde_place(p, quoi == "canape")
+				await _wait(0.6)
+				await _cliche(quoi)
+				break
+	for id in Net.server.pop.actors.keys():
+		server.pop.remove(int(id))
+	server.time = 25.5 * 3600.0
+	var dort: Dictionary = test._passant("Test lit", "serviable", lit["pos"], false, int(maison["id"]))
+	lit = test.Quotidien.bed_of(int(maison["id"]), int(dort["id"]))
+	dort["pos"] = lit["pos"]
+	dort["mode"] = "sleep"
+	_regarde_place(lit, true)
+	await _wait(1.6)
+	await _cliche("lit")
+	if Net.options.has("gens"):
+		return
+	server.time = 20.5 * 3600.0
+	moi_dehors(maison)
+	await _wait(0.5)
+	await _cliche("maison-dehors")
+	# L'interrupteur de chez nous, éteint puis en face.
+	var bouton: Dictionary = Lampes.of_building(Layout.PLAYER_HOME)[0]
+	test._goto((bouton["inter"] as Vector3) * Vector3(1, 0, 1) + (bouton["n"] as Vector3) * 1.0 + Vector3(0, 0.2, 0))
+	moi.look_at((bouton["inter"] as Vector3) * Vector3(1, 0, 1) + Vector3(0, moi.global_position.y, 0))
+	moi._head.rotation.x = -0.4
+	await _wait(0.4)
+	await _cliche("interrupteur")
+
+
+func moi_dehors(b: Dictionary) -> void:
+	var moi: Node3D = test.get_tree().get_first_node_in_group("local_player")
+	test._goto(Layout.doorstep(b, 9.0) + Vector3(4.0, 0.2, 0))
+	moi.look_at(Vector3((b["c"] as Vector3).x, moi.global_position.y, (b["c"] as Vector3).z))
+	moi._head.rotation.x = 0.0
+
+
+func _dedans(b: Dictionary, nom: String) -> void:
+	var moi: Node3D = test.get_tree().get_first_node_in_group("local_player")
+	test._goto(Layout.doorstep(b, -0.9) + Vector3(0, 0.2, 0))
+	var c: Vector3 = b["c"]
+	moi.look_at(Vector3(c.x + 1.2, moi.global_position.y, c.z))
+	moi._head.rotation.x = 0.08
+	await _wait(0.5)
+	await _cliche(nom)
+
+
+## La caméra du joueur à trois pas de cette place, tournée vers elle.
+func _regarde_place(p: Dictionary, devant: bool) -> void:
+	var moi: Node3D = test.get_tree().get_first_node_in_group("local_player")
+	var cible: Vector3 = p["pos"]
+	var de: Vector3
+	if p.has("lit"):
+		cible = p["lit"]["place"]
+		var cap := float(p["lit"]["cap"])
+		de = cible + Vector3(-sin(cap), 0, -cos(cap)) * 1.9
+	else:
+		var cap := float(p["yaw"])
+		de = cible + Vector3(-sin(cap), 0, -cos(cap)) * (1.8 if devant else -1.6) + (Vector3(cos(cap), 0, -sin(cap)) * 0.6 if not devant else Vector3.ZERO)
+	test._goto(Vector3(de.x, 0.2, de.z))
+	moi.look_at(Vector3(cible.x, moi.global_position.y, cible.z))
+	moi._head.rotation.x = -0.35

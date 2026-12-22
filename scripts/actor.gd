@@ -10,6 +10,7 @@ const Locks := preload("res://scripts/sim/locks.gd")
 const Layout := preload("res://scripts/layout.gd")
 const Forest := preload("res://scripts/sim/forest.gd")
 const Survivors := preload("res://scripts/sim/survivors.gd")
+const Quotidien := preload("res://scripts/sim/quotidien.gd")
 const Gens := preload("res://scripts/sim/gens.gd")
 const DecorObjets := preload("res://scripts/decor_objets.gd")
 const Personnage := preload("res://scripts/vitrine/personnage.gd")
@@ -617,12 +618,36 @@ func _civil(delta: float) -> Vector3:
 			return _bagarre(delta)
 		if float(_data.get("parle", 0.0)) > 0.0 or float(_data.get("recule", 0.0)) > 0.0:
 			return _ecoute(delta)
-	if mode in ["idle", "sleep", "hide", "sick", "sit", "terre"]:
+		if float(_data.get("cause", 0.0)) > 0.0 and Net.actors.has(_data.get("avec", -1)):
+			mode = "idle"     # il discute : tourné vers l'autre
+			_face(_flat((Net.actors[_data["avec"]]["pos"] as Vector3) - global_position), delta * 0.6)
+			return Vector3.ZERO
+	if mode in ["idle", "sleep", "hide", "sick", "sit", "terre", "oeuvre"] or (mode == "walk" and _data.has("cap") and _flat((_data["but"] as Vector3) - global_position).length() < 0.9):
 		if _door_check <= 0.0:
 			_door_check = 2.0
 			_close_home_door()
-		return Vector3.ZERO
+		return _prend_place(delta)
 	return _avance(_data["but"], delta)
+
+
+## Devant son canapé, son évier, sa fenêtre : les derniers centimètres, puis il se tourne comme il faut.
+func _prend_place(delta: float) -> Vector3:
+	if not _data.has("cap") or mode in ["sleep", "hide", "sick", "terre"]:
+		_place_t = 0.0
+		return Vector3.ZERO
+	if _data["cap"] != _place_cap:
+		_place_cap = _data["cap"]
+		_place_t = 0.0
+	var reste := _flat((_data["but"] as Vector3) - global_position)
+	if reste.length() > 0.1 and reste.length() < 0.9 and _place_t < 2.0:
+		_place_t += delta
+		mode = "walk"
+		_face(reste, delta)
+		return reste.normalized() * minf(0.8, reste.length() / delta)
+	rotation.y = lerp_angle(rotation.y, float(_data["cap"]), minf(1.0, 6.0 * delta))
+	# Il se tourne avant de s'asseoir.
+	mode = str(_data.get("poste", {}).get("mode", "idle")) if absf(angle_difference(rotation.y, float(_data["cap"]))) < 0.4 else "idle"
+	return Vector3.ZERO
 
 
 ## Il s'est arrêté pour quelqu'un : tourné vers lui, et s'écartant de son arme s'il la pointe.
@@ -693,7 +718,7 @@ func _avance(but: Vector3, delta: float) -> Vector3:
 				return Vector3.ZERO
 		Net.server.set_door(door, true)
 	_face(dir, delta)
-	return dir * (Population.RUN if _data["allure"] == "course" else Population.WALK)
+	return dir * (Population.RUN if _data["allure"] == "course" else Population.WALK * Quotidien.pace(actor_id))
 
 
 ## Rentré chez lui pour la nuit ou pour se cacher, il ferme derrière lui.
@@ -785,13 +810,23 @@ func _process(delta: float) -> void:
 			_perso.suivre(_place_avant.lerp(global_position, f), lerp_angle(_cap_avant, rotation.y, f))
 		else:
 			_perso.suivre(global_position, rotation.y)
+		if _perso.assis > 0.0 and mode != "dead":
+			# Les pieds touchent presque le siège : le corps, lui, s'est arrêté devant.
+			_perso.suivre(global_position + global_transform.basis.z * RECUL_ASSIS * _perso.assis, rotation.y)
+		elif _perso.couche and not _lit.is_empty():
+			_perso.suivre(_lit["lit"]["place"], float(_lit["lit"]["cap"]))
 		_bruit_de_pas()
 	elif _animal != null:
 		_animate_pet(delta)
 
 
+var _place_cap := INF
+var _place_t := 0.0     # temps passé à se mettre bien en place
+var _oeuvre_t := 0.0    # avant son prochain geste
 var _mains_t := 0.0     # temps qu'il garde encore les mains levées
 var _regard_t := 0.0
+const RECUL_ASSIS := 0.2
+var _lit := {}           # le lit où il dort, ou {} : par terre
 var _parle_t := 0.0      # il parle, ou écoute : il ne quitte pas l'autre des yeux
 var _curieux := 0.0
 
@@ -802,6 +837,13 @@ func _attitude(delta: float) -> void:
 	_parle_t = maxf(0.0, _parle_t - delta)
 	_perso.mains_levees = move_toward(_perso.mains_levees, 1.0 if _mains_t > 0.0 and mode != "dead" else 0.0, 4.0 * delta)
 	_perso.accroupi = 1.0 if mode == "terre" else 0.0
+	_perso.mains = "cuisses"
+	_perso.assis = move_toward(_perso.assis, 1.0 if mode == "sit" else 0.0, 2.2 * delta)
+	if mode == "oeuvre":
+		_oeuvre_t -= delta
+		if _oeuvre_t <= 0.0:
+			_oeuvre_t = randf_range(2.5, 6.5)
+			_perso.jouer(["bricole", "saisit"][randi() % 2])
 	_regard_t -= delta
 	_curieux -= delta
 	if _regard_t > 0.0:
@@ -845,6 +887,13 @@ func play_event(what: String) -> void:
 			_parle_t = 6.0
 			if _perso != null:
 				_perso.jouer("parle")
+		"cause":
+			if _perso != null and mode == "idle":
+				_perso.jouer("parle")
+		"salue":
+			_curieux = 2.5
+			if _perso != null and mode in ["idle", "sit"]:
+				_perso.jouer("salue")
 		"cogne":
 			if _perso != null:
 				_perso.jouer("cogne")
@@ -967,8 +1016,13 @@ func _lie(couche: bool) -> void:
 		if mode == "dead" and _ne:
 			_tomber()    # il vient de mourir sous nos yeux
 		else:
-			_perso.coucher()
+			_lit = Quotidien.bed_at(global_position, actor_id) if mode == "sleep" else {}
+			if mode == "sleep" and _perso.clips_actifs():
+				_perso.couche = true
+			else:
+				_perso.coucher()
 	else:
+		_perso.couche = false
 		_debout()
 		_perso.relever(global_position, rotation.y)
 
@@ -1027,6 +1081,7 @@ func _build_body() -> void:
 	_perso.type = "zombie" if kind == "zombie" else "survivant"
 	_perso.graine = actor_id + 1
 	_perso.batte_visible = false
+	_perso.avec_sac = kind != "civil"     # chez soi ou au coin de la rue, on n'a pas son barda sur le dos
 	add_child(_perso)
 	_perso.suivre(global_position, rotation.y)
 

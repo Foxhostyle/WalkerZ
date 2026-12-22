@@ -20,7 +20,9 @@ const Horde := preload("res://scripts/sim/horde.gd")
 const Containers := preload("res://scripts/sim/containers.gd")
 const Autonomie := preload("res://scripts/autonomie.gd")
 const Habitants := preload("res://scripts/habitants.gd")
+const Lampes := preload("res://scripts/sim/lampes.gd")
 const Rencontres := preload("res://scripts/rencontres.gd")
+const Interrupteurs := preload("res://scripts/interrupteurs.gd")
 const Skills := preload("res://scripts/sim/skills.gd")
 const Mood := preload("res://scripts/sim/mood.gd")
 const Physique := preload("res://scripts/sim/physique.gd")
@@ -59,6 +61,7 @@ var pop := Population.new()
 var foret := Forest.new()      # la cueillette : ce qui a été pris, ce qui repousse
 var habitants := Habitants.new(self)   # les survivants : ce qu'ils font chez eux et devant un joueur (scripts/habitants.gd)
 var rencontres := Rencontres.new(self)   # parler, frapper, menacer : ce que font les gens (scripts/rencontres.gd)
+var interrupteurs := Interrupteurs.new(self)   # la lumière des pièces : qui l'allume (scripts/interrupteurs.gd)
 var autonomie := Autonomie.new(self)   # courant par bâtiment, potager, pêche, collets… (scripts/autonomie.gd)
 var voitures := Voitures.new(self)
 var manutention := Manutention.new(self)
@@ -137,6 +140,7 @@ func _process(delta: float) -> void:
 		_alarms()
 		habitants.tick()
 		rencontres.tick()
+		interrupteurs.tick()
 		_forage(vivants)
 		_forget_corpses()
 	_drain_events()
@@ -208,6 +212,7 @@ func new_world() -> void:
 	pop.populate(graine, Timeline.times(normal_hours)["annonce"])
 	pop.populate_wild(graine)
 	_apply_options()
+	interrupteurs.neuf()
 	save()
 
 
@@ -276,6 +281,10 @@ func load_world() -> bool:
 	foret.load_data(data.get("foret", {}))
 	autonomie.load_data(data.get("autonomie", {}))
 	autonomie.ensure_fixtures()
+	if data.has("lampes"):
+		interrupteurs.charge(data["lampes"])
+	else:
+		interrupteurs.neuf()    # une partie d'avant les interrupteurs
 	if not data.has("autos"):
 		_rare_loot()    # une partie d'avant les serrures : les clés et les rares armes y sont rangées maintenant
 	for pname: String in players:
@@ -376,7 +385,7 @@ func save() -> void:
 		return
 	f.store_string(_save_text({
 		"version": SAVE_VERSION, "next_id": next_id, "items": _items_to_save(), "stores": stores, "fouilles": fouilles, "voitures": cars, "autos": autos, "players": players,
-		"doors": doors, "fenetres": windows, "meubles": meubles, "ruins": ruins, "time": time, "phase": phase, "normal_hours": normal_hours,
+		"doors": doors, "fenetres": windows, "meubles": meubles, "ruins": ruins, "lampes": interrupteurs.leves.keys(), "time": time, "phase": phase, "normal_hours": normal_hours,
 		"meteo": meteo, "flags": flags, "graine": graine,
 		"actors": pop.actors, "next_actor": pop.next_id, "foret": foret.save_data(),
 		"autonomie": autonomie.save_data(),
@@ -1387,6 +1396,20 @@ func _fill(it: Dictionary, source: String) -> bool:
 
 
 # --- Portes ---
+
+## Appuyer sur l'interrupteur d'une pièce. Il bascule même sans courant : la lampe suivra.
+func switch_lamp(peer: int, room_id: int) -> void:
+	var pdata := _alive(peer)
+	var piece := Lampes.get_room(room_id)
+	if pdata.is_empty() or piece.is_empty() or not Net.states.has(peer) or ruins.has(int(piece["building"])):
+		return
+	var pos: Vector3 = Net.states[peer]["pos"]
+	var ou: Vector3 = piece["inter"]
+	if Vector2(pos.x - ou.x, pos.z - ou.z).length() > USE_RANGE or int(Layout.building_at(pos).get("id", -1)) != int(piece["building"]):
+		return
+	interrupteurs.bascule(room_id)
+	Net.broadcast_world_event("clic", ou, {})
+
 
 ## Ouvrir ou fermer une porte. Une porte barricadée ne s'ouvre plus : il faut retirer les planches.
 func toggle_door(peer: int, door_id: int) -> void:
@@ -3258,17 +3281,16 @@ func _search_stores(delta: float) -> void:
 			_send_store(peer)
 
 
-## Vrai si ce joueur fouille à tâtons : la nuit, sans courant (ou dans une ruine), sans lampe
-## allumée ni feu à côté de lui.
+## Vrai si ce joueur fouille à tâtons : la nuit, dans une pièce qui n'est pas éclairée, sans
+## lampe allumée ni feu à côté de lui.
 func _gropes(peer: int) -> bool:
 	var pos: Vector3 = Net.states[peer]["pos"]
-	var b := Layout.building_at(pos)
-	var courant: bool = not b.is_empty() and autonomie.has_power(int(b["id"]))
+	var eclaire: bool = interrupteurs.eclaire(pos)
 	var lampe := false
 	for autre in Net.players:
 		if light_on(autre) and Net.states.has(autre) and (Net.states[autre]["pos"] as Vector3).distance_to(pos) < 5.0:
 			lampe = true
-	return Containers.is_dark(Clock.daylight(time), courant, lampe, _near_fire(pos))
+	return Containers.is_dark(Clock.daylight(time), eclaire, lampe, _near_fire(pos))
 
 
 ## Prendre dans le meuble ouvert. "slot" : "poche" (à la case demandée), "main", "main2",
@@ -3740,7 +3762,7 @@ func _reading_context(peer: int, pdata: Dictionary) -> Dictionary:
 	}
 
 
-## Vrai s'il fait trop sombre pour lire : la nuit sans lampe ni feu, et sans courant là où l'on est.
+## Vrai s'il fait trop sombre pour lire : la nuit sans lampe ni feu, dans une pièce qui n'est pas éclairée.
 func _reads_in_dark(peer: int) -> bool:
 	return _gropes(peer)
 

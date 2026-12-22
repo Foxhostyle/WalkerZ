@@ -260,6 +260,10 @@ func _ready() -> void:
 			await _survivants_suite()
 		"triches":
 			await _triches()
+		"lumieres":
+			await _lumieres()
+		"quotidien":
+			await _quotidien()
 		"gens":
 			await _gens()
 		"confort":
@@ -282,6 +286,8 @@ func _ready() -> void:
 			await _vues().vue_modeles_2()
 		"vue-voiture":
 			await _vues().vue_voiture()
+		"vue-lumieres":
+			await _vues().vue_lumieres()
 		"vue-nuit":
 			await _vues().vue_nuit()
 		"vue-personnages":
@@ -4977,8 +4983,8 @@ func _finitions() -> void:
 	_goto(Vector3(rue.x, 0.2, rue.z * 0.3))
 	await _wait(1.5)
 	_check("du courant, le soir : les lampadaires sont allumes", lumieres.lampadaires_allumes())
-	_check("des fenetres de logements sont eclairees (%d)" % lumieres.fenetres_allumees(), lumieres.fenetres_allumees() == Lights.lit_windows(Clock.hour(Net.time), true, Net.windows, Net.ruins).size() and lumieres.fenetres_allumees() > 5)
-	_check("pres de soi, quelques vraies lumieres (%d)" % lumieres.lumieres_actives(), lumieres.lumieres_actives() >= 1 and lumieres.lumieres_actives() <= 9)
+	_check("des fenetres sont eclairees (%d)" % lumieres.fenetres_allumees(), lumieres.fenetres_allumees() == Lampes.lit_windows(Net.lampes, Net.flags, Net.windows, Net.ruins).size() and lumieres.fenetres_allumees() > 5)
+	_check("pres de soi, quelques vraies lumieres (%d)" % lumieres.lumieres_actives(), lumieres.lumieres_actives() >= 1 and lumieres.lumieres_actives() <= 12)
 	server.flags["courant"] = false
 	server._send_clock()
 	await _wait(1.5)
@@ -7120,6 +7126,8 @@ func _vues() -> RefCounted:
 # --- Les survivants ---
 
 const Survivors := preload("res://scripts/sim/survivors.gd")
+const Lampes := preload("res://scripts/sim/lampes.gd")
+const Quotidien := preload("res://scripts/sim/quotidien.gd")
 const Gens := preload("res://scripts/sim/gens.gd")
 const Lights := preload("res://scripts/sim/lights.gd")
 const Timeline := preload("res://scripts/sim/timeline.gd")
@@ -7970,3 +7978,216 @@ func _gens() -> void:
 	_check("ils sont loin (%.0f m, %.0f m)" % [_loin_de(anne), _loin_de(loin)], _loin_de(anne) > 9.0 and _loin_de(loin) > 28.0)
 	server.pop.remove(int(anne["id"]))
 	server.pop.remove(int(loin["id"]))
+
+
+# --- L'éclairage des pièces (sim/lampes.gd, interrupteurs.gd, eclairage.gd) ---
+
+func _lumieres() -> void:
+	if not _host_only():
+		return
+	var server: Node = Net.server
+	var vue: Node = Net.world.eclairage
+	server.time = 21.0 * Clock.HOUR
+	var chez := Layout.building(Layout.PLAYER_HOME)
+	var piece := Layout.PLAYER_HOME * Lampes.PAR_BATIMENT
+	var bouton: Dictionary = Lampes.get_room(piece)
+	_goto((bouton["inter"] as Vector3) * Vector3(1, 0, 1) + (bouton["n"] as Vector3) * 0.9 + Vector3(0, 0.2, 0))
+	await _wait(1.0)
+	_check("chez nous, la lumiere est restee allumee", Net.lampes.has(piece) and server.interrupteurs.eclaire(_me().global_position))
+	_check("de vraies lumieres autour de nous (%d)" % vue.lumieres_actives(), vue.lumieres_actives() >= 1)
+	_check("on y voit pour lire", not server._gropes(1))
+	await _aim(bouton["inter"])
+	await _wait(0.2)
+	var vise: Dictionary = _me()._looked()
+	_check("on vise l'interrupteur (%s)" % vise, vise.get("kind", "") == "lamp" and int(vise.get("id", -1)) == piece)
+	_me()._interact(vise, false)
+	await _wait(0.6)
+	_check("eteint", not Net.lampes.has(piece) and not vue._eclairees.has(piece))
+	_check("on ne voit plus rien pour lire", server._gropes(1))
+	Net.request("switch_lamp", [piece])
+	await _wait(0.6)
+	_check("rallume", Net.lampes.has(piece) and vue._eclairees.has(piece))
+	_goto(Layout.doorstep(chez, 3.0))
+	await _wait(0.3)
+	Net.request("switch_lamp", [piece])
+	await _wait(0.2)
+	_check("du dehors, on ne l'atteint pas", Net.lampes.has(piece))
+
+	# Un habitant rentre, puis se couche.
+	var maison := Layout.building(SV_ALINE)
+	var salon := SV_ALINE * Lampes.PAR_BATIMENT
+	var paul := _passant("Test Paul", "serviable", Layout.doorstep(maison, 2.0), false, SV_ALINE)
+	paul["etat"] = "pause"
+	await _wait(3.2)
+	_check("personne chez lui : eteint", not Net.lampes.has(salon))
+	_tenir(int(paul["id"]), Layout.standing_spot(maison, 0))
+	await _wait(5.5)
+	_check("il rentre : il allume", Net.lampes.has(salon) and vue._eclairees.has(salon))
+	_check("sa fenetre se voit de la rue", vue._fenetres.any(func(w: int) -> bool: return Lampes.of_window(w) == salon) or (Lampes.get_room(salon)["fenetres"] as Array).is_empty())
+	paul["etat"] = "maison"
+	paul["mode"] = "sleep"
+	server.time = 24.0 * Clock.HOUR
+	var couche := 0.0
+	while couche < 20.0 and Net.lampes.has(salon):
+		await _wait(0.5)
+		couche += 0.5
+	_check("il se couche : il eteint (%s, %s)" % [paul["mode"], server.interrupteurs._gens.get(SV_ALINE, {})], not Net.lampes.has(salon) or absi(hash([salon, 977])) % Lampes.OUBLI == 0)
+
+	# Les commerces, l'hopital.
+	var bouge := int(Layout.nearest_building("pharmacie", Vector3.ZERO)["id"]) * Lampes.PAR_BATIMENT
+	var hopital := int(Layout.nearest_building("hopital", Vector3.ZERO)["id"]) * Lampes.PAR_BATIMENT
+	_check("la nuit, la pharmacie est fermee, l'hopital veille", not Net.lampes.has(bouge) and Net.lampes.has(hopital))
+	server.time = 34.0 * Clock.HOUR
+	await _wait(3.2)
+	_check("le matin, la pharmacie rallume", Net.lampes.has(bouge))
+	server.pop.remove(int(paul["id"]))
+
+	# La coupure : les interrupteurs restent où ils sont ; un groupe rend sa lumière à la maison.
+	server.time = 46.0 * Clock.HOUR
+	server.flags["courant"] = false
+	server._send_clock()
+	await _wait(1.0)
+	_check("coupure : plus rien n'eclaire (%d)" % vue.pieces_eclairees(), vue.pieces_eclairees() == 0 and vue.fenetres_allumees() == 0 and vue.lumieres_actives() == 0)
+	_check("les interrupteurs n'ont pas bouge", Net.lampes.has(piece) and Net.lampes.has(hopital))
+	server.flags["alimentes"] = [Layout.PLAYER_HOME]
+	server._send_clock()
+	await _wait(1.0)
+	_check("un groupe : notre maison seule se rallume (%d)" % vue.pieces_eclairees(), vue.pieces_eclairees() == 1 and vue._eclairees.has(piece) and vue.lumieres_actives() >= 1)
+	var z: Dictionary = server.pop._new_actor("zombie", Layout.doorstep(chez, 22.0))
+	z["mode"] = "idle"
+	_goto(Vector3(60.0, 0.2, 0.0))
+	await _wait(0.8)
+	server.interrupteurs._appelle()
+	_check("dans la vallee noire, cette fenetre attire les morts (%s)" % z["mode"], z["mode"] == "chase" or bool(z["corps"]))
+	server.pop.remove(int(z["id"]))
+
+	# La partie reprise.
+	var avant: Array = Net.lampes.keys()
+	avant.sort()
+	server.save()
+	var relu: Dictionary = str_to_var(FileAccess.get_file_as_string(server.save_file))
+	var garde: Array = relu.get("lampes", [])
+	garde.sort()
+	_check("la sauvegarde garde les interrupteurs (%d)" % garde.size(), garde == avant and garde.size() > 3)
+	server.interrupteurs.charge(garde)
+	await _wait(1.0)
+	_check("et les rend", Net.lampes.size() == avant.size() and Net.lampes.has(piece))
+
+
+# --- La vie de tous les jours (sim/quotidien.gd) ---
+
+func _quotidien() -> void:
+	if not _host_only():
+		return
+	var server: Node = Net.server
+	server.time = 11.0 * Clock.HOUR
+	var maison: Dictionary = Layout.buildings().filter(func(b: Dictionary) -> bool: return b.get("plan", "") == "m_moyenne")[0]
+	var chez := int(maison["id"])
+	_check("une maison a plusieurs pieces (%s)" % maison.get("plan", ""), maison.has("plan"))
+	_goto(Layout.doorstep(maison, 5.0) + Vector3(4, 0.2, 0))
+	var paul := _passant("Test Paul", "serviable", Layout.standing_spot(maison, 0), false, chez)
+	paul.merge({"etat": "maison", "attente": 1.0e9}, true)
+	await _wait(1.0)
+	# Il va d'une place à l'autre : chacune est atteinte, dans la bonne pose, tourné comme il faut.
+	var faits := 0
+	var assis := 0
+	var essais := 0
+	var genres := {}
+	for p: Dictionary in Quotidien.places(chez):
+		if genres.has(p["quoi"]):
+			continue
+		genres[p["quoi"]] = true
+		essais += 1
+		paul["poste"] = p
+		paul["occupe"] = 1.0e9
+		paul.erase("cap")
+		var t := 0.0
+		while t < 9.0:
+			await _wait(0.2)
+			t += 0.2
+			if paul["mode"] == p["mode"] and _plat_ecart(paul["pos"], p["pos"]) < 0.25 and absf(angle_difference(float(paul["yaw"]), float(p["yaw"]))) < 0.5:
+				break
+		if t < 9.0:
+			faits += 1
+			if p["mode"] == "sit":
+				await _wait(0.8)
+				var corps: Node = Net.world.actor_node(int(paul["id"]))
+				assis += 1 if corps != null and corps._perso.assis > 0.9 else 0
+		else:
+			print("   place manquee : ", p["quoi"], " ", _plat_ecart(paul["pos"], p["pos"]), " ", paul["mode"])
+	_check("il s'occupe partout chez lui (%d places sur %d)" % [faits, essais], faits == essais and essais >= 5)
+	_check("il s'assied dans le canape ou au bord du lit (%d)" % assis, assis >= 1)
+	# De lui-même, il change de place.
+	paul["occupe"] = 0.0
+	var avant: Vector3 = paul["poste"]["pos"]
+	await _wait(1.2)
+	_check("il change de place", paul.has("poste") and (paul["poste"]["pos"] as Vector3).distance_to(avant) > 0.3)
+
+	# La nuit : au lit.
+	server.time = 24.5 * Clock.HOUR
+	var lit := Quotidien.bed_of(chez, int(paul["id"]))
+	var t2 := 0.0
+	while t2 < 14.0 and paul["mode"] != "sleep":
+		await _wait(0.25)
+		t2 += 0.25
+	await _wait(0.6)
+	var dormeur: Node = Net.world.actor_node(int(paul["id"]))
+	_check("il dort dans son lit (%s, %.1f s)" % [paul["mode"], t2], paul["mode"] == "sleep" and dormeur != null and dormeur._lying and dormeur._lit == lit)
+	var bassin: Vector3 = dormeur._perso.os()[0].origin
+	_check("couche dessus, pas par terre (%s, matelas %s)" % [bassin, lit["lit"]["place"]], bassin.distance_to(lit["lit"]["place"]) < 0.45 and bassin.y > float((lit["lit"]["place"] as Vector3).y))
+	server.time = 32.0 * Clock.HOUR
+	await _wait(2.0)
+	_check("le matin, il se leve (%s)" % paul["mode"], paul["mode"] != "sleep" and not dormeur._lying)
+
+	# Au travail le jour, chez soi le soir.
+	var employe := {}
+	for i in 60:
+		employe = _passant("Test Employe", "serviable", Layout.doorstep(maison, 2.0), false, chez)
+		if Quotidien.work_of(int(employe["id"]), chez) >= 0:
+			break
+		server.pop.actors.erase(int(employe["id"]))
+	var lieu := Quotidien.work_of(int(employe["id"]), chez)
+	server.time = 34.0 * Clock.HOUR
+	employe.merge({"etat": "maison", "attente": 0.0}, true)
+	await _wait(1.2)
+	_check("il part au travail (%s)" % Layout.building(lieu).get("kind", ""), employe["etat"] == "dehors" and int(employe.get("travaille", -1)) == lieu)
+	_tenir(int(employe["id"]), Layout.standing_spot(Layout.building(lieu), int(employe["id"])))
+	_goto(Layout.doorstep(Layout.building(lieu), 5.0) + Vector3(0, 0.2, 0))
+	await _wait(2.0)
+	_check("il y reste, et s'y occupe (%s)" % employe["etat"], employe["etat"] == "travail" and employe.has("poste"))
+	server.time = 45.8 * Clock.HOUR
+	await _wait(1.2)
+	_check("le soir, il rentre (%s)" % employe["etat"], employe["etat"] == "retour" and not employe.has("poste"))
+	server.pop.remove(int(employe["id"]))
+	server.pop.remove(int(paul["id"]))
+
+	# Deux connaissances se croisent : elles s'arrêtent face à face, causent, et repartent.
+	server.time = 34.0 * Clock.HOUR
+	var ici := Vector3(-14.0, 0.2, 3.8)
+	_goto(ici + Vector3(0, 0, -5.0))
+	var a := _passant("Test Anne", "serviable", ici, false)
+	var b := _passant("Test Bob", "serviable", ici + Vector3(1.6, 0, 0), false)
+	_actor_events.clear()
+	var ok_causent := false
+	var t3 := 0.0
+	while t3 < 20.0 and not ok_causent:
+		a["bavard"] = 0.0
+		b["bavard"] = 0.0
+		await _wait(0.5)
+		t3 += 0.5
+		ok_causent = float(a.get("cause", 0.0)) > 0.0
+	_check("deux personnes se mettent a causer (%.0f s)" % t3, ok_causent and int(a["avec"]) == int(b["id"]) and float(b.get("cause", 0.0)) > 0.0)
+	a["cause"] = 400.0
+	b["cause"] = 400.0
+	await _wait(1.5)
+	var vers: Vector3 = (b["pos"] as Vector3) - (a["pos"] as Vector3)
+	_check("face a face", absf(angle_difference(float(a["yaw"]), atan2(-vers.x, -vers.z))) < 0.4 and absf(angle_difference(float(b["yaw"]), atan2(vers.x, vers.z))) < 0.4)
+	_check("l'une parle", _actor_events.has([int(a["id"]), "cause"]) or _actor_events.has([int(b["id"]), "cause"]))
+	a["bavard"] = server.time + 1.0e6
+	b["bavard"] = server.time + 1.0e6
+	await _wait(14.0)
+	_check("puis chacun repart", float(a.get("cause", 0.0)) <= 0.0 and float(b.get("cause", 0.0)) <= 0.0)
+
+
+func _plat_ecart(p: Vector3, q: Vector3) -> float:
+	return Vector2(p.x - q.x, p.z - q.z).length()

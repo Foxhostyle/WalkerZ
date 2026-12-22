@@ -45,6 +45,7 @@ var accroupi := 0.0       # de 0 à 1 : accroupi (clips seulement)
 var rampe := 0.0          # à 1 : il rampe à plat ventre, tiré par les bras (clips seulement)
 var pas_faits := 0        # combien de fois un pied s'est posé (clips seulement) : le jeu en tire le bruit des pas
 var arme := ""            # ce qu'il tient en main droite : "" (rien, ou la batte sculptée), "objet", "feu" (clips seulement)
+var couche := false       # endormi sur le dos (clips seulement ; sans eux, voir coucher)
 var mains := ""           # assis : "cuisses" (les mains posées sur les cuisses) ou "volant" (elles le tiennent) ; "" : sur la batte
 var volant := Transform3D.IDENTITY    # … le repère du volant dans le monde (x à droite, y vers le haut du cercle)
 ## Vrai : le corps tombe pour de bon (scripts/chute.gd), sa pose vient du moteur physique et
@@ -1471,6 +1472,12 @@ func _action_clip(nom: String) -> Dictionary:
 			return {"duree": 0.55, "pistes": {}, "evts": [], "secousse": true, "fige": false, "impact": 0.0, "ancien": 0.0}
 		"parle":
 			suite = [["Idle_Talking_Loop", 1.0]]
+		"salue":
+			suite = [["Yes", 1.1]]
+		"bricole":
+			suite = [["Interact", 0.8]]
+		"saisit":
+			suite = [["PickUp_Table", 0.8]]
 		"cogne":
 			# Le poing s'arme, puis part : l'impact tombe sur sim/gens.gd (ELAN).
 			suite = [["Punch_Enter", 2.1], ["Punch_Cross", 1.1]]
@@ -1653,6 +1660,9 @@ func _maj_clips(dt: float) -> void:
 		p.b += dec
 		p.c[0] += dec
 		p.c[1] += dec
+	if couche and not _chute:
+		Clips.lire("LayToIdle", 0.0, _cl_autre)    # sur le dos, le bassin à la place imposée
+		Clips.meler(p, _cl_autre, 1.0)
 	if penche > 0.0 and not _chute:
 		Clips.lire("Interact", fposmod(_t, Clips.duree("Interact")), _cl_autre)
 		Clips.meler(p, _cl_autre, penche * 0.85, Clips.HAUT)

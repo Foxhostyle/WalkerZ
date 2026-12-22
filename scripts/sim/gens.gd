@@ -24,6 +24,7 @@ const MEFIE := -40.0           # sous cette confiance, il ne laisse plus approch
 
 const ELAN := 0.62             # secondes entre le poing qui s'arme et le coup : le temps de reculer
 const FUITE_BOND := 18.0       # longueur d'une course avant de se retourner
+const CAUSE_PRES := 2.3        # deux connaissances qui se croisent d'aussi près s'arrêtent parfois
 
 
 ## Combien de secondes réelles il s'arrête pour qui lui parle ; 0 : il ne s'arrête pas.

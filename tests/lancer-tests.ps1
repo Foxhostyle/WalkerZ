@@ -210,6 +210,12 @@ Invoke-Solo 'confort' @('--sans-habitants')
 "=== 49. Les gens : s'arreter quand on leur parle, fuir ou se defendre, les temoins, l'arme pointee, le coup de feu ==="
 Invoke-Solo 'gens' @('--sans-habitants')
 
+"=== 50. L'eclairage des pieces : l'interrupteur, les habitants, les horaires, la coupure, le groupe ==="
+Invoke-Solo 'lumieres' @('--sans-habitants', '--vie-normale=100000')
+
+"=== 51. La vie de tous les jours : s'occuper chez soi, dormir au lit, travailler, causer ==="
+Invoke-Solo 'quotidien' @('--sans-habitants', '--vie-normale=100000')
+
 Remove-Item "$env:APPDATA\Godot\app_userdata\Walker Z\test*.sav" -ErrorAction SilentlyContinue
 "=== Total des echecs : $total ==="
 exit $total

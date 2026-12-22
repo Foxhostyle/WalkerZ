@@ -28,6 +28,8 @@ const Provisions := preload("res://scripts/sim/provisions.gd")
 const Skills := preload("res://scripts/sim/skills.gd")
 const Mood := preload("res://scripts/sim/mood.gd")
 const Lights := preload("res://scripts/sim/lights.gd")
+const Lampes := preload("res://scripts/sim/lampes.gd")
+const Quotidien := preload("res://scripts/sim/quotidien.gd")
 const Physique := preload("res://scripts/sim/physique.gd")
 const Hygiene := preload("res://scripts/sim/hygiene.gd")
 const Locks := preload("res://scripts/sim/locks.gd")
@@ -6199,7 +6201,96 @@ func _centre_pieces(pieces: Array) -> Vector3:
 	return c / float(maxi(1, pieces.size()))
 
 
-# --- Lampadaires, fenêtres éclairées, lune (sim/lights.gd) ---
+# --- Les pièces, leurs plafonniers, leurs interrupteurs (sim/lampes.gd) ---
+
+func test_lampes() -> bool:
+
+	ok(Lampes.all().size() > 300, "toutes les pièces de la vallée (%d)" % Lampes.all().size())
+	for b: Dictionary in Layout.buildings():
+		var pieces: Array = Lampes.of_building(int(b["id"]))
+		var nom := str(b.get("plan", b["kind"]))
+		ok(pieces.size() >= 1 and pieces.size() < Lampes.PAR_BATIMENT, "%s : des pièces" % nom)
+		var vitres := 0
+		for p: Dictionary in pieces:
+			ok(not p.has("perdu"), "%s : un interrupteur au mur" % nom)
+			vitres += (p["fenetres"] as Array).size()
+			for l: Vector3 in p["lampes"]:
+				ok(Lampes.room_at(l) == int(p["id"]), "%s : chaque plafonnier dans sa pièce" % nom)
+			var n: Vector3 = p["n"]
+			ok(Lampes.room_at((p["inter"] as Vector3) + n * 0.3) == int(p["id"]), "%s : l'interrupteur donne dans sa pièce" % nom)
+			ok(Lampes.switch_at((p["inter"] as Vector3) + Vector3(0, 0.08, 0)) == int(p["id"]), "%s : on le vise" % nom)
+		ok(vitres == Windows.of_building(int(b["id"])).size(), "%s : chaque fenêtre donne dans une pièce" % nom)
+	ok(Lampes.room_at(Vector3(0, 0, 0)) == -1, "la rue n'est pas une pièce")
+	# Ce qui éclaire : l'interrupteur, le courant, pas de ruine.
+	var chez := Layout.PLAYER_HOME * Lampes.PAR_BATIMENT
+	var leves := {chez: true}
+	ok(Lampes.lit(chez, leves, {"courant": true}) and not Lampes.lit(chez, leves, {"courant": false}), "sans courant, l'interrupteur levé n'éclaire rien")
+	ok(Lampes.lit(chez, leves, {"courant": false, "alimentes": [Layout.PLAYER_HOME]}), "un groupe électrogène suffit")
+	ok(not Lampes.lit(chez, {}, {"courant": true}) and not Lampes.lit(chez, leves, {"courant": true}, {Layout.PLAYER_HOME: true}), "baissé, ou en ruine : rien")
+	var dedans := Layout.standing_spot(Layout.building(Layout.PLAYER_HOME), 0)
+	ok(Lampes.light_at(dedans, leves, {"courant": true}) and not Lampes.light_at(dedans, {}, {"courant": true}), "on y voit dans la pièce éclairée")
+	var vues: Array = Lampes.lit_windows(leves, {"courant": true})
+	ok(vues.size() == Windows.of_building(Layout.PLAYER_HOME).size(), "ses fenêtres se voient de la rue")
+	var id: int = vues[0]
+	for etat: Dictionary in [{"etat": "intacte", "planches": Windows.PLANCHES_MAX, "eclats": false, "rideau": false}, {"etat": "intacte", "planches": 0, "eclats": false, "rideau": true}]:
+		ok(not Lampes.lit_windows(leves, {"courant": true}, {id: etat}).has(id), "barricadée ou rideau tiré, elle ne montre rien")
+	ok(Lampes.lit_windows(leves, {"courant": true}, {id: {"etat": "brisee", "planches": 0, "eclats": true, "rideau": false}}).has(id), "brisée, la lumière se voit toujours")
+	# Qui allume, et quand.
+	var maison: Dictionary = {}
+	for p: Dictionary in Lampes.all():
+		if Layout.is_home(Layout.building(int(p["building"]))) and int(p["building"]) != Layout.PLAYER_HOME and int(p["id"]) % Lampes.PAR_BATIMENT == 0 and not (p["fenetres"] as Array).is_empty() and absi(hash([int(p["id"]), 977])) % Lampes.OUBLI != 0:
+			maison = p
+			break
+	var la := {"vivants": 2, "eveilles": 1, "pieces": {int(maison["id"]): true}}
+	ok(Lampes.wish(maison, 20.0, 0.0, la) == 1 and Lampes.wish(maison, 13.0, 1.0, la) == 0, "chez soi, on allume le soir, pas en plein jour")
+	ok(Lampes.wish(maison, 20.0, 0.0, {"vivants": 2, "eveilles": 0, "pieces": {}}) == 0, "sortis ou couchés : éteint")
+	ok(Lampes.wish(maison, 20.0, 0.0, {}) == -1, "plus personne n'y vit : on n'y touche plus")
+	ok(Lampes.wish(Lampes.get_room(chez), 20.0, 0.0, la) == -1, "chez les joueurs, eux seuls allument")
+	for genre: String in ["pharmacie", "hopital"]:
+		var p: Dictionary = Lampes.of_building(int(Layout.nearest_building(genre, Vector3.ZERO)["id"]))[0]
+		ok(Lampes.wish(p, 15.0, 1.0, {}) == 1 and Lampes.wish(p, 2.0, 0.0, {}) == (1 if genre == "hopital" else 0), "%s : éclairé aux heures d'ouverture" % genre)
+	return true
+
+
+# --- La vie de tous les jours (sim/quotidien.gd) ---
+
+func test_quotidien() -> bool:
+	for b: Dictionary in Layout.buildings():
+		var id := int(b["id"])
+		var nom := "%s %d" % [b.get("plan", b["kind"]), id]
+		ok(Quotidien.places(id).size() >= 3, "%s : de quoi s'occuper" % nom)
+		for p: Dictionary in Quotidien.places(id) + Quotidien.beds(id):
+			var pos: Vector3 = p["pos"]
+			ok(Layout.inside(b, pos), "%s : on y reste à l'intérieur" % nom)
+			for v: Array in Layout.building_boxes(b):
+				var t: Vector3 = v[0]
+				var q: Vector3 = v[1]
+				if q.y - t.y / 2.0 < 1.7 and absf(pos.x - q.x) < t.x / 2.0 + 0.25 and absf(pos.z - q.z) < t.z / 2.0 + 0.25:
+					ok(false, "%s : une place dans un meuble ou un mur (%s)" % [nom, p.get("quoi", "lit")])
+			if p["mode"] == "sit":
+				# Assis, il a le meuble dans le dos.
+				var dos := pos + Vector3(sin(float(p["yaw"])), 0, cos(float(p["yaw"]))) * 0.6
+				ok(Layout.furniture(b).any(func(f: Dictionary) -> bool: return f["type"] in ["canape", "lit"] and absf(dos.x - (f["pos"] as Vector3).x) < (f["size"] as Vector3).x / 2.0 and absf(dos.z - (f["pos"] as Vector3).z) < (f["size"] as Vector3).z / 2.0), "%s : assis sur quelque chose" % nom)
+		if Layout.is_home(b):
+			ok(not Quotidien.beds(id).is_empty(), "%s : un lit où dormir" % nom)
+	var travaillent := 0
+	var pas := {}
+	var logis := Layout.nearest_building("maison", Vector3(200, 0, 0))
+	for id in 200:
+		travaillent += 1 if Quotidien.work_of(id, int(logis["id"])) >= 0 else 0
+		pas[snappedf(Quotidien.pace(id), 0.05)] = true
+		ok(Quotidien.asleep(id, 2.0) and not Quotidien.asleep(id, 12.0) and Quotidien.evening_in(id, 21.6), "la nuit on dort, le jour on vit, le soir on rentre")
+		ok(not Quotidien.at_work(id, 20.0) and Quotidien.at_work(id, 12.0), "les heures de travail")
+	ok(travaillent > 50 and travaillent < 130, "une partie des gens travaille (%d sur 200)" % travaillent)
+	ok(pas.size() >= 5, "chacun son pas")
+	var r := RandomNumberGenerator.new()
+	r.seed = 5
+	var p: Dictionary = Quotidien.pick(int(logis["id"]), [], r)
+	ok(not p.is_empty() and Quotidien.pick(int(logis["id"]), [p["pos"]], r) != p, "on ne prend pas une place occupée")
+	return true
+
+
+# --- Lampadaires, bougies, lune (sim/lights.gd) ---
 
 func test_lights() -> bool:
 	ok(not Lights.is_evening(12.0) and not Lights.is_evening(18.0) and Lights.is_evening(19.0) and Lights.is_evening(2.0) and not Lights.is_evening(7.0), "le soir commence vers dix-huit heures trente, la nuit finit vers six heures trente")
@@ -6211,34 +6302,6 @@ func test_lights() -> bool:
 	for p: Vector3 in lampes:
 		ok(absf(p.x) > 100.0 and absf(p.y - Lights.TETE) < 0.01, "une lanterne en ville, en haut de son mât")
 	ok(Lights.street_lamps().size() == lampes.size(), "toujours les mêmes")
-
-	# Les fenêtres : seulement des logements, une partie, moins après le coucher, aucune sans courant.
-	var soir := Lights.lit_windows(20.0, true)
-	var nuit := Lights.lit_windows(2.0, true)
-	var logements := 0
-	for w: Dictionary in Windows.all():
-		var b := Layout.building(int(w["id"]) / Windows.PAR_BATIMENT)
-		if Layout.is_home(b) and int(b["id"]) != Layout.PLAYER_HOME:
-			logements += 1
-	ok(soir.size() > 10 and soir.size() < logements / 2, "le soir, une partie des fenêtres de logements est éclairée (%d sur %d)" % [soir.size(), logements])
-	ok(nuit.size() > 0 and nuit.size() < soir.size() / 2, "tard dans la nuit, quelques-unes veillent encore (%d)" % nuit.size())
-	for id: int in nuit:
-		ok(soir.has(id), "qui veille la nuit était déjà allumé le soir")
-	for id: int in soir:
-		var b := Layout.building(id / Windows.PAR_BATIMENT)
-		ok(Layout.is_home(b) and int(b["id"]) != Layout.PLAYER_HOME, "une fenêtre éclairée est celle d'un logement, pas celle des joueurs")
-	ok(Lights.lit_windows(20.0, false).is_empty() and Lights.lit_windows(12.0, true).is_empty(), "rien sans courant, rien en plein jour")
-	ok(Lights.lit_windows(20.0, true) == soir, "tous les joueurs voient les mêmes")
-	if not soir.is_empty():
-		var id: int = soir[0]
-		ok(Lights.window_lit(id, 20.0, true) and not Lights.window_lit(id, 20.0, false) and not Lights.window_lit(id, 20.0, true, true), "courant coupé ou bâtiment en ruine : éteinte")
-		var barricadee := {id: {"etat": "intacte", "planches": Windows.PLANCHES_MAX, "eclats": false, "rideau": false}}
-		ok(not Lights.lit_windows(20.0, true, barricadee).has(id), "barricadée, elle ne montre plus de lumière")
-		var rideau := {id: {"etat": "intacte", "planches": 0, "eclats": false, "rideau": true}}
-		ok(not Lights.lit_windows(20.0, true, rideau).has(id), "rideau tiré non plus")
-		var brisee := {id: {"etat": "brisee", "planches": 0, "eclats": true, "rideau": false}}
-		ok(Lights.lit_windows(20.0, true, brisee).has(id), "brisée, la lumière se voit toujours")
-		ok(not Lights.lit_windows(20.0, true, {}, {id / Windows.PAR_BATIMENT: true}).has(id), "un bâtiment détruit n'éclaire plus")
 
 	# La lune : plus claire par beau temps, sans jamais faire le jour.
 	ok(Lights.moonlight("clair") > Lights.moonlight("couvert") and Lights.moonlight("couvert") > Lights.moonlight("pluie"), "clair, couvert, pluie : de moins en moins de lune")
@@ -7982,8 +8045,8 @@ func test_survivors_population() -> bool:
 	ok(pop.events.filter(func(e: Dictionary) -> bool: return e["type"] == "cri").is_empty(), "… et il se tait")
 	pop.actors.erase(int(z["id"]))
 	a["dort"] = true
-	pop.step(15.0, t + 700.0, "survie", {})
-	pop.step(15.0, t + 715.0, "survie", {})
+	for i in 60:    # le temps d'aller jusqu'à son lit
+		pop.step(15.0, t + 700.0 + i * 15.0, "survie", {})
 	ok(a["mode"] == "sleep", "la nuit, il dort (l'hôte le lui dit)")
 	a.erase("dort")
 	# Il sort chercher : arrivé, l'hôte est prévenu ; rentré, de même.

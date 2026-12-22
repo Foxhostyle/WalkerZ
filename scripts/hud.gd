@@ -223,6 +223,8 @@ func show_target(target: Dictionary, asleep: bool) -> void:
 		"siege":
 			if Net.autos.has(target["key"]):
 				text = Vehicles.seat_prompt(Net.autos[target["key"]], int(target["siege"]))
+		"lamp":
+			text = "[E] Éteindre" if Net.lampes.has(int(target["id"])) else "[E] Allumer"
 		"window":
 			text = _window_prompt(int(target["id"]))
 		"furniture":

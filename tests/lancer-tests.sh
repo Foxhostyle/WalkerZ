@@ -216,6 +216,12 @@ seul confort --sans-habitants
 echo "=== 49. Les gens : s'arrêter quand on leur parle, fuir ou se défendre, les témoins, l'arme pointée, le coup de feu ==="
 seul gens --sans-habitants
 
+echo "=== 50. L'éclairage des pièces : l'interrupteur, les habitants, les horaires, la coupure, le groupe ==="
+seul lumieres --sans-habitants --vie-normale=100000
+
+echo "=== 51. La vie de tous les jours : s'occuper chez soi, dormir au lit, travailler, causer ==="
+seul quotidien --sans-habitants --vie-normale=100000
+
 rm -f "${XDG_DATA_HOME:-$HOME/.local/share}/godot/app_userdata/Walker Z"/test*.sav
 rm -rf "$tmp"
 echo "=== Total des échecs : $total ==="
