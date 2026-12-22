@@ -27,15 +27,15 @@ const Mood := preload("res://scripts/sim/mood.gd")
 const PAD := 20.0
 const TITLE_H := 30.0
 const LEFT_W := 224.0            # colonne « sur toi » : mains, vêtements, état
-const HAND_H := 50.0
-const BENCH_CELL := 48.0
+const HAND_H := 58.0
+const WORN_H := 28.0             # une ligne de « sur les épaules »
+const BENCH_CELL := 56.0
 const BENCH_MAX := 5
 const BENCH_W := BENCH_CELL * BENCH_MAX
-const STORE_W := 6.0 * 44.0 + 8.0   # colonne du meuble qu'on fouille : six cases de large
 const PANEL_MAX := Vector2(1240.0, 690.0)
-const CELLS := [44.0, 40.0, 36.0, 32.0, 28.0, 24.0, 20.0]   # taille d'une case : la plus grande qui tient
-const HEAD_H := 20.0             # titre d'un contenant
-const LABEL_H := 13.0            # nom d'un compartiment
+const CELLS := [60.0, 56.0, 52.0, 48.0, 44.0, 40.0, 36.0, 32.0, 28.0, 24.0, 20.0]   # taille d'une case : la plus grande qui tient
+const HEAD_H := 24.0             # titre d'un contenant
+const LABEL_H := 17.0            # nom d'un compartiment
 const GAP := 8.0
 const BLOCK_GAP := 12.0
 const MENU_W := 200.0
@@ -71,6 +71,7 @@ var _craft_msg := ""
 var _sent := false
 var _blocks: Array = []          # contenants dessinés : [{uid, type, titre, rect, comps: [Rect2]}]
 var _cell := 40.0                # taille d'une case, choisie pour que tout tienne
+var _gauche_w := 0.0             # largeur de la colonne des poches
 var _stale := true               # la disposition est à recalculer
 var _by_store := false           # l'inventaire s'est ouvert tout seul, en ouvrant un meuble
 
@@ -530,12 +531,12 @@ func _worn() -> Array:
 
 
 func _worn_rect(index: int) -> Rect2:
-	return Rect2(_origin() + Vector2(0.0, 2.0 * HAND_H + 34.0 + index * 24.0), Vector2(LEFT_W, 22.0))
+	return Rect2(_origin() + Vector2(0.0, 2.0 * HAND_H + 38.0 + index * WORN_H), Vector2(LEFT_W, WORN_H - 2.0))
 
 
 ## Là où l'on lâche un vêtement ou un sac pour l'enfiler.
 func _worn_zone() -> Rect2:
-	return Rect2(_origin() + Vector2(0.0, 2.0 * HAND_H + 12.0), Vector2(LEFT_W, 22.0 + maxi(_worn().size(), 1) * 24.0))
+	return Rect2(_origin() + Vector2(0.0, 2.0 * HAND_H + 12.0), Vector2(LEFT_W, 26.0 + maxi(_worn().size(), 1) * WORN_H))
 
 
 ## La zone du milieu, où sont dessinés les contenants.
@@ -547,7 +548,12 @@ func _middle_rect() -> Rect2:
 
 ## Largeur de la colonne de droite : l'établi, ou le meuble qu'on fouille.
 func _right_w() -> float:
-	return STORE_W if _fouille() else BENCH_W
+	return _store_w() if _fouille() else BENCH_W
+
+
+## Colonne du meuble qu'on fouille : six cases de large.
+func _store_w() -> float:
+	return 6.0 * _cell + GAP
 
 
 func bench_rect() -> Rect2:
@@ -563,7 +569,7 @@ func pad_rect() -> Rect2:
 		return Rect2()
 	var b := bench_rect()
 	var top := b.end.y + 30.0
-	return Rect2(Vector2(b.position.x, top), Vector2(BENCH_W, minf(330.0, _panel_rect().end.y - PAD - 30.0 - top)))
+	return Rect2(Vector2(b.position.x, top), Vector2(BENCH_W, minf(380.0, _panel_rect().end.y - PAD - 30.0 - top)))
 
 
 func _bench_index(pos: Vector2) -> int:
@@ -595,7 +601,7 @@ func _store_comps() -> Array:
 		return []
 	_layout()
 	var p := _panel_rect()
-	var o := Vector2(p.end.x - PAD - STORE_W, _origin().y)
+	var o := Vector2(p.end.x - PAD - _store_w(), _origin().y)
 	var out := []
 	var x := 0.0
 	var y := 0.0
@@ -603,7 +609,7 @@ func _store_comps() -> Array:
 	for comp: Dictionary in Containers.pockets(Net.store["genre"]):
 		var cases: Vector2i = comp["cases"]
 		var w := cases.x * _cell
-		if x > 0.0 and x + w > STORE_W:
+		if x > 0.0 and x + w > _store_w():
 			x = 0.0
 			y += row_h + GAP
 			row_h = 0.0
@@ -663,13 +669,13 @@ func _draw_store(titre_y: float) -> void:
 	var genre: String = Net.store["genre"]
 	var comps := _store_comps()
 	var poches := Containers.pockets(genre)
-	var gauche := _panel_rect().end.x - PAD - STORE_W
+	var gauche := _panel_rect().end.x - PAD - _store_w()
 	_titre(str(Containers.MEUBLES[genre]["nom"]).to_upper(), Vector2(gauche, titre_y))
 	var bas := _origin().y
 	for i in comps.size():
 		var r: Rect2 = comps[i]
 		var cases: Vector2i = poches[i]["cases"]
-		draw_string(_font, r.position + Vector2(0.0, -3.0), poches[i]["nom"], HORIZONTAL_ALIGNMENT_LEFT, maxf(r.size.x + GAP - 2.0, 30.0), 10, C_DIM)
+		draw_string(_font, r.position + Vector2(0.0, -4.0), poches[i]["nom"], HORIZONTAL_ALIGNMENT_LEFT, maxf(r.size.x + GAP - 2.0, 30.0), 13, C_DIM)
 		draw_rect(r, C_COLD if poches[i].has("froid") else C_CELL)
 		for gx in range(1, cases.x):
 			draw_line(r.position + Vector2(gx * _cell, 0.0), r.position + Vector2(gx * _cell, r.size.y), C_LINE)
@@ -678,9 +684,9 @@ func _draw_store(titre_y: float) -> void:
 		draw_rect(r, C_LINE, false, 1.0)
 		bas = maxf(bas, r.end.y)
 	if Net.store.get("reste", false):
-		_text("Tu fouilles…", Vector2(gauche, bas + 24.0), 13, C_TEXT)
+		_text("Tu fouilles…", Vector2(gauche, bas + 26.0), 15, C_TEXT)
 	elif (Net.store.get("items", []) as Array).is_empty():
-		_text("Il n'y a rien.", Vector2(gauche, bas + 24.0), 13, C_DIM)
+		_text("Il n'y a rien.", Vector2(gauche, bas + 26.0), 15, C_DIM)
 
 
 ## Place les compartiments d'un contenant les uns à côté des autres, à la ligne quand la
@@ -709,15 +715,23 @@ func _flow(type: String, c: float, max_w: float) -> Dictionary:
 ## (pantalon, veste, banane), à droite le sac à dos et ce qu'on tient. Renvoie {blocks, ok}.
 func _arrange(c: float) -> Dictionary:
 	var zone := _middle_rect()
-	var w_a := 6.0 * c + GAP
+	# La colonne de gauche prend juste la place de ses poches ; le sac a tout le reste.
+	var w_a := 0.0
+	for cont: Dictionary in Grid.containers(Net.inventory):
+		if not _au_dos(cont):
+			w_a = maxf(w_a, (_flow(cont["type"], c, 6.0 * c + GAP)["size"] as Vector2).x)
+	w_a = maxf(w_a, 2.0 * c + GAP)
 	var w_b := zone.size.x - w_a - PAD
+	var large := w_a
 	var y_a := 0.0
 	var y_b := 0.0
 	var blocks := []
 	for cont: Dictionary in Grid.containers(Net.inventory):
 		var type: String = cont["type"]
-		var a_droite: bool = Grid.MAINS.has(cont["slot"]) or (Items.is_bag(type) and Items.CONTENANTS[type]["place"] == "dos")
+		var a_droite := _au_dos(cont)
 		var f := _flow(type, c, w_b if a_droite else w_a)
+		if a_droite:
+			large = maxf(large, w_a + PAD + (f["size"] as Vector2).x)
 		var pos := zone.position + (Vector2(w_a + PAD, y_b) if a_droite else Vector2(0.0, y_a))
 		var comps := []
 		for r: Rect2 in f["comps"]:
@@ -732,7 +746,13 @@ func _arrange(c: float) -> Dictionary:
 			y_b += float(f["size"].y) + BLOCK_GAP
 		else:
 			y_a += float(f["size"].y) + BLOCK_GAP
-	return {"blocks": blocks, "ok": maxf(y_a, y_b) - BLOCK_GAP <= zone.size.y}
+	return {"blocks": blocks, "ok": maxf(y_a, y_b) - BLOCK_GAP <= zone.size.y and large <= zone.size.x, "gauche": w_a}
+
+
+## Vrai si ce contenant se dessine à droite : le sac à dos, et ce qu'on tient en main.
+func _au_dos(cont: Dictionary) -> bool:
+	var type: String = cont["type"]
+	return Grid.MAINS.has(cont["slot"]) or (Items.is_bag(type) and Items.CONTENANTS[type]["place"] == "dos")
 
 
 ## Recalcule la disposition si l'inventaire ou la fenêtre a changé : la plus grande taille de
@@ -742,10 +762,14 @@ func _layout() -> Array:
 		return _blocks
 	_stale = false
 	for c: float in CELLS:
+		_cell = c    # la colonne du meuble en dépend, et donc la place qui reste
 		var r := _arrange(c)
-		_cell = c
 		_blocks = r["blocks"]
-		if r["ok"]:
+		_gauche_w = r["gauche"]
+		var bas := 0.0
+		for m: Rect2 in _store_comps():
+			bas = maxf(bas, m.end.y)
+		if r["ok"] and bas <= _panel_rect().end.y - PAD - 30.0:
 			break
 	return _blocks
 
@@ -863,49 +887,58 @@ func _draw() -> void:
 		draw_rect(r, C_CELL)
 		draw_rect(r, C_LINE, false, 1.0)
 		if Grid.held(Net.inventory, main).is_empty():
-			_text(noms[main], r.position + Vector2(10.0, 30.0), 12, C_DIM)
+			_text(noms[main], r.position + Vector2(12.0, HAND_H / 2.0 + 5.0), 14, C_DIM)
 
 	# Vêtements et sacs portés.
-	_text("Sur le dos, sur les épaules", origin + Vector2(0.0, 2.0 * HAND_H + 26.0), 12, C_DIM)
+	_text("Sur le dos, sur les épaules", origin + Vector2(0.0, 2.0 * HAND_H + 30.0), 14, C_DIM)
 	var portes := _worn()
 	for i in portes.size():
 		var r := _worn_rect(i)
 		var deplace: bool = dragging and int(portes[i]["uid"]) == int(_drag["uid"])
 		draw_rect(r, C_CELL)
-		var pastille: Color = Items.TYPES[portes[i]["type"]]["couleur"]
-		draw_rect(Rect2(r.position + Vector2(6.0, 6.0), Vector2(10.0, 10.0)), pastille)
-		_text(Items.nom(portes[i]["type"]), r.position + Vector2(24.0, 16.0), 13, C_DIM if deplace else C_TEXT)
+		var mini_r := Rect2(r.position + Vector2(5.0, 2.0), Vector2(24.0, r.size.y - 4.0))
+		if Items.is_bag(portes[i]["type"]):
+			_draw_bag(portes[i]["type"], mini_r, 0.4 if deplace else 1.0)
+		else:
+			_draw_icon(portes[i]["type"], mini_r, 0.4 if deplace else 1.0)
+		_text(Items.nom(portes[i]["type"]), r.position + Vector2(38.0, 18.0), 15, C_DIM if deplace else C_TEXT)
 	if portes.is_empty():
-		_text("Rien.", _worn_rect(0).position + Vector2(8.0, 16.0), 13, C_DIM)
+		_text("Rien.", _worn_rect(0).position + Vector2(8.0, 18.0), 15, C_DIM)
 
 	# Comment on se sent, en mots ; l'heure si on a de quoi la lire ; l'argent.
-	var y := _worn_rect(maxi(portes.size(), 1)).position.y + 22.0
-	for ligne: String in _state_lines():
-		draw_string(_font, Vector2(origin.x, y), ligne, HORIZONTAL_ALIGNMENT_LEFT, LEFT_W, 13, C_TEXT)
-		y += 19.0
+	var y := _worn_rect(maxi(portes.size(), 1)).position.y + 24.0
+	var lignes := _state_lines()
+	# Beaucoup à dire : on resserre plutôt que d'écrire sur l'aide du bas.
+	var place := panel.end.y - PAD - 104.0 - y
+	var corps := 15
+	while corps > 12 and _haut_lignes(lignes, corps) > place:
+		corps -= 1
+	for ligne: String in lignes:
+		draw_multiline_string(_font, Vector2(origin.x, y), ligne, HORIZONTAL_ALIGNMENT_LEFT, LEFT_W, corps, -1, C_TEXT)
+		y += _font.get_multiline_string_size(ligne, HORIZONTAL_ALIGNMENT_LEFT, LEFT_W, corps).y + 3.0
 	y += 8.0
-	_text(time_text(), Vector2(origin.x, y), 12, C_DIM)
-	_text("Argent : %d €" % int(Net.status.get("argent", 0)), Vector2(origin.x, y + 18.0), 12, C_DIM)
+	_text(time_text(), Vector2(origin.x, y), 14, C_DIM)
+	_text("Argent : %d €" % int(Net.status.get("argent", 0)), Vector2(origin.x, y + 20.0), 14, C_DIM)
 	var help := ["Glisser : ranger, prendre, enfiler", "R : pivoter    Clic droit : actions", "Hors du panneau : jeter"]
 	for i in help.size():
-		_text(help[i], Vector2(origin.x, panel.end.y - PAD - 40.0 + i * 18.0), 11, C_DIM)
+		_text(help[i], Vector2(origin.x, panel.end.y - PAD - 38.0 + i * 18.0), 13, C_DIM)
 
 	# Les contenants : un titre, puis chaque compartiment avec son nom et sa grille.
 	var a_droite := false
 	for b: Dictionary in blocks:
 		var br: Rect2 = b["rect"]
 		a_droite = a_droite or br.position.x > milieu.position.x + 1.0
-		_text(b["titre"], br.position + Vector2(0.0, 13.0), 13, C_TEXT)
+		_text(b["titre"], br.position + Vector2(0.0, 15.0), 16, C_TEXT)
 		var poches := Grid.pockets(b["type"])
 		var comps: Array = b["comps"]
-		var fin_titre := br.position.x + _font.get_string_size(b["titre"], HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x + 8.0
+		var fin_titre := br.position.x + _font.get_string_size(b["titre"], HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x + 8.0
 		if fin_titre < br.end.x:
-			draw_line(Vector2(fin_titre, br.position.y + 9.0), Vector2(br.end.x, br.position.y + 9.0), C_LINE)
+			draw_line(Vector2(fin_titre, br.position.y + 10.0), Vector2(br.end.x, br.position.y + 10.0), C_LINE)
 		for i in comps.size():
 			var r: Rect2 = comps[i]
 			var poche: Dictionary = poches[i]
 			var cases: Vector2i = poche["cases"]
-			draw_string(_font, r.position + Vector2(0.0, -3.0), poche["nom"], HORIZONTAL_ALIGNMENT_LEFT, maxf(r.size.x + GAP - 2.0, 30.0), 10, C_DIM)
+			draw_string(_font, r.position + Vector2(0.0, -4.0), poche["nom"], HORIZONTAL_ALIGNMENT_LEFT, maxf(r.size.x + GAP - 2.0, 30.0), 13, C_DIM)
 			draw_rect(r, C_STRAP if poche.get("sangle", false) else C_CELL)
 			for gx in range(1, cases.x):
 				draw_line(r.position + Vector2(gx * _cell, 0.0), r.position + Vector2(gx * _cell, r.size.y), C_LINE)
@@ -914,9 +947,9 @@ func _draw() -> void:
 					draw_line(r.position + Vector2(0.0, gy * _cell), r.position + Vector2(r.size.x, gy * _cell), C_LINE)
 			draw_rect(r, Color(0.42, 0.4, 0.33) if poche.get("sangle", false) else C_LINE, false, 1.0)
 	if not a_droite:
-		var vide := milieu.position + Vector2(6.0 * _cell + GAP + PAD, 13.0)
-		_text("Rien sur le dos.", vide, 13, C_DIM)
-		_text("Sans sac, tu n'as que tes poches et tes mains.", vide + Vector2(0.0, 20.0), 12, C_DIM)
+		var vide := milieu.position + Vector2(_gauche_w + PAD, 16.0)
+		_text("Rien sur le dos.", vide, 16, C_DIM)
+		_text("Sans sac, tu n'as que tes poches et tes mains.", vide + Vector2(0.0, 22.0), 14, C_DIM)
 
 	# Établi : ce qui est posé, puis le cadre où l'on travaille.
 	if not _fouille():
@@ -928,7 +961,7 @@ func _draw() -> void:
 			var bit := _by_uid(int(bench[i]))
 			if not bit.is_empty():
 				_draw_item(Rect2(etabli.position + Vector2(i * BENCH_CELL, 0.0), Vector2(BENCH_CELL, BENCH_CELL)), bit["type"], 1.0)
-		_text("Travaille ici, bouton enfoncé", cadre.position + Vector2(0.0, -8.0), 12, C_DIM)
+		_text("Travaille ici, bouton enfoncé", cadre.position + Vector2(0.0, -8.0), 14, C_DIM)
 		draw_rect(cadre, Color(0.13, 0.12, 0.11))
 		draw_rect(cadre, C_LINE, false, 1.0)
 		if _trail.size() >= 2 and _working:
@@ -940,7 +973,7 @@ func _draw() -> void:
 				var part := clampf(float(_units) / float(needed(rid)), 0.0, 1.0)
 				draw_rect(Rect2(cadre.position + Vector2(0.0, cadre.size.y - 6.0), Vector2(cadre.size.x * part, 6.0)), Color(0.8, 0.7, 0.35))
 		if _craft_msg != "":
-			_text(_craft_msg, cadre.position + Vector2(10.0, 22.0), 14, C_TEXT)
+			_text(_craft_msg, cadre.position + Vector2(12.0, 26.0), 16, C_TEXT)
 
 	# Le panneau de santé, à la place de l'établi quand on l'a choisi ; ou ce qu'on sait faire.
 	_sante_draw(titre_y)
@@ -999,13 +1032,13 @@ func _draw() -> void:
 		var vise := _item_at(_mouse)
 		var texte := _label_of(vise) if not vise.is_empty() else _store_label(_store_item_at(_mouse))
 		if texte != "":
-			var w := _font.get_string_size(texte, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x + 16.0
+			var w := _font.get_string_size(texte, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x + 16.0
 			var coin := _mouse + Vector2(14.0, 14.0)
 			coin.x = minf(coin.x, size.x - w - 4.0)
-			var bulle := Rect2(coin, Vector2(w, 24.0))
+			var bulle := Rect2(coin, Vector2(w, 27.0))
 			draw_rect(bulle, Color(0.05, 0.05, 0.06, 0.95))
 			draw_rect(bulle, C_LINE, false, 1.0)
-			_text(texte, bulle.position + Vector2(8.0, 17.0), 13, C_TEXT)
+			_text(texte, bulle.position + Vector2(8.0, 19.0), 15, C_TEXT)
 
 	# Menu contextuel
 	if not _menu.is_empty():
@@ -1016,7 +1049,7 @@ func _draw() -> void:
 			var row := Rect2(_menu_pos + Vector2(0.0, i * MENU_ROW), Vector2(MENU_W, MENU_ROW))
 			if i == hover:
 				draw_rect(row, Color(0.25, 0.27, 0.3))
-			_text(_menu[i]["label"], row.position + Vector2(12.0, 20.0), 14, C_TEXT)
+			_text(_menu[i]["label"], row.position + Vector2(12.0, 21.0), 15, C_TEXT)
 		draw_rect(rect, Color(0.45, 0.46, 0.5), false, 1.0)
 
 	# Livre ouvert
@@ -1073,8 +1106,15 @@ static func time_text() -> String:
 	return "%s, jour %d" % [moment, Clock.day(Net.time)]
 
 
+func _haut_lignes(lignes: Array, corps: int) -> float:
+	var h := 0.0
+	for ligne: String in lignes:
+		h += _font.get_multiline_string_size(ligne, HORIZONTAL_ALIGNMENT_LEFT, LEFT_W, corps).y + 3.0
+	return h
+
+
 func _titre(text: String, pos: Vector2) -> void:
-	draw_string(Interface.police(true), pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Interface.C_ACCENT)
+	draw_string(Interface.police(true), pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, 17, Interface.C_ACCENT)
 
 
 func _text(text: String, pos: Vector2, font_size: int, color: Color) -> void:
@@ -1095,16 +1135,17 @@ func _draw_item(rect: Rect2, type: String, alpha: float) -> void:
 	_tuile(tile, alpha)
 	# Le nom court ne s'écrit que s'il tient ; sinon le dessin seul, et l'infobulle dit le reste.
 	var court: String = Items.TYPES[type]["court"]
-	var ecrit := _font.get_string_size(court, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x <= tile.size.x - 6.0
+	var petit := 13 if tile.size.y > 40.0 else 11
+	var ecrit := _font.get_string_size(court, HORIZONTAL_ALIGNMENT_LEFT, -1, petit).x <= tile.size.x - 6.0
 	var dessin := tile.grow(-5.0)
 	if ecrit and tile.size.y > 30.0:
-		dessin = Rect2(dessin.position + Vector2(0.0, 9.0), dessin.size - Vector2(0.0, 9.0))
+		dessin = Rect2(dessin.position + Vector2(0.0, 11.0), dessin.size - Vector2(0.0, 11.0))
 	if Items.is_bag(type):
 		_draw_bag(type, dessin, alpha)
 	else:
 		_draw_icon(type, dessin, alpha)
 	if ecrit:
-		_text(court, tile.position + Vector2(4.0, 12.0), 10, Color(0.88, 0.88, 0.82, alpha))
+		_text(court, tile.position + Vector2(4.0, 14.0), petit, Color(0.88, 0.88, 0.82, alpha))
 
 
 ## Ce qu'on tient dans une main : le dessin à gauche, le nom en entier à côté.
@@ -1117,7 +1158,7 @@ func _draw_held(rect: Rect2, it: Dictionary, alpha: float) -> void:
 		_draw_bag(type, dessin, alpha)
 	else:
 		_draw_icon(type, dessin, alpha)
-	draw_string(_font, tile.position + Vector2(80.0, tile.size.y / 2.0 + 5.0), Items.nom(type), HORIZONTAL_ALIGNMENT_LEFT, tile.size.x - 86.0, 13, Color(0.88, 0.88, 0.82, alpha))
+	draw_string(_font, tile.position + Vector2(80.0, tile.size.y / 2.0 + 5.0), Items.nom(type), HORIZONTAL_ALIGNMENT_LEFT, tile.size.x - 86.0, 15, Color(0.88, 0.88, 0.82, alpha))
 
 
 ## L'image de l'objet (interface/icones/, rendue depuis sa forme), tournée d'un quart de tour si
@@ -1640,24 +1681,46 @@ func _sante_shapes() -> Dictionary:
 	var col := _sante_col()
 	var c := Vector2(col.get_center().x, col.position.y + (34.0 if _sante_gens().size() > 1 else 10.0))
 	var formes := {}
-	formes["tete"] = _sante_rond(c + Vector2(0.0, 26.0), 21.0, 24.0)
-	formes["cou"] = PackedVector2Array([c + Vector2(-9.0, 49.0), c + Vector2(9.0, 49.0), c + Vector2(10.0, 62.0), c + Vector2(-10.0, 62.0)])
-	formes["torse"] = PackedVector2Array([c + Vector2(-36.0, 64.0), c + Vector2(36.0, 64.0), c + Vector2(40.0, 76.0), c + Vector2(30.0, 152.0), c + Vector2(-30.0, 152.0), c + Vector2(-40.0, 76.0)])
-	for cote: Array in [["_g", -1.0], ["_d", 1.0]]:
-		var s: float = cote[1]
-		formes["bras" + cote[0]] = PackedVector2Array([c + Vector2(s * 41.0, 66.0), c + Vector2(s * 56.0, 70.0), c + Vector2(s * 70.0, 146.0), c + Vector2(s * 54.0, 150.0), c + Vector2(s * 43.0, 96.0)])
-		formes["main" + cote[0]] = _sante_rond(c + Vector2(s * 65.0, 163.0), 11.0, 12.0)
-		formes["jambe" + cote[0]] = PackedVector2Array([c + Vector2(s * 2.0, 156.0), c + Vector2(s * 30.0, 156.0), c + Vector2(s * 27.0, 268.0), c + Vector2(s * 9.0, 268.0)])
-		formes["pied" + cote[0]] = PackedVector2Array([c + Vector2(s * 8.0, 272.0), c + Vector2(s * 28.0, 272.0), c + Vector2(s * 38.0, 288.0), c + Vector2(s * 8.0, 288.0)])
+	for part: String in SILHOUETTE:
+		var trace: Array = SILHOUETTE[part]
+		var pts := PackedVector2Array()
+		if part in ["tete", "cou", "torse"]:
+			for p: Vector2 in trace:
+				pts.append(p)
+			for n in range(trace.size() - 1, -1, -1):    # l'autre moitié, en miroir
+				if (trace[n] as Vector2).x > 0.01:
+					pts.append(Vector2(-(trace[n] as Vector2).x, (trace[n] as Vector2).y))
+			formes[part] = _sante_lisse(pts, c, 1.0)
+		else:
+			for p: Vector2 in trace:
+				pts.append(p)
+			formes[part + "_g"] = _sante_lisse(pts, c, -1.0)
+			formes[part + "_d"] = _sante_lisse(pts, c, 1.0)
 	return formes
 
 
-func _sante_rond(centre: Vector2, rx: float, ry: float) -> PackedVector2Array:
-	var pts := PackedVector2Array()
-	for i in 16:
-		var a := TAU * float(i) / 16.0
-		pts.append(centre + Vector2(cos(a) * rx, sin(a) * ry))
-	return pts
+## Le contour de chaque partie du corps, vue de face : la moitié droite, en points d'écran
+## depuis le sommet du crâne. Les membres sont tracés en entier.
+const SILHOUETTE := {
+	"tete": [Vector2(0, 0), Vector2(9, 1.5), Vector2(15.5, 8), Vector2(17, 18), Vector2(16, 28), Vector2(12, 38), Vector2(6, 44.5), Vector2(0, 46)],
+	"cou": [Vector2(0, 47), Vector2(8, 45), Vector2(9, 52), Vector2(13, 57), Vector2(24, 61), Vector2(0, 62)],
+	"torse": [Vector2(0, 63), Vector2(22, 62.5), Vector2(33, 66), Vector2(38, 76), Vector2(37, 92), Vector2(33, 108), Vector2(29, 124), Vector2(29, 138), Vector2(32, 151), Vector2(32, 160), Vector2(16, 164), Vector2(0, 168)],
+	"bras": [Vector2(36, 67), Vector2(45, 70), Vector2(51, 79), Vector2(53, 94), Vector2(55, 108), Vector2(60, 122), Vector2(63, 138), Vector2(64, 152), Vector2(56, 154), Vector2(51, 140), Vector2(46, 124), Vector2(42, 110), Vector2(39.5, 94), Vector2(40, 78)],
+	"main": [Vector2(56, 156), Vector2(64, 154.5), Vector2(69, 162), Vector2(71, 172), Vector2(69, 183), Vector2(64, 189), Vector2(59, 184), Vector2(57, 175), Vector2(52, 176), Vector2(51, 168)],
+	"jambe": [Vector2(2, 169), Vector2(16, 166), Vector2(32, 163), Vector2(34, 180), Vector2(32, 202), Vector2(27, 224), Vector2(27, 242), Vector2(25, 262), Vector2(20, 286), Vector2(11, 286), Vector2(9, 264), Vector2(8, 244), Vector2(9, 226), Vector2(5, 202)],
+	"pied": [Vector2(10, 288.5), Vector2(21, 288.5), Vector2(24, 296), Vector2(30, 305), Vector2(27, 311), Vector2(14, 311), Vector2(9, 304)],
+}
+
+
+## Un contour adouci (courbe de Catmull-Rom par ses points), posé à l'écran. "sens" -1 : en miroir.
+func _sante_lisse(trace: PackedVector2Array, c: Vector2, sens: float) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	var n := trace.size()
+	for i in n:
+		for t: float in [0.0, 0.25, 0.5, 0.75]:
+			var p := trace[i].cubic_interpolate(trace[(i + 1) % n], trace[(i - 1 + n) % n], trace[(i + 2) % n], t)
+			out.append(c + Vector2(p.x * sens, p.y))
+	return out
 
 
 ## La partie du corps sous le curseur ("" si aucune). On vise large : la main est petite.
@@ -1687,6 +1750,22 @@ func sante_part_center(part: String) -> Vector2:
 	for p: Vector2 in pts:
 		somme += p
 	return somme / float(pts.size())
+
+
+## Le milieu du haut (ou du bas) d'un membre.
+func _sante_bout(pts: PackedVector2Array, en_bas: bool) -> Vector2:
+	var y0 := INF
+	var y1 := -INF
+	for p: Vector2 in pts:
+		y0 = minf(y0, p.y)
+		y1 = maxf(y1, p.y)
+	var somme := Vector2.ZERO
+	var n := 0
+	for p: Vector2 in pts:
+		if (en_bas and p.y > y1 - (y1 - y0) * 0.12) or (not en_bas and p.y < y0 + (y1 - y0) * 0.12):
+			somme += p
+			n += 1
+	return somme / maxf(1.0, float(n))
 
 
 ## Clic gauche : changer d'onglet, choisir qui l'on regarde. Renvoie vrai si le clic est pris.
@@ -1802,15 +1881,15 @@ func _sante_draw(titre_y: float) -> void:
 	var corps_moi: Dictionary = Net.status.get("corps", {})
 	if not _sante:
 		# L'établi est là : on ajoute seulement le second onglet, marqué de rouge s'il y a à soigner.
-		_text("SANTÉ", Vector2(col.end.x - 58.0, titre_y), 15, C_DIM)
+		_text("SANTÉ", Vector2(col.end.x - 58.0, titre_y), 16, C_DIM)
 		if not (corps_moi.get("plaies", []) as Array).is_empty():
 			draw_circle(Vector2(col.end.x - 68.0, titre_y - 5.0), 3.5, C_SANTE["sang"])
 		return
 	# On recouvre l'établi, titres compris.
 	var fond := Rect2(Vector2(col.position.x - 8.0, _panel_rect().position.y + 4.0), Vector2(col.size.x + 16.0, _panel_rect().size.y - 8.0))
 	draw_rect(fond, Color(C_PANEL, 1.0))
-	_text("ÉTABLI", Vector2(col.position.x, titre_y), 15, C_DIM)
-	_text("SANTÉ", Vector2(col.end.x - 58.0, titre_y), 15, C_TEXT)
+	_text("ÉTABLI", Vector2(col.position.x, titre_y), 16, C_DIM)
+	_text("SANTÉ", Vector2(col.end.x - 58.0, titre_y), 16, C_TEXT)
 	draw_line(Vector2(col.end.x - 58.0, titre_y + 5.0), Vector2(col.end.x, titre_y + 5.0), C_TEXT, 1.0)
 	var corps := _sante_body()
 	var precis: bool = Net.status.get("precis", false)
@@ -1835,8 +1914,8 @@ func _sante_draw(titre_y: float) -> void:
 		draw_colored_polygon(pts, C_SANTE[vu])
 		if vu == "attelle" or (vu != "" and Wounds.on(corps, part).any(func(w: Dictionary) -> bool: return w["attelle"])):
 			# L'attelle : deux baguettes le long du membre.
-			var haut := (pts[0] + pts[1]) / 2.0
-			var bas := (pts[2] + pts[3]) / 2.0
+			var haut := _sante_bout(pts, false)
+			var bas := _sante_bout(pts, true)
 			for dx: float in [-5.0, 5.0]:
 				draw_line(haut + Vector2(dx, 4.0), bas + Vector2(dx, -4.0), Color(0.3, 0.22, 0.12), 2.5)
 		var contour := pts.duplicate()
@@ -1848,13 +1927,24 @@ func _sante_draw(titre_y: float) -> void:
 			var o: Dictionary = Wounds.options(corps, part)
 			var sert: bool = (soin_tenu["action"] == "panser" and (o["panser"] or o["changer"])) or (soin_tenu["action"] != "panser" and o.get(soin_tenu["action"], false))
 			draw_colored_polygon(pts, C_OK if sert else C_BAD)
-	var pieds_y: float = (formes["pied_g"] as PackedVector2Array)[2].y + 16.0
-	_text("gauche", Vector2(col.get_center().x - 70.0, pieds_y), 10, C_DIM)
-	_text("droite", Vector2(col.get_center().x + 40.0, pieds_y), 10, C_DIM)
+	var pieds_y: float = _sante_bout(formes["pied_g"], true).y + 14.0
+	_text("gauche", Vector2(col.get_center().x - 84.0, pieds_y), 13, C_DIM)
+	_text("droite", Vector2(col.get_center().x + 48.0, pieds_y), 13, C_DIM)
 
 	# L'état de chaque partie blessée, en mots.
-	var y := pieds_y + 24.0
+	var y := pieds_y + 26.0
 	var bas_max := col.end.y - 36.0
+	# La plus grande écriture avec laquelle tout se lit.
+	var petit := 14
+	while petit > 11:
+		var total := 0.0
+		for part: String in Wounds.PARTIES:
+			var t: String = Wounds.describe_part(corps, part, precis)
+			if t != "":
+				total += petit + 3.0 + _font.get_multiline_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, col.size.x, petit).y + 5.0
+		if y + total <= bas_max + 12.0:
+			break
+		petit -= 1
 	var rien := true
 	for part: String in Wounds.PARTIES:
 		var texte: String = Wounds.describe_part(corps, part, precis)
@@ -1862,20 +1952,20 @@ func _sante_draw(titre_y: float) -> void:
 			continue
 		rien = false
 		if y > bas_max:
-			_text("…", Vector2(col.position.x, y), 13, C_DIM)
+			_text("…", Vector2(col.position.x, y), petit + 1, C_DIM)
 			break
 		var actif := part == vise
-		_text(Wounds.NOMS[part], Vector2(col.position.x, y), 13, C_TEXT)
+		_text(Wounds.NOMS[part], Vector2(col.position.x, y), petit + 1, C_TEXT)
 		draw_rect(Rect2(col.position.x - 7.0, y - 9.0, 3.0, 9.0), C_SANTE[Wounds.look(corps, part)])
-		y += 15.0
-		var h := _font.get_multiline_string_size(texte, HORIZONTAL_ALIGNMENT_LEFT, col.size.x, 12).y
-		draw_multiline_string(_font, Vector2(col.position.x, y), texte, HORIZONTAL_ALIGNMENT_LEFT, col.size.x, 12, -1, C_TEXT if actif else C_DIM)
+		y += petit + 3.0
+		var h := _font.get_multiline_string_size(texte, HORIZONTAL_ALIGNMENT_LEFT, col.size.x, petit).y
+		draw_multiline_string(_font, Vector2(col.position.x, y), texte, HORIZONTAL_ALIGNMENT_LEFT, col.size.x, petit, -1, C_TEXT if actif else C_DIM)
 		y += h + 5.0
 	if rien:
-		_text("Aucune blessure." if _sante_qui == 0 else "Rien à soigner.", Vector2(col.position.x, y), 13, C_DIM)
+		_text("Aucune blessure." if _sante_qui == 0 else "Rien à soigner.", Vector2(col.position.x, y), 15, C_DIM)
 	if float(corps.get("antidouleur", 0.0)) > 0.0:
-		_text("Les comprimés endorment la douleur.", Vector2(col.position.x, col.end.y - 24.0), 11, C_DIM)
-	_text("Glisser un soin sur la partie · clic droit", Vector2(col.position.x, col.end.y - 6.0), 11, C_DIM)
+		_text("Les comprimés endorment la douleur.", Vector2(col.position.x, col.end.y - 24.0), 13, C_DIM)
+	_text("Glisser un soin sur la partie · clic droit", Vector2(col.position.x, col.end.y - 6.0), 13, C_DIM)
 
 
 
@@ -1887,7 +1977,7 @@ var _savoir := false             # l'encart des savoir-faire est affiché à la 
 ## Le titre du milieu, entre ÉTABLI et SANTÉ, qui sert d'onglet.
 func _savoir_tab() -> Rect2:
 	var col := _sante_col()
-	return Rect2(col.position.x + 86.0, _panel_rect().position.y + PAD - 4.0, 74.0, 26.0)
+	return Rect2(col.position.x + 102.0, _panel_rect().position.y + PAD - 4.0, 74.0, 26.0)
 
 
 func savoir_tab_center() -> Vector2:
@@ -1930,31 +2020,42 @@ func _savoir_draw(titre_y: float) -> void:
 	if _fouille():
 		return
 	var col := _sante_col()
-	var x_titre := col.position.x + 90.0
+	var x_titre := col.position.x + 106.0
 	if not _savoir:
-		_text("SAVOIR", Vector2(x_titre, titre_y), 15, C_DIM)
+		_text("SAVOIR", Vector2(x_titre, titre_y), 16, C_DIM)
 		return
 	# On recouvre l'établi (ou la santé), titres compris.
 	var fond := Rect2(Vector2(col.position.x - 8.0, _panel_rect().position.y + 4.0), Vector2(col.size.x + 16.0, _panel_rect().size.y - 8.0))
 	draw_rect(fond, Color(C_PANEL, 1.0))
-	_text("ÉTABLI", Vector2(col.position.x, titre_y), 15, C_DIM)
-	_text("SAVOIR", Vector2(x_titre, titre_y), 15, C_TEXT)
+	_text("ÉTABLI", Vector2(col.position.x, titre_y), 16, C_DIM)
+	_text("SAVOIR", Vector2(x_titre, titre_y), 16, C_TEXT)
 	draw_line(Vector2(x_titre, titre_y + 5.0), Vector2(x_titre + 60.0, titre_y + 5.0), C_TEXT, 1.0)
-	_text("SANTÉ", Vector2(col.end.x - 58.0, titre_y), 15, C_DIM)
+	_text("SANTÉ", Vector2(col.end.x - 58.0, titre_y), 16, C_DIM)
 	var lignes := savoir_lines()
 	var y := col.position.y + 12.0
 	var bas := col.end.y - 8.0
+	var petit := 14
+	while petit > 12:
+		var total := 0.0
+		for quoi: String in lignes:
+			if not (lignes[quoi] as Array).is_empty():
+				total += 36.0
+			for l: Array in lignes[quoi]:
+				total += _font.get_multiline_string_size(l[0], HORIZONTAL_ALIGNMENT_LEFT, col.size.x, petit).y + 4.0
+		if y + total <= bas:
+			break
+		petit -= 1
 	for chapitre: Array in [["Ce que tes mains savent", lignes["mains"]], ["Dans ta tête", lignes["tete"]], ["Ce que tu as lu", lignes["lus"]]]:
 		var contenu: Array = chapitre[1]
 		if contenu.is_empty() or y > bas - 30.0:
 			continue
-		_text(chapitre[0], Vector2(col.position.x, y), 12, C_DIM)
+		_text(chapitre[0], Vector2(col.position.x, y), 14, C_DIM)
 		draw_line(Vector2(col.position.x, y + 5.0), Vector2(col.end.x, y + 5.0), C_LINE)
 		y += 22.0
 		for ligne: Array in contenu:
-			var h := _font.get_multiline_string_size(ligne[0], HORIZONTAL_ALIGNMENT_LEFT, col.size.x, 12).y
+			var h := _font.get_multiline_string_size(ligne[0], HORIZONTAL_ALIGNMENT_LEFT, col.size.x, petit).y
 			if y + h > bas:
 				break
-			draw_multiline_string(_font, Vector2(col.position.x, y), ligne[0], HORIZONTAL_ALIGNMENT_LEFT, col.size.x, 12, -1, C_TEXT if ligne[1] else C_DIM)
+			draw_multiline_string(_font, Vector2(col.position.x, y), ligne[0], HORIZONTAL_ALIGNMENT_LEFT, col.size.x, petit, -1, C_TEXT if ligne[1] else C_DIM)
 			y += h + 4.0
 		y += 14.0
