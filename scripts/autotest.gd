@@ -6416,7 +6416,9 @@ func _faune() -> void:
 		_check("avec un couteau : six morceaux de viande (dans les poches ou a ses pieds)", _count("viande") + au_sol.call() - avant == Faune.VIANDE_CHEVREUIL)
 		_check("la carcasse est partie", not Net.world_items.has(carcasse))
 
-	ici = _me().global_position
+	# Retour au coin dégagé : là où le chevreuil est tombé, un tronc peut arrêter le couteau.
+	_goto(coin + Vector3(0.0, 0.2, 0.0))
+	await _wait(0.5)
 	# Un corbeau à six mètres s'envole ; un rat dans les jambes se tue au couteau.
 	ici = _me().global_position
 	var corbeau := _bete_proche(false, "corbeau", ici + Vector3(6.0, 0.0, 0.0))

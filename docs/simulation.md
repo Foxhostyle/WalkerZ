@@ -266,7 +266,8 @@ un mort qui a déjà fouillé un endroit n'y est rappelé que si le voisin voit 
 
 La série complète rejouée ensuite passe, sauf « faune », qui échouait déjà à l'identique avant l'audit
 (6 mondes sur 9) : le test comptait sur un tir chanceux, attendait 40 secondes une bête qui en met 41 à
-tomber, et tuait le rat au fusil en croyant tenir le couteau. Test corrigé, 18 mondes sur 18.
+tomber, tuait le rat au fusil en croyant tenir le couteau, et le frappait parfois à travers un tronc.
+Test corrigé, 45 mondes sur 45.
 
 ## Défauts connus
 
