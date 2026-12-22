@@ -1552,6 +1552,37 @@ func _pose_rampe(p: Clips.Pose, hh: float) -> void:
 		p.q[M.PIED_G + k] = p.q[M.TIBIA_G + k]
 
 
+## Un pied qui porte ne glisse pas : il reste où il s'est posé jusqu'à ce qu'il se lève, puis
+## rejoint en l'air la place que lui donne le clip.
+const PIED_ECART := 0.24       # au-delà, la jambe serait trop tendue : le pied glisse un peu
+var _pied_bas: Array[float] = [0.0, 0.0]
+var _pied_clip: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]    # la place que donnait le clip à l'image d'avant
+var _pied_vu: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]      # où on l'a montré, à l'image d'avant
+var _pied_ecart: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]   # entre le clip et ce qu'on montre
+
+func _tenir_pieds(p: Clips.Pose, ici: Transform3D, hh: float, dt: float) -> void:
+	var porte := _cl_marche > 0.3 and not _chute and rampe <= 0.0 and assis <= 0.0
+	var inv := ici.basis.inverse()
+	for k in 2:
+		var brut := ici * (p.c[k] * hh)
+		var haut := p.c[k].y * hh    # déjà compté depuis la cheville au repos
+		# Chaque allure a son point bas (un mort traîne un pied plus haut que l'autre) : on le suit.
+		_pied_bas[k] = minf(haut, _pied_bas[k] + 0.04 * dt)
+		var e := _pied_ecart[k] * exp(-9.0 * dt)
+		# Il porte s'il est bas et s'il recule sous le corps ; un pied qu'on traîne vers l'avant ne porte pas.
+		var recule := dt > 0.0 and (ici.basis * (p.c[k] - _pied_clip[k])).dot(_vel) * hh < -0.3 * _vel.length_squared() * dt
+		_pied_clip[k] = p.c[k]
+		if porte and recule and haut < _pied_bas[k] + 0.035:
+			var tenu := _pied_vu[k] - brut
+			tenu.y = 0.0
+			if tenu.length() < 0.6:    # sinon on l'a déplacé d'un coup
+				e = tenu.limit_length(PIED_ECART)
+		elif not porte and _cl_marche <= 0.0:
+			e = Vector3.ZERO if e.length() < 0.004 else e
+		_pied_ecart[k] = e
+		_pied_vu[k] = brut + e
+		p.c[k] += inv * e / hh
+
 func _maj_clips(dt: float) -> void:
 	var zombie := type == "zombie"
 	var hh: float = float(_m["bassin_y"]) - float(_m["hanche_bas"])
@@ -1672,6 +1703,7 @@ func _maj_clips(dt: float) -> void:
 			sol.append(clampf(_sol(ou.x, ou.z) - _pos.y, -0.35, 0.35))
 			bas_sol = minf(bas_sol, float(sol[k]))
 		p.b.y += bas_sol / hh
+	_tenir_pieds(p, ici, hh, dt)
 	Clips.poser(p, ici, _m, _fab.repos, _os, sol)
 	_os[M.BATTE] = _os[M.MAIN_D] * PRISE
 	_dbg["bassin"] = _os[M.BASSIN].origin
