@@ -710,7 +710,7 @@ func vue_voiture() -> void:
 		_joueur(90 + siege, Vehicles.seat_pos(car, siege), cap, {"voiture": cle, "main": "", "main2": "", "sac": "sac_ecole" if siege == 2 else ""})
 	_tenir_les_joueurs()
 	car["occ"][0] = Net.my_id()
-	server._seats[Net.my_id()] = cle
+	server.voitures._seats[Net.my_id()] = cle
 	server._car_changed(cle)
 	await _wait(1.5)
 	moi.rotation.y = cap
@@ -737,7 +737,7 @@ func vue_voiture() -> void:
 	moi._show_hands("", "", "")
 	moi.remove_meta("mains_figees")
 	# Je laisse le volant à un autre : la voiture vue de dehors, quatre côtés.
-	server._seats.erase(Net.my_id())
+	server.voitures._seats.erase(Net.my_id())
 	car["occ"][0] = 90
 	_joueur(90, Vehicles.seat_pos(car, 0), cap, {"voiture": cle, "main": "", "main2": "", "sac": ""})
 	server._car_changed(cle)

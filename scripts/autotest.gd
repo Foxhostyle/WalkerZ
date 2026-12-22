@@ -1200,6 +1200,8 @@ func _blessures() -> void:
 	var premier := -1.0
 	var mordu_au_bras := ""
 	while t < 40.0 and mordu_au_bras == "":
+		if premier < 0.0 and int(t * 5.0) % 15 == 0:
+			Net.server.noise(_me().global_position, 20.0)    # il ne regarde pas forcément par ici
 		await _wait(0.2)
 		t += 0.2
 		moi["hp"] = maxf(float(moi["hp"]), 70.0)     # qu'il ne nous tue pas avant d'avoir mordu
@@ -5328,9 +5330,9 @@ func _physique() -> void:
 	_check("seul, le frigo ne vient pas : « C'est trop lourd pour toi seul. »", seul < 0.01 and not server.meubles.has(frigo) and _noticed("trop lourd"))
 	# Un second joueur qui tire en même temps (l'hôte tient le compte de ceux qui poussent).
 	var aide := func() -> void:
-		var qui: Dictionary = server._pousses.get(frigo, {})
+		var qui: Dictionary = server.manutention._pousses.get(frigo, {})
 		qui[99] = {"t": Time.get_ticks_msec(), "dir": Vector3(-1, 0, 0)}
-		server._pousses[frigo] = qui
+		server.manutention._pousses[frigo] = qui
 	var ensemble := 0.0
 	for i in 12:
 		aide.call()
@@ -5405,7 +5407,7 @@ func _physique() -> void:
 	me.throw_held()
 	await _wait(0.3)
 	_check("la bouteille a quitte la main", _item("alcool").is_empty())
-	_check("elle vole : l'hote la fait tomber pour de bon", _events.has("lance") and server._vols.size() == 1)
+	_check("elle vole : l'hote la fait tomber pour de bon", _events.has("lance") and server.manutention._vols.size() == 1)
 	t = 0.0
 	while t < 5.0 and impacts.is_empty():
 		await _wait(0.1)
@@ -5417,7 +5419,7 @@ func _physique() -> void:
 		var prevu := Physique.throw_range(Physique.throw_speed(Items.weight("alcool")), 0.42, 1.5)
 		_check("a une dizaine de metres, devant (%.1f m, %.1f prevus)" % [portee, prevu], imp.x > 5.0 and absf(imp.z) < 2.0 and absf(portee - prevu) < 3.5)
 		await _wait(0.4)
-		_check("le verre eclate : il n'en reste rien", _events.has("lance_fin") and _count("alcool") == 0 and not Net.world_items.has(bouteille) and server._vols.is_empty())
+		_check("le verre eclate : il n'en reste rien", _events.has("lance_fin") and _count("alcool") == 0 and not Net.world_items.has(bouteille) and server.manutention._vols.is_empty())
 		await _wait(5.0)
 		var approche := 0
 		for i in loin.size():
@@ -6870,17 +6872,17 @@ func _interactions() -> void:
 	_check("revenu deja mort : l'ecran dit de quoi, et plus rien de son corps", Net.world.hud._death_cause.text != "" and Net.world.hud._state.text == "" and Net.world.hud._death.visible)
 	# Ce qu'on retenait du passager pour un instant s'oublie quand il quitte la partie.
 	server._last_attack[fantome] = 1.0
-	server._lancers[fantome] = 1
+	server.manutention._lancers[fantome] = 1
 	server._recharges[fantome] = 1
 	server._ouvrage[fantome] = 1
-	server._trop_lourd[fantome] = 1
+	server.manutention._trop_lourd[fantome] = 1
 	await _wait(2.5)
 	_check("sans personne au volant, la voiture s'arrete", absf(float(car["v"])) < 0.05)
 	server.car_leave(fantome)
 	_check("le passager descend a cote", Vehicles.seat_of(car, fantome) < 0 and not Vehicles.covers(car, Net.states[fantome]["pos"]))
 	server.player_left(fantome)
-	_check("parti, plus rien ne traine de lui chez l'hote", not server._last_attack.has(fantome) and not server._lancers.has(fantome) and not server._recharges.has(fantome)
-		and not server._ouvrage.has(fantome) and not server._trop_lourd.has(fantome))
+	_check("parti, plus rien ne traine de lui chez l'hote", not server._last_attack.has(fantome) and not server.manutention._lancers.has(fantome) and not server._recharges.has(fantome)
+		and not server._ouvrage.has(fantome) and not server.manutention._trop_lourd.has(fantome))
 	Net.players.erase(fantome)
 	Net.states.erase(fantome)
 	Net.broadcast_players()

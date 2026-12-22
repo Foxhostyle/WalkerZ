@@ -1,6 +1,6 @@
 # Walker Z — la simulation d'épidémie
 
-*État du jeu au 20 décembre 2026. Ce document dit ce que le jeu simule, comment on y joue, ce qui a été vérifié et ce qui ne l'a pas été. La dernière partie contient les recettes : ne pas la lire si tu veux les découvrir en jouant.*
+*État du jeu au 22 décembre 2026. Ce document dit ce que le jeu simule, comment on y joue, ce qui a été vérifié et ce qui ne l'a pas été. La dernière partie contient les recettes : ne pas la lire si tu veux les découvrir en jouant.*
 
 | | |
 |---|---|
@@ -126,6 +126,9 @@ Le jeu ne dit jamais quelle recette existe ni quel geste faire. Tout est faisabl
 | Tab | Poches, sacs, établi, onglets Savoir et Santé (glisser d'une poche à l'autre ou un soin sur une partie du corps, R : pivoter, clic droit : actions, dont « Lire », « Boire une rasade », « Fumer ») |
 | F4 | Lampe (il faut l'avoir en main, avec une pile) |
 | F2, F3 | Lumière forcée, qualité d'image |
+| Échap | Le menu : reprendre, réglages (souris, champ de vision, balancement, volumes, plein écran, touches), quitter. Seul dans sa partie, le temps s'arrête ; à plusieurs, elle continue |
+
+Toutes les touches ci-dessus, sauf F1 à F4 et Échap, se changent dans les réglages ; les invites à l'écran suivent.
 
 ## Le mode test
 
@@ -232,14 +235,40 @@ fixes ont été regardées, mais **le mouvement, le son et le ressenti restent �
   Vus sur deux captures (fouille d'un placard, porte) ; le menu et l'écran du livre n'ont pas
   été regardés.
 
+### Corrections du 22 décembre : l'audit des sensations de jeu
+
+Seize défauts relevés sur la version de la veille, corrigés un par un. Mesuré ou vu sur des images
+fixes et par scénarios ; **le mouvement, le son et la fluidité restent à juger sur un PC**.
+
+- **Coups** : un mort touché encaisse debout (avant, il tombait et se relevait d'un bond) ; la batte
+  frappe sur place (avant, le corps avançait d'un mètre). Chaque geste part de la pose affichée :
+  la tête saute de 4 cm au plus d'une image à l'autre, contre 118 avant. Le coup qui tue s'entend et se sent.
+- **Pas** : un pied qui porte ne glisse plus (sprint : 23 % de la vitesse avant, moins de 1 % après).
+  On entend marcher les morts et les autres joueurs.
+- **Rampant** : à plat ventre, il se tire sur les bras.
+- **Blessé** : la vue est jetée du côté opposé au coup et le bord de l'écran rougit de ce côté.
+- **Vue** : lissée entre deux pas de calcul, pour les écrans de plus de 60 Hz ; de même les
+  personnages chez l'hôte. Les autres joueurs l'étaient déjà.
+- **Sons** : volumes séparés (bruits, ambiance), écho dans les pièces, étouffés derrière un mur.
+  Réglé sans rien entendre.
+- **Coéquipiers** : on les voit ramasser, boire, ouvrir, lancer, tirer et recharger.
+- **Interface** : cases et textes plus grands, silhouette de la santé redessinée, menu d'Échap.
+- **Vol** : ramasser ce qui traîne à vue chez un survivant, devant lui, compte comme un vol. Avant,
+  seuls les meubles comptaient ; le test « survivants » échouait dans un monde sur neuf à cause de cela.
+
+Série complète jouée en quatre parts parallèles (177 404 vérifications unitaires, quarante-huit
+étapes) : trois échecs, dans « blessures » et « foule ». Les deux arrivent aussi souvent sur la version
+d'avant. « blessures » est corrigé (le mort ne regardait pas toujours le joueur) ; « foule »
+(« ceux de derrière ne poussent pas sans fin ») échoue encore parfois quand la machine est chargée.
+
 ## Défauts connus
 
 - Les sauvegardes d'avant le 14 décembre 2026 ne sont plus compatibles (les bâtiments des villes ont changé de numéro).
 - Les meubles glissent mais ne tournent pas et ne basculent pas. Un mort jeté contre une fenêtre peut basculer dans l'ouverture : il est alors recouché d'un bloc à sa place. Un corps tombé trop loin de sa place y revient d'un petit saut. Les portes ne battent pas sous les coups.
 - Pendant la fouille, l'établi n'est pas disponible. La vitre brisée d'une voiture ne se voit pas.
-- La silhouette du panneau de santé est faite de formes simples ; l'objet qu'on glisse masque en partie la partie visée.
+- Dans le panneau de santé, l'objet qu'on glisse masque en partie la partie visée.
 - N'importe qui décloue n'importe quelles planches. Les fenêtres ne se barricadent que de l'intérieur ; une planche posée contre une fenêtre ne tombe pas quand on l'ouvre. Pas de volets. Aucune porte de bâtiment n'est fermée à clé ; une voiture forcée ne se distingue pas à l'œil.
-- Le rampant se lit mal à l'image. Les fenêtres éclairées sont un carreau lumineux : on ne voit pas l'intérieur.
+- Les fenêtres éclairées sont un carreau lumineux : on ne voit pas l'intérieur.
 - 4 maisons sur 108 n'ont aucune fenêtre ; entrepôts et usine non plus.
 - Immeubles : seul le rez-de-chaussée se visite.
 - De près, les fougères sont des étoiles plates.

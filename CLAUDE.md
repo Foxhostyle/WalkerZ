@@ -22,6 +22,8 @@ Simulation d'épidémie de zombies en coopération (jusqu'à 6 joueurs), à la p
 | `scripts/main.gd` | Point d'entrée, menu, options de lancement |
 | `scripts/net.gd` | Réseau (ENet) et état partagé ; chargé partout sous le nom `Net` |
 | `scripts/server.gd` | Logique de l'hôte : temps, phases, corps des joueurs, objets, portes, combat, fabrication, bombardement, remède, sauvegarde |
+| `scripts/voitures.gd`, `manutention.gd`, `essais.gd` | Côté hôte aussi, sortis de `server.gd` : voitures ; meubles poussés et objets lancés ; commandes du mode test. Les demandes arrivent dans `server.gd`, qui les leur transmet |
+| `scripts/reglages.gd`, `menu_pause.gd` | Réglages du joueur (souris, vue, volumes, écran, touches), propres à son PC ; menu d'Échap et sa page de réglages |
 | `scripts/world.gd` | Le monde : collisions, portes, chemins, objets posés, joueurs, personnages incarnés, habillage des villes |
 | `scripts/layout.gd` | Plan de la vallée (six lieux le long de la route), bâtiments, meubles, butin de départ |
 | `scripts/sim/clock.gd`, `timeline.gd` | Temps du jeu, lumière, température ; calendrier de l'épidémie et bulletins de radio |
@@ -45,7 +47,7 @@ Simulation d'épidémie de zombies en coopération (jusqu'à 6 joueurs), à la p
 | `scripts/recipes.gd`, `gestes.gd` | Recettes et livres ; reconnaissance des gestes de souris |
 | `scripts/actor.gd` | Zombie, habitant, chien, chat (les bêtes sauvages sont dans `bete.gd`) : comportement chez l'hôte, marionnette chez les autres |
 | `scripts/player.gd` | Le joueur : déplacement, souffle, visée, actions |
-| `scripts/sounds.gd`, `sons/` | Sons : un enregistrement libre de `sons/` s'il existe sous ce nom, sinon le son fabriqué par le code (`--sans-sons` : tous fabriqués) |
+| `scripts/sounds.gd`, `sons/` | Sons : un enregistrement libre de `sons/` s'il existe sous ce nom, sinon le son fabriqué par le code (`--sans-sons` : tous fabriqués) ; bus Effets, Ambiance et Etouffe, créés par le code |
 | `scripts/grid.gd`, `inventory_ui.gd`, `items.gd`, `hud.gd` | Inventaire à contenants (poches, sacs, deux mains), poids, établi, objets, affichage |
 | `scripts/decor.gd`, `decor_maison.gd` | Habillage du jeu, qualité automatique (F2 lumière, F3 qualité, F4 lampe) |
 | `scripts/vitrine/` | Décor, matières, personnages animés ; partagés par la vitrine et le jeu |
@@ -65,14 +67,14 @@ Simulation d'épidémie de zombies en coopération (jusqu'à 6 joueurs), à la p
 
 Les options du jeu se passent après `--` (liste en tête de `scripts/main.gd`) ; celles de la vitrine sont en tête de `scripts/vitrine/vitrine.gd`.
 
-**Tests** (tests unitaires puis quarante-sept étapes de scénarios, sans fenêtre, cinquante minutes) :
+**Tests** (tests unitaires puis quarante-huit étapes de scénarios, sans fenêtre, cinquante minutes) :
 
 - Windows : `powershell -ExecutionPolicy Bypass -File tests\lancer-tests.ps1`
 - Linux : `GODOT=/chemin/vers/godot tests/lancer-tests.sh` (ajouter `--tout` pour voir aussi les réussites)
 
 Les tests unitaires seuls (quelques secondes) : `godot --headless --path . --script res://tests/unit.gd`. Un scénario seul : `godot --headless --path . -- --host --new --save=user://t.sav --port=24990 --test=corps --sans-habitants` (les options de chaque scénario sont dans `tests/lancer-tests.sh`).
 
-Le code de sortie est le nombre d'échecs. Les scénarios se jouent en temps réel (combat, poursuite) : sur la machine du cloud, une machine chargée peut en faire échouer un. Le 13 décembre 2026, trois séries complètes de suite sont passées sans échec ; les anciens scénarios, eux, échouaient une fois sur deux sans cause trouvée. Avant de conclure à une régression, relancer le scénario seul.
+Le code de sortie est le nombre d'échecs. Les scénarios se jouent en temps réel (combat, poursuite) : sur la machine du cloud, une machine chargée peut en faire échouer un. Le 13 décembre 2026, trois séries complètes de suite sont passées sans échec ; les anciens scénarios, eux, échouaient une fois sur deux sans cause trouvée. Avant de conclure à une régression, relancer le scénario seul. Sans `--graine=N`, le monde est tiré de l'horloge : noter la graine d'un échec aide à le rejouer.
 
 **Dans une session cloud**, Godot n'est pas installé. Le télécharger dans le dossier temporaire de la session :
 

@@ -29,6 +29,9 @@ const Vehicles := preload("res://scripts/sim/vehicles.gd")
 const Firearms := preload("res://scripts/sim/firearms.gd")
 const Provisions := preload("res://scripts/sim/provisions.gd")
 const Triches := preload("res://scripts/triches.gd")
+const Voitures := preload("res://scripts/voitures.gd")
+const Manutention := preload("res://scripts/manutention.gd")
+const Essais := preload("res://scripts/essais.gd")
 
 const SAVE_VERSION := 5
 const PICKUP_RANGE := 4.0
@@ -55,6 +58,9 @@ var pop := Population.new()
 var foret := Forest.new()      # la cueillette : ce qui a été pris, ce qui repousse
 var habitants := Habitants.new(self)   # les survivants : ce qu'ils font chez eux et devant un joueur (scripts/habitants.gd)
 var autonomie := Autonomie.new(self)   # courant par bâtiment, potager, pêche, collets… (scripts/autonomie.gd)
+var voitures := Voitures.new(self)
+var manutention := Manutention.new(self)
+var essais := Essais.new(self)
 var doors: Dictionary = {}     # id de porte -> {open, hp, planches} (+ posees, clous, arrache : barricade en cours, sim/windows.gd)
 var windows: Dictionary = {}   # id de fenêtre -> {etat, planches, eclats, rideau} : seulement celles qui ont changé
 var meubles: Dictionary = {}   # numéro de meuble -> {pos, tenue, casse} : seulement ceux qu'on a poussés (voir sim/physique.gd)
@@ -116,7 +122,7 @@ func _process(delta: float) -> void:
 	for peer in Net.players:
 		if Net.states.has(peer) and not Net.players[peer]["dead"]:
 			vivants.append(Net.states[peer]["pos"])
-			bas.append(bool(Net.states[peer].get("crouch", false)) or _seats.has(peer))
+			bas.append(bool(Net.states[peer].get("crouch", false)) or voitures._seats.has(peer))
 			maitres[Net.players[peer]["name"]] = Net.states[peer]["pos"]
 			var pd := _data_of(peer)
 			if not pd.is_empty():
@@ -134,7 +140,7 @@ func _process(delta: float) -> void:
 	_search_stores(delta)
 	autonomie.tick(delta)
 	_sirens(delta)
-	_drive(delta)
+	voitures._drive(delta)
 	if phase == "bombardement":
 		_bombing(dt)
 
@@ -314,21 +320,21 @@ func _migrate_stores(data: Dictionary) -> void:
 func player_left(peer: int) -> void:
 	_sessions.erase(peer)
 	# Ce qu'on retenait de lui pour un instant (dernier coup, dernier lancer…) ne sert plus.
-	for memo: Dictionary in [_last_attack, _ouvrage, _trop_lourd, _lancers, _recharges, _heurts, autonomie._taches]:
+	for memo: Dictionary in [_last_attack, _ouvrage, manutention._trop_lourd, manutention._lancers, _recharges, voitures._heurts, autonomie._taches]:
 		memo.erase(peer)
-	for key: int in _pousses.keys():
-		(_pousses[key] as Dictionary).erase(peer)
-		if (_pousses[key] as Dictionary).is_empty():
-			_pousses.erase(key)
+	for key: int in manutention._pousses.keys():
+		(manutention._pousses[key] as Dictionary).erase(peer)
+		if (manutention._pousses[key] as Dictionary).is_empty():
+			manutention._pousses.erase(key)
 	var pdata := _data_of(peer)
 	if pdata.is_empty():
-		_unseat(peer)
+		voitures._unseat(peer)
 		return
 	pdata["dort"] = false
 	pdata.erase("lit")
 	if Net.states.has(peer) and float(pdata["hp"]) > 0.0:
 		pdata["pos"] = _standing_pos(peer)    # avant de le retirer de son siège : il reviendra à côté de sa portière
-	_unseat(peer)
+	voitures._unseat(peer)
 	save()
 
 
@@ -337,9 +343,9 @@ func player_left(peer: int) -> void:
 ## resterait pris.
 func _standing_pos(peer: int) -> Vector3:
 	var ici: Vector3 = Net.states[peer]["pos"]
-	if not _seats.has(peer) or not autos.has(int(_seats[peer])):
+	if not voitures._seats.has(peer) or not autos.has(int(voitures._seats[peer])):
 		return ici
-	var car: Dictionary = autos[int(_seats[peer])]
+	var car: Dictionary = autos[int(voitures._seats[peer])]
 	var siege := Vehicles.seat_of(car, peer)
 	return _exit_spot(car, siege) if siege >= 0 else ici
 
@@ -427,11 +433,11 @@ func _stable_text(nom: String, d: Dictionary) -> String:
 ## Les objets posés, tels qu'on les sauvegarde. Un objet lancé qui vole encore n'est plus dans
 ## la main et pas encore posé : on l'écrit là où il en est, sinon quitter à cet instant le perd.
 func _items_to_save() -> Dictionary:
-	if _vols.is_empty():
+	if manutention._vols.is_empty():
 		return items
 	var out := items.duplicate()
-	for n: int in _vols:
-		var vol: Dictionary = _vols[n]
+	for n: int in manutention._vols:
+		var vol: Dictionary = manutention._vols[n]
 		var ou: Vector3 = vol["de"]
 		if Net.world != null and Net.world.throw_pos(n) != Vector3.INF:
 			var p: Vector3 = Net.world.throw_pos(n)
@@ -590,8 +596,8 @@ func look_of(peer: int, pdata: Dictionary) -> Dictionary:
 	var vu := Grid.appearance(pdata["items"], light_on(peer))
 	vu["boite"] = snappedf(float(Wounds.apply({}, pdata["corps"]).get("boite", 0.0)), 0.25) if float(pdata["hp"]) > 0.0 else 0.0
 	vu["fouille"] = int(_sessions[peer]["key"]) if _sessions.has(peer) else -1
-	if _seats.has(peer):
-		vu["voiture"] = int(_seats[peer])    # assis dans cette voiture
+	if voitures._seats.has(peer):
+		vu["voiture"] = int(voitures._seats[peer])    # assis dans cette voiture
 	return vu
 
 
@@ -635,7 +641,7 @@ func refuses(peer: int, methode: String) -> bool:
 	var pdata := _data_of(peer)
 	if pdata.is_empty():
 		return false    # inconnu : chaque fonction le refuse déjà d'elle-même
-	var non := not Net.allowed(methode, float(pdata["hp"]) <= 0.0, bool(pdata.get("dort", false)), _seats.has(peer))
+	var non := not Net.allowed(methode, float(pdata["hp"]) <= 0.0, bool(pdata.get("dort", false)), voitures._seats.has(peer))
 	if non and methode == "craft":
 		Net.send_craft(peer, false, "")    # son établi attend une réponse avant d'accepter un autre geste
 	return non
@@ -1720,7 +1726,7 @@ func _sirens(delta: float) -> void:
 		var pos := _door_pos(id)
 		noise(pos, Locks.ALARME_BRUIT)
 		Net.broadcast_world_event("alarme", pos + Vector3(0, 2.4, 0), {"porte": id})
-	_car_sirens()
+	voitures._car_sirens()
 
 
 # --- Fenêtres ---
@@ -1787,7 +1793,7 @@ func toggle_window(peer: int, window_id: int, quoi: String) -> void:
 func climb_window(peer: int, window_id: int) -> void:
 	var pdata := _alive(peer)
 	var w := Windows.get_window(window_id)
-	if pdata.is_empty() or w.is_empty() or not Net.states.has(peer) or pdata["dort"] or _seats.has(peer):
+	if pdata.is_empty() or w.is_empty() or not Net.states.has(peer) or pdata["dort"] or voitures._seats.has(peer):
 		return    # assis dans une voiture garée sous la fenêtre : il faut d'abord descendre
 	var pos: Vector3 = Net.states[peer]["pos"]
 	var wpos: Vector3 = w["pos"]
@@ -1989,7 +1995,7 @@ func attack(peer: int) -> void:
 	if not tenue.is_empty() and Firearms.is_gun(tenue["type"]):
 		_shoot(peer, pdata, tenue)
 		return
-	if _seats.has(peer):
+	if voitures._seats.has(peer):
 		return    # assis dans une voiture, on ne frappe pas
 	var weapon: Dictionary = Items.arme(tenue["type"] if not tenue.is_empty() else "")
 	var now := Time.get_ticks_msec() / 1000.0
@@ -2110,9 +2116,9 @@ func zombie_hits(target: int, damage: float, part := "", de := Vector3.INF) -> v
 	var pdata := _alive(target)
 	if pdata.is_empty() or cheat(target, "invincible"):
 		return
-	if _seats.has(target) and autos.has(int(_seats[target])):
+	if voitures._seats.has(target) and autos.has(int(voitures._seats[target])):
 		# Assis dans une voiture : le coup porte d'abord sur les vitres (Vehicles.assault).
-		var key := int(_seats[target])
+		var key := int(voitures._seats[target])
 		var car: Dictionary = autos[key]
 		var r0 := Vehicles.assault(car, damage, rng)
 		var haut: Vector3 = (car["pos"] as Vector3) + Vector3(0, 0.4, 0)
@@ -2183,9 +2189,9 @@ func _kill(peer: int, pdata: Dictionary) -> void:
 	close_store(peer)
 	# Mort assis dans une voiture : son corps (et ce qui lui échappe des mains) tombe à côté de
 	# sa portière, pas dans la carrosserie où l'on ne pourrait ni le voir ni le fouiller.
-	if _seats.has(peer) and Net.states.has(peer):
+	if voitures._seats.has(peer) and Net.states.has(peer):
 		Net.states[peer]["pos"] = _standing_pos(peer)
-	_unseat(peer)
+	voitures._unseat(peer)
 	var inv: Array = pdata["items"]
 	var reste: Dictionary = Containers.strip(inv)
 	var a_terre: Array = reste["tombe"]
@@ -3068,7 +3074,7 @@ func _smash_car(peer: int, pdata: Dictionary, key: int) -> void:
 	var ou: Vector3 = Net.car_now(key)["pos"]
 	noise(ou, Windows.BRUIT_BRIS)
 	Net.broadcast_world_event("vitre", ou, {"voiture": key})
-	_trip_car_alarm(key)
+	voitures._trip_car_alarm(key)
 	if autos.has(key):
 		_car_changed(key)
 	if Grid.striking(pdata["items"]).is_empty() and rng.randf() < 0.5 * Traits.factor(pdata["profil"], "coupure"):
@@ -3115,7 +3121,7 @@ func force_car(peer: int, key: int) -> void:
 		cars[key] = true
 		Net.notify(peer, "La serrure cède. La portière s'ouvre.")
 		_practice(peer, pdata, "force", float(Skills.GAIN.get("geste", 0.0)) * 4.0)
-		_trip_car_alarm(key)
+		voitures._trip_car_alarm(key)
 		if not _car(key).is_empty():
 			_car_changed(key)
 		save()
@@ -3755,620 +3761,6 @@ func _read_on(peer: int, pdata: Dictionary, dt: float) -> void:
 		_send_status(peer)
 
 
-# --- Meubles qu'on pousse (règles : sim/physique.gd) ---
-
-var _pousses: Dictionary = {}     # numéro de meuble -> {id réseau -> {t (ms), dir}} : qui le pousse en ce moment
-var _racle: Dictionary = {}       # numéro de meuble -> heure (ms) du dernier raclement entendu
-var _trop_lourd: Dictionary = {}  # id réseau -> heure (ms) du dernier « trop lourd »
-
-## La force d'un joueur : ses bras (blessés, ils poussent moins) et l'habitude de porter.
-func _force(pdata: Dictionary) -> float:
-	var bras: Dictionary = Wounds.apply({}, pdata["corps"])
-	return float(bras["coup"]) * (1.0 + 0.25 * Skills.level(_skills(pdata), "force")) / Traits.factor(pdata["profil"], "combat")
-
-
-## Pousser (ou tirer) le meuble qu'on regarde, tant qu'on tient la touche : la demande revient
-## plusieurs fois par seconde. L'hôte le déplace dans le sens du regard, à la vitesse que
-## permet son poids ; les plus lourds demandent d'être deux à pousser en même temps.
-func push_furniture(peer: int, key: int, tirer: bool) -> void:
-	var pdata := _alive(peer)
-	var m := Net.furniture_now(key)
-	if pdata.is_empty() or m.is_empty() or not Net.states.has(peer) or pdata["dort"]:
-		return
-	var f: Dictionary = m["f"]
-	var b: Dictionary = m["b"]
-	if not Physique.movable(f) or f.get("casse", false) or ruins.has(int(b["id"])):
-		return
-	var state: Dictionary = Net.states[peer]
-	var pos: Vector3 = state["pos"]
-	if not Layout.inside(b, pos) or Containers.distance(f, pos) > Physique.PORTEE:
-		return
-	if Grid.both_hands_taken(pdata["items"]):
-		Net.notify(peer, "Tes deux mains sont prises.")
-		return
-	var now := Time.get_ticks_msec()
-	var yaw: float = state["yaw"]
-	var dir := Vector3(-sin(yaw), 0, -cos(yaw)) * (-1.0 if tirer else 1.0)
-	var qui: Dictionary = _pousses.get(key, {})
-	var avant := int((qui.get(peer, {}) as Dictionary).get("t", 0))
-	qui[peer] = {"t": now, "dir": dir}
-	_pousses[key] = qui
-	for p in qui.keys():
-		if now - int(qui[p]["t"]) > 600:
-			qui.erase(p)
-	var n := qui.size()
-	var kg := Physique.weight(f)
-	var force := _force(pdata)
-	if n < Physique.pushers_needed(kg, force):
-		if now - int(_trop_lourd.get(peer, -9000)) > 4000:
-			_trop_lourd[peer] = now
-			Net.notify(peer, "C'est trop lourd pour toi seul.")
-		return
-	var dt := clampf(float(now - avant) / 1000.0, 0.02, 0.3) if avant > 0 and now - avant < 600 else 0.1
-	var fait := _move_furniture(key, dir * Physique.push_speed(kg, force, n) * dt / float(n))
-	if fait > 0.0 and now - int(_racle.get(key, -9000)) > 600:
-		_racle[key] = now
-		noise((meubles[key]["pos"] as Vector3), Physique.push_noise(kg) * Traits.factor(pdata["profil"], "bruit"))
-		Net.broadcast_world_event("racle", meubles[key]["pos"], {"kg": kg})
-		_practice(peer, pdata, "force", float(Skills.GAIN["force"]) * 0.2)
-
-
-## Déplace un meuble de "delta" en glissant contre les murs, les autres meubles et les gens,
-## sans sortir de son bâtiment. Ce qui est posé dessus le suit. Renvoie le chemin fait (m).
-func _move_furniture(key: int, delta: Vector3) -> float:
-	var m := Net.furniture_now(key)
-	if m.is_empty():
-		return 0.0
-	var b: Dictionary = m["b"]
-	var f: Dictionary = m["f"]
-	var size: Vector3 = f["size"]
-	var pos: Vector3 = f["pos"]
-	var obstacles := []
-	var boites := Layout.building_boxes(b)
-	var plan := Layout.furniture(b)
-	for i in boites.size() - plan.size():
-		obstacles.append(boites[i])
-	for i in plan.size():
-		var k := Layout.store_key(int(b["id"]), i)
-		if k == key:
-			continue
-		var autre: Dictionary = Net.furniture_now(k)["f"]
-		if not autre.get("casse", false):
-			obstacles.append([autre["size"], autre["pos"]])
-	for p in Net.states:
-		if Net.players.has(p) and not Net.players[p]["dead"]:
-			var pp: Vector3 = Net.states[p]["pos"]
-			obstacles.append([Vector3(0.6, 1.8, 0.6), Vector3(pp.x, pp.y + 0.9, pp.z)])
-	for id in pop.actors:
-		var a: Dictionary = pop.actors[id]
-		var ap: Vector3 = a["pos"]
-		if a["mode"] != "dead" and a["kind"] in ["zombie", "civil"] and absf(ap.x - pos.x) < 6.0 and absf(ap.z - pos.z) < 6.0:
-			obstacles.append([Vector3(0.6, 1.8, 0.6), Vector3(ap.x, 0.9, ap.z)])
-	# Un poêle, une pompe : scellés, ils arrêtent le meuble comme ils arrêtent les pieds.
-	for id in items:
-		if Provisions.SCELLES.has(items[id]["type"]):
-			var ip: Vector3 = items[id]["pos"]
-			if absf(ip.x - pos.x) < 6.0 and absf(ip.z - pos.z) < 6.0:
-				obstacles.append([Items.TYPES[items[id]["type"]]["taille"], ip])
-	var c: Vector3 = b["c"]
-	var npos := Physique.slide(size, pos, delta, obstacles, Physique.bounds(c, float(b["w"]), float(b["d"]), Layout.WALL, size))
-	var fait := (npos - pos).length()
-	if fait < 0.002:
-		return 0.0
-	var etat: Dictionary = meubles.get(key, {"tenue": Physique.solidity(Physique.weight(f)), "casse": false})
-	etat["pos"] = npos
-	meubles[key] = etat
-	# Ce qui était posé dessus fait le voyage.
-	var poses := {}
-	var haut := pos.y + size.y / 2.0
-	for id in items:
-		var ip: Vector3 = items[id]["pos"]
-		if absf(ip.x - pos.x) <= size.x / 2.0 and absf(ip.z - pos.z) <= size.z / 2.0 and ip.y >= haut - 0.03 and ip.y < haut + 0.6:
-			items[id]["pos"] = ip + (npos - pos)
-			poses[id] = items[id]["pos"]
-	Net.broadcast_furniture(key, etat, poses)
-	return fait
-
-
-## Le meuble déplacé (et encore entier) qui barre le pas d'un mort allant de "pos" vers "dir", ou -1.
-func furniture_ahead(pos: Vector3, dir: Vector3) -> int:
-	var q := pos + dir * 0.75
-	for key: int in meubles:
-		var e: Dictionary = meubles[key]
-		if e.get("casse", false):
-			continue
-		var ep: Vector3 = e["pos"]
-		if absf(ep.x - q.x) > 3.0 or absf(ep.z - q.z) > 3.0:
-			continue
-		var size: Vector3 = Layout.furniture_at(key)["f"]["size"]
-		if absf(q.x - ep.x) < size.x / 2.0 + 0.35 and absf(q.z - ep.z) < size.z / 2.0 + 0.35:
-			return key
-	return -1
-
-
-## Le meuble déplacé qui occupe l'endroit où l'on prend pied derrière une fenêtre, ou -1.
-func furniture_on(pied: Vector3) -> int:
-	for key: int in meubles:
-		var e: Dictionary = meubles[key]
-		if not e.get("casse", false) and Physique.blocks_landing(Layout.furniture_at(key)["f"]["size"], e["pos"], pied):
-			return key
-	return -1
-
-
-## Les morts poussent contre un meuble : il recule d'autant moins qu'il est lourd, d'autant
-## plus qu'ils sont nombreux. Coincé, il encaisse, et finit par céder. Renvoie vrai s'il cède.
-func shove_furniture(key: int, dir: Vector3, n: int) -> bool:
-	var m := Net.furniture_now(key)
-	if m.is_empty() or not meubles.has(key) or meubles[key].get("casse", false):
-		return true
-	var kg := Physique.weight(m["f"])
-	var voulu := Physique.shove(kg, n)
-	var fait := _move_furniture(key, Vector3(dir.x, 0.0, dir.z).normalized() * voulu)
-	var etat: Dictionary = meubles[key]
-	noise(etat["pos"], Physique.push_noise(kg) + 4.0)
-	Net.broadcast_world_event("cogne_meuble", etat["pos"], {"kg": kg})
-	if fait >= voulu * 0.3:
-		return false
-	etat["tenue"] = float(etat["tenue"]) - Physique.shove_damage(n)
-	if float(etat["tenue"]) > 0.0:
-		return false
-	etat["casse"] = true
-	for peer in _sessions.keys():
-		if int(_sessions[peer]["key"]) == key:
-			close_store(peer)
-	Net.broadcast_furniture(key, etat)
-	Net.broadcast_world_event("meuble_casse", etat["pos"], {"kg": kg})
-	_spill_store(key, etat["pos"])
-	return true
-
-
-## Le poids (kg) du meuble qui cale cette porte, ou 0 si rien ne la retient.
-func door_blocked(door_id: int) -> float:
-	if meubles.is_empty():
-		return 0.0
-	var porte := _door_pos(door_id)
-	var best := 0.0
-	for key: int in meubles:
-		if key / 100 != door_id or meubles[key].get("casse", false):
-			continue
-		var f: Dictionary = Layout.furniture_at(key)["f"]
-		if Physique.blocks_door(f["size"], meubles[key]["pos"], porte, Layout.DOOR_W):
-			best = maxf(best, Physique.weight(f))
-	return best
-
-
-# --- Objets qu'on lance ---
-
-var _lancers: Dictionary = {}   # id réseau -> heure (ms) du dernier lancer
-var _vols: Dictionary = {}      # numéro du lancer -> {uid, type, etat, peer, de, touche}
-var _vol_suivant := 0
-
-## Lancer ce qu'on tient en main, là où l'on regarde. L'hôte fait voler l'objet (moteur
-## physique) : là où il touche, il s'entend ; le verre éclate ; un objet lourd blesse un peu.
-func throw_item(peer: int, uid: int) -> void:
-	var pdata := _alive(peer)
-	if pdata.is_empty() or not Net.states.has(peer) or pdata["dort"]:
-		return
-	var inv: Array = pdata["items"]
-	var it := _find(inv, uid)
-	if it.is_empty() or not it["slot"] in Grid.MAINS:
-		return
-	var etat: Dictionary = it.get("etat", {})
-	var kg := Items.weight(it["type"], etat)
-	if not Physique.throwable(kg) or not Grid.contents(inv, uid).is_empty():
-		drop_item(peer, uid)    # trop lourd, ou un sac plein : on le lâche
-		return
-	var now := Time.get_ticks_msec()
-	if now - int(_lancers.get(peer, -9000)) < int(Physique.LANCER_DELAI * 1000.0):
-		return
-	_lancers[peer] = now
-	var state: Dictionary = Net.states[peer]
-	var yaw: float = state["yaw"]
-	var v := Physique.throw_velocity(yaw, float(state.get("pitch", 0.0)), Physique.throw_speed(kg, _force(pdata)))
-	var de: Vector3 = (state["pos"] as Vector3) + Vector3(0, 0.95 if state.get("crouch", false) else 1.5, 0) + Vector3(-sin(yaw), 0, -cos(yaw)) * 0.45
-	inv.erase(it)
-	_changed(peer, pdata)
-	Net.broadcast_player_event(peer, "lance")
-	_vol_suivant += 1
-	var n := _vol_suivant
-	_vols[n] = {"uid": uid, "type": it["type"], "etat": etat, "peer": peer, "de": state["pos"], "touche": false, "kg": kg}
-	if Net.world == null:
-		# Sans monde (tests des règles) : il retombe là où le calcul le dit.
-		var portee := Physique.throw_range(v.length(), asin(clampf(v.y / maxf(v.length(), 0.01), -1.0, 1.0)), de.y)
-		var sol := de + Vector3(v.x, 0, v.z).normalized() * portee
-		throw_hit(n, Vector3(sol.x, 0.0, sol.z), v.length(), null)
-		throw_landed(n, Vector3(sol.x, float((Items.TYPES[it["type"]]["taille"] as Vector3).y) / 2.0, sol.z))
-		return
-	Net.world.launch(n, it["type"], de, v, true)
-	Net.broadcast_world_event("lance", de, {"n": n, "type": it["type"], "v": v})
-
-
-## L'objet lancé touche quelque chose pour la première fois (annoncé par le monde de l'hôte).
-func throw_hit(n: int, pos: Vector3, vitesse: float, qui: Node) -> void:
-	if not _vols.has(n) or _vols[n]["touche"]:
-		return
-	var vol: Dictionary = _vols[n]
-	vol["touche"] = true
-	var type: String = vol["type"]
-	var kg := float(vol["kg"])
-	var casse := Physique.breaks(type, vitesse)
-	noise(pos, Physique.impact_noise(type, kg, vitesse))
-	Net.broadcast_world_event("impact", pos, {"type": type, "casse": casse, "metal": Physique.METAL.has(type)})
-	var degats := Physique.throw_damage(kg, vitesse)
-	if qui != null and degats > 0.0 and qui.has_method("hurt") and not qui.is_dead():
-		qui.hurt(degats, vol["de"], 0.3, int(vol["peer"]), "torse")
-	if casse:
-		_vols.erase(n)
-		Net.broadcast_world_event("lance_fin", pos, {"n": n})
-
-
-## L'objet lancé s'est immobilisé : il redevient un objet posé, là où il est.
-func throw_landed(n: int, pos: Vector3) -> void:
-	if not _vols.has(n):
-		return
-	var vol: Dictionary = _vols[n]
-	_vols.erase(n)
-	if not vol["touche"]:
-		noise(pos, Physique.impact_noise(vol["type"], float(vol["kg"]), 3.0))
-	Net.broadcast_world_event("lance_fin", pos, {"n": n})
-	_add_world_item(int(vol["uid"]), vol["type"], pos, vol["etat"])
-
-
-# --- Voitures (les règles sont dans sim/vehicles.gd) ---
-
-var _seats: Dictionary = {}       # id réseau -> numéro de la voiture où il est assis
-var _commandes: Dictionary = {}   # numéro de voiture -> {gaz, volant, frein, t (ms)} : ce que fait celui qui tient le volant
-var _roulent: Dictionary = {}     # numéro de voiture -> vrai tant qu'elle bouge
-var _heurts: Dictionary = {}      # id réseau ou de personnage -> heure (ms) du dernier choc avec une voiture
-var _car_sync := 0.0
-var _car_bruit := 0.0
-
-
-## La fiche d'une voiture, qu'on s'apprête à changer (elle est alors retenue), ou {}.
-func _car(key: int) -> Dictionary:
-	if not autos.has(key):
-		var f: Dictionary = Layout.vehicles().get(key, {})
-		if f.is_empty() or not Vehicles.drivable(f["type"]):
-			return {}
-		autos[key] = Vehicles.initial(key, f, graine)
-	return autos[key]
-
-
-func car_fuel(key: int) -> float:
-	return autonomie.fuel(str(key))
-
-
-## Les voitures qui ne sont plus à leur place : numéro -> {type, size, pos} (pour le siphon).
-func cars_moved() -> Dictionary:
-	var out := {}
-	for key: int in autos:
-		out[key] = Net.car_now(key)
-	return out
-
-
-## Annonce à tous l'état d'une voiture. L'aiguille d'essence se lit en mots, à bord.
-func _car_changed(key: int) -> void:
-	if not autos.has(key):
-		return
-	autos[key]["jauge"] = Vehicles.gauge(car_fuel(key))
-	autos[key]["ouverte"] = not _car_shut(key)    # qui tient un levier sait qu'il n'y a plus rien à forcer
-	Net.broadcast_car(key, autos[key])
-
-
-## Vrai si cette voiture est encore fermée à clé.
-func _car_shut(key: int) -> bool:
-	var f: Dictionary = Layout.vehicles().get(key, {})
-	return not f.is_empty() and Containers.car_locked(f["type"], key, graine) and not cars.has(key)
-
-
-## F devant une voiture garée : monter. Le premier prend le volant ; quatre places.
-func car_enter(peer: int, key: int) -> void:
-	var pdata := _alive(peer)
-	if pdata.is_empty() or pdata["dort"] or not Net.states.has(peer) or _seats.has(peer):
-		return
-	var car := _car(key)
-	if car.is_empty() or Vehicles.distance(car, Net.states[peer]["pos"]) > Vehicles.PORTEE:
-		return
-	if _car_shut(key):
-		if not Locks.has_key(pdata["items"], key, "voiture"):
-			Net.notify(peer, "Elle est fermée à clé.")
-			return
-		cars[key] = true    # la clé tourne dans la portière : aucune alarme
-	var siege := Vehicles.free_seat(car)
-	if siege < 0:
-		Net.notify(peer, "Il n'y a plus de place.")
-		return
-	close_store(peer)
-	car["occ"][siege] = peer
-	_seats[peer] = key
-	Net.states[peer]["pos"] = Vehicles.seat_pos(car, siege)
-	noise(car["pos"], 5.0)
-	Net.broadcast_world_event("portiere", car["pos"], {})
-	_car_changed(key)
-	_show(peer, pdata)
-
-
-## E à bord : descendre, du côté de sa portière. On ne saute pas d'une voiture lancée.
-func car_leave(peer: int) -> void:
-	if not _seats.has(peer):
-		return
-	var key := int(_seats[peer])
-	var car: Dictionary = autos.get(key, {})
-	if not car.is_empty() and absf(float(car.get("v", 0.0))) > 3.0:
-		Net.notify(peer, "Pas à cette allure.")
-		return
-	var siege := Vehicles.seat_of(car, peer) if not car.is_empty() else -1
-	_unseat(peer)
-	if siege < 0:
-		return
-	var sortie := _exit_spot(car, siege)
-	Net.states[peer]["pos"] = sortie
-	Net.send_climb(peer, sortie, 0.35)
-	noise(car["pos"], 5.0)
-	Net.broadcast_world_event("portiere", car["pos"], {})
-
-
-## Vrai si ce mort, là où il est, peut frapper ce joueur assis dans une voiture ; faux s'il
-## n'y est pas assis, ou si le mort n'est pas contre la carrosserie (Vehicles.assailable).
-func car_assault(peer: int, pos: Vector3) -> bool:
-	return _seats.has(peer) and autos.has(int(_seats[peer])) and Vehicles.assailable(autos[int(_seats[peer])], pos)
-
-
-## Vrai si ce joueur est assis dans une voiture.
-func seated(peer: int) -> bool:
-	return _seats.has(peer)
-
-
-## Retire ce joueur de son siège (il descend, meurt ou quitte la partie).
-func _unseat(peer: int) -> void:
-	if not _seats.has(peer):
-		return
-	var key := int(_seats[peer])
-	_seats.erase(peer)
-	if autos.has(key):
-		var occ: Dictionary = autos[key]["occ"]
-		for siege in occ.keys():
-			if int(occ[siege]) == peer:
-				occ.erase(siege)
-		_car_changed(key)
-	var pdata := _data_of(peer)
-	if not pdata.is_empty():
-		_show(peer, pdata)
-
-
-## F au volant : mettre ou couper le contact. Sans la clé, on cherche les fils (il faut une
-## lame) : c'est affaire de savoir-faire, et de patience.
-func car_ignite(peer: int) -> void:
-	var pdata := _alive(peer)
-	if pdata.is_empty() or not _seats.has(peer):
-		return
-	var key := int(_seats[peer])
-	var car: Dictionary = autos.get(key, {})
-	if car.is_empty() or Vehicles.seat_of(car, peer) != 0:
-		return
-	var now := Time.get_ticks_msec()
-	if car["marche"]:
-		if now - int(_ouvrage.get(peer, -9000)) < 800:
-			return    # la main qui insistait sur le démarreur ne le coupe pas aussitôt
-		car["marche"] = false
-		_car_changed(key)
-		return
-	var a_la_cle: bool = Locks.has_key(pdata["items"], key, "voiture") or car.get("fils", false)
-	if now - int(_ouvrage.get(peer, -9000)) < int((1.2 if a_la_cle else Vehicles.FILS_SECONDES) * 1000.0):
-		return
-	_ouvrage[peer] = now
-	Mood.busy(pdata["corps"])
-	if not a_la_cle:
-		var lame := _held_or_carried(pdata["items"], func(type: String) -> bool: return Items.has_tool(type, "coupe"))
-		if lame.is_empty():
-			Net.notify(peer, "Pas de clé sur le contact. Il te faudrait la clé, ou une lame pour atteindre les fils.")
-			return
-		var essai: Dictionary = Vehicles.hotwire(car, Skills.level(_skills(pdata), "mecanique"), rng)
-		noise(car["pos"], Vehicles.FILS_BRUIT)
-		_practice(peer, pdata, "mecanique", float(Skills.GAIN["fils"]) * (3.0 if essai["ok"] else 1.0))
-		Net.notify(peer, essai["mot"])
-		if essai["ok"]:
-			_car_changed(key)
-			save()
-		return
-	var r: Dictionary = Vehicles.ignite(car, car_fuel(key), rng)
-	noise(car["pos"], 18.0)
-	Net.broadcast_world_event("demarreur", car["pos"], {"ok": r["ok"]})
-	Net.notify(peer, r["mot"])
-	if r["ok"]:
-		_practice(peer, pdata, "mecanique", float(Skills.GAIN["demarrage"]))
-	_car_changed(key)
-
-
-## L'objet que ce joueur a sur lui (en main ou rangé) et qui convient, ou {}.
-func _held_or_carried(inv: Array, convient: Callable) -> Dictionary:
-	for it: Dictionary in inv:
-		if convient.call(it["type"]):
-			return it
-	return {}
-
-
-## Ce que fait celui qui tient le volant : il le redit plusieurs fois par seconde.
-func car_drive(peer: int, gaz: float, volant: float, frein: bool) -> void:
-	if not _seats.has(peer):
-		return
-	var key := int(_seats[peer])
-	if autos.has(key) and Vehicles.seat_of(autos[key], peer) == 0:
-		_commandes[key] = {"gaz": clampf(gaz, -1.0, 1.0), "volant": clampf(volant, -1.0, 1.0), "frein": frein, "t": Time.get_ticks_msec()}
-
-
-## Bidon d'essence en main, contre la carrosserie : on verse dans le réservoir.
-func car_refuel(peer: int, key: int) -> void:
-	var pdata := _alive(peer)
-	if pdata.is_empty() or pdata["dort"] or not Net.states.has(peer) or _seats.has(peer):
-		return
-	var car := _car(key)
-	if car.is_empty() or Vehicles.distance(car, Net.states[peer]["pos"]) > Vehicles.PORTEE:
-		return
-	var bidon := _held_where(pdata["items"], func(type: String) -> bool: return type == "essence")
-	if bidon.is_empty():
-		return
-	if car["marche"]:
-		Net.notify(peer, "Pas moteur tournant.")
-		return
-	var verse := int(floor(Vehicles.pour(car_fuel(key), float(Items.quantity("essence", bidon["etat"])))))
-	if verse <= 0:
-		Net.notify(peer, "Le réservoir est plein.")
-		return
-	autonomie.reservoirs[str(key)] = car_fuel(key) + float(verse)
-	for i in verse:
-		_consume(pdata["items"], bidon)
-	noise(car["pos"], 4.0)
-	Net.notify(peer, "L'essence glougloute dans le réservoir.")
-	_changed(peer, pdata)
-	_car_changed(key)
-	save()
-
-
-## Chaque image : les voitures roulent. L'hôte seul décide où elles sont ; le monde dit ce
-## qu'elles heurtent.
-func _drive(delta: float) -> void:
-	if autos.is_empty():
-		return
-	var now := Time.get_ticks_msec()
-	_car_bruit -= delta
-	var bruit := _car_bruit <= 0.0
-	if bruit:
-		_car_bruit = 0.5
-	for key: int in autos:
-		var car: Dictionary = autos[key]
-		var occ: Dictionary = car["occ"]
-		# Ceux qui ont quitté la partie ou sont morts ne tiennent plus de siège.
-		for siege in occ.keys():
-			if not Net.players.has(int(occ[siege])) or Net.players[int(occ[siege])]["dead"]:
-				_unseat(int(occ[siege]))
-		if not car["marche"] and absf(float(car.get("v", 0.0))) < 0.01:
-			if _roulent.erase(key):
-				car["v"] = 0.0
-				_car_changed(key)    # elle s'arrête : tous savent où, et les chemins la contournent
-				save()
-			continue
-		var cmd: Dictionary = _commandes.get(key, {})
-		if cmd.is_empty() or now - int(cmd["t"]) > 600 or not occ.has(0):
-			cmd = {"gaz": 0.0, "volant": 0.0, "frein": not occ.has(0)}    # personne au volant : elle s'arrête
-		var ici: Vector3 = car["pos"]
-		var etait := float(car.get("v", 0.0))
-		var r: Dictionary = Vehicles.step(car, float(cmd["gaz"]), float(cmd["volant"]), bool(cmd["frein"]), delta, not Forest.in_forest(ici), Clock.SCALE * _accel * time_factor)
-		# L'essence baisse en roulant, et moteur tournant.
-		if car["marche"]:
-			var reste := car_fuel(key) - float(r["conso"])
-			autonomie.reservoirs[str(key)] = maxf(0.0, reste)
-			if reste <= 0.0:
-				car["marche"] = false
-				for siege in occ:
-					Net.notify(int(occ[siege]), "Le moteur hoquette et s'arrête. L'aiguille d'essence est au fond.")
-				_car_changed(key)
-			elif Vehicles.gauge(reste) != int(car.get("jauge", -1)):
-				_car_changed(key)
-		var pas: Vector3 = r["pas"]
-		if pas.length() > 0.0005:
-			_roulent[key] = true
-			_roll(key, car, pas, etait)
-		# Ceux qui sont à bord vont où elle va.
-		for siege in occ:
-			if Net.states.has(int(occ[siege])):
-				Net.states[int(occ[siege])]["pos"] = Vehicles.seat_pos(car, int(siege))
-		if bruit and car["marche"]:
-			noise(car["pos"], Vehicles.noise(car))
-	_car_sync += delta
-	if _car_sync >= 0.066 and not _roulent.is_empty():
-		_car_sync = 0.0
-		var keys := PackedInt32Array()
-		var pos := PackedVector3Array()
-		var yaws := PackedFloat32Array()
-		var vs := PackedFloat32Array()
-		for key: int in _roulent:
-			keys.append(key)
-			pos.append(autos[key]["pos"])
-			yaws.append(float(autos[key]["yaw"]))
-			vs.append(float(autos[key]["v"]))
-		Net.broadcast_cars_moving(keys, pos, yaws, vs)
-
-
-## Déplace une voiture de "pas" et règle ce qu'elle heurte : le décor (mur, arbre, autre
-## voiture), un mort ou un habitant, un joueur resté sur la chaussée, l'eau de la rivière.
-func _roll(key: int, car: Dictionary, pas: Vector3, vitesse: float) -> void:
-	var ici: Vector3 = car["pos"]
-	var occ: Dictionary = car["occ"]
-	if Forest.water_depth(ici + pas) > 0.3 and Forest.water_depth(ici + pas) > Forest.water_depth(ici):
-		car["v"] = 0.0    # la rivière : elle n'ira pas plus loin
-		return
-	if Net.world == null:
-		car["pos"] = ici + pas
-		return
-	var r: Dictionary = Net.world.move_car(key, pas, float(car["yaw"]), absf(vitesse) >= Vehicles.HEURT_SEUIL)
-	car["pos"] = r["pos"]
-	var now := Time.get_ticks_msec()
-	if r.has("acteur"):
-		var id := int(r["acteur"])
-		var heurt: Dictionary = Vehicles.run_over(car, vitesse)
-		if heurt["passe"] and now - int(_heurts.get(-id - 1, -9000)) > 600:
-			_heurts[-id - 1] = now
-			_car_hits_actor(id, car, float(heurt["degats"]), float(heurt["recul"]), int(occ.get(0, 0)))
-			Net.broadcast_world_event("choc", car["pos"], {})
-			noise(car["pos"], 20.0)
-		if heurt["passe"] and not car["marche"]:
-			_car_changed(key)    # le moteur n'a pas survécu à celui-là
-	elif r.has("mur"):
-		# Seule compte la vitesse à laquelle elle arrive droit sur l'obstacle.
-		var droit := absf(vitesse) * float(r["mur"])
-		if droit > 0.6:
-			var choc: Dictionary = Vehicles.crash(car, droit)
-			if float(choc["etat"]) > 0.0:
-				noise(car["pos"], 30.0 + droit * 4.0)
-				Net.broadcast_world_event("choc", car["pos"], {"fort": droit > Vehicles.CHOC_CORPS})
-				# Une copie : celui que le choc tue quitte son siège (_kill, _unseat) pendant le parcours.
-				for siege in occ.keys():
-					var peer := int(occ[siege])
-					Net.notify(peer, "Le choc te jette contre le tableau de bord." if float(choc["blessure"]) > 0.0 else "La tôle se froisse.")
-					if float(choc["blessure"]) > 0.0:
-						var blesse := _alive(peer)
-						if not blesse.is_empty():
-							Wounds.add(blesse["corps"], ["tete", "torse", "bras_g", "bras_d"][rng.randi() % 4], "contusion", clampf(float(choc["blessure"]) / 60.0, 0.1, 1.0), blesse["profil"])
-						damage_player(peer, float(choc["blessure"]), "choc")
-				if choc["cale"]:
-					for siege in occ:
-						Net.notify(int(occ[siege]), "Le moteur s'arrête dans un bruit de ferraille.")
-				_car_changed(key)
-		else:
-			car["v"] = vitesse * (1.0 - float(r["mur"]))    # elle frotte et glisse le long
-	# Un joueur à pied sur son chemin.
-	if absf(vitesse) > 2.0:
-		for peer in Net.players:
-			if occ.values().has(peer) or not Net.states.has(peer) or Net.players[peer]["dead"] or _seats.has(peer):
-				continue
-			if Vehicles.covers(car, Net.states[peer]["pos"], 0.3) and now - int(_heurts.get(peer, -9000)) > 1000:
-				_heurts[peer] = now
-				var pieton := _alive(peer)
-				if not pieton.is_empty():
-					Wounds.add(pieton["corps"], ["jambe_g", "jambe_d", "torse"][rng.randi() % 3], "contusion" if absf(vitesse) < 7.0 else "fracture", clampf(absf(vitesse) / 14.0, 0.15, 1.0), pieton["profil"])
-				Net.notify(peer, "Une voiture te fauche.")
-				damage_player(peer, absf(vitesse) * 6.0, "choc")
-				car["v"] = vitesse * 0.6
-				Net.broadcast_world_event("choc", car["pos"], {})
-
-
-## La voiture heurte un personnage : un mort tombe, souvent pour de bon ; un habitant en meurt
-## sans se relever (il n'était pas malade pour autant).
-func _car_hits_actor(id: int, car: Dictionary, degats: float, recul: float, conducteur: int) -> void:
-	if not pop.actors.has(id):
-		return
-	var a: Dictionary = pop.actors[id]
-	var node: Node = Net.world.actor_node(id) if Net.world != null else null
-	if a["kind"] == "zombie":
-		if node != null:
-			node.hurt(degats, car["pos"], recul, conducteur, "jambes" if degats < 80.0 else "torse")
-		else:
-			pop.hit_zombie(id, "torse", degats)
-	elif a["kind"] == "civil" and a["mode"] != "dead":
-		_hurt_bystander(id, degats, "accident")
-
-
 ## Un habitant blessé par un joueur (voiture, balle) : s'il en meurt, il ne se relève pas.
 ## Les bêtes à portée de ce point, comme cibles de Firearms.trace (leur taille en plus).
 func _wild_targets(feet: Vector3, portee: float) -> Array:
@@ -4417,29 +3809,6 @@ func _hurt_bystander(id: int, degats: float, cause: String) -> void:
 		pop._die(a, rng.randf_range(600.0, 2400.0) if a["sante"] in ["incube", "malade"] else 0.0)
 
 
-## On vient d'ouvrir cette voiture de force : si elle a une alarme et de la batterie, elle hurle.
-func _trip_car_alarm(key: int) -> void:
-	var car := _car(key)
-	if car.is_empty():
-		return
-	if Vehicles.trip(car, key, graine, time):
-		_car_changed(key)
-		_sirene = 0.0
-
-
-## Les alarmes de voiture qui hurlent encore : les morts viennent de loin.
-func _car_sirens() -> void:
-	for key: int in autos:
-		var car: Dictionary = autos[key]
-		if not car.has("alarme"):
-			continue
-		if not Vehicles.rings(car, time, Locks.ALARME_CADENCE * Clock.SCALE * _accel * time_factor):
-			_car_changed(key)
-			continue
-		noise(car["pos"], Vehicles.ALARME_BRUIT)
-		Net.broadcast_world_event("alarme", (car["pos"] as Vector3) + Vector3(0, 0.8, 0), {"voiture": key})
-
-
 # --- Armes à feu (les règles sont dans sim/firearms.gd) ---
 
 var _recharges: Dictionary = {}   # id réseau -> heure (ms) jusqu'à laquelle son arme est occupée (rechargement)
@@ -4472,7 +3841,7 @@ func _shoot(peer: int, pdata: Dictionary, tenue: Dictionary) -> void:
 	Net.broadcast_player_event(peer, "tire")
 	var yaw: float = state["yaw"]
 	var pitch := clampf(float(state.get("pitch", 0.0)), -1.4, 1.4)
-	var assis: bool = _seats.has(peer) or state.get("crouch", false)
+	var assis: bool = voitures._seats.has(peer) or state.get("crouch", false)
 	var eye := feet + Vector3(0, 1.0 if assis else 1.6, 0)
 	var devant := Vector3(-sin(yaw) * cos(pitch), sin(pitch), -cos(yaw) * cos(pitch))
 	var corps: Dictionary = pdata["corps"]
@@ -4576,152 +3945,73 @@ func cheat(peer: int, quoi: String) -> bool:
 		return false
 	return bool(player_data(Net.players[peer]["name"]).get("triche", {}).get(quoi, false))
 
+# --- Ce qui se décide ailleurs : les demandes arrivent ici, le travail est dans l'autre fichier ---
 
-## Une ligne tapée dans la console du mode test. Refusée hors du mode test.
+# scripts/voitures.gd
+
+func _car(key: int) -> Dictionary:
+	return voitures._car(key)
+
+func car_fuel(key: int) -> float:
+	return voitures.car_fuel(key)
+
+func cars_moved() -> Dictionary:
+	return voitures.cars_moved()
+
+func _car_changed(key: int) -> void:
+	voitures._car_changed(key)
+
+func car_enter(peer: int, key: int) -> void:
+	voitures.car_enter(peer, key)
+
+func car_leave(peer: int) -> void:
+	voitures.car_leave(peer)
+
+func car_assault(peer: int, pos: Vector3) -> bool:
+	return voitures.car_assault(peer, pos)
+
+func seated(peer: int) -> bool:
+	return voitures.seated(peer)
+
+func car_ignite(peer: int) -> void:
+	voitures.car_ignite(peer)
+
+func car_drive(peer: int, gaz: float, volant: float, frein: bool) -> void:
+	voitures.car_drive(peer, gaz, volant, frein)
+
+func car_refuel(peer: int, key: int) -> void:
+	voitures.car_refuel(peer, key)
+
+# scripts/manutention.gd
+
+func push_furniture(peer: int, key: int, tirer: bool) -> void:
+	manutention.push_furniture(peer, key, tirer)
+
+func _move_furniture(key: int, delta: Vector3) -> float:
+	return manutention._move_furniture(key, delta)
+
+func furniture_ahead(pos: Vector3, dir: Vector3) -> int:
+	return manutention.furniture_ahead(pos, dir)
+
+func furniture_on(pied: Vector3) -> int:
+	return manutention.furniture_on(pied)
+
+func shove_furniture(key: int, dir: Vector3, n: int) -> bool:
+	return manutention.shove_furniture(key, dir, n)
+
+func door_blocked(door_id: int) -> float:
+	return manutention.door_blocked(door_id)
+
+func throw_item(peer: int, uid: int) -> void:
+	manutention.throw_item(peer, uid)
+
+func throw_hit(n: int, pos: Vector3, vitesse: float, qui: Node) -> void:
+	manutention.throw_hit(n, pos, vitesse, qui)
+
+func throw_landed(n: int, pos: Vector3) -> void:
+	manutention.throw_landed(n, pos)
+
+# scripts/essais.gd
+
 func triche(peer: int, ligne: String) -> void:
-	if not bool(flags.get("triche", false)):
-		Net.notify(peer, "Le mode test n'est pas ouvert : lance la partie avec Tester.bat.")
-		return
-	var pdata := _data_of(peer)
-	if pdata.is_empty():
-		return
-	if not pdata.has("triche"):
-		pdata["triche"] = {}
-	var c := Triches.parse(ligne)
-	var mots: Array = c["mots"]
-	match c["cmd"]:
-		"aide":
-			Net.notify(peer, Triches.help())
-		"donne":
-			_triche_donne(peer, pdata, mots)
-		"objets":
-			var trouves := Triches.find_items(" ".join(PackedStringArray(mots))) if not mots.is_empty() else Items.TYPES.keys()
-			Net.notify(peer, "%d objet(s) : %s" % [trouves.size(), ", ".join(PackedStringArray(trouves.slice(0, 60)))])
-		"fais":
-			_triche_fais(peer, pdata, mots)
-		"vol", "invisible", "invincible":
-			var t: Dictionary = pdata["triche"]
-			t[c["cmd"]] = not bool(t.get(c["cmd"], false))
-			Net.notify(peer, "%s : %s" % [c["cmd"].capitalize(), "oui" if t[c["cmd"]] else "non"])
-			if c["cmd"] == "invisible" and t["invisible"]:
-				_triche_oublie(peer)
-		"soigne":
-			var corps := Body.new_body()
-			corps["faim"] = 100.0
-			corps["soif"] = 100.0
-			corps["fatigue"] = 0.0
-			pdata["corps"] = corps
-			pdata["dort"] = false
-			if float(pdata["hp"]) > 0.0:
-				pdata["hp"] = float(MAX_HP)
-			Net.notify(peer, "Soigné.")
-		"heure":
-			if mots.is_empty() or not str(mots[0]).is_valid_float():
-				Net.notify(peer, Triches.COMMANDES["heure"])
-				return
-			time += Triches.until_hour(time, clampf(float(mots[0]), 0.0, 24.0))
-			_send_clock()
-			Net.notify(peer, Clock.text(time))
-		"temps":
-			if mots.is_empty() or not str(mots[0]).is_valid_float():
-				Net.notify(peer, Triches.COMMANDES["temps"])
-				return
-			time_factor = clampf(float(mots[0]), 0.1, 200.0)
-			_send_clock()
-			Net.notify(peer, "Le temps passe %s fois plus vite." % str(time_factor))
-		"va":
-			var zone := Triches.place(" ".join(PackedStringArray(mots)))
-			if zone == "":
-				Net.notify(peer, Triches.COMMANDES["va"])
-				return
-			for z: Dictionary in Layout.ZONES:
-				if z["id"] == zone:
-					var ou := Vector3(float(z["cx"]), 0.3, 0.0)
-					_unseat(peer)
-					Net.states[peer] = {"pos": ou, "yaw": 0.0, "pitch": 0.0, "speed": 0.0, "crouch": false}
-					Net.send_respawn(peer, ou)
-					Net.notify(peer, str(z["nom"]))
-		"tue":
-			var rayon := 30.0
-			if not mots.is_empty() and str(mots[0]).is_valid_float():
-				rayon = clampf(float(mots[0]), 1.0, 500.0)
-			var n := 0
-			var ici: Vector3 = Net.states[peer]["pos"] if Net.states.has(peer) else Vector3.ZERO
-			for id: int in pop.actors.keys():
-				var a: Dictionary = pop.actors[id]
-				if a["kind"] != "zombie" or a["mode"] == "dead" or Vector2(a["pos"].x - ici.x, a["pos"].z - ici.z).length() > rayon:
-					continue
-				a["mode"] = "dead"
-				a["hp"] = 0.0
-				a["leve"] = 0.0
-				a["pourrit"] = Population.CORPSE_DAYS * Clock.DAY
-				Net.broadcast_actor_event(id, "meurt")
-				n += 1
-			Net.notify(peer, "%d mort(s) à terre." % n)
-		_:
-			Net.notify(peer, "Commande inconnue. Tape « aide ».")
-			return
-	_changed(peer, pdata)
-
-
-func _triche_donne(peer: int, pdata: Dictionary, mots: Array) -> void:
-	var c := Triches.with_count(mots, Triches.MAX_OBJETS)
-	var trouves := Triches.find_items(c["mot"])
-	if trouves.is_empty():
-		Net.notify(peer, "Aucun objet de ce nom. Tape « objets » suivi d'un mot pour chercher.")
-		return
-	if trouves.size() > 1 and not Items.TYPES.has(c["mot"]):
-		Net.notify(peer, "Lequel ? %s" % ", ".join(PackedStringArray(trouves.slice(0, 30))))
-		return
-	var type: String = trouves[0]
-	for i in int(c["n"]):
-		_give(pdata, type, {}, peer)
-	Net.notify(peer, "%d × %s" % [int(c["n"]), Items.nom(type)])
-
-
-func _triche_fais(peer: int, pdata: Dictionary, mots: Array) -> void:
-	var c := Triches.with_count(mots, Triches.MAX_ENTITES)
-	var e := Triches.entity(c["mot"])
-	if e.is_empty():
-		Net.notify(peer, Triches.COMMANDES["fais"])
-		return
-	var state: Dictionary = Net.states.get(peer, {})
-	var ici: Vector3 = state.get("pos", Layout.player_spawn(Net.spawn_rank(peer)))
-	var yaw := float(state.get("yaw", 0.0))
-	var devant := Vector3(-sin(yaw), 0, -cos(yaw))
-	var cote := Vector3(devant.z, 0, -devant.x)
-	for i in int(c["n"]):
-		# En rangs devant soi, à quatre mètres et plus.
-		var pos := ici + devant * (4.0 + 1.2 * float(i / 5)) + cote * (float(i % 5) - 2.0) * 1.1
-		pos.y = 0.0
-		match str(e["kind"]):
-			"zombie":
-				if str(e["genre"]) == "":
-					pop.spawn_stranger(pos, rng.randf_range(0.0, 5.0) * Clock.DAY)
-				else:
-					pop.spawn_zombie(pos, 0.0, e["genre"])
-			"civil":
-				var a := pop._new_actor("civil", pos)
-				var maison := {}
-				var dmin := INF
-				for b: Dictionary in Layout.buildings():
-					if int(b["id"]) != Layout.PLAYER_HOME and Layout.is_home(b) and (b["c"] as Vector3).distance_squared_to(pos) < dmin:
-						dmin = (b["c"] as Vector3).distance_squared_to(pos)
-						maison = b
-				a["home"] = int(maison.get("id", -1))
-				a["nom"] = "%s %s" % [Population.PRENOMS[rng.randi() % Population.PRENOMS.size()], Population.NOMS[rng.randi() % Population.NOMS.size()]]
-				a["etat"] = "maison"
-			"chevreuil", "lapin", "rat", "corbeau":
-				pop.add_wild(e["kind"], pos + devant * 8.0)
-			_:
-				pop.add_pet(e["kind"], Net.players[peer]["name"], pos)
-	Net.notify(peer, "%d × %s" % [int(c["n"]), c["mot"]])
-
-
-## Devenu invisible : les morts qui le poursuivaient l'oublient.
-func _triche_oublie(peer: int) -> void:
-	if Net.world == null:
-		return
-	for z in Net.world.actor_nodes("zombie"):
-		if z.get("_target") == peer:
-			z.set("_target", 0)
+	essais.triche(peer, ligne)
