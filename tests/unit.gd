@@ -86,7 +86,7 @@ func _extra_tests() -> Array:
 		"test_etats_demandes", "test_serrures_decision", "test_voiture_assaut", "test_taches_outil", "test_pansement_refuse", "test_tailles_objets", "test_cueillette_reprise",
 		"test_survivors_naissance", "test_survivors_ventre", "test_survivors_decisions", "test_survivors_rencontre", "test_survivors_echange",
 		"test_survivors_paroles", "test_survivors_population", "test_reglages_plaies", "test_reglages_corps", "test_reglages_deux_mains",
-		"test_reglages_lueurs", "test_reglages_grille", "test_triches", "test_reglages_joueur", "test_modeles",
+		"test_reglages_lueurs", "test_reglages_grille", "test_triches", "test_reglages_joueur", "test_foule_arrivee", "test_modeles",
 		"test_personnages_modeles", "test_animaux_modeles", "test_faune"]
 
 
@@ -8258,6 +8258,16 @@ func test_reglages_joueur() -> bool:
 	ok(R.valeurs["souris"] == R.DEFAUTS["souris"], "un fichier abîmé ne casse rien")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(f))
 	R.charger("user://fichier_qui_n_existe_pas.cfg")
+	return true
+
+
+## Une foule arrivée sur un bruit se calme : on n'y est pas rappelé par un voisin qui n'a rien vu.
+func test_foule_arrivee() -> bool:
+	var ici := Vector3(10, 0, 5)
+	ok(Horde.already_there(true, ici, ici + Vector3(0.5, 0, 0), false), "déjà venu au même endroit : il ne repart pas")
+	ok(not Horde.already_there(true, ici, ici + Vector3(0.5, 0, 0), true), "mais si le voisin voit quelqu'un, il suit")
+	ok(not Horde.already_there(true, ici, ici + Vector3(6, 0, 0), false), "ni si l'autre va ailleurs")
+	ok(not Horde.already_there(false, ici, ici, false), "ni s'il n'y est pas encore allé")
 	return true
 
 

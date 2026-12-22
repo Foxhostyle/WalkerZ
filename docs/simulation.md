@@ -258,8 +258,11 @@ fixes et par scénarios ; **le mouvement, le son et la fluidité restent à juge
 
 Série complète jouée en quatre parts parallèles (177 404 vérifications unitaires, quarante-huit
 étapes) : trois échecs, dans « blessures » et « foule ». Les deux arrivent aussi souvent sur la version
-d'avant. « blessures » est corrigé (le mort ne regardait pas toujours le joueur) ; « foule »
-(« ceux de derrière ne poussent pas sans fin ») échoue encore parfois quand la machine est chargée.
+d'avant, et ont été corrigés ensuite. « blessures » : le mort du test ne regardait pas toujours le
+joueur. « foule » : un vrai défaut du jeu, un seul mort bloqué au bord d'une grande foule rappelait sans
+cesse ceux qui s'étaient calmés. Désormais, toucher un mort arrivé sur un bruit, c'est y être arrivé, et
+un mort qui a déjà fouillé un endroit n'y est rappelé que si le voisin voit quelqu'un
+(`Horde.already_there`). Vérifié dans 24 mondes : plus aucun des soixante-dix ne marche au bout de dix secondes.
 
 ## Défauts connus
 

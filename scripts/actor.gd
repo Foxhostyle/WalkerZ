@@ -77,6 +77,7 @@ var _climb_time := 1.0
 var _climb_from := Vector3.ZERO
 var _climb_to := Vector3.ZERO
 var _ecart := PackedVector3Array()   # ce que pèsent sur lui ses voisins trop proches (Horde.press)
+var _touche_arrive := false     # il touche un mort déjà arrivé au même endroit
 var _ecart_dans := 0.0
 static var separe := true      # pour les tests : faux, les morts se traversent comme avant
 
@@ -261,6 +262,7 @@ func _perceive() -> void:
 				best = -(int(a["id"]) + 1)
 				best_dist = dist
 	_sees = best != 0
+	_touche_arrive = false
 	if best != 0:
 		_target = best
 		_goal = _target_pos()
@@ -272,6 +274,7 @@ func _perceive() -> void:
 		var w := Windows.between(global_position, _goal)
 		_window = int(w["id"]) if not w.is_empty() and not Windows.passable(Windows.state(Net.windows, int(w["id"]))) else -1
 		return
+	_touche_arrive = _memory <= MEMORY - 1.0 and not _ecart.is_empty() and _beside_arrived()
 	# Personne en vue. Un autre mort s'excite tout près : il le suit. Celui qui suit entraîne
 	# encore les siens, mais ceux-là n'entraînent plus personne.
 	_pack -= 1
@@ -285,6 +288,8 @@ func _perceive() -> void:
 		var d := _flat(other.global_position - global_position).length()
 		if d > portee_meute or (d > 6.0 and not Net.world.line_clear(oeil, other.global_position + EYE)):
 			continue
+		if Horde.already_there(_search > 0.0, _goal, other._goal, other._sees):
+			continue    # il en vient, et n'y a rien trouvé
 		_goal = other._goal
 		_window = other._window
 		_memory = maxf(_memory, MEMORY)
@@ -292,6 +297,16 @@ func _perceive() -> void:
 		_alert = other._alert * 0.6
 		_search = 0.0
 		return
+
+
+## Vrai s'il touche un mort déjà arrivé là où il va : une grande foule déborde de CROWD_ARRIVAL,
+## et le dernier rang n'approchera pas davantage.
+func _beside_arrived() -> bool:
+	for v: Dictionary in Horde.grid_near(Net.server.pop._grille, "zombie", global_position, Horde.ECART):
+		var autre: Node = Net.world.actor_node(int(v["id"]))
+		if autre != null and autre != self and Horde.already_there(autre._search > 0.0, autre._goal, _goal, _sees):
+			return true
+	return false
 
 
 ## Un bruit l'attire même s'il ne voit personne. Chacun a son oreille.
@@ -343,7 +358,7 @@ func _chase(delta: float) -> Vector3:
 		return Vector3.ZERO
 	# Arrivé derrière les autres, qui occupent déjà l'endroit : pour lui aussi c'est là. Il ne
 	# pousse pas sans fin pour atteindre un point que d'autres tiennent.
-	if _window < 0 and not _sees and not _ecart.is_empty() and _memory <= MEMORY - 1.0 and _flat(but - global_position).length() < CROWD_ARRIVAL:
+	if _window < 0 and not _sees and not _ecart.is_empty() and _memory <= MEMORY - 1.0 and (_touche_arrive or _flat(but - global_position).length() < CROWD_ARRIVAL):
 		_memory = 0.0
 		_persist = 0.0
 		_search = randf_range(8.0, 18.0)

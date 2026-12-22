@@ -256,6 +256,15 @@ static func _sum(poussees: PackedVector3Array) -> Vector3:
 	return total.limit_length(1.0)
 
 
+const MEME_ENDROIT := 1.5      # deux buts plus proches que ça sont le même endroit (m)
+
+## Vrai si un mort qui a déjà gagné "ici", et n'y a rien trouvé, n'a pas à suivre un voisin
+## encore excité : celui-ci va au même endroit et ne voit personne. Sans cela, un seul
+## retardataire tient toute une foule en éveil.
+static func already_there(cherche: bool, ici: Vector3, son_but: Vector3, il_voit: bool) -> bool:
+	return cherche and not il_voit and Vector2(ici.x - son_but.x, ici.z - son_but.z).length() < MEME_ENDROIT
+
+
 ## L'allure réelle d'un mort serré par d'autres. "move" : là où il voulait aller (m/s) ;
 ## "poussees" : ce que rend press. Il ne marche pas à travers ceux qui le touchent : la part de
 ## son élan dirigée vers chacun est retenue, d'autant plus qu'il en est près (il piétine
