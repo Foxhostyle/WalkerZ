@@ -904,10 +904,14 @@ func welcoming(door_id: int) -> bool:
 
 ## Un joueur prend dans un meuble : ceux qui vivent là, et le voient faire, ne l'oublient pas.
 func theft(peer: int, key: int) -> void:
-	if srv.phase == "normal" or key >= Layout.CORPS or not _pret:
+	if key < Layout.CORPS:
+		theft_at(peer, Layout.store_at(key).get("b", {}))
+
+
+## Même chose pour ce qui était posé à vue dans la maison "b" ({} : dehors).
+func theft_at(peer: int, b: Dictionary) -> void:
+	if srv.phase == "normal" or not _pret:
 		return
-	var m: Dictionary = Layout.store_at(key)
-	var b: Dictionary = m.get("b", {})
 	if b.is_empty() or not _foyers.has(int(b["id"])) or not Net.states.has(peer):
 		return
 	var pseudo: String = Net.players[peer]["name"]

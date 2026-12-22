@@ -7130,6 +7130,10 @@ func _sv_nomme(nom: String) -> Dictionary:
 
 
 ## Vide les meubles d'une maison, puis y range ceci.
+func _sv_a_mes_pieds() -> Vector3:
+	return _me().global_position + Vector3(0.3, 0.05, 0.0)
+
+
 func _sv_garnir(maison: int, types: Array) -> void:
 	var server: Node = Net.server
 	for key: int in server._store_keys(maison):
@@ -7229,6 +7233,11 @@ func _survivants() -> void:
 	_sv_garnir(SV_DENIS, ["conserve", "conserve"])
 	_sv_garnir(SV_FANNY, ["conserve", "conserve", "conserve", "eau", "eau"])
 	_sv_garnir(SV_EMILE, [])
+	# Les autres maisons de la rue : toujours de quoi manger, quel que soit le monde tiré.
+	for b: Dictionary in Layout.buildings():
+		var vide := not [SV_ALINE, SV_BRUNO, SV_DENIS, SV_FANNY, SV_EMILE, Layout.PLAYER_HOME].has(int(b["id"]))
+		if b["zone"] == "tilleuls" and vide and not server.habitants._home_keys(int(b["id"])).is_empty():
+			_sv_garnir(int(b["id"]), ["conserve", "conserve", "conserve", "eau"])
 	var avant := {}
 	for b: Dictionary in Layout.buildings():
 		if b["zone"] == "tilleuls":
@@ -7389,6 +7398,18 @@ func _survivants() -> void:
 	n = _notices.size()
 	var pris := await _take("conserve")
 	_check("se servir dans ses meubles sous ses yeux : il le dit, et s'en souvient", pris and _sv_dit("Test Bruno", "vol", n) and Survivors.trust(bruno, moi) <= float(Survivors.DEPART["mefiant"]) + float(Survivors.ACTES["vol"]))
+	# Ce qui traîne à vue chez lui est à lui aussi ; ce que le joueur y a posé lui-même, non.
+	var a_vue := int(server.next_id)
+	server.next_id += 2
+	for k in 2:
+		server.items[a_vue + k] = {"type": "corde", "pos": _sv_a_mes_pieds(), "etat": {}}
+		if k == 0:
+			server.items[a_vue]["maison"] = true
+	var avant_vol := Survivors.trust(bruno, moi)
+	server.pickup(Net.my_id(), a_vue + 1)
+	_check("reprendre ce qu'on a pose chez lui n'est pas voler", is_equal_approx(Survivors.trust(bruno, moi), avant_vol))
+	server.pickup(Net.my_id(), a_vue)
+	_check("ramasser sous ses yeux ce qui est a lui, si", Survivors.trust(bruno, moi) < avant_vol)
 	await _take("conserve")
 	t = 0.0
 	while t < 12.0 and bruno["etat"] != "agresse":
@@ -7415,7 +7436,8 @@ func _survivants() -> void:
 	_check("elle s'enfuit devant lui (%s, a %.1f m)" % [chloe["mode"], (chloe["pos"] as Vector3).distance_to(_me().global_position)], chloe["mode"] == "flee" or (chloe["pos"] as Vector3).distance_to(_me().global_position) >= Survivors.VOIT)
 	# Ce que Bruno portait se retrouve sur son corps.
 	bruno["sac"] = [{"type": "antibiotiques", "etat": Items.new_state("antibiotiques", server.time)}]
-	_goto((bruno["pos"] as Vector3) + Vector3(0.9, 0, 0))
+	# Du côté de la pièce : il a pu tomber contre un mur.
+	_goto((bruno["pos"] as Vector3) + ((chez_bruno["c"] as Vector3) - (bruno["pos"] as Vector3)).normalized() * 0.8)
 	await _wait(0.3)
 	Net.request("open_store", [Layout.CORPS + int(bruno["id"])])
 	t = 0.0

@@ -183,6 +183,7 @@ func new_world() -> void:
 	var butin := Layout.initial_loot(graine)
 	for def: Dictionary in butin["vue"]:
 		def["etat"] = Items.new_state(def["type"], time)
+		def["maison"] = true    # il était là avant nous : chez des vivants, le ramasser est un vol
 		if def["type"] == "livre":
 			def["etat"]["livre"] = def.get("livre", Recipes.random_book(rng))
 			def.erase("livre")
@@ -984,6 +985,8 @@ func pickup(peer: int, item_id: int) -> void:
 		Net.notify(peer, "%s : %d €. Il te reste %d €." % [Items.nom(type), prix, int(pdata["argent"])])
 	Net.broadcast_item_removed(item_id)
 	Net.broadcast_player_event(peer, "ramasse")
+	if def.get("maison", false):
+		habitants.theft_at(peer, Layout.building_at(item_pos))
 	_changed(peer, pdata)
 
 
