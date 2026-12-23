@@ -8078,6 +8078,43 @@ func _gens() -> void:
 	server.pop.remove(int(anne["id"]))
 	server.pop.remove(int(loin["id"]))
 
+	# 5. Entrer chez quelqu'un un jour ordinaire, et s'y servir.
+	server.players[moi]["items"].clear()
+	var zoe := _passant("Test Zoe", "mefiant", Layout.standing_spot(maison, 0), false, SV_ALINE)
+	zoe["etat"] = "maison"
+	n = _notices.size()
+	_goto(Layout.standing_spot(maison, 1) + Vector3(0, 0.2, 0))
+	await _wait(2.0)
+	_check("chez elle : « vous etes chez moi »", _sv_dit("Test Zoe", "chez_moi", n) and Survivors.trust(zoe, moi) < float(Survivors.DEPART["mefiant"]))
+	n = _notices.size()
+	var avant_vol := Survivors.trust(zoe, moi)
+	server.habitants.theft_at(Net.my_id(), maison)
+	await _wait(0.2)
+	_check("se servir sous ses yeux : elle le dit, et s'en souvient", _sv_dit("Test Zoe", "jour_vol", n) and Survivors.trust(zoe, moi) < avant_vol - 20.0)
+	server.pop.remove(int(zoe["id"]))
+
+	# 6. Un mort agrippe le joueur : une passante au grand coeur le tire de la.
+	_goto(ici)
+	await _wait(0.5)
+	var eva: Dictionary
+	for essai in 80:
+		eva = _passant("Test Eva", "serviable", ici + Vector3(5.0, 0, 0), false)
+		if Gens.helps(eva, false):
+			break
+		server.pop.remove(int(eva["id"]))
+	eva["vu_mort"] = true
+	await _wait(0.8)
+	var z := _mort_simple(ici + Vector3(-0.9, 0, 0), 100.0)
+	await _wait(0.3)
+	n = _notices.size()
+	server.prises.grab(Net.my_id(), int(z["id"]))
+	_check("Eva accourt (%s)" % eva["etat"], eva["etat"] == "secourt" and _sv_dit("Test Eva", "secours", n))
+	t = 0.0
+	while t < 6.0 and server.prises.held(Net.my_id()):
+		await _wait(0.1)
+		t += 0.1
+	_check("elle le jette a terre, on est libre (%.1f s, %s)" % [t, z["mode"]], not server.prises.held(Net.my_id()) and eva["etat"] != "secourt" and _actor_events.has([int(eva["id"]), "cogne"]))
+
 
 # --- L'éclairage des pièces (sim/lampes.gd, interrupteurs.gd, eclairage.gd) ---
 

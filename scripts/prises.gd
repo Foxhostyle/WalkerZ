@@ -40,6 +40,7 @@ func grab(peer: int, actor_id: int) -> bool:
 	Net.notify(peer, "Il t'agrippe !" if (tenus[peer] as Dictionary).size() == 1 else "Un autre s'accroche à toi !")
 	Net.broadcast_world_event("blesse", (Net.states[peer]["pos"] as Vector3) if not Net.states.has(peer) else _place(actor_id), {"peer": peer})
 	srv._send_status(peer)
+	srv.rencontres.rescue(Net.states[peer]["pos"], {}, Net.players[peer]["name"])
 	return true
 
 

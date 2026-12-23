@@ -31,6 +31,7 @@ const Horde := preload("res://scripts/sim/horde.gd")
 const Survivors := preload("res://scripts/sim/survivors.gd")
 const Faune := preload("res://scripts/sim/faune.gd")
 const Quotidien := preload("res://scripts/sim/quotidien.gd")
+const Gens := preload("res://scripts/sim/gens.gd")
 
 const KINDS := ["zombie", "civil", "chien", "chat", "chevreuil", "lapin", "rat", "corbeau"]
 const MODES := ["idle", "walk", "chase", "attack", "stagger", "dead", "flee", "hide", "sleep", "sick", "sit", "follow", "down", "climb", "fly", "terre", "oeuvre"]
@@ -98,8 +99,15 @@ func populate(graine_partie: int, annonce: float) -> void:
 		for n in habitants:
 			var a := _new_actor("civil", Layout.standing_spot(b, n))
 			a["home"] = int(b["id"])
-			a["nom"] = "%s %s" % [PRENOMS[rng.randi() % PRENOMS.size()], NOMS[int(b["id"]) % NOMS.size()]]
-			a["caractere"] = ["casanier", "casanier", "fuyard", "fuyard", "pillard"][rng.randi() % 5]
+			# Trois au plus sous un même toit : dans un immeuble, chaque palier a sa famille.
+			a["logis"] = int(b["id"]) * 8 + n / 3
+			a["rang"] = n % 3
+			var prenom := rng.randi() % PRENOMS.size()
+			while n % 3 > 0 and _porte_ici(PRENOMS[prenom], int(a["logis"]), int(a["id"])):
+				prenom = (prenom + 1) % PRENOMS.size()
+			a["nom"] = "%s %s" % [PRENOMS[prenom], NOMS[(int(b["id"]) + n / 3 * 5) % NOMS.size()]]
+			a["caractere"] = household_plan(int(a["logis"]), graine)
+			rng.randi()
 			a["etat"] = "maison"
 			a["attente"] = rng.randf_range(600.0, 5400.0)
 	# Les premiers contaminés. Au moins deux, pour que l'épidémie démarre toujours.
@@ -121,6 +129,21 @@ func populate(graine_partie: int, annonce: float) -> void:
 			a["sante"] = "incube"
 			a["inf"] = maxf(600.0, annonce - Clock.START - rng.randf_range(2.0, 8.0) * Clock.HOUR)
 			a["mort_dans"] = rng.randf_range(1.5, 7.0) * Clock.HOUR
+
+
+func _porte_ici(prenom: String, logis: int, sauf: int) -> bool:
+	for id in actors:
+		var a: Dictionary = actors[id]
+		if id != sauf and int(a.get("logis", -1)) == logis and str(a["nom"]).begins_with(prenom + " "):
+			return true
+	return false
+
+
+## À l'annonce, une famille décide ensemble : la moitié se terrent, la plupart des autres partent,
+## bien peu vont se servir.
+static func household_plan(logis: int, graine_partie: int) -> String:
+	var n := absi(hash([logis, graine_partie, 5077])) % 100
+	return "casanier" if n < 50 else ("fuyard" if n < 91 else "pillard")
 
 
 ## Les bêtes sauvages du premier jour (sim/faune.gd), tirées à part du reste.
@@ -291,7 +314,9 @@ func _on_phase(phase: String) -> void:
 			elif a["mode"] != "dead":
 				a["pense"] = rng.randf_range(0.0, 600.0)   # ils ne réagissent pas tous à la même seconde
 				a["etat"] = "alerte"
-				a["attente"] = rng.randf_range(0.0, 3.0) * Clock.HOUR
+				# Ceux d'un même toit se décident en même temps, à quelques minutes près.
+				var commun := float(absi(hash([Gens.household(a), graine, 88])) % 1000) / 1000.0
+				a["attente"] = commun * 3.0 * Clock.HOUR + rng.randf_range(0.0, 300.0)
 
 
 # --- Civils ---
@@ -345,9 +370,13 @@ func _step_civil(a: Dictionary, dt: float, ctx: Dictionary) -> void:
 func _think_civil(a: Dictionary, ctx: Dictionary) -> void:
 	var pos: Vector3 = a["pos"]
 	# D'abord le danger : un zombie en vue.
+	if a["etat"] == "secourt":
+		return    # il court tirer quelqu'un de là : l'hôte le mène (scripts/rencontres.gd)
 	var menace := _threat(a, ctx)
 	if not menace.is_empty() and _holds(a, menace):
 		menace = {}    # terré derrière sa porte : il se tait et ne bouge pas
+	if not menace.is_empty() and _fige(a, menace):
+		return
 	if not menace.is_empty():
 		var zpos: Vector3 = menace["pos"]
 		if float(a["cri"]) <= 0.0:
@@ -401,11 +430,50 @@ func _think_civil(a: Dictionary, ctx: Dictionary) -> void:
 			_panic(a)
 
 
+## Le premier mort qu'il voit debout : une à quatre secondes sans comprendre ; quelques-uns restent
+## plantés, quelques autres s'approchent. Vrai tant qu'il en est là.
+func _fige(a: Dictionary, z: Dictionary) -> bool:
+	if not a["corps"] or _phase != "annonce":
+		return false
+	if not a.has("vu_mort"):
+		a["vu_mort"] = true
+		if float(a["fuite"]) > 0.0 or a["etat"] in ["agresse", "suit"]:
+			return false
+		a["fige"] = Gens.stunned(a) * Gens.REEL
+		if Gens.walks_up(a):
+			a["fige"] = 5.0 * Gens.REEL
+			events.append({"type": "approche", "id": a["id"]})
+	if float(a.get("fige", 0.0)) <= 0.0:
+		return false
+	a["fige"] = float(a["fige"]) - THINK
+	var vers: Vector3 = (z["pos"] as Vector3) - (a["pos"] as Vector3)
+	vers.y = 0.0
+	if float(a["fige"]) <= 0.0 or vers.length() < 1.8:
+		a["fige"] = 0.0
+		a.erase("cap")
+		return false
+	if not a.has("but_avant"):
+		a["but_avant"] = a["but"]
+	a["allure"] = "marche"
+	a["cap"] = atan2(-vers.x, -vers.z)
+	if Gens.walks_up(a) and vers.length() > 2.4:
+		a["mode"] = "walk"
+		a["but"] = z["pos"]
+	else:
+		a["mode"] = "idle"
+		a["but"] = a["pos"]
+	return true
+
+
 ## Une journée ordinaire : on s'occupe chez soi, on va travailler, on sort faire un tour ou une
 ## course, on rentre le soir, et au lit. Chacun ses heures (sim/quotidien.gd).
 func _routine(a: Dictionary) -> void:
 	var h := Clock.hour(_t)
 	var id := int(a["id"])
+	if float(a.get("enferme", 0.0)) > _t and not Quotidien.asleep(id, h):
+		_quitte_poste(a)
+		_go_home(a, "idle")    # il a vu tuer quelqu'un : il ne ressort pas de sitôt
+		return
 	if Quotidien.asleep(id, h):
 		_quitte_poste(a)
 		_go_home(a, "sleep")
@@ -517,7 +585,7 @@ func _panic(a: Dictionary) -> void:
 			match a["caractere"]:
 				"fuyard":
 					a["etat"] = "part"
-					a["but"] = Vector3(pos.x + (-150.0 if rng.randf() < 0.5 else 150.0), 0.0, rng.randf_range(-2.0, 2.0))
+					a["but"] = Vector3(pos.x + (-150.0 if hash([Gens.household(a), graine]) % 2 == 0 else 150.0), 0.0, rng.randf_range(-2.0, 2.0))    # sa famille part du même côté
 					a["depart_x"] = pos.x
 					a["mode"] = "flee"
 				"pillard":
@@ -569,6 +637,10 @@ func _start_loot(a: Dictionary) -> void:
 	for b: Dictionary in Layout.buildings():
 		if int(b["id"]) != int(a["home"]) and (home.is_empty() or b["zone"] == home["zone"]):
 			cibles.append(b)
+	# Les commerces d'abord. On ne force pas la porte du voisin le premier soir.
+	var commerces := cibles.filter(func(b: Dictionary) -> bool: return Layout.is_shop(b))
+	if not commerces.is_empty():
+		cibles = commerces
 	if cibles.is_empty():
 		a["etat"] = "cache"
 		return
@@ -657,7 +729,11 @@ func _die(a: Dictionary, leve_dans: float) -> void:
 		for id in actors:
 			var b: Dictionary = actors[id]
 			if b["kind"] == "civil" and b["mode"] != "dead" and int(b.get("home", -1)) == chez and int(b["id"]) != int(a["id"]):
+				if not Gens.kin(a, b):
+					continue    # un voisin de palier
 				b["deuil"] = _t
+				var home := Layout.building(chez)
+				b["deuil_de"] = Gens.grief(b, a, not home.is_empty() and Layout.inside(home, a["pos"]))
 	events.append({"type": "meurt", "id": a["id"]})
 
 
@@ -708,6 +784,10 @@ func _rise(a: Dictionary) -> void:
 	a.merge(Horde.profile(rng, a.get("cause_mort", "maladie")), true)
 	a["but"] = a["pos"]
 	a["pense"] = 0.0
+	for id in actors:
+		var b: Dictionary = actors[id]
+		if b["kind"] == "civil" and int((b.get("deuil_de", {}) as Dictionary).get("id", -1)) == int(a["id"]):
+			b["deuil_de"]["releve"] = true
 	events.append({"type": "releve", "id": a["id"]})
 
 

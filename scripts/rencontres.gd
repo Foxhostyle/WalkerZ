@@ -17,6 +17,8 @@ var srv: Node                    # l'hôte (server.gd)
 var _ecoutent: Dictionary = {}   # id -> heure (ms) à laquelle il en aura assez
 var _fuient: Dictionary = {}     # id -> {"qui": pseudo ou "", "de": d'où vient la peur}
 var _mains: Dictionary = {}      # id -> heure (ms) avant laquelle il ne relève pas les mains
+var _secours: Dictionary = {}    # id -> {"z": le mort à écarter, "fin": heure (ms), "etat": ce qu'il faisait}
+var _intrus: Dictionary = {}     # "id|joueur" -> {"n": fois où on l'a dit, "ms": quand le redire}
 
 
 func _init(serveur: Node) -> void:
@@ -67,7 +69,7 @@ func hurt(a: Dictionary, peer: int) -> void:
 
 
 ## D'autres ont vu : ils viennent aider, ou s'enfuient, et ne l'oublieront pas.
-func seen(victime: Dictionary, peer: int) -> void:
+func seen(victime: Dictionary, peer: int, mort := false) -> void:
 	if not Net.states.has(peer) or Net.world == null:
 		return
 	var pseudo: String = Net.players[peer]["name"]
@@ -81,13 +83,90 @@ func seen(victime: Dictionary, peer: int) -> void:
 		if not srv.habitants._voit(a, victime["pos"]):
 			continue
 		Survivors.repair(a, srv.graine)
-		Survivors.shift(a, pseudo, Gens.TEMOIN_CONF)
+		if mort:
+			Survivors.shift(a, pseudo, float(Survivors.ACTES["mort_proche"]) if Gens.kin(a, victime) else Gens.TEMOIN_MEURTRE)
+			if srv.phase == "normal":
+				a["enferme"] = srv.time + Gens.ENFERME
+		else:
+			Survivors.shift(a, pseudo, Gens.TEMOIN_CONF)
 		a.erase("parle")
 		if aides < Gens.AIDE_MAX and Gens.witness(a, victime, Population.CIVIL_HP, _a_feu(peer)) == "aider":
 			aides += 1
 			_defend(a, pseudo)
 		else:
 			flee(a, ppos, pseudo)
+
+
+## Ce qu'il lance à voix haute : tous ceux qui sont assez près l'entendent.
+func aloud(a: Dictionary, categorie: String) -> void:
+	for peer in Net.players:
+		if Net.states.has(peer) and not Net.players[peer]["dead"] and (Net.states[peer]["pos"] as Vector3).distance_to(a["pos"]) < 14.0:
+			srv.habitants._say(peer, a, categorie)
+
+
+## Un mort tient ou mord quelqu'un, là : le plus proche de ceux qui en ont le cœur court le tirer
+## de dessus. "victime" : l'habitant mordu, ou {} ; "pseudo" : le joueur agrippé, ou "".
+func rescue(pos: Vector3, victime: Dictionary, pseudo := "") -> void:
+	var z: Dictionary = srv.pop.nearest("zombie", pos, 2.6)
+	if z.is_empty():
+		return
+	for id: int in _secours:
+		if int(_secours[id]["z"]) == int(z["id"]):
+			return    # quelqu'un y court déjà
+	var qui := {}
+	var mieux := Gens.SECOURS_VOIT
+	for a: Dictionary in Horde.grid_near(srv.pop._grille, "civil", pos, Gens.SECOURS_VOIT):
+		if a["kind"] != "civil" or not a["corps"] or int(a["id"]) == int(victime.get("id", -1)) or a["mode"] in ["dead", "sleep", "sick"] \
+				or a.get("etat", "") in ["agresse", "secourt"] or a.get("sante", "") == "malade" or float(a["hp"]) < Population.CIVIL_HP * Gens.MAL_EN_POINT:
+			continue
+		var d := (a["pos"] as Vector3).distance_to(pos)
+		if d >= mieux or not Gens.helps(a, not victime.is_empty() and Gens.kin(a, victime)) or not srv.habitants._voit(a, pos):
+			continue
+		if pseudo != "" and Survivors.trust(a, pseudo) < -20.0:
+			continue
+		mieux = d
+		qui = a
+	if qui.is_empty():
+		return
+	_secours[int(qui["id"])] = {"z": int(z["id"]), "fin": Time.get_ticks_msec() + 7000, "etat": qui["etat"], "but": qui.get("but_avant", qui["but"])}
+	_fuient.erase(int(qui["id"]))
+	qui["etat"] = "secourt"
+	qui["fuite"] = 0.0
+	qui["fige"] = 0.0
+	qui["parle"] = 0.0
+	for quoi: String in ["dort", "cap", "poste", "but_avant"]:
+		qui.erase(quoi)
+	aloud(qui, "secours")
+
+
+func _tick_secours() -> void:
+	for id: int in _secours.keys():
+		var s: Dictionary = _secours[id]
+		var a: Dictionary = srv.pop.actors.get(id, {})
+		if a.is_empty() or a["mode"] == "dead" or a["kind"] != "civil" or a["etat"] != "secourt":
+			_secours.erase(id)
+			continue
+		var z: Dictionary = srv.pop.actors.get(int(s["z"]), {})
+		var perdu: bool = z.is_empty() or z["mode"] in ["dead", "down"] or Time.get_ticks_msec() > int(s["fin"])
+		if not perdu and (a["pos"] as Vector3).distance_to(z["pos"]) > 1.5:
+			a["but"] = z["pos"]
+			a["mode"] = "walk"
+			a["allure"] = "course"
+			continue
+		if not perdu:
+			# Il l'empoigne et le jette à terre, puis tout le monde court.
+			Net.broadcast_actor_event(id, "cogne")
+			srv.pop.knock_down(int(s["z"]), 3.0)
+			for peer: int in srv.prises.tenus.keys():
+				if (srv.prises.tenus[peer] as Dictionary).has(int(s["z"])):
+					srv.prises.release(peer, int(s["z"]))
+					Survivors.shift(a, Net.players[peer]["name"], 10.0)
+		_secours.erase(id)
+		a["etat"] = s["etat"]
+		a["but"] = s["but"]
+		if not z.is_empty() and z["mode"] != "dead":
+			flee(a, z["pos"])
+			a["fuite"] = 90.0
 
 
 ## Un coup de feu en pleine vie ordinaire : tout le monde court.
@@ -166,6 +245,7 @@ func back_off(a: Dictionary, peer: int) -> void:
 func tick() -> void:
 	_tick_fuite()
 	_tick_ecoute()
+	_tick_secours()
 	if srv.phase == "normal":
 		_tick_mefiance()
 		_tick_causeries()
@@ -236,6 +316,9 @@ func _tick_causeries() -> void:
 			var dure: float = srv.rng.randf_range(12.0, 40.0) * Gens.REEL if srv.rng.randf() < 0.6 else 0.0
 			for x: Array in [[a, b], [b, a]]:
 				x[0]["bavard"] = t + dure + srv.rng.randf_range(1200.0, 4500.0)
+				if dure > 0.0 and x[0] == a:
+					Gens.gossip(a, b)
+					Gens.gossip(b, a)
 				if dure > 0.0:
 					x[0]["cause"] = dure
 					x[0]["avec"] = int(x[1]["id"])
@@ -275,6 +358,31 @@ func _regarde(peer: int, pos: Vector3) -> bool:
 	return vers.length() < 0.3 or Vector3(-sin(yaw), 0, -cos(yaw)).dot(vers.normalized()) > 0.75
 
 
+## Un inconnu dans son salon, un jour ordinaire : il s'étonne, puis il insiste.
+func _chez_moi(a: Dictionary, peer: int, pseudo: String, ou: Vector3) -> void:
+	var home := Layout.building(int(a.get("home", -1)))
+	if home.is_empty() or not Layout.is_home(home) or not Layout.inside(home, ou, -0.3) or not Layout.inside(home, a["pos"], 0.5):
+		return
+	if Survivors.trust(a, pseudo) >= 20.0 or srv.habitants.welcoming(int(home["id"])) or not srv.habitants._voit(a, ou):
+		return
+	var cle := "%d|%d" % [int(a["id"]), peer]
+	var now := Time.get_ticks_msec()
+	var s: Dictionary = _intrus.get(cle, {"n": 0, "ms": 0})
+	if now < int(s["ms"]):
+		return
+	if now > int(s["ms"]) + 90000:
+		s["n"] = 0    # une autre visite
+	s["n"] = int(s["n"]) + 1
+	s["ms"] = now + 9000
+	_intrus[cle] = s
+	srv.habitants._say(peer, a, "chez_moi" if int(s["n"]) == 1 else "chez_moi2")
+	Survivors.shift(a, pseudo, float(Survivors.ACTES["intrusion"]) * (1.0 if int(s["n"]) == 1 else 2.0))
+	if int(s["n"]) >= 3 and a.get("temp", "") == "hostile" and Gens.dares(a, _a_feu(peer)):
+		_defend(a, pseudo)
+	else:
+		listen(a, peer)
+
+
 ## Avant l'annonce : celui qu'on a déjà frappé ne se laisse plus approcher, et une arme pointée
 ## fait reculer n'importe qui. (Après, c'est habitants.gd qui s'en charge, avec les tempéraments.)
 func _tick_mefiance() -> void:
@@ -290,6 +398,7 @@ func _tick_mefiance() -> void:
 			var d := (a["pos"] as Vector3).distance_to(state["pos"])
 			if d > Survivors.VOIT:
 				continue
+			_chez_moi(a, peer, pseudo, state["pos"])
 			var menace: bool = srv.habitants._arme(pdata, state, a["pos"])["vise"]
 			var craint := (a.get("conf", {}) as Dictionary).has(pseudo) and Survivors.trust(a, pseudo) <= Gens.MEFIE
 			if not (menace or (craint and d < 7.0)) or not srv.habitants._voit(a, state["pos"]):

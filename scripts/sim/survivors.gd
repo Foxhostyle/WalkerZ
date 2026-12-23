@@ -49,7 +49,10 @@ const SUIT_HEURES := 4.0           # il accompagne un joueur ce temps-là, au pl
 const BRUIT_REPAS := 5.0           # une boîte qu'on ouvre, une casserole : ça s'entend de la pièce voisine
 const LUEUR := 24.0                # une fenêtre éclairée la nuit se voit de cette distance
 const LUEUR_CHANCE := 0.3          # chance, à chaque point, qu'un mort à portée la remarque
-const DESESPOIR_DEUIL := 0.008     # chance par heure qu'un désespéré en deuil en finisse (un sur six en une journée)
+const SOMBRE := 0.01               # chance par heure qu'un désespéré en deuil se mette à parler comme quelqu'un qui s'en va
+const SOMBRE_HEURES := 12.0        # il le laisse entendre au moins ce temps-là : on peut encore venir le voir
+const DESESPOIR_DEUIL := 0.02      # chance par heure, ensuite, s'il est seul…
+const DESESPOIR_ENTOURE := 0.003   # … et si quelqu'un vit avec lui
 ## Part des foyers qui, au moment de se terrer, ont de quoi clouer (un marteau, des clous, quelques planches).
 const OUTILLES := {"serviable": 0.35, "mefiant": 0.55, "apeure": 0.5, "hostile": 0.4, "desespere": 0.1}
 const PLANCHES_FOYER := [2, 4]     # planches qu'un foyer outillé remonte de sa cave
@@ -304,7 +307,11 @@ static func decide(a: Dictionary, ctx: Dictionary) -> Array:
 		if a.get("mordu", false) and a.get("sante", "sain") == "malade":
 			p = DESESPOIR_MORDU
 		elif a.has("deuil"):
-			p = DESESPOIR_DEUIL
+			if not a.has("sombre"):
+				if t > float(a.get("sombre_non", -INF)) and rng.randf() < 1.0 - exp(-SOMBRE * dt_h):
+					a["sombre"] = t
+			elif t - float(a["sombre"]) > SOMBRE_HEURES * HOUR:
+				p = DESESPOIR_DEUIL if foyer <= 1 else DESESPOIR_ENTOURE
 		if p > 0.0 and rng.randf() < 1.0 - exp(-p * dt_h):
 			return ["en_finir"]
 	if a.get("etat", "") in ["suit", "garde"]:
@@ -624,7 +631,27 @@ const PHRASES := {
 	"faim": ["Je n'ai rien avalé depuis hier.", "On a fini les boîtes.", "J'ai mal au ventre à force d'avoir faim.", "Il reste trois biscuits. On les compte."],
 	"soif": ["Plus une goutte depuis la coupure.", "J'ai la langue comme du carton.", "On a bu l'eau des conserves.", "S'il pouvait pleuvoir…"],
 	"peur": ["Ils ont gratté à la porte toute la nuit.", "J'en ai vu un dans le jardin. Il ne bougeait pas.", "Je n'ose plus allumer.", "Quand ça cogne, on ne respire plus."],
-	"deuil": ["Je l'ai enveloppé dans un drap. Je n'ai pas pu faire plus.", "Elle est dans la chambre. Je n'y entre plus.", "Hier encore il me parlait.", "On était trois."],
+	"deuil": ["J'ai enveloppé {lui} dans un drap. Je n'ai pas pu faire plus.", "{Lui} est dans la chambre. Je n'y entre plus.", "Hier encore {il} me parlait."],
+	"deuil_loin": ["{Lui} n'est pas rentré{e}. Je sais ce que ça veut dire.", "{Il} était sorti{e} chercher à manger. {Il} n'est pas revenu{e}.", "Je laisse la porte ouverte la nuit. Au cas où. {Il} s'appelait {prenom}."],
+	"deuil_bombe": ["La maison est tombée sur {lui}. C'étaient nos avions.", "Ils ont bombardé. {Lui} était dedans.", "On n'a même pas pu dégager {lui}."],
+	"deuil_releve": ["{Il} s'est relevé{e}. Ce n'était plus {lui}.", "{Lui} marche encore, quelque part. Ne me demandez pas de vous en parler."],
+	"deuil_tue": ["On a tué {lui}. Pas eux. Quelqu'un.", "{Lui} n'avait rien fait à personne."],
+	"sombre": ["J'ai rangé ses affaires. J'ai tout rangé.", "Vous voulez mon manteau ? Je n'en aurai plus besoin.", "C'est gentil d'être passé. Vraiment. Il fallait que je le dise à quelqu'un."],
+	"sombre_mieux": ["Ça fait du bien de parler à quelqu'un. Revenez, si vous pouvez.", "Je ne savais plus à qui parler. Restez encore un peu."],
+	"on_dit": ["On m'a parlé de vous. Restez où vous êtes.", "Je sais ce que vous avez fait. Tout le monde le sait.", "On m'avait prévenu. Partez."],
+	"enfants": ["Ma fille est chez ses grands-parents. Le téléphone sonne dans le vide.", "Le car de l'école n'est jamais revenu.", "Mes petits sont à l'autre bout du pays. C'est mieux. Il faut que ce soit mieux.", "J'ai gardé son cartable dans l'entrée."],
+	"secours": ["Tenez bon !", "Lâchez-le !", "Courez ! Courez !"],
+	"approche": ["Monsieur ? Vous allez bien ?", "Vous saignez… Asseyez-vous, j'appelle quelqu'un.", "Eh ! Ça va ?"],
+	"jour": ["Bonjour.", "Belle journée, non ?", "Vous avez goûté l'eau ce matin ? Elle a un drôle de goût.", "La voisine est clouée au lit depuis hier.",
+		"L'épicerie ferme à sept heures.", "Ils parlent d'une grippe en ville.", "J'ai déposé la petite à l'école. Elle toussait un peu."],
+	"jour_pluie": ["Bonjour. Quel temps.", "Ça ne va pas s'arrêter avant ce soir.", "La voisine est clouée au lit depuis hier.", "Ils parlent d'une grippe en ville."],
+	"jour_soir": ["Bonsoir.", "Vous êtes encore debout, vous aussi ?", "Bonne nuit.", "On ferme, à cette heure-ci."],
+	"jour_froid": ["Qu'est-ce que vous voulez, encore ?", "Je n'ai rien à vous dire.", "Laissez-moi passer."],
+	"jour_ennemi": ["Ne m'approchez pas ! J'ai appelé la gendarmerie.", "Je vous ai vu. Je vous ai vu !", "N'avancez plus !"],
+	"chez_moi": ["Mais… vous êtes chez moi !", "Qui êtes-vous ? Qu'est-ce que vous faites là ?", "Vous vous trompez de maison, je crois."],
+	"chez_moi2": ["Sortez, ou j'appelle la gendarmerie.", "Je vous ai demandé de sortir."],
+	"jour_vol": ["Mais qu'est-ce que vous faites ? Reposez ça !", "Vous fouillez dans mes affaires ?", "C'est à moi, ça ! Non mais !"],
+	"jour_caisse": ["La caisse, c'est par ici.", "Vous comptez payer, j'espère ?", "Je vous ai vu mettre ça dans votre poche."],
 	"blesse": ["Ce n'est rien. Ça saigne, c'est tout.", "Je me suis ouvert en passant la fenêtre.", "Ça tire quand je bouge."],
 	"mordu_cache": ["Ça ? Je me suis coupé sur une boîte.", "Ne regardez pas mon bras. Ce n'est rien.", "J'ai un peu chaud, voilà tout.", "Je suis tombé. C'est une écorchure."],
 	"mordu_avoue": ["Il m'a eu au bras. Hier. Ne dites rien aux autres.", "Je sais ce qui m'attend. Je l'ai vu faire.", "Quand la fièvre montera, ne restez pas là."],
@@ -698,9 +725,12 @@ static func topic(a: Dictionary, s: Dictionary, rng: RandomNumberGenerator) -> S
 		sujets.append("mordu_avoue" if ton == "proche" or temp == "desespere" else "mordu_cache")
 		sujets.append(sujets[0])
 	if a.has("deuil"):
-		sujets.append("deuil")
+		var quoi := mourning(a)
+		sujets.append(quoi)
 		if temp == "desespere":
-			sujets.append("deuil")
+			sujets.append(quoi)
+	if a.has("sombre"):
+		return "sombre"
 	if a.has("partir"):
 		sujets.append("part")
 		sujets.append("part")
@@ -718,9 +748,26 @@ static func topic(a: Dictionary, s: Dictionary, rng: RandomNumberGenerator) -> S
 		sujets.append("barricade")
 	if ton in ["cordial", "proche"]:
 		sujets.append(ton)
+	if absi(hash([int(a.get("id", 0)), 311])) % 3 == 0 and ton != "hostile":
+		sujets.append("enfants")
 	if sujets.is_empty() or rng.randf() < 0.2:
 		return ton if ton in ["cordial", "proche"] else "salut"
 	return sujets[rng.randi() % sujets.size()]
+
+
+## Comment il parle de celui qu'il a perdu : à la maison, au-dehors, sous une bombe, relevé, tué.
+static func mourning(a: Dictionary) -> String:
+	var d: Dictionary = a.get("deuil_de", {})
+	if d.is_empty():
+		return "deuil"
+	if d.get("releve", false):
+		return "deuil_releve"
+	match d.get("cause", ""):
+		"bombe":
+			return "deuil_bombe"
+		"coups":
+			return "deuil_tue"
+	return "deuil" if d.get("chez", true) else "deuil_loin"
 
 
 ## Une phrase de cette catégorie pour ce tempérament.

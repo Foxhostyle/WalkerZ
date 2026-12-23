@@ -7920,15 +7920,19 @@ func test_survivors_decisions() -> bool:
 	var fins_mordu := 0
 	var fins_autre := 0
 	for i in 2000:
-		if Survivors.decide(_survivant("desespere", {"deuil": 0.0}), jour) == ["en_finir"]:
+		if Survivors.decide(_survivant("desespere", {"deuil": 0.0, "sombre": -50000.0}), jour) == ["en_finir"]:
 			fins += 1
 		if Survivors.decide(_survivant("desespere", {"mordu": true, "sante": "malade"}), jour) == ["en_finir"]:
 			fins_mordu += 1
-		if Survivors.decide(_survivant("desespere"), jour).has("en_finir") or Survivors.decide(_survivant("mefiant", {"deuil": 0.0, "mordu": true, "sante": "malade"}), jour).has("en_finir"):
+		if Survivors.decide(_survivant("desespere"), jour).has("en_finir") or Survivors.decide(_survivant("desespere", {"deuil": 0.0}), jour).has("en_finir") or Survivors.decide(_survivant("mefiant", {"deuil": 0.0, "mordu": true, "sante": "malade"}), jour).has("en_finir"):
 			fins_autre += 1
 	ok(fins > 0 and fins < 40, "un désespéré en deuil : rarement (%d sur 2000 points)" % fins)
 	ok(fins_mordu > fins * 3, "mordu, la fièvre venue : bien plus souvent (%d)" % fins_mordu)
-	ok(fins_autre == 0, "jamais sans raison, jamais les autres")
+	ok(fins_autre == 0, "jamais sans raison, jamais les autres, jamais sans l'avoir laissé entendre")
+	var las := _survivant("desespere", {"deuil": 0.0})
+	for i in 3000:
+		Survivors.decide(las, jour)
+	ok(las.has("sombre") and Survivors.topic(las, {"conf": 0.0, "manger": 2, "boire": 2}, _rng(1)) == "sombre", "un désespéré en deuil finit par parler comme quelqu'un qui s'en va")
 	# Celui qui accompagne un joueur rentre quand le temps est passé ou qu'il n'en peut plus.
 	a = _survivant("serviable", {"etat": "suit", "suit_fin": 100.0})
 	var plus_tard := jour.duplicate()
@@ -8451,6 +8455,38 @@ func test_gens_rencontres() -> bool:
 		proches += 1 if Gens.witness(a, {"home": 3}, 60.0) == "aider" else 0
 		autres += 1 if Gens.witness(a, {"home": 4}, 60.0) == "aider" else 0
 	ok(proches > autres and autres > 0, "on défend plutôt les siens (%d contre %d)" % [proches, autres])
+	# Aider n'est pas se battre : le serviable y va bien plus que le méfiant.
+	var aides := {"serviable": 0, "mefiant": 0, "hostile": 0}
+	for temp: String in aides:
+		for i in 400:
+			aides[temp] += 1 if Gens.witness({"id": i, "temp": temp, "hp": 60.0, "home": 3}, {"home": 4}, 60.0) == "aider" else 0
+	ok(aides["serviable"] > aides["mefiant"] * 2 and aides["mefiant"] > aides["hostile"], "le serviable secourt, le hargneux non (%s)" % aides)
+	# La parole : un meurtre vu par l'un est su des autres, un inconnu reste un inconnu.
+	var vu := {"id": 1, "temp": "mefiant", "conf": {"Moi": -90.0, "Toi": 10.0}}
+	var ami := {"id": 2, "temp": "serviable", "conf": {}}
+	Gens.gossip(vu, ami)
+	ok(Survivors.trust(ami, "Moi") < -40.0 and not ami["conf"].has("Toi") and ami["on_dit"].has("Moi"), "ce qu'il a vu, il le raconte (%.0f)" % Survivors.trust(ami, "Moi"))
+	Gens.gossip(ami, vu)
+	ok(float(vu["conf"]["Moi"]) == -90.0, "celui qui a vu n'en démord pas")
+	ok(Gens.everyday(vu, "Moi", 10.0, false) == "jour_ennemi" and Gens.everyday({"temp": "hostile", "conf": {}}, "Moi", 10.0, false) == "jour" and Gens.everyday(ami, "Lui", 21.0, true) == "jour_soir", "bonjour aux uns, pas aux autres")
+	# Le deuil s'accorde.
+	var veuve := {"id": 10, "nom": "Claire Morel", "home": 3, "logis": 24, "rang": 0}
+	var liens := {}
+	for i in range(11, 200):
+		var mari := {"id": i, "nom": "Paul Morel", "home": 3, "logis": 24, "rang": 1, "cause_mort": "maladie"}
+		liens[Gens.tie(veuve, mari)] = true
+	ok(liens.has("mon mari") and liens.has("mon père") or liens.has("mon fils"), "un mari, un père ou un fils (%s)" % str(liens.keys()))
+	ok(Gens.mourn("{Lui} n'est pas rentré{e}. {Il} s'appelait {prenom}.", {"lien": "ma sœur", "elle": true, "prenom": "Léa"}) == "Ma sœur n'est pas rentrée. Elle s'appelait Léa.", "la phrase s'accorde")
+	for categorie: String in Survivors.PHRASES:
+		if typeof(Survivors.PHRASES[categorie]) == TYPE_ARRAY:
+			for p: String in Survivors.PHRASES[categorie]:
+				ok(not Gens.mourn(p, {}).contains("{"), "aucune accolade à l'écran : %s" % p)
+	ok(not Gens.kin({"home": 3, "logis": 24}, {"home": 3, "logis": 25}) and Gens.kin({"home": 3}, {"home": 3}), "un voisin de palier n'est pas de la famille")
+	ok(Gens.stunned({"id": 5}) >= 1.0 and Gens.stunned({"id": 5}) <= 8.0, "le premier mort laisse interdit")
+	var plans := {"casanier": 0, "fuyard": 0, "pillard": 0}
+	for i in 1000:
+		plans[Population.household_plan(i, 7)] += 1
+	ok(plans["pillard"] < 130 and plans["pillard"] > 40 and plans["casanier"] > 420, "peu de pillards le premier soir (%s)" % plans)
 	var chez := Vector3(5, 0, 0)
 	ok(Gens.flee_to(Vector3(3, 0, 0), Vector3(-4, 0, 0), chez, chez) == chez, "chez lui s'il y est avant l'autre")
 	var ailleurs: Vector3 = Gens.flee_to(Vector3(3, 0, 0), Vector3(5, 0, 1), chez, chez)

@@ -21,6 +21,7 @@ const Hygiene := preload("res://scripts/sim/hygiene.gd")
 const Firearms := preload("res://scripts/sim/firearms.gd")
 const Vehicles := preload("res://scripts/sim/vehicles.gd")
 const Containers := preload("res://scripts/sim/containers.gd")
+const Gens := preload("res://scripts/sim/gens.gd")
 const Survivors := preload("res://scripts/sim/survivors.gd")
 
 const SAC_MAX := 12            # objets qu'un habitant porte sur lui, au plus
@@ -195,6 +196,12 @@ func _point(a: Dictionary) -> void:
 	for id: int in foyer:
 		if id != int(a["id"]) and srv.pop.actors.has(id) and srv.pop.actors[id].get("sante", "") == "malade":
 			malade = true
+	# Entre ceux d'une même maison, tout finit par se dire.
+	if chez_lui:
+		for id: int in foyer:
+			if id != int(a["id"]) and srv.pop.actors.has(id) and _chez_lui(srv.pop.actors[id]):
+				Survivors.repair(srv.pop.actors[id], srv.graine)
+				Gens.gossip(a, srv.pop.actors[id])
 	if foyer.size() <= 1:
 		if not a.has("seul"):
 			a["seul"] = t
@@ -538,6 +545,7 @@ func _rejoint(a: Dictionary, reserves: Array) -> void:
 		(_foyers.get(chez, []) as Array).erase(int(a["id"]))
 		(_foyers[autre] as Array).append(int(a["id"]))
 		a["home"] = autre
+		a.erase("logis")
 		a["venu"] = true
 		a["etat"] = "rentre"
 		a["mode"] = "walk"
@@ -628,7 +636,7 @@ func _peer_of(pseudo: String) -> int:
 
 func _say(peer: int, a: Dictionary, categorie: String) -> void:
 	if categorie != "":
-		Net.notify(peer, "%s : « %s »" % [a["nom"], Survivors.line(categorie, a.get("temp", "mefiant"), srv.rng)])
+		Net.notify(peer, "%s : « %s »" % [a["nom"], Gens.mourn(Survivors.line(categorie, a.get("temp", "mefiant"), srv.rng), a.get("deuil_de", {}))])
 
 
 func _voit(a: Dictionary, ppos: Vector3) -> bool:
@@ -784,6 +792,18 @@ func talk(peer: int, pdata: Dictionary, a: Dictionary) -> bool:
 				srv._changed(peer, pdata)
 				return true
 	var sujet := Survivors.topic(a, s, srv.rng)
+	if (a.get("on_dit", {}) as Dictionary).get(pseudo, false) and Survivors.trust(a, pseudo) <= -20.0:
+		a["on_dit"][pseudo] = false    # il ne vous connaît que par ce qu'on lui a dit, et le dit une fois
+		sujet = "on_dit"
+	elif sujet == "sombre":
+		if a.get("entendu", false):
+			# On est revenu l'écouter : cela suffit parfois.
+			a.erase("sombre")
+			a.erase("entendu")
+			a["sombre_non"] = srv.time + 3.0 * Clock.DAY
+			sujet = "sombre_mieux"
+		else:
+			a["entendu"] = true
 	if sujet == "achever":
 		a["veut_finir"] = true
 	elif sujet.begins_with("demande_"):
@@ -842,6 +862,8 @@ func offer(peer: int, pdata: Dictionary, a: Dictionary) -> void:
 	(a["sac"] as Array).append({"type": type, "etat": etat.duplicate(true)})
 	var recu := (a["sac"] as Array).size() - 1
 	if r["besoin"]:
+		a.erase("sombre")    # quelqu'un tient encore à lui
+		a["sombre_non"] = srv.time + 3.0 * Clock.DAY
 		if a.get("demande", "") == "pansement":
 			a["hp"] = minf(srv.pop.CIVIL_HP, float(a["hp"]) + 20.0)
 		a["demande"] = ""
@@ -920,7 +942,10 @@ func theft(peer: int, key: int) -> void:
 
 ## Même chose pour ce qui était posé à vue dans la maison "b" ({} : dehors).
 func theft_at(peer: int, b: Dictionary) -> void:
-	if srv.phase == "normal" or not _pret:
+	if srv.phase == "normal":
+		_vol_ordinaire(peer, b)
+		return
+	if not _pret:
 		return
 	if b.is_empty() or not _foyers.has(int(b["id"])) or not Net.states.has(peer):
 		return
@@ -942,6 +967,30 @@ func theft_at(peer: int, b: Dictionary) -> void:
 		_vus.erase("%d|%d" % [id, peer])
 
 
+## Avant l'annonce, se servir chez les gens ou dans un magasin se voit, se dit et se retient.
+func _vol_ordinaire(peer: int, b: Dictionary) -> void:
+	if b.is_empty() or int(b["id"]) == Layout.PLAYER_HOME or not Net.states.has(peer) or srv.cheat(peer, "invisible"):
+		return
+	var commerce := Layout.is_shop(b)
+	if not commerce and not Layout.is_home(b):
+		return
+	var pseudo: String = Net.players[peer]["name"]
+	var ppos: Vector3 = Net.states[peer]["pos"]
+	var dit := false
+	for a: Dictionary in Horde.grid_near(srv.pop._grille, "civil", ppos, 10.0):
+		if a["kind"] != "civil" or a["mode"] in ["dead", "sleep", "flee", "terre"] or not Layout.inside(b, a["pos"], 0.5) or (a["pos"] as Vector3).distance_to(ppos) > 10.0:
+			continue
+		if int(a.get("home", -1)) != int(b["id"]) and int(a.get("travaille", -1)) != int(b["id"]):
+			continue    # un client regarde ailleurs
+		if Survivors.trust(a, pseudo) >= 55.0 or not _voit(a, ppos):
+			continue
+		Survivors.shift(a, pseudo, -12.0 if commerce else float(Survivors.ACTES["vol"]))
+		if not dit:
+			dit = true
+			srv.rencontres.listen(a, peer)
+			_say(peer, a, "jour_caisse" if commerce else "jour_vol")
+
+
 ## Un joueur vient de frapper cet habitant (ou de tirer dessus). "mort" : il en est mort.
 func struck(a: Dictionary, peer: int, mort: bool) -> void:
 	if not Net.players.has(peer):
@@ -950,15 +999,16 @@ func struck(a: Dictionary, peer: int, mort: bool) -> void:
 	Survivors.repair(a, srv.graine)
 	Survivors.shift(a, pseudo, float(Survivors.ACTES["coup"]))
 	if mort:
-		# Ceux de sa maison le sauront. Achever, à sa demande, un mordu que la fièvre a pris : ils comprennent.
-		var acte := "acheve" if a.get("veut_finir", false) else "mort_proche"
-		for id in srv.pop.actors:
-			var v: Dictionary = srv.pop.actors[id]
-			if v["kind"] == "civil" and v["mode"] != "dead" and int(v.get("home", -1)) == int(a.get("home", -2)) and int(v["id"]) != int(a["id"]):
-				Survivors.repair(v, srv.graine)
-				Survivors.shift(v, pseudo, float(Survivors.ACTES[acte]))
-		if acte != "acheve":
-			srv.rencontres.seen(a, peer)
+		# Achever, à sa demande, un mordu que la fièvre a pris : les siens comprennent. Tuer, ils ne
+		# le savent que s'ils l'ont vu, ou si quelqu'un qui l'a vu le leur dit.
+		if a.get("veut_finir", false):
+			for id in srv.pop.actors:
+				var v: Dictionary = srv.pop.actors[id]
+				if v["kind"] == "civil" and v["mode"] != "dead" and int(v["id"]) != int(a["id"]) and Gens.kin(v, a):
+					Survivors.repair(v, srv.graine)
+					Survivors.shift(v, pseudo, float(Survivors.ACTES["acheve"]))
+		else:
+			srv.rencontres.seen(a, peer, true)
 		died(a)
 		return
 	_say(peer, a, "coup")

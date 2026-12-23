@@ -16,6 +16,7 @@ const Recipes := preload("res://scripts/recipes.gd")
 const Forest := preload("res://scripts/sim/forest.gd")
 const Faune := preload("res://scripts/sim/faune.gd")
 const Windows := preload("res://scripts/sim/windows.gd")
+const Gens := preload("res://scripts/sim/gens.gd")
 const Horde := preload("res://scripts/sim/horde.gd")
 const Containers := preload("res://scripts/sim/containers.gd")
 const Autonomie := preload("res://scripts/autonomie.gd")
@@ -2370,6 +2371,9 @@ func _drain_events() -> void:
 			_witnesses(pop.actors[id]["pos"], "mort_habitant", 0)
 			habitants.died(pop.actors[id])
 		match ev["type"]:
+			"approche":
+				if pop.actors.has(id):
+					rencontres.aloud(pop.actors[id], "approche")
 			"cri":
 				if pop.actors.has(id):
 					noise(pop.actors[id]["pos"], 25.0)
@@ -2392,6 +2396,8 @@ func _drain_events() -> void:
 			"evacue":
 				Net.broadcast_actor_event(id, "parti")
 			"meurt", "releve", "blesse", "acheve", "malade", "fuit", "envol":
+				if ev["type"] == "blesse" and pop.actors.has(id) and pop.actors[id]["kind"] == "civil":
+					rencontres.rescue(pop.actors[id]["pos"], pop.actors[id])
 				Net.broadcast_actor_event(id, ev["type"])
 			"aboie":
 				if pop.actors.has(id):
@@ -2531,11 +2537,14 @@ func strike(pos: Vector3, building_id: int) -> void:
 			continue
 		var ap: Vector3 = a["pos"]
 		if (not b.is_empty() and Layout.inside(b, ap, 0.5)) or Vector2(ap.x - pos.x, ap.z - pos.z).length() < 9.0:
-			a["mode"] = "dead"
 			a["hp"] = 0.0
-			a["leve"] = 0.0
 			if a["kind"] == "civil":
-				a["sante"] = "mort"
+				a["cause_mort"] = "bombe"
+				pop._die(a, 0.0)    # les siens le sauront ; lui ne se relèvera pas
+				a["pourrit"] = Population.CORPSE_DAYS * Clock.DAY
+				continue
+			a["mode"] = "dead"
+			a["leve"] = 0.0
 			a["pourrit"] = Population.CORPSE_DAYS * Clock.DAY
 			Net.broadcast_actor_event(int(id), "meurt")
 	save()
@@ -3030,11 +3039,11 @@ func talk(peer: int, actor_id: int) -> void:
 		return
 	var nom: String = a["nom"]
 	var phrases: Array
+	if phase == "normal":
+		habitants._say(peer, a, Gens.everyday(a, Net.players[peer]["name"], Clock.hour(time), meteo == "pluie"))
+		return
 	if a["sante"] == "malade":
 		phrases = ["J'ai la tête qui tourne… laissez-moi.", "C'est rien, une mauvaise grippe.", "J'ai soif. J'ai tout le temps soif."]
-	elif phase == "normal":
-		phrases = ["Bonjour.", "Belle journée, non ?", "Vous avez goûté l'eau ce matin ? Elle a un drôle de goût.",
-			"La voisine est clouée au lit depuis hier.", "L'épicerie ferme à sept heures.", "Ils parlent d'une grippe en ville."]
 	elif a["mode"] == "flee":
 		phrases = ["Courez !", "Ne restez pas là !", "Ils mordent ! Ils mordent !"]
 	else:
