@@ -842,10 +842,17 @@ func _corps() -> void:
 	Net.request_drop(int(_item("sac_militaire")["uid"]))
 	await _wait(0.3)
 	_check("sac pose : la charge retombe (%.2f)" % float(Net.status["effets"]["charge"]), float(Net.status["effets"]["charge"]) < float(lourd["charge"]) * 0.5 and _item("essence").is_empty())
-	# Dormir : il faut un lit, et le temps file.
+	# Dormir : il faut avoir sommeil, et le temps file.
+	corps["fatigue"] = 10.0
 	Net.request("sleep", [true])
 	await _wait(0.3)
-	_check("pas de sommeil loin d'un lit", Net.status.get("dort", false) == false)
+	_check("repose, on ne s'endort pas", Net.status.get("dort", false) == false and _noticed("sommeil"))
+	corps["fatigue"] = 60.0
+	Net.request("sleep", [true])
+	await _wait(0.3)
+	_check("epuise, on s'allonge par terre", Net.status.get("dort", false) == true and Net.server._body_context(1, moi)["couche"] in ["sol", "dehors"])
+	Net.request("sleep", [false])
+	await _wait(0.2)
 	_goto(Vector3(lit.x - 1.0, 0.2, lit.z))
 	await _wait(0.3)
 	Net.request("sleep", [true])
@@ -856,6 +863,19 @@ func _corps() -> void:
 	await _wait(3.0)
 	_check("le temps file pendant le sommeil (%.0f min en 3 s)" % ((Net.time - avant) / 60.0), Net.time - avant > 3.0 * Clock.SCALE * 6.0)
 	_check("la fatigue baisse en dormant", float(corps["fatigue"]) < 60.0)
+	corps["fatigue"] = 1.0
+	corps["intox"] = 0.0
+	corps["rhume"] = 0.0
+	corps["infection"] = -1.0
+	moi["hp"] = 90.0
+	_check("repose, on se reveille seul", await _jusqua(func() -> bool: return not Net.status.get("dort", false), 4.0))
+	corps["fatigue"] = 60.0
+	Net.request("sleep", [true])
+	await _wait(0.3)
+	Net.server._bulletin("ALERTE : essai")
+	_check("la sirene reveille", not moi["dort"])
+	Net.request("sleep", [true])
+	await _wait(0.3)
 	Net.server.noise(_me().global_position, 12.0)
 	await _wait(0.3)
 	_check("un bruit reveille", Net.status.get("dort", false) == false)
@@ -996,6 +1016,10 @@ func _remede() -> void:
 	if not _host_only():
 		return
 	var server = Net.server
+	# Avant l'annonce, rien de tout cela n'existe, et la cuve ne s'ouvre pas.
+	_check("avant l'annonce, pas de remede a trouver", Net.world_items.values().all(func(d: Dictionary) -> bool: return not Layout.REMEDE.has(d["type"])) and server._a_venir.size() == 4)
+	server.time = Timeline.times(server.normal_hours)["survie"] + 60.0
+	await _wait(0.6)
 	# Chaque élément se trouve bien dans sa ville.
 	var lieux := {"echantillon": "hopital", "reactif": "usine", "notes": "universite", "centrifugeuse": "caserne"}
 	for type: String in lieux:
@@ -1006,6 +1030,12 @@ func _remede() -> void:
 		_check("%s : a trouver (%s)" % [type, ou], ou == lieux[type])
 	# Sans sac, impossible de tout rapporter : on enfile le sien avant de partir.
 	_check("sac ramasse", await _take("sac_ecole"))
+	# Ni les pillards ni les bombes ne le font disparaître.
+	var hop := Layout.nearest_building("hopital", Vector3(-400, 0, 0))
+	for i in 400:
+		server._loot_building(int(hop["id"]))
+	server.strike(hop["c"] + Vector3(0, 0, 60), int(hop["id"]))
+	_check("pilles et bombardes, les echantillons sont toujours la", Net.world_items.values().any(func(d: Dictionary) -> bool: return d["type"] == "echantillon"))
 	# Le voyage jusqu'à l'hôpital, pour de vrai : on prend l'échantillon sur place.
 	_check("echantillon pris a l'hopital de Sarcy", await _take("echantillon"))
 	_check("la-bas, on est a Sarcy", Layout.zone_at(_me().global_position).get("id", "") == "sarcy")

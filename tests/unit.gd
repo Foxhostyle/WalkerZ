@@ -2092,7 +2092,7 @@ func test_population_arrivals() -> bool:
 				arrives += 1
 				var a: Dictionary = pop.actors[int(e["id"])]
 				var ecart := absf((a["pos"] as Vector3).x - joueur.x)
-				ok(ecart >= 58.0 and ecart <= 70.0, "%s : un arrivant apparaît à une soixantaine de mètres (%.0f m)" % [phase, ecart])
+				ok(ecart >= 55.0 and ecart <= 146.0, "%s : un arrivant apparaît loin, hors de vue (%.0f m)" % [phase, ecart])
 				if phase == "annonce":
 					ok(a["kind"] == "civil" and a["caractere"] == "fuyard" and a["etat"] == "part" and a["allure"] == "course", "annonce : c'est un fuyard qui court")
 					ok(absf((a["pos"] as Vector3).z) <= 2.0 and signf((a["but"] as Vector3).x - joueur.x) != signf((a["pos"] as Vector3).x - joueur.x), "annonce : sur la route, pour traverser")
@@ -7464,7 +7464,7 @@ func test_etats_demandes() -> bool:
 		ok(NetScript.allowed(m, true, false, false) == (m in ["respawn", "close_store", "triche"]), "mort, « %s » : seulement revenir" % m)
 		ok(NetScript.allowed(m, true, true, true) == (m in ["respawn", "close_store", "triche"]), "mort passe avant tout le reste (« %s »)" % m)
 		ok(NetScript.allowed(m, false, true, false) == (m in ["sleep", "close_store", "triche"]), "endormi, « %s » : seulement se réveiller" % m)
-	for m: String in ["pickup", "craft", "push_furniture", "open_store", "store_take", "toggle_door", "climb_window", "use_placed", "tap", "board", "throw_item", "car_enter", "sleep"]:
+	for m: String in ["pickup", "craft", "push_furniture", "open_store", "store_take", "toggle_door", "climb_window", "use_placed", "tap", "board", "throw_item", "car_enter"]:
 		ok(not NetScript.allowed(m, false, false, true), "assis dans une voiture, pas de « %s »" % m)
 	for m: String in ["car_leave", "car_ignite", "car_drive", "attack", "reload", "use_item", "move_item", "drop_item", "care", "sip", "read", "light", "talk"]:
 		ok(NetScript.allowed(m, false, false, true), "assis, « %s » reste possible" % m)

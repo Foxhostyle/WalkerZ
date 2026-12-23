@@ -259,6 +259,7 @@ func step(dt: float, t: float, phase: String, ctx: Dictionary) -> void:
 	_t = t
 	_phase = phase
 	_players = ctx.get("players", [])
+	_voit = ctx.get("line_clear", Callable())
 	_vivants = []
 	var bas: Array = ctx.get("bas", [])
 	for i in _players.size():
@@ -1067,6 +1068,24 @@ func _wild_arrivals(dt: float) -> void:
 # --- Arrivées par la route ---
 
 ## Pendant la panique, des inconnus traversent la rue en courant. Plus tard, des morts arrivent.
+var _voit: Callable               # la vue de l'hôte entre deux points, s'il y en a une
+
+## Où quelqu'un peut entrer en scène le long de la route sans surgir sous les yeux de personne :
+## assez loin de tous les joueurs et caché d'eux, sinon là où l'on ne distingue plus rien.
+func _unseen_x(pres: Vector3, sens: float) -> float:
+	for d: float in [rng.randf_range(58.0, 70.0), 85.0, 100.0, 120.0, 145.0]:
+		var x := clampf(pres.x + sens * d, -Layout.WORLD_X, Layout.WORLD_X)
+		var libre := true
+		for p: Vector3 in _players:
+			var loin := Vector2(p.x - x, p.z).length()
+			if loin < 55.0 or (loin < 115.0 and _voit.is_valid() and _voit.call(p + Vector3(0, 1.6, 0), Vector3(x, 1.2, 0.0))):
+				libre = false
+				break
+		if libre:
+			return x
+	return INF
+
+
 func _arrivals(dt: float) -> void:
 	_arrival -= dt
 	if _arrival > 0.0:
@@ -1074,10 +1093,16 @@ func _arrivals(dt: float) -> void:
 	if _players.is_empty():
 		_arrival = 600.0
 		return
-	# Toujours hors de vue : à une soixantaine de mètres d'un joueur, le long de la route.
+	# Toujours hors de vue, le long de la route, vers l'un des joueurs.
 	var pres: Vector3 = _players[rng.randi() % _players.size()]
 	var sens := -1.0 if rng.randf() < 0.5 else 1.0
-	var cote := clampf(pres.x + sens * rng.randf_range(58.0, 70.0), -Layout.WORLD_X, Layout.WORLD_X)
+	var cote := _unseen_x(pres, sens)
+	if cote == INF:
+		cote = _unseen_x(pres, -sens)
+	if cote == INF:
+		_arrival = 300.0    # on les verrait surgir : plus tard
+		return
+	sens = signf(cote - pres.x) if cote != pres.x else sens
 	match _phase:
 		"annonce":
 			_arrival = rng.randf_range(0.3, 1.2) * Clock.HOUR

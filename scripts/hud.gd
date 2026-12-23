@@ -231,6 +231,8 @@ func show_target(target: Dictionary, asleep: bool) -> void:
 			match target["type"]:
 				"lit":
 					text = "[E] Regarder sous le lit" if target.get("accroupi", false) else "[E] Dormir"
+				"canape":
+					text = "[E] S'allonger"
 				"evier":
 					text = "[E] Fouiller sous l'évier" if target.get("accroupi", false) else "[E] Boire au robinet    [F] Remplir un récipient, se laver"
 				"riviere":

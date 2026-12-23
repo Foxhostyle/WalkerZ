@@ -80,7 +80,7 @@ Invoke-Game @('--join=127.0.0.1', '--name=Ami', '--test=persistance')
 Stop-TestHost $h
 
 "=== 3 bis. Hote + client : les demandes d'un joueur qui a rejoint ==="
-$h = Start-TestHost @('--host', '--new', '--name=Hote', '--save=user://test_mp2.sav')
+$h = Start-TestHost @('--host', '--new', '--name=Hote', '--save=user://test_mp2.sav', '--fatigue=60')
 Invoke-Game @('--join=127.0.0.1', '--name=Ami', '--test=reseau')
 Stop-TestHost $h
 

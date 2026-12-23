@@ -221,7 +221,7 @@ const SI_MORT := ["respawn", "close_store", "triche"]
 const SI_DORT := ["sleep", "close_store", "triche"]
 const PAS_ASSIS := ["pickup", "craft", "use_placed", "use_furniture", "tap", "wash", "toggle_door", "switch_lamp", "toggle_window",
 	"climb_window", "open_store", "store_take", "store_put", "store_move", "board", "nail", "unboard", "put_on",
-	"push_furniture", "throw_item", "force_car", "lock_door", "force_door", "car_enter", "car_refuel", "sleep", "offer"]
+	"push_furniture", "throw_item", "force_car", "lock_door", "force_door", "car_enter", "car_refuel", "offer"]
 
 ## Vrai si cette demande a un sens dans cet état. L'hôte le vérifie avant toute demande, la
 ## sienne comprise : chaque fonction de server.gd n'a pas à y repenser.

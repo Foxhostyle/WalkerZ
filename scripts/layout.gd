@@ -107,6 +107,10 @@ const BUTIN_PIECES := {
 const BUTIN_SUR := {"hopital": ["echantillon"], "usine": ["reactif"], "universite": ["notes"], "caserne": ["centrifugeuse", "essence", "sac_militaire", "groupe"],
 	"garage": ["essence", "huile"], "quincaillerie": ["groupe", "pelle"]}
 
+## Ce sans quoi il n'y a pas de remède : un seul de chaque dans la vallée. Rien ne le détruit, et il n'est
+## là qu'une fois l'épidémie annoncée (server.gd, _release_cure).
+const REMEDE := ["echantillon", "reactif", "notes", "centrifugeuse", "remede"]
+
 static var _buildings: Array = []
 static var _doors: Array = []
 static var _furniture: Dictionary = {}

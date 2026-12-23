@@ -212,6 +212,8 @@ func new_world() -> void:
 	pop.populate(graine, Timeline.times(normal_hours)["annonce"])
 	pop.populate_wild(graine)
 	_apply_options()
+	if phase == "normal":
+		_hold_cure()
 	interrupteurs.neuf()
 	save()
 
@@ -280,6 +282,7 @@ func load_world() -> bool:
 	foret = Forest.new(Clock.START)
 	foret.load_data(data.get("foret", {}))
 	autonomie.load_data(data.get("autonomie", {}))
+	_a_venir = data.get("a_venir", [])
 	autonomie.ensure_fixtures()
 	if data.has("lampes"):
 		interrupteurs.charge(data["lampes"])
@@ -388,7 +391,7 @@ func save() -> void:
 		"doors": doors, "fenetres": windows, "meubles": meubles, "ruins": ruins, "lampes": interrupteurs.leves.keys(), "time": time, "phase": phase, "normal_hours": normal_hours,
 		"meteo": meteo, "flags": flags, "graine": graine,
 		"actors": pop.actors, "next_actor": pop.next_id, "foret": foret.save_data(),
-		"autonomie": autonomie.save_data(),
+		"autonomie": autonomie.save_data(), "a_venir": _a_venir,
 	}))
 
 
@@ -460,6 +463,24 @@ func _items_to_save() -> Dictionary:
 
 # --- Le temps et le déroulé ---
 
+## Avant l'annonce, il n'y a ni sang de malades, ni notes, ni rien à en faire : ces objets-là
+## attendent leur heure hors du monde, chacun avec sa place.
+var _a_venir: Array = []
+
+func _hold_cure() -> void:
+	for id: int in items.keys():
+		if Layout.REMEDE.has(items[id]["type"]):
+			_a_venir.append(items[id])
+			items.erase(id)
+
+
+func _release_cure() -> void:
+	for def: Dictionary in _a_venir:
+		_add_world_item(next_id, def["type"], def["pos"], def["etat"])
+		next_id += 1
+	_a_venir = []
+
+
 func _send_clock() -> void:
 	_clock_sync = 0.0
 	Net.broadcast_clock(time, phase, meteo, Clock.SCALE * _accel * time_factor, flags)
@@ -467,6 +488,8 @@ func _send_clock() -> void:
 
 func _enter_phase(p: String) -> void:
 	phase = p
+	if p != "normal":
+		_release_cure()
 	match p:
 		"annonce":
 			_lock_shops()
@@ -487,6 +510,8 @@ func _bulletin(texte: String) -> void:
 	for peer in Net.players:
 		if alerte or _hears_radio(peer):
 			Net.send_radio(peer, texte, alerte)
+		if alerte:
+			wake(peer, "Une sirène te tire du sommeil.")
 
 
 func _hears_radio(peer: int) -> bool:
@@ -523,6 +548,7 @@ func player_data(pname: String, profil: Dictionary = {}) -> Dictionary:
 		var pdata := {"hp": float(MAX_HP), "items": [], "corps": Body.new_body(), "profil": p,
 			"argent": int(metier["argent"]), "dort": false, "vies": 0, "pos": null,
 			"savoir": Skills.new_skills(p)}
+		pdata["corps"]["fatigue"] = float(Net.options.get("fatigue", pdata["corps"]["fatigue"]))    # pour les tests
 		players[pname] = pdata
 		# La veste d'abord : ses poches servent à ranger le reste.
 		var a_donner: Array = ["veste"]
@@ -794,6 +820,8 @@ func _update_bodies(dt: float) -> void:
 		for ev: String in r["events"]:
 			_body_event(peer, pdata, ev)
 		_mind(peer, pdata, dt)
+		if pdata["dort"] and float(pdata["corps"]["fatigue"]) <= 0.5 and not Body.unwell(pdata["corps"], float(pdata["hp"])):
+			wake(peer, "Tu te réveilles, reposé.")
 		if float(pdata["hp"]) <= 0.0:
 			_kill(peer, pdata)
 
@@ -866,6 +894,7 @@ func _body_context(peer: int, pdata: Dictionary) -> Dictionary:
 		"air": air, "abri": dedans, "pluie": pluie, "feu": _near_fire(pos),
 		"isolation": _insulation(pdata), "effort": clampf(speed / 6.0 * (1.0 + charge), 0.0, 1.0),
 		"dort": pdata["dort"], "lit": pdata["dort"] and _near_furniture(pos, "lit"),
+		"couche": _bedding(pos, peer) if pdata["dort"] else "",
 		"profile": pdata["profil"], "rng": rng,
 	}
 
@@ -926,7 +955,18 @@ func _near_furniture(pos: Vector3, type: String, peer := 0) -> bool:
 	return false
 
 
-## Se coucher ou se lever. On ne s'endort que dans un lit, et pas avec un mort dans la pièce.
+## Où ce joueur se coucherait, ici : "lit", "canape", "voiture", "sol" (à l'abri) ou "dehors".
+func _bedding(pos: Vector3, peer := 0) -> String:
+	if voitures._seats.has(peer):
+		return "voiture"
+	for type: String in ["lit", "canape"]:
+		if _near_furniture(pos, type, peer):
+			return type
+	return "sol" if not Layout.building_at(pos).is_empty() else "dehors"
+
+
+## Se coucher ou se lever. On dort partout, plus ou moins bien ; pas sans sommeil, et pas avec
+## un mort dans les parages.
 func sleep(peer: int, on: bool) -> void:
 	var pdata := _alive(peer)
 	if pdata.is_empty() or not Net.states.has(peer):
@@ -935,8 +975,11 @@ func sleep(peer: int, on: bool) -> void:
 		wake(peer, "")
 		return
 	var pos: Vector3 = Net.states[peer]["pos"]
-	if not _near_furniture(pos, "lit", peer):
-		Net.notify(peer, "Il te faut un lit.")
+	if voitures._seats.has(peer) and bool(autos[int(voitures._seats[peer])].get("marche", false)):
+		Net.notify(peer, "Pas le moteur en marche.")
+		return
+	if not Body.sleepy(pdata["corps"], float(pdata["hp"])):
+		Net.notify(peer, "Tu n'as pas sommeil.")
 		return
 	if not pop.nearest("zombie", pos, 12.0).is_empty():
 		Net.notify(peer, "Impossible de fermer l'œil : quelque chose rôde tout près.")
@@ -2337,12 +2380,13 @@ func _loot_building(building_id: int) -> void:
 		break_in(building_id)
 	var dedans := []
 	for id in items:
-		if Layout.inside(b, items[id]["pos"]):
+		if Layout.inside(b, items[id]["pos"]) and not Layout.REMEDE.has(items[id]["type"]):
 			dedans.append(id)
 	var ranges := []    # [numéro de meuble, objet]
 	for key: int in _store_keys(building_id):
 		for e: Dictionary in stores[key]:
-			ranges.append([key, e])
+			if not Layout.REMEDE.has(e["type"]):
+				ranges.append([key, e])
 	if dedans.is_empty() and ranges.is_empty():
 		return
 	var tirage := rng.randi() % (dedans.size() + ranges.size())
@@ -2397,7 +2441,7 @@ func strike(pos: Vector3, building_id: int) -> void:
 			Windows.drop_leaning(doors[building_id])    # ce qui était posé contre elle est sous les gravats
 			Net.broadcast_door(building_id, doors[building_id])
 		for id in items.keys():
-			if Layout.inside(b, items[id]["pos"]) and rng.randf() < 0.7:
+			if Layout.inside(b, items[id]["pos"]) and rng.randf() < 0.7 and not Layout.REMEDE.has(items[id]["type"]):
 				items.erase(id)
 				Net.broadcast_item_removed(id)
 		# Ce qui était rangé dans les meubles n'est pas mieux protégé.
@@ -2874,6 +2918,9 @@ func use_furniture(peer: int, type: String) -> void:
 			_send_clock()
 			_changed(peer, pdata)
 		"cuve":
+			if phase in ["normal", "annonce"]:
+				Net.notify(peer, "La trappe est plombée, et la station tourne encore sous surveillance.")
+				return
 			var fiole := _find_type(inv, "remede")
 			if fiole.is_empty():
 				Net.notify(peer, "La cuve alimente tout le réseau d'eau de la vallée.")
@@ -3075,9 +3122,25 @@ func _rare_loot() -> void:
 
 
 ## Les corps disparus (pourris, relevés puis partis) n'ont plus rien à garder.
+var _corps_ou: Dictionary = {}    # numéro de fouille d'un corps -> où il gît, s'il porte de quoi faire le remède
+
+func _new_id() -> int:
+	next_id += 1
+	return next_id - 1
+
+
 func _forget_corpses() -> void:
 	for key: int in stores.keys():
+		if key >= Layout.CORPS and pop.actors.has(key - Layout.CORPS):
+			for e: Dictionary in stores[key]:
+				if Layout.REMEDE.has(e["type"]):
+					_corps_ou[key] = pop.actors[key - Layout.CORPS]["pos"]
 		if key >= Layout.CORPS and not pop.actors.has(key - Layout.CORPS):
+			# Un corps disparaît ; ce qui sert au remède, non : on le retrouve là où il gisait.
+			for e: Dictionary in stores[key]:
+				if Layout.REMEDE.has(e["type"]) and _corps_ou.has(key):
+					_add_world_item(int(e.get("uid", _new_id())), e["type"], _corps_ou[key] + Vector3(0, 0.1, 0), e.get("etat", {}))
+			_corps_ou.erase(key)
 			stores.erase(key)
 			fouilles.erase(key)
 

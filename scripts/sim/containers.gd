@@ -549,6 +549,6 @@ static func preserve(g: String, contenu: Array, dt: float, courant: bool) -> voi
 static func wreck(contenu: Array, rng: RandomNumberGenerator) -> Array:
 	var reste := []
 	for e: Dictionary in contenu:
-		if rng.randf() >= DETRUIT:
+		if rng.randf() >= DETRUIT or e.get("type", "") in ["echantillon", "reactif", "notes", "centrifugeuse", "remede"]:
 			reste.append(e)
 	return reste

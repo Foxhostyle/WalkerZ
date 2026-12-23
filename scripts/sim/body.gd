@@ -30,6 +30,9 @@ const THIRST_PER_HOUR := 3.3       # à vide en 30 h
 const HUNGER_PER_HOUR := 1.7       # à vide en 2 jours et demi
 const FATIGUE_PER_HOUR := 5.0      # épuisé après 20 h debout
 const SLEEP_PER_HOUR := 12.5       # reposé en 8 h
+const SOMMEIL := 28.0              # en dessous de cette fatigue, on ne trouve pas le sommeil
+## Où l'on dort compte : ce que vaut une heure de sommeil selon l'endroit.
+const COUCHAGE := {"lit": 1.0, "canape": 0.8, "voiture": 0.65, "sol": 0.55, "dehors": 0.4}
 const INFECTION_HOURS := 36.0      # de la morsure à la mort, sans traitement
 const EXPOSURE_WINDOW := HOUR      # temps pour désinfecter une morsure
 const BITE_CHANCE := 0.6           # une morsure non soignée s'infecte 6 fois sur 10
@@ -102,7 +105,9 @@ static func update(body: Dictionary, hp: float, dt: float, ctx: Dictionary) -> D
 
 	# Fatigue.
 	if dort:
-		var qualite := Traits.factor(profile, "sommeil") * (1.0 if ctx.get("lit", false) else 0.7) * (1.0 - 0.5 * douleur) * Mood.sleep_factor(body)
+		var qualite := Traits.factor(profile, "sommeil") * (1.0 if ctx.get("lit", false) else float(COUCHAGE.get(ctx.get("couche", ""), 0.7))) * (1.0 - 0.5 * douleur) * Mood.sleep_factor(body)
+		if float(body["temp"]) < 35.5 or float(body["mouille"]) > 0.5:
+			qualite *= 0.4    # transi ou trempé, on grelotte plus qu'on ne dort
 		body["fatigue"] = maxf(0.0, float(body["fatigue"]) - SLEEP_PER_HOUR * qualite * h)
 	else:
 		var f := FATIGUE_PER_HOUR * Traits.factor(profile, "fatigue") * (1.0 + effort * 0.6) * (1.0 + 0.6 * douleur)
@@ -195,6 +200,16 @@ static func update(body: Dictionary, hp: float, dt: float, ctx: Dictionary) -> D
 		hp = 0.0
 		body["cause"] = "infection"
 	return {"hp": maxf(0.0, hp), "events": events}
+
+
+## Vrai si l'on peut s'endormir : fatigué, ou assez mal en point pour ne vouloir que s'allonger.
+static func sleepy(body: Dictionary, hp: float) -> bool:
+	return float(body["fatigue"]) >= SOMMEIL or unwell(body, hp)
+
+
+## Vrai si le corps réclame le lit même reposé : blessé, fiévreux, empoisonné.
+static func unwell(body: Dictionary, hp: float) -> bool:
+	return hp < 60.0 or stage(body) >= 1 or float(body["intox"]) > 0.0 or float(body["rhume"]) > 0.0
 
 
 ## Température ressentie (°C) : l'air, les vêtements, l'effort, l'humidité, un feu.

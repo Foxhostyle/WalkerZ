@@ -835,6 +835,8 @@ func _physics_process(delta: float) -> void:
 			_interact(target, false)
 		elif Input.is_action_just_pressed("interagir2"):
 			_interact(target, true)
+	elif libre and _crouch and not _ui_open() and Input.is_action_just_pressed("interagir"):
+		Net.request("sleep", [true])    # accroupi, rien sous la main : on s'allonge là
 	# Clouer, arracher les clous : tant qu'on tient la touche, le geste commencé se répète ;
 	# c'est l'hôte qui donne la cadence.
 	_ouvrage -= delta
@@ -1137,7 +1139,12 @@ func _seated(delta: float, siege: Dictionary) -> void:
 		hud.set_stamina(stamina, _winded)
 	_ouvrage -= delta
 	_seat_send -= delta
+	if _asleep() and Input.is_action_just_pressed("interagir"):
+		Net.request("sleep", [false])
 	if not libre:
+		return
+	if Input.is_action_just_pressed("accroupi"):
+		Net.request("sleep", [true])    # on se laisse glisser sur le siège
 		return
 	if Input.is_action_just_pressed("interagir"):
 		Net.request("car_leave")
@@ -1212,6 +1219,9 @@ func _interact(target: Dictionary, second: bool) -> void:
 					if not second and target.get("accroupi", false):
 						Net.request("open_store", [int(target.get("cle", -1))])    # sous le lit
 					elif not second:
+						Net.request("sleep", [true])
+				"canape":
+					if not second:
 						Net.request("sleep", [true])
 				"evier", "riviere":
 					if not second and target["type"] == "evier" and target.get("accroupi", false):
