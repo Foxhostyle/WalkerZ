@@ -10,6 +10,7 @@ const Hud := preload("res://scripts/hud.gd")
 const Items := preload("res://scripts/items.gd")
 const Layout := preload("res://scripts/layout.gd")
 const Decor := preload("res://scripts/decor.gd")
+const Temps := preload("res://scripts/sim/temps.gd")
 const AutoritesView := preload("res://scripts/autorites_view.gd")
 const DecorVille := preload("res://scripts/decor_ville.gd")
 const Towns := preload("res://scripts/towns.gd")
@@ -491,6 +492,8 @@ func _on_world_event(what: String, pos: Vector3, _data: Dictionary) -> void:
 				qui.blesse(pos)
 		"force":
 			sound("porte_casse" if _data.get("cede", false) else "craft_taille", pos + Vector3(0, 0.9, 0), 4.0)    # la tôle qui grince, puis la serrure
+		"goutte":
+			_goutte(pos)
 		"alarme":
 			sound("alarme", pos, 12.0)
 		"tir":
@@ -536,6 +539,40 @@ func _on_world_event(what: String, pos: Vector3, _data: Dictionary) -> void:
 			hud.show_ending()
 
 
+const GOUTTES := 160
+var _gouttes: MultiMeshInstance3D
+var _goutte_n := 0
+
+## Le sang d'une bête blessée, par terre : de quoi la suivre. Les plus vieilles taches s'effacent.
+func _goutte(pos: Vector3) -> void:
+	if _gouttes == null:
+		var disque := CylinderMesh.new()
+		disque.top_radius = 0.07
+		disque.bottom_radius = 0.07
+		disque.height = 0.004
+		disque.radial_segments = 9
+		disque.rings = 0
+		var m := StandardMaterial3D.new()
+		m.albedo_color = Color(0.17, 0.012, 0.01)
+		m.roughness = 0.35
+		disque.material = m
+		_gouttes = MultiMeshInstance3D.new()
+		_gouttes.multimesh = MultiMesh.new()
+		_gouttes.multimesh.transform_format = MultiMesh.TRANSFORM_3D
+		_gouttes.multimesh.mesh = disque
+		_gouttes.multimesh.instance_count = GOUTTES * 3
+		_gouttes.multimesh.visible_instance_count = 0
+		_gouttes.custom_aabb = AABB(Vector3(-Layout.WORLD_X, -1, -200), Vector3(Layout.WORLD_X * 2.0, 3, 400))
+		add_child(_gouttes)
+	for k in 3:
+		var i := (_goutte_n * 3 + k) % (GOUTTES * 3)
+		var t := randf_range(0.35, 1.1)
+		_gouttes.multimesh.set_instance_transform(i, Transform3D(Basis.IDENTITY.scaled(Vector3(t, 1.0, t * randf_range(0.6, 1.0))),
+			Vector3(pos.x + randf_range(-0.2, 0.2), 0.03, pos.z + randf_range(-0.2, 0.2))))
+	_goutte_n += 1
+	_gouttes.multimesh.visible_instance_count = mini(_goutte_n, GOUTTES) * 3
+
+
 func _on_clock() -> void:
 	sound_loop("pluie", Net.meteo == "pluie", -8.0)
 	if _rain != null:
@@ -578,7 +615,7 @@ func _update_light() -> void:
 	elif (h >= 5.5 and h < 6.5) or (h >= 18.5 and h < 20.5):
 		voulu = "crepuscule"
 	decor.set_fog({"clair": 0.22, "couvert": 0.35, "pluie": 0.6, "brouillard": 1.3}.get(Net.meteo, 0.35))
-	decor.set_moon(Lights.moonlight(Net.meteo))
+	decor.set_moon(Lights.moonlight(Net.meteo, Temps.moon(Net.time)))
 	if voulu != _light:
 		_light = voulu
 		decor.set_light(voulu)

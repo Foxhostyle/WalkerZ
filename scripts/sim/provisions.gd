@@ -16,8 +16,8 @@ const USAGES := {"canne": "Pêcher ici", "collet": "Tendre ici", "hache": "Fendr
 
 # --- La pêche ---
 const PECHE_ATTENTE := [20.0, 45.0]   # secondes réelles avant de savoir si ça mord
-const PECHE_APPAT := 0.5              # chance de prise avec un ver à l'hameçon, à une heure ordinaire
-const PECHE_NU := 0.1                 # … avec l'hameçon nu
+const PECHE_APPAT := 0.17             # chance de prise avec un ver à l'hameçon, à une heure ordinaire
+const PECHE_NU := 0.03                # … avec l'hameçon nu
 const PECHE_PORTEE := 3.5             # distance à l'eau pour lancer la ligne
 const PECHE_USURE := 0.06             # chance que la ligne casse à chaque prise
 
@@ -49,7 +49,7 @@ static func task_goes_on(t: Dictionary, inv: Array) -> bool:
 			"peche":
 				if it.get("type", "") == "canne" and int(it.get("uid", -1)) == int(t.get("uid", -2)):
 					return true
-			"coupe":
+			"coupe", "depece":
 				if it.get("type", "") == str(t.get("outil", "")):
 					return true
 			"siphon":
@@ -65,7 +65,7 @@ static func fishing_wait(rng: RandomNumberGenerator) -> float:
 # --- Les collets ---
 const COLLET_ATTENTE := 10.0 * HOUR   # avant, rien n'a eu le temps de passer
 const COLLET_PLEIN := 24.0 * HOUR     # après une nuit et un jour, la chance est au plus haut
-const COLLET_CHANCE := 0.65           # chance de prise au bout de COLLET_PLEIN, en forêt
+const COLLET_CHANCE := 0.2            # chance de prise au bout de COLLET_PLEIN, en forêt
 const COLLET_PERDU := 60.0 * HOUR     # passé ce délai, une prise a été mangée par autre chose
 const COLLET_LISIERE := 0.35          # hors du couvert, le gibier passe moins
 
@@ -82,18 +82,21 @@ static func snare_result(t0: float, t: float, tirage: float, couvert: bool) -> S
 	return "ronge" if attente > COLLET_PERDU else "prise"
 
 
+# --- Le chevreuil ---
+const DEPECE_SECONDES := 24.0      # secondes réelles pour en venir à bout : une petite demi-heure de jeu
+const DEPECE_BRUIT := 9.0
+
 # --- Le bois ---
 const COUPE_SECONDES := {"hache": 10.0, "scie": 16.0}   # secondes réelles pour débiter une souche
 const COUPE_BRUIT := {"hache": 32.0, "scie": 10.0}
-const COUPE_BUCHES := 3            # bûches tirées d'une souche
-const COUPE_REPOS := 72.0 * HOUR   # une souche débitée ne redonne rien avant trois jours (bois tombé)
+const COUPE_BUCHES := 2            # bûches tirées d'une souche ; après, il n'y a plus de souche
 const COUPE_PORTEE := 2.6
-const BUCHE_MINUTES := 180.0       # ce qu'une bûche fait durer un feu
+const BUCHE_MINUTES := 90.0       # ce qu'une bûche fait durer un feu
 const POELE_ECONOMIE := 2.0        # dans un poêle, le bois dure deux fois plus
 const POELE_MAX := 720.0           # minutes de feu qu'un poêle bien chargé contient
 const POELE_AIR := 18.0            # température d'une maison dont le poêle ronfle
 ## Ce qui nourrit un feu, en minutes.
-const COMBUSTIBLE := {"buche": BUCHE_MINUTES, "planche": 150.0, "baton": 60.0, "livre": 60.0, "charbon": 90.0}
+const COMBUSTIBLE := {"buche": BUCHE_MINUTES, "planche": 45.0, "baton": 20.0, "livre": 15.0, "charbon": 60.0}
 
 
 ## La souche la plus proche à portée : {pos, cle} ou {}. "cle" la désigne dans ce qui est retenu.

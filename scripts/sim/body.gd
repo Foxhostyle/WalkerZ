@@ -121,6 +121,9 @@ static func update(body: Dictionary, hp: float, dt: float, ctx: Dictionary) -> D
 	# Humidité.
 	if ctx.get("pluie", false) and not ctx.get("abri", false):
 		body["mouille"] = minf(1.0, float(body["mouille"]) + 2.0 * h)
+	elif float(ctx.get("eau", 0.0)) > 0.05:
+		# Il patauge : trempé jusqu'aux genoux, ou jusqu'à la taille.
+		body["mouille"] = maxf(float(body["mouille"]), 0.45 if float(ctx["eau"]) < 0.2 else 0.8)
 	else:
 		body["mouille"] = maxf(0.0, float(body["mouille"]) - (2.5 if ctx.get("feu", false) else 0.5) * h)
 

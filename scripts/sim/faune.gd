@@ -50,6 +50,8 @@ const PENSE_LOIN := 300.0
 const PRES := 90.0
 const PERCHE := 6.0               # hauteur de vol d'un corbeau
 const VIANDE_CHEVREUIL := 6       # morceaux qu'on tire d'un chevreuil
+const NEZ := {"chevreuil": 38.0, "lapin": 9.0}   # distance à laquelle le vent lui porte une odeur d'homme
+const GOUTTE := 3.5              # blessée, elle laisse une goutte de sang tous les trois ou quatre mètres
 const SAIGNE := 0.03              # une bête blessée perd, par seconde réelle, cette part des dégâts reçus
 
 
@@ -170,7 +172,9 @@ static func renouvelle(kind: String) -> float:
 
 ## Ce qui l'effraie, à cette distance au plus : rend {pos, d} du plus proche, ou {}.
 ## "vivants" : [{pos, bas}] (bas : accroupi) ; "morts" : positions des morts debout alentour.
-static func threat(a: Dictionary, vivants: Array, morts: Array) -> Dictionary:
+## "vent" : vers où il souffle. Un vivant immobile ("vite", en m/s) passe pour une souche, celui
+## qui court s'entend ; et de sous le vent, on le sent avant de le voir.
+static func threat(a: Dictionary, vivants: Array, morts: Array, vent := Vector2.ZERO) -> Dictionary:
 	var s := spec(a["kind"])
 	var pos: Vector3 = a["pos"]
 	var best := {}
@@ -179,6 +183,13 @@ static func threat(a: Dictionary, vivants: Array, morts: Array) -> Dictionary:
 		var p: Vector3 = v["pos"]
 		var d := Vector2(p.x - pos.x, p.z - pos.z).length()
 		var portee: float = s["alerte_bas"] if v.get("bas", false) else s["alerte"]
+		portee *= gait(float(v.get("vite", 1.5)))
+		if NEZ.has(a["kind"]) and vent != Vector2.ZERO and d > 0.1:
+			var porte := vent.dot(Vector2(pos.x - p.x, pos.z - p.z) / d)    # 1 : son odeur va droit sur elle
+			if porte > 0.5:
+				portee = maxf(portee, float(NEZ[a["kind"]]) * porte)
+			elif porte < -0.5:
+				portee *= 0.8
 		if d < portee and d < dmin:
 			dmin = d
 			best = {"pos": p, "d": d}
@@ -192,9 +203,27 @@ static func threat(a: Dictionary, vivants: Array, morts: Array) -> Dictionary:
 	return best
 
 
+static func gait(vite: float) -> float:
+	if vite < 0.3:
+		return 0.5
+	return 1.0 if vite < 2.8 else (1.15 if vite < 4.5 else 1.35)
+
+
+## Combien elle bouge à cette heure : chevreuils et lapins sortent à l'aube et au crépuscule,
+## et restent couchés sous le couvert au milieu du jour.
+static func activity(kind: String, heure: float) -> float:
+	if kind == "rat":
+		return 1.0 if heure < 7.0 or heure > 18.0 else 0.4
+	if kind == "corbeau":
+		return 0.1 if heure < 6.5 or heure > 19.5 else 1.0
+	if (heure >= 5.5 and heure < 9.5) or (heure >= 16.5 and heure < 21.0):
+		return 1.0
+	return 0.25 if heure >= 9.5 and heure < 16.5 else 0.6
+
+
 ## Décide ce qu'elle fait maintenant : fuir, errer autour de son gîte, brouter. Change "mode",
 ## "but", "allure" ; rend "fuit" si elle vient de détaler (pour le bruit), sinon "".
-static func decide(a: Dictionary, menace: Dictionary, rng: RandomNumberGenerator, dt: float) -> String:
+static func decide(a: Dictionary, menace: Dictionary, rng: RandomNumberGenerator, dt: float, heure := 8.0) -> String:
 	var s := spec(a["kind"])
 	var pos: Vector3 = a["pos"]
 	var corbeau: bool = a["kind"] == "corbeau"
@@ -242,7 +271,7 @@ static func decide(a: Dictionary, menace: Dictionary, rng: RandomNumberGenerator
 	a["but"] = keep_home(a, p)
 	a["mode"] = "walk"
 	a["allure"] = "marche"
-	a["attente"] = rng.randf_range(60.0, 400.0) if a["kind"] != "rat" else rng.randf_range(20.0, 120.0)
+	a["attente"] = (rng.randf_range(60.0, 400.0) if a["kind"] != "rat" else rng.randf_range(20.0, 120.0)) / activity(a["kind"], heure)
 	return ""
 
 

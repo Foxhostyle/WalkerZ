@@ -5389,9 +5389,9 @@ func test_provisions_fishing() -> bool:
 	ok(Provisions.fishing_hour(13.0, "couvert") < Provisions.fishing_hour(10.0, "couvert"), "en plein midi, le poisson boude")
 	ok(Provisions.fishing_hour(2.0, "couvert") < Provisions.fishing_hour(10.0, "couvert"), "la nuit, moins qu'en journée")
 	ok(Provisions.fishing_hour(10.0, "pluie") > Provisions.fishing_hour(10.0, "clair"), "sous la pluie, un peu mieux")
-	near(Provisions.bite_chance(10.0, "couvert", true), 0.5, 0.001, "avec un ver, à une heure ordinaire : une fois sur deux")
-	near(Provisions.bite_chance(7.0, "couvert", true), 0.9, 0.001, "avec un ver, à l'aube : neuf fois sur dix")
-	near(Provisions.bite_chance(13.0, "clair", false), 0.05, 0.001, "hameçon nu en plein midi : presque jamais")
+	near(Provisions.bite_chance(10.0, "couvert", true), 0.17, 0.001, "avec un ver, à une heure ordinaire : une fois sur six")
+	near(Provisions.bite_chance(7.0, "couvert", true), 0.306, 0.001, "avec un ver, à l'aube : une fois sur trois")
+	near(Provisions.bite_chance(13.0, "clair", false), 0.015, 0.001, "hameçon nu en plein midi : presque jamais")
 	for h in 24:
 		for m: String in ["clair", "couvert", "pluie", "brouillard"]:
 			ok(Provisions.bite_chance(float(h), m, true) <= 0.95 and Provisions.bite_chance(float(h), m, false) > 0.0, "chances plausibles à %d h (%s)" % [h, m])
@@ -5405,7 +5405,7 @@ func test_provisions_fishing() -> bool:
 	for i in 400:
 		if r.randf() < Provisions.bite_chance(10.0, "couvert", true):
 			prises += 1
-	near(float(prises) / 400.0, 0.5, 0.07, "une prise sur deux, à la longue")
+	near(float(prises) / 400.0, 0.17, 0.06, "une prise sur six, à la longue")
 	ok(Items.TYPES["poisson"]["mange"].get("cru", false) and float(Items.TYPES["poisson"]["frais"]) < 24.0, "le poisson cru rend malade, et tourne en moins d'un jour")
 	ok(Recipes.find(["baton", "hamecon", "fil"], "tourner", Items) == "canne" and Recipes.find(["clous", "marteau"], "frapper", Items) == "hamecon", "la canne : un bâton, du fil, un hameçon tordu dans un clou")
 	ok(Forest.near_water(Vector3(250.0, 0.0, Forest.river_z(250.0) - Forest.RIVER_HALF - 1.0), Provisions.PECHE_PORTEE), "de la berge, la ligne atteint l'eau")
@@ -5416,11 +5416,11 @@ func test_provisions_fishing() -> bool:
 func test_provisions_snares() -> bool:
 	var h := Clock.HOUR
 	ok(Provisions.snare_result(0.0, 9.0 * h, 0.0, true) == "tot", "avant dix heures : rien n'a eu le temps de passer")
-	ok(Provisions.snare_result(0.0, 24.0 * h, 0.5, true) == "prise", "le lendemain, sous bois : une prise (tirage favorable)")
-	ok(Provisions.snare_result(0.0, 24.0 * h, 0.7, true) == "vide", "… ou rien (tirage défavorable)")
-	ok(Provisions.snare_result(0.0, 12.0 * h, 0.3, true) == "prise" and Provisions.snare_result(0.0, 12.0 * h, 0.4, true) == "vide", "relevé trop tôt : moitié moins de chances")
-	ok(Provisions.snare_result(0.0, 24.0 * h, 0.3, false) == "vide" and Provisions.snare_result(0.0, 24.0 * h, 0.2, false) == "prise", "en lisière, le gibier passe trois fois moins")
-	ok(Provisions.snare_result(0.0, 48.0 * h, 0.6, true) == "prise", "attendre plus d'un jour n'ajoute rien, mais ne retire rien")
+	ok(Provisions.snare_result(0.0, 24.0 * h, 0.15, true) == "prise", "le lendemain, sous bois : une prise (tirage favorable)")
+	ok(Provisions.snare_result(0.0, 24.0 * h, 0.25, true) == "vide", "… ou rien (tirage défavorable)")
+	ok(Provisions.snare_result(0.0, 12.0 * h, 0.08, true) == "prise" and Provisions.snare_result(0.0, 12.0 * h, 0.12, true) == "vide", "relevé trop tôt : moitié moins de chances")
+	ok(Provisions.snare_result(0.0, 24.0 * h, 0.1, false) == "vide" and Provisions.snare_result(0.0, 24.0 * h, 0.05, false) == "prise", "en lisière, le gibier passe trois fois moins")
+	ok(Provisions.snare_result(0.0, 48.0 * h, 0.18, true) == "prise", "attendre plus d'un jour n'ajoute rien, mais ne retire rien")
 	ok(Provisions.snare_result(0.0, 61.0 * h, 0.1, true) == "ronge", "après deux jours et demi : un autre s'est servi")
 	ok(Provisions.snare_result(0.0, 61.0 * h, 0.9, true) == "vide", "… s'il y avait eu une prise")
 	ok(Provisions.snare_result(5.0 * h, 14.0 * h, 0.0, true) == "tot" and Provisions.snare_result(5.0 * h, 30.0 * h, 0.0, true) == "prise", "c'est le temps depuis la pose qui compte")
@@ -5431,7 +5431,7 @@ func test_provisions_snares() -> bool:
 	for i in 400:
 		if Provisions.snare_result(0.0, 24.0 * h, r.randf(), true) == "prise":
 			prises += 1
-	near(float(prises) / 400.0, Provisions.COLLET_CHANCE, 0.07, "deux collets sur trois prennent en une journée")
+	near(float(prises) / 400.0, Provisions.COLLET_CHANCE, 0.07, "un collet sur cinq prend en une journée")
 	ok(Recipes.find(["fil_fer"], "tourner", Items) == "collet_fil" and Recipes.find(["corde"], "tourner", Items) == "collet_corde", "le collet : du fil de fer, à défaut de la corde")
 	ok(Recipes.find(["lapin", "couteau"], "tailler", Items) == "depecer" and (Recipes.RECIPES["depecer"]["donne"] as Array) == ["viande", "viande"], "dépecer au couteau : deux morceaux de viande")
 	ok(not Items.TYPES["lapin"].has("mange") and Items.TYPES["collet_pose"].has("fixe"), "le lapin se dépèce avant de se manger ; le collet tendu reste où il est")
@@ -5527,8 +5527,8 @@ func test_provisions_water_wood() -> bool:
 	Provisions.wash(corps, 1000.0)
 	ok(Provisions.is_clean(corps, 1000.0 + 47.0 * Clock.HOUR) and not Provisions.is_clean(corps, 1000.0 + 49.0 * Clock.HOUR), "lavé : propre deux jours")
 	# Le bois et le poêle.
-	ok(Provisions.COMBUSTIBLE["buche"] == 180.0 and Provisions.COMBUSTIBLE["buche"] > Provisions.COMBUSTIBLE["planche"], "une bûche tient un feu trois heures, plus qu'une planche")
-	near(Provisions.COMBUSTIBLE["buche"] * Provisions.POELE_ECONOMIE, 360.0, 0.01, "dans un poêle, six heures")
+	ok(Provisions.COMBUSTIBLE["buche"] == 90.0 and Provisions.COMBUSTIBLE["buche"] > Provisions.COMBUSTIBLE["planche"], "une bûche tient un feu une heure et demie, plus qu'une planche")
+	near(Provisions.COMBUSTIBLE["buche"] * Provisions.POELE_ECONOMIE, 180.0, 0.01, "dans un poêle, trois heures")
 	ok(Provisions.COUPE_BRUIT["scie"] * 2.0 <= Provisions.COUPE_BRUIT["hache"] and Provisions.COUPE_SECONDES["scie"] > Provisions.COUPE_SECONDES["hache"], "la scie : plus lente, deux fois plus discrète")
 	var souche := Vector3.INF
 	for tr: Array in Forest.trees_near(250.0, -40.0, 60.0):
@@ -5601,13 +5601,13 @@ func test_autonomie_books() -> bool:
 	for mot: String in ["semer", "arroser", "gel", "vers", "montent en graine", "deux sachets", "pluie", "détrempée", "craquelée", "se replantent tels quels"]:
 		ok(potager.contains(mot), "potager : dit « %s »" % mot)
 	var chasse: String = (Recipes.LIVRES["armes"]["texte"] as String).to_lower()
-	ok(Provisions.PECHE_APPAT == 0.5 and chasse.contains("une fois sur deux") and chasse.contains("aube") and chasse.contains("crépuscule") and chasse.contains("midi"), "pêche : l'appât, les heures")
+	ok(chasse.contains("une fois sur six") and chasse.contains("collet sur cinq") and chasse.contains("aube") and chasse.contains("crépuscule") and chasse.contains("midi"), "pêche : l'appât, les heures")
 	ok(Provisions.COLLET_PERDU == 60.0 * Clock.HOUR and chasse.contains("deux jours et demi") and chasse.contains("le lendemain") and chasse.contains("couvert des bois"), "collet : le lendemain, sous bois, pas trop tard")
 	ok(int(Recipes.RECIPES["collet_corde"]["effort"]) == 2 * int(Recipes.RECIPES["collet_fil"]["effort"]), "à la corde, c'est deux fois plus long")
 	var camp: String = (Recipes.LIVRES["scout"]["texte"] as String).to_lower()
-	for mot: String in ["pompes à main", "souche", "trois bûches", "trois heures", "six", "poêle", "savon", "filtre"]:
+	for mot: String in ["pompes à main", "souche", "deux bûches", "une heure et demie", "trois heures", "poêle", "savon", "filtre"]:
 		ok(camp.contains(mot), "campeur : dit « %s »" % mot)
-	ok(Provisions.COUPE_BUCHES == 3, "trois bûches par souche")
+	ok(Provisions.COUPE_BUCHES == 2, "deux bûches par souche")
 	# Les livres se trouvent, et ce dont ils parlent aussi.
 	for id: String in ["potager", "groupe", "conserves"]:
 		ok(Recipes.LIVRES_COURANTS.has(id), "le livre « %s » se trouve dans les maisons" % Recipes.book_title(id))
@@ -6412,6 +6412,28 @@ func test_lights() -> bool:
 	ok(Lights.moonlight("clair") > Lights.moonlight("couvert") and Lights.moonlight("couvert") > Lights.moonlight("pluie"), "clair, couvert, pluie : de moins en moins de lune")
 	ok(Lights.moonlight("brouillard") <= Lights.moonlight("couvert") and Lights.moonlight("inconnu") == 1.0, "le brouillard la voile ; un temps inconnu ne change rien")
 	ok(Lights.moonlight("clair") <= 3.0, "la nuit claire reste une nuit")
+	var Temps: GDScript = load("res://scripts/sim/temps.gd")
+	ok(Lights.moonlight("clair", 0.0) < Lights.moonlight("clair", 1.0) * 0.5, "à la nouvelle lune, on n'y voit rien")
+	ok(Temps.moon(4.0 * Clock.DAY) > 0.95 and Temps.moon(19.0 * Clock.DAY) < 0.05, "pleine vers le quatrième jour, nouvelle deux semaines après")
+	# Le temps qu'il fait s'enchaîne : pas de pluie d'un ciel clair, le brouillard le matin.
+	var rng := _rng(8)
+	var meteo := "couvert"
+	var t := Clock.START
+	var part := {}
+	for i in 3000:
+		var h := Clock.hour(t)
+		var s: Dictionary = Temps.following(meteo, h, rng)
+		ok(not (meteo == "clair" and s["meteo"] == "pluie"), "il ne pleut pas d'un ciel clair")
+		ok(s["meteo"] != "brouillard" or (h >= 3.0 and h < 7.5 and Clock.hour(t + float(s["heures"]) * Clock.HOUR) < 12.0), "le brouillard est du matin")
+		ok(float(s["heures"]) > 0.5 and float(s["heures"]) <= 12.0, "il dure des heures")
+		meteo = s["meteo"]
+		part[meteo] = float(part.get(meteo, 0.0)) + float(s["heures"])
+		t += float(s["heures"]) * Clock.HOUR
+	var total: float = (t - Clock.START) / Clock.HOUR
+	ok(float(part["pluie"]) / total > 0.1 and float(part["pluie"]) / total < 0.35 and float(part["brouillard"]) / total > 0.02, "de tout, en automne (%s)" % part)
+	ok(Temps.wood_wet(10.0 * Clock.HOUR, 6.0 * Clock.HOUR) and not Temps.wood_wet(20.0 * Clock.HOUR, 6.0 * Clock.HOUR), "le bois sèche en quelques heures")
+	for i in 60:
+		ok(Temps.wind(i * 3000.0).x > 0.3, "le vent vient de l'ouest")
 
 	# Les quelques vraies lumières vont aux lanternes les plus proches.
 	var points := PackedVector3Array([Vector3(0, 4, 0), Vector3(10, 4, 0), Vector3(20, 4, 0), Vector3(200, 4, 0)])
@@ -8720,6 +8742,11 @@ func test_faune() -> bool:
 	ok(Faune.threat(biche, [{"pos": ici + Vector3(25, 0, 0), "bas": true}], []).is_empty(), "accroupi à 25 m, il ne le remarque pas")
 	ok(not Faune.threat(biche, [{"pos": ici + Vector3(10, 0, 0), "bas": true}], []).is_empty(), "accroupi à 10 m, si")
 	ok(not Faune.threat(biche, [], [ici + Vector3(8, 0, 0)]).is_empty(), "un mort à 8 m le fait fuir")
+	ok(Faune.threat(biche, [{"pos": ici + Vector3(20, 0, 0), "bas": false, "vite": 0.0}], []).is_empty(), "immobile à 20 m, on passe pour une souche")
+	ok(not Faune.threat(biche, [{"pos": ici + Vector3(40, 0, 0), "bas": false, "vite": 6.0}], []).is_empty(), "en courant, il part de 40 m")
+	ok(not Faune.threat(biche, [{"pos": ici + Vector3(-30, 0, 0), "bas": true, "vite": 0.0}], [], Vector2.RIGHT).is_empty(), "le vent dans le dos : il vous sent")
+	ok(Faune.threat(biche, [{"pos": ici + Vector3(13, 0, 0), "bas": true}], [], Vector2.RIGHT).is_empty(), "face au vent, accroupi, on approche à 13 m")
+	ok(Faune.activity("chevreuil", 7.0) > Faune.activity("chevreuil", 13.0) * 3.0, "il sort à l'aube, pas à midi")
 	var rat := {"kind": "rat", "pos": ici, "mode": "idle", "but": ici, "gite": ici, "attente": 0.0, "peur": 0.0}
 	ok(Faune.threat(rat, [], [ici + Vector3(1, 0, 0)]).is_empty(), "un rat ne craint pas les morts")
 	# Il fuit à l'opposé, loin, et le dit une fois.

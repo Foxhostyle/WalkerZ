@@ -52,7 +52,10 @@ const RAYONS := [0.019, 0.014, 0.0105, 0.02, 0.0125, 0.013]
 const STRIDE := 6             # une dalle : [x, z, rayon, hauteur, genre, graine] par obstacle
 
 ## Ce qu'on cueille : objet donné, et heures de jeu avant que cela repousse.
-const REPOUSSE := {"baton": 20.0, "baies": 72.0, "cepe": 48.0, "amanite": 48.0, "noisettes": 96.0, "chataignes": 96.0, "plantain": 48.0}
+## En automne, un roncier cueilli l'est jusqu'à l'an prochain ; un champignon attend la pluie.
+const REPOUSSE := {"baton": 60.0, "baies": 8760.0, "cepe": 400.0, "amanite": 400.0, "noisettes": 8760.0, "chataignes": 8760.0, "plantain": 96.0}
+const MURIT_MAX := 48.0       # ce qui n'est pas encore mûr au départ l'est dans les deux jours
+const APRES_PLUIE := [20.0, 48.0]   # heures entre une pluie et les champignons
 const POSE_PRES := 46.0       # hôte : un objet à cueillir est posé quand un joueur approche à cette distance
 const POSE_LOIN := 70.0       # … et retiré (sans être perdu) quand tous sont plus loin
 const POSE_MAX := 14          # au plus tant d'objets posés par passe
@@ -548,12 +551,20 @@ func ready_at(spot: Dictionary) -> float:
 		return float(pris[id])
 	if _h(id, 7, 61) < 0.75:
 		return 0.0
-	return depart + _h(id, 8, 61) * float(REPOUSSE[spot["type"]]) * 3600.0
+	return depart + _h(id, 8, 61) * minf(MURIT_MAX, float(REPOUSSE[spot["type"]])) * 3600.0
 
 
 ## Durée de la repousse de ce point, en secondes de jeu (d'un point à l'autre, plus ou moins un tiers).
 static func regrow_seconds(spot: Dictionary) -> float:
 	return float(REPOUSSE[spot["type"]]) * 3600.0 * lerpf(0.7, 1.3, _h(int(spot["id"]), 9, 61))
+
+
+## Il vient de pleuvoir : les champignons cueillis ressortiront dans un jour ou deux.
+func after_rain(t: float) -> void:
+	for id: int in pris:
+		var s := _spot(id)
+		if s.get("type", "") in ["cepe", "amanite"]:
+			pris[id] = minf(float(pris[id]), t + lerpf(APRES_PLUIE[0], APRES_PLUIE[1], _h(id, 10, 61)) * 3600.0)
 
 
 ## Une passe de l'hôte. "joueurs" : positions des joueurs vivants ; "objets" : les objets posés

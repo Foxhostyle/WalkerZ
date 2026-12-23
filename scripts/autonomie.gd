@@ -147,19 +147,26 @@ func tick(delta: float) -> void:
 			continue
 		if (Net.states[peer]["pos"] as Vector3).distance_to(t["pos"]) > 1.2:
 			_taches.erase(peer)
-			Net.notify(peer, {"peche": "Tu as bougé : la ligne revient vide.", "coupe": "Tu laisses la souche.",
+			Net.notify(peer, {"peche": "Tu as bougé : la ligne revient vide.", "coupe": "Tu laisses la souche.", "depece": "Tu laisses la bête.",
 				"siphon": "Le tuyau se désamorce."}[t["quoi"]])
 			continue
 		if not Provisions.task_goes_on(t, pdata["items"]):
 			# L'outil a quitté ses mains (posé, donné, rangé dans un meuble) : plus rien ne se fait tout seul.
 			_taches.erase(peer)
-			Net.notify(peer, {"peche": "Sans la canne, la ligne part au fil de l'eau.", "coupe": "Sans outil, la souche reste entière.",
+			Net.notify(peer, {"peche": "Sans la canne, la ligne part au fil de l'eau.", "coupe": "Sans outil, la souche reste entière.", "depece": "Sans lame, tu n'iras pas plus loin.",
 				"siphon": "Sans le tuyau, plus rien ne coule."}[t["quoi"]])
 			continue
 		t["reste"] = float(t["reste"]) - delta
 		if float(t["reste"]) <= 0.0:
 			_taches.erase(peer)
 			_finish(peer, pdata, t)
+
+
+## Se mettre à dépecer une grosse bête : accroupi là, un bon moment, une lame en main.
+func butcher(peer: int, item_id: int, lame: String) -> void:
+	_taches[peer] = {"quoi": "depece", "reste": Provisions.DEPECE_SECONDES, "pos": Net.states[peer]["pos"], "outil": lame, "objet": item_id}
+	srv.noise(Net.states[peer]["pos"], Provisions.DEPECE_BRUIT)
+	Net.notify(peer, "Tu ouvres la bête. C'est long, et ça ne s'oublie pas.")
 
 
 func busy(peer: int) -> bool:
@@ -422,11 +429,14 @@ func _finish(peer: int, pdata: Dictionary, t: Dictionary) -> void:
 			else:
 				Net.notify(peer, "Le bouchon n'a pas bougé. Rien.")
 		"coupe":
-			souches[t["cle"]] = srv.time + Provisions.COUPE_REPOS
+			souches[t["cle"]] = 1.0e15
 			for n in Provisions.COUPE_BUCHES:
 				srv._give(pdata, "buche", {}, peer)
 			srv.noise(t["pos"], float(Provisions.COUPE_BRUIT[t["outil"]]) * Traits.factor(pdata["profil"], "bruit"))
-			Net.notify(peer, "La souche est débitée : trois bûches.")
+			Net.notify(peer, "La souche est débitée : deux bûches.")
+		"depece":
+			srv.noise(t["pos"], Provisions.DEPECE_BRUIT)
+			srv.butchered(peer, pdata, int(t["objet"]))
 		"siphon":
 			# La voiture est partie pendant ce temps (quelqu'un a démarré) : plus rien ne coule.
 			var auto := Provisions.car_near(t["pos"], Provisions.SIPHON_PORTEE, srv.cars_moved())

@@ -57,8 +57,9 @@ static func glow_windows(maisons: Array, heure: float, etats := {}) -> Array:
 
 
 ## Le clair de lune selon le temps : facteur appliqué à la lumière de la nuit (voir LUNE).
-static func moonlight(meteo: String) -> float:
-	return float(LUNE.get(meteo, 1.0))
+## "lune" : part éclairée de la lune (Temps.moon).
+static func moonlight(meteo: String, lune := 1.0) -> float:
+	return float(LUNE.get(meteo, 1.0)) * lerpf(0.4, 1.0, lune)
 
 
 ## Parmi des points, les "n" plus proches de "pos" à moins de "rayon" mètres : là où l'on pose

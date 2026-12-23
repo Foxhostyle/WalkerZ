@@ -16,6 +16,7 @@ const Recipes := preload("res://scripts/recipes.gd")
 const Forest := preload("res://scripts/sim/forest.gd")
 const Faune := preload("res://scripts/sim/faune.gd")
 const Windows := preload("res://scripts/sim/windows.gd")
+const Temps := preload("res://scripts/sim/temps.gd")
 const Autorites := preload("res://scripts/sim/autorites.gd")
 const Gens := preload("res://scripts/sim/gens.gd")
 const Horde := preload("res://scripts/sim/horde.gd")
@@ -49,7 +50,6 @@ const BODY_STEP := 60.0          # le corps avance par minutes de jeu
 const DOOR_HP := 180.0
 const CLIMB_SECONDS := 2.2       # le temps d'enjamber une fenêtre
 const SIEGE_DAMAGE := 18.0       # ce qu'un mort sans corps enfonce à chacun de ses assauts
-const METEOS := ["clair", "couvert", "couvert", "pluie", "brouillard"]
 
 var save_file := "user://monde.sav"
 var next_id := 0
@@ -90,6 +90,7 @@ var _snapshot := 0.0
 var _clock_sync := 0.0
 var _status_sync := 0.0
 var _meteo_dans := 3.0 * 3600.0
+var _pluie_t := -1.0e12       # la dernière fois qu'il a plu
 var _strike_dans := 0.0
 var _accel := 1.0
 var _slow := 0.0
@@ -111,10 +112,15 @@ func _process(delta: float) -> void:
 
 	_meteo_dans -= dt
 	if _meteo_dans <= 0.0:
-		_meteo_dans = rng.randf_range(2.0, 5.0) * Clock.HOUR
-		meteo = METEOS[rng.randi() % METEOS.size()]
+		if meteo == "pluie":
+			foret.after_rain(time)    # deux jours plus tard, les champignons sortent
+		var suite := Temps.following(meteo, Clock.hour(time), rng)
+		_meteo_dans = maxf(0.5, float(suite["heures"])) * Clock.HOUR
+		meteo = suite["meteo"]
 		_send_clock()
 
+	if meteo == "pluie":
+		_pluie_t = time
 	_body_acc += dt
 	while _body_acc >= BODY_STEP:
 		_body_acc -= BODY_STEP
@@ -126,17 +132,19 @@ func _process(delta: float) -> void:
 
 	var vivants := []
 	var bas := []
+	var vite := []
 	var maitres := {}
 	var calme := {}
 	for peer in Net.players:
 		if Net.states.has(peer) and not Net.players[peer]["dead"]:
 			vivants.append(Net.states[peer]["pos"])
 			bas.append(bool(Net.states[peer].get("crouch", false)) or voitures._seats.has(peer))
+			vite.append(float(Net.states[peer].get("speed", 1.5)))
 			maitres[Net.players[peer]["name"]] = Net.states[peer]["pos"]
 			var pd := _data_of(peer)
 			if not pd.is_empty():
 				calme[Net.players[peer]["name"]] = Traits.factor(pd["profil"], "peur_animal")
-	pop.step(dt, time, phase, {"line_clear": _line_clear if Net.world != null else Callable(), "players": vivants, "bas": bas, "owners": maitres, "calme": calme, "ouvert": _building_open})
+	pop.step(dt, time, phase, {"line_clear": _line_clear if Net.world != null else Callable(), "players": vivants, "bas": bas, "vite": vite, "vent": Temps.wind(time), "owners": maitres, "calme": calme, "ouvert": _building_open})
 	habitants.step(dt)
 	_slow += delta
 	if _slow >= 0.5:
@@ -275,6 +283,8 @@ func load_world() -> bool:
 	phase = data["phase"]
 	normal_hours = data["normal_hours"]
 	meteo = data["meteo"]
+	_pluie_t = float(data.get("pluie_t", -1.0e12))
+	_meteo_dans = float(data.get("meteo_dans", 3.0 * Clock.HOUR))
 	flags = data["flags"]
 	graine = data["graine"]
 	rng.seed = graine + int(time)
@@ -402,7 +412,7 @@ func save() -> void:
 		"doors": doors, "fenetres": windows, "meubles": meubles, "ruins": ruins, "lampes": interrupteurs.leves.keys(), "time": time, "phase": phase, "normal_hours": normal_hours,
 		"meteo": meteo, "flags": flags, "graine": graine,
 		"actors": pop.actors, "next_actor": pop.next_id, "foret": foret.save_data(),
-		"autonomie": autonomie.save_data(), "a_venir": _a_venir,
+		"autonomie": autonomie.save_data(), "a_venir": _a_venir, "pluie_t": _pluie_t, "meteo_dans": _meteo_dans,
 	}))
 
 
@@ -987,7 +997,7 @@ func _body_context(peer: int, pdata: Dictionary) -> Dictionary:
 	# Marcher chargé demande plus d'effort : on a plus vite faim, soif et chaud.
 	var charge := Body.burden(Grid.felt_weight(pdata["items"]), pdata["profil"], float(Wounds.apply({}, pdata["corps"])["portage"]) * Skills.factor(_skills(pdata), "force", "portage"))
 	return {
-		"air": air, "abri": dedans, "pluie": pluie, "feu": _near_fire(pos),
+		"air": air, "abri": dedans, "pluie": pluie, "eau": Forest.water_depth(pos) if pos.y < 0.6 else 0.0, "feu": _near_fire(pos),
 		"isolation": _insulation(pdata), "effort": clampf(speed / 6.0 * (1.0 + charge), 0.0, 1.0),
 		"dort": pdata["dort"], "lit": pdata["dort"] and _near_furniture(pos, "lit"),
 		"couche": _bedding(pos, peer) if pdata["dort"] else "",
@@ -2494,6 +2504,8 @@ func _drain_events() -> void:
 				if pop.actors.has(id):
 					noise(pop.actors[id]["pos"], 22.0)
 				Net.broadcast_actor_event(id, "aboie")
+			"goutte":
+				Net.broadcast_world_event("goutte", ev["pos"], {})
 			"miaule", "reclame":
 				if pop.actors.has(id):
 					noise(pop.actors[id]["pos"], 6.0)
@@ -2675,6 +2687,10 @@ func craft(peer: int, uids: Array, geste: String) -> void:
 		"abri":
 			if meteo == "pluie" and Layout.building_at(pos).is_empty():
 				Net.notify(peer, "Sous cette pluie, rien ne prend.")
+				return
+			if rid.begins_with("feu") and Temps.wood_wet(time, _pluie_t) and Layout.building_at(pos).is_empty() and not (types.has("livre") or types.has("alcool")) and rng.randf() < 0.6:
+				Net.notify(peer, "Le bois est encore mouillé : ça fume, et ça s'éteint.")
+				noise(pos, 3.0)
 				return
 		"courant":
 			if not _generator_runs(pos):
@@ -3052,11 +3068,19 @@ func _butcher(peer: int, pdata: Dictionary, item_id: int, def: Dictionary) -> vo
 	if lame.is_empty():
 		Net.notify(peer, "Il faudrait une lame pour le dépecer.")
 		return
+	if not autonomie.busy(peer):
+		autonomie.butcher(peer, item_id, lame["type"])
+
+
+## C'est fait : la viande, et le sang partout.
+func butchered(peer: int, pdata: Dictionary, item_id: int) -> void:
+	if not items.has(item_id):
+		return    # quelqu'un d'autre a fini avant
 	_remove_world_item(item_id)
 	for i in Faune.VIANDE_CHEVREUIL:
 		_give(pdata, "viande", Items.new_state("viande", time), peer)
 	Hygiene.stain(pdata["corps"], pdata["items"], Hygiene.SANG_TUE)
-	Net.notify(peer, "Tu le dépèces. C'est long, et ça ne s'oublie pas.")
+	Net.notify(peer, "C'est fini. Tu en as jusqu'aux coudes.")
 	_changed(peer, pdata)
 
 

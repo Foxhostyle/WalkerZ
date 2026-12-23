@@ -145,7 +145,7 @@ const TYPES := {
 		"taille": Vector3(0.3, 0.16, 0.14), "cases": Vector2i(2, 1)},
 	# --- Ce qui s'installe par terre et ne se ramasse pas ---
 	"feu": {"nom": "Feu", "court": "Feu", "couleur": Color(1.0, 0.45, 0.1),
-		"taille": Vector3(0.5, 0.25, 0.5), "cases": Vector2i(2, 2), "fixe": true, "q": 240},
+		"taille": Vector3(0.5, 0.25, 0.5), "cases": Vector2i(2, 2), "fixe": true, "q": 120},
 	"collecteur": {"nom": "Collecteur d'eau de pluie", "court": "Collect.", "couleur": Color(0.2, 0.4, 0.6),
 		"taille": Vector3(0.5, 0.45, 0.5), "cases": Vector2i(2, 2), "fixe": true, "q": 0},
 	# --- Armes ---

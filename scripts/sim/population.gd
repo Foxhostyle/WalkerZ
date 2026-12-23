@@ -74,6 +74,7 @@ var _players: Array = []      # positions des joueurs vivants
 var _grille: Dictionary = {}  # qui est où, par cases (sim/horde.gd) : évite de comparer tout le monde à tout le monde
 var _grille_t := -INF
 var _faune_rng := RandomNumberGenerator.new()   # le hasard des bêtes, à part : la vallée des hommes reste la même
+var _vent := Vector2.ZERO    # vers où il souffle : les bêtes sentent
 var _faune_dans := {}         # espèce -> secondes de jeu avant qu'une bête manquante revienne
 var _vivants: Array = []      # [{pos, bas}] : les joueurs vivants, accroupis ou non (pour les bêtes)
 var faune := true             # faux : pas de bêtes sauvages (essais sans habitants, --sans-faune)
@@ -285,8 +286,10 @@ func step(dt: float, t: float, phase: String, ctx: Dictionary) -> void:
 	_voit = ctx.get("line_clear", Callable())
 	_vivants = []
 	var bas: Array = ctx.get("bas", [])
+	var vite: Array = ctx.get("vite", [])
+	_vent = ctx.get("vent", Vector2.ZERO)
 	for i in _players.size():
-		_vivants.append({"pos": _players[i], "bas": i < bas.size() and bool(bas[i])})
+		_vivants.append({"pos": _players[i], "bas": i < bas.size() and bool(bas[i]), "vite": float(vite[i]) if i < vite.size() else 1.5})
 	if absf(t - _grille_t) >= GRID_EVERY:
 		_grille_t = t
 		_grille = Horde.build_grid(actors)
@@ -1070,9 +1073,9 @@ func _step_wild(a: Dictionary, dt: float) -> void:
 		if pm > 0.0 and pres:
 			for z: Dictionary in Horde.grid_near(_grille, "zombie", pos, pm):
 				morts.append(z["pos"])
-		var menace := Faune.threat(a, _vivants, morts) if pres else {}
+		var menace := Faune.threat(a, _vivants, morts, _vent) if pres else {}
 		var avant: String = a["mode"]
-		if Faune.decide(a, menace, _faune_rng, Faune.PENSE_PRES if pres else Faune.PENSE_LOIN) == "fuit":
+		if Faune.decide(a, menace, _faune_rng, Faune.PENSE_PRES if pres else Faune.PENSE_LOIN, Clock.hour(_t)) == "fuit":
 			events.append({"type": "fuit", "id": a["id"]})
 		elif a["mode"] == "fly" and avant != "fly":
 			events.append({"type": "envol", "id": a["id"]})
@@ -1094,6 +1097,11 @@ func _step_wild(a: Dictionary, dt: float) -> void:
 	var pas := minf(dist, v * dt / Clock.SCALE)
 	a["pos"] = pos + dir * pas
 	a["yaw"] = atan2(-dir.x, -dir.z)
+	if float(a.get("saigne", 0.0)) > 0.0 and a["mode"] != "fly":
+		a["trace"] = float(a.get("trace", 0.0)) + pas
+		if float(a["trace"]) >= Faune.GOUTTE and _near_player(pos, Faune.PRES):
+			a["trace"] = 0.0
+			events.append({"type": "goutte", "id": a["id"], "pos": a["pos"]})
 
 
 ## Une bête touchée : rend vrai si elle en meurt. Blessée, elle détale loin de « de ».

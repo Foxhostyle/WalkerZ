@@ -3593,7 +3593,7 @@ func _autonomie() -> void:
 	_check("au bord de l'eau, canne en main", Forest.near_water(_me().global_position, Provisions.PECHE_PORTEE) and not _item("canne").is_empty())
 	var prises := 0
 	var lancers := 0
-	while prises == 0 and lancers < 4 and not _item("canne").is_empty():
+	while prises == 0 and lancers < 16 and not _item("canne").is_empty():
 		lancers += 1
 		if _item("vers").is_empty():
 			_donner("vers")
@@ -3666,7 +3666,7 @@ func _autonomie() -> void:
 	_check("la hache attaque la souche", server.autonomie.busy(1))
 	server.autonomie._taches[1]["reste"] = 1.0
 	await _wait(1.6)
-	_check("trois buches (certaines aux pieds : les bras n'y suffisent pas)", _count("buche") >= 1 and _noticed("trois bûches"))
+	_check("deux buches (l'une aux pieds si les bras n'y suffisent pas)", _count("buche") >= 1 and _noticed("deux bûches"))
 	Net.request_use(int(_item("hache")["uid"]))
 	await _wait(0.3)
 	_check("la meme souche ne redonne rien", not server.autonomie.busy(1) and _noticed("plus rien à tirer"))
@@ -3714,7 +3714,7 @@ func _autonomie() -> void:
 	await _wait(0.2)
 	Net.request("use_placed", [int(poele["id"])])
 	await _wait(0.3)
-	_check("une buche, une allumette : le poele tire", float(Net.world_items[int(poele["id"])]["etat"]["q"]) >= 300.0 and int(_item("allumettes")["etat"]["q"]) == 7)
+	_check("une buche, une allumette : le poele tire", float(Net.world_items[int(poele["id"])]["etat"]["q"]) >= 150.0 and int(_item("allumettes")["etat"]["q"]) == 7)
 	var chaud: float = server._body_context(1, pdata)["air"]
 	_check("la maison est tiede (%.0f degres au lieu de %.0f)" % [chaud, froid], chaud >= Provisions.POELE_AIR and chaud > froid + 3.0)
 	_check("on y cuisine comme sur un feu", server._near_fire(_me().global_position))
@@ -5079,7 +5079,7 @@ func _finitions() -> void:
 	await _wait(1.5)
 	_check("le courant revient : tout se rallume", lumieres.lampadaires_allumes() and lumieres.fenetres_allumees() > 5)
 	if Net.world.decor != null:
-		_check("la lune suit le temps qu'il fait (%s)" % Net.meteo, absf(float(Net.world.decor._lune) - Lights.moonlight(Net.meteo)) < 0.01)
+		_check("la lune suit le temps qu'il fait (%s)" % Net.meteo, absf(float(Net.world.decor._lune) - Lights.moonlight(Net.meteo, load("res://scripts/sim/temps.gd").moon(Net.time))) < 0.02)
 
 
 # --- Ce que voient les autres joueurs ---
@@ -6506,7 +6506,10 @@ func _faune() -> void:
 		_donner("couteau")
 		await _wait(0.3)
 		Net.request("use_placed", [carcasse])
-		await _wait(0.6)
+		await _wait(0.4)
+		_check("c'est long : la carcasse est encore la", server.autonomie.busy(1) and Net.world_items.has(carcasse))
+		server.autonomie._taches[1]["reste"] = 0.3
+		await _wait(1.0)
 		_check("avec un couteau : six morceaux de viande (dans les poches ou a ses pieds)", _count("viande") + au_sol.call() - avant == Faune.VIANDE_CHEVREUIL)
 		_check("la carcasse est partie", not Net.world_items.has(carcasse))
 
