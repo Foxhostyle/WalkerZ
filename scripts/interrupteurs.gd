@@ -6,6 +6,7 @@ extends RefCounted
 
 const Lampes := preload("res://scripts/sim/lampes.gd")
 const Layout := preload("res://scripts/layout.gd")
+const Quotidien := preload("res://scripts/sim/quotidien.gd")
 const Clock := preload("res://scripts/sim/clock.gd")
 
 const TOUR := 5               # le tour de la vallée se fait en autant de passages (une demi-seconde chacun)
@@ -24,8 +25,19 @@ func _init(serveur: Node) -> void:
 	srv = serveur
 
 
+## Les pièces et les places de chaque bâtiment, calculées une fois au chargement : en pleine
+## partie, cela se verrait (plusieurs millisecondes par maison).
+func _prepare() -> void:
+	Lampes.all()
+	if srv.pop.actors.is_empty():
+		return
+	for b: Dictionary in Layout.buildings():
+		Quotidien.places(int(b["id"]))
+
+
 ## Une partie neuve : chez les joueurs, la lumière est restée allumée.
 func neuf() -> void:
+	_prepare()
 	leves.clear()
 	_voulu = {}
 	leves[Layout.PLAYER_HOME * Lampes.PAR_BATIMENT] = true
@@ -33,6 +45,7 @@ func neuf() -> void:
 
 
 func charge(ids: Array) -> void:
+	_prepare()
 	leves.clear()
 	_voulu = {}
 	for id in ids:
@@ -107,7 +120,7 @@ func _compte() -> void:
 		if a["mode"] in ["sleep", "terre"] or not Layout.inside(Layout.building(chez), a["pos"]):
 			continue
 		g["eveilles"] += 1
-		g["pieces"][Lampes.room_at(a["pos"])] = true
+		g["pieces"][Lampes._room_in(Lampes.of_building(chez), a["pos"])] = true
 
 
 ## Un joueur appuie sur l'interrupteur.

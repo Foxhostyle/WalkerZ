@@ -8024,12 +8024,14 @@ func _lumieres() -> void:
 	var salon := SV_ALINE * Lampes.PAR_BATIMENT
 	var paul := _passant("Test Paul", "serviable", Layout.doorstep(maison, 2.0), false, SV_ALINE)
 	paul["etat"] = "pause"
+	paul["parle"] = 1.0e9     # retenu dehors : à cette heure, il rentrerait de lui-même
 	await _wait(3.2)
 	_check("personne chez lui : eteint", not Net.lampes.has(salon))
 	_tenir(int(paul["id"]), Layout.standing_spot(maison, 0))
 	await _wait(5.5)
 	_check("il rentre : il allume", Net.lampes.has(salon) and vue._eclairees.has(salon))
 	_check("sa fenetre se voit de la rue", vue._fenetres.any(func(w: int) -> bool: return Lampes.of_window(w) == salon) or (Lampes.get_room(salon)["fenetres"] as Array).is_empty())
+	paul["parle"] = 0.0
 	paul["etat"] = "maison"
 	paul["mode"] = "sleep"
 	server.time = 24.0 * Clock.HOUR
@@ -8055,8 +8057,12 @@ func _lumieres() -> void:
 	await _wait(1.0)
 	_check("coupure : plus rien n'eclaire (%d)" % vue.pieces_eclairees(), vue.pieces_eclairees() == 0 and vue.fenetres_allumees() == 0 and vue.lumieres_actives() == 0)
 	_check("les interrupteurs n'ont pas bouge", Net.lampes.has(piece) and Net.lampes.has(hopital))
-	server.flags["alimentes"] = [Layout.PLAYER_HOME]
-	server._send_clock()
+	var etat: Dictionary = Items.new_state("groupe", server.time)
+	etat.merge({"marche": true, "q": 5.0}, true)
+	server.items[server.next_id] = {"type": "groupe", "pos": Layout.doorstep(chez, 1.5), "etat": etat}
+	server.next_id += 1
+	server.autonomie._survey()
+	_check("le groupe alimente la maison %s" % [server.flags.get("alimentes", [])], server.flags.get("alimentes", []) == [Layout.PLAYER_HOME])
 	await _wait(1.0)
 	_check("un groupe : notre maison seule se rallume (%d)" % vue.pieces_eclairees(), vue.pieces_eclairees() == 1 and vue._eclairees.has(piece) and vue.lumieres_actives() >= 1)
 	var z: Dictionary = server.pop._new_actor("zombie", Layout.doorstep(chez, 22.0))
