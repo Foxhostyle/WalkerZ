@@ -1,6 +1,6 @@
 # Walker Z — la simulation d'épidémie
 
-*État du jeu au 22 décembre 2026. Ce document dit ce que le jeu simule, comment on y joue, ce qui a été vérifié et ce qui ne l'a pas été. La dernière partie contient les recettes : ne pas la lire si tu veux les découvrir en jouant.*
+*État du jeu au 23 décembre 2026. Ce document dit ce que le jeu simule, comment on y joue, ce qui a été vérifié et ce qui ne l'a pas été. La dernière partie contient les recettes : ne pas la lire si tu veux les découvrir en jouant.*
 
 | | |
 |---|---|
@@ -39,7 +39,7 @@ La vallée fait un peu plus de deux kilomètres de long et 240 mètres de large,
 
 - **Le corps.** Faim, soif, fatigue, température (air, pluie, vêtements, abri, feu), blessures, intoxication (eau douteuse, viande crue, nourriture avariée), rhume. Rien n'est chiffré à l'écran : le jeu dit « Tu as soif », « Tu grelottes », « La plaie est chaude et te lance ». Un thermomètre, ou le trait Secouriste, donne des mots plus précis.
 - **La morsure.** Elle ne condamne pas à coup sûr. Désinfecter tôt réduit beaucoup le risque. Si l'infection prend, les antibiotiques la ralentissent sans la guérir ; seul le remède guérit. Un joueur qui meurt laisse un corps qui se relève.
-- **Les blessures.** Onze parties du corps (tête, cou, torse, bras, mains, jambes, pieds) et dix genres de blessure : égratignure, griffure, coupure, lacération, morsure, éclat de verre, brûlure, contusion, entorse, fracture. Chacune saigne, fait mal et guérit à son rythme, d'un jour pour une égratignure à dix pour une fracture. Une jambe blessée fait boiter et empêche de courir ; un bras blessé affaiblit les coups, allonge les gestes de fabrication et réduit ce qu'on porte ; la douleur fatigue et gâche le sommeil.
+- **Les blessures.** Onze parties du corps (tête, cou, torse, bras, mains, jambes, pieds) et dix genres de blessure : égratignure, griffure, coupure, lacération, morsure, éclat de verre, brûlure, contusion, entorse, fracture. Chacune saigne, fait mal et guérit à son rythme, d'un jour pour une égratignure à plus d'un mois pour une fracture (on remarche en boitant bien avant). Une jambe blessée fait boiter et empêche de courir ; un bras blessé affaiblit les coups, allonge les gestes de fabrication et réduit ce qu'on porte ; la douleur fatigue et gâche le sommeil.
 - **Les soins.** Nettoyer (désinfectant, alcool, à défaut de l'eau propre), panser (bandage, bandes de tissu, plantain), recoudre une plaie profonde au fil, poser une attelle sur une fracture ou une entorse, prendre un antidouleur. Un pansement se salit en moins d'un jour : il faut le changer, et faire bouillir les bandes sales avant de les reposer. Une plaie sale s'infecte, donne de la fièvre et peut tuer ; les antibiotiques guérissent cette infection-là, pas celle des morts. On soigne mieux un autre que soi-même. Tout se lit et se fait dans l'onglet Santé de l'inventaire, sur une silhouette, en mots.
 - **Les vêtements protègent.** Blouson de cuir, gants, jean épais, bottes, casque, et un peu la veste, le pull et le bonnet : un coup arrêté ne laisse qu'un bleu, et le vêtement s'abîme.
 - **L'eau.** Le robinet contamine tant qu'il coule. L'eau de pluie et de rivière se boit bouillie.
@@ -89,7 +89,22 @@ La vallée fait un peu plus de deux kilomètres de long et 240 mètres de large,
 - **Le poids.** Chaque objet pèse son poids, une bouteille s'allège à mesure qu'on la boit. Ce qu'on porte ralentit et coupe le souffle peu à peu, sans jamais bloquer net ; un bon sac à dos soulage, ce qu'on tient à bout de bras pèse davantage. Le jeu le dit en mots (« Ton sac te scie les épaules »), l'infobulle d'un objet aussi (« léger », « lourd »).
 - **Les morts contre une voiture.** Assis dedans, on n'est pas à l'abri : un mort contre la carrosserie cogne les vitres, qui cèdent, puis atteint l'occupant. Une voiture qui roule le laisse sur place.
 - **Ce qu'on ne peut pas faire.** Mort, endormi ou assis en voiture, l'hôte refuse ce qui est impossible dans cet état. La main ne passe ni un mur, ni une porte close, ni une vitre entière : on ne ramasse, ne soigne et ne pose qu'à portée réelle.
-- **La météo.** Clair, couvert, pluie, brouillard : elle change la température, la visibilité, le bruit des pas et remplit les collecteurs.
+- **La météo.** Clair, couvert, pluie, brouillard, qui s'enchaînent (il ne pleut pas d'un ciel clair ; le brouillard est du matin) : elle change la température, la visibilité, le bruit des pas et remplit les collecteurs.
+
+### Ce que l'audit de réalisme a changé (23 décembre)
+
+- **À terre.** À plusieurs, un coup de trop ne tue pas : on s'effondre, et l'on tient environ une minute et demie. Un ami appuie sur la plaie quelques secondes et vous relève, très faible ; il peut d'abord vous traîner à l'abri. S'acharner sur quelqu'un à terre l'achève. La soif, le froid, la maladie, une bombe ou un accident en voiture tuent sans délai. Seul, on meurt aussitôt.
+- **Après la mort, quelqu'un d'autre.** Un inconnu (métier et traits tirés au sort, les mains vides) arrive à pied par la route, à quelques minutes de marche ; s'il reste quelqu'un debout, il faut deux minutes avant qu'il n'arrive. Une mort au loin ne s'annonce plus : on la découvre.
+- **L'allure.** On marche vraiment (2,1 m/s), on trotte (3,6) ou l'on court (6). Un nom ne se lit que de près.
+- **Corps à corps.** Un mort agrippe avant de mordre ; on le repousse, un équipier peut le tirer de là. Un coup touche un mort, pas tous. Une balle dans la tête tue presque toujours. Une porte tient bien plus longtemps. Les balles se garnissent une à une, une arme vide sert de crosse.
+- **Le corps.** Le froid tue. Une artère touchée se vide en une minute ou deux : appuyer, bander encore, ou un garrot (corde) qu'on ne laisse pas des heures. L'amanite et la conserve ratée tuent à retardement. Un feu dans une maison enfume et asphyxie. On ne dort que fatigué, mais partout : lit, canapé, voiture, sol, plus ou moins bien.
+- **Les gens.** Ce qu'on fait se sait par ceux qui l'ont vu et le racontent. Chez eux, avant l'annonce, on est un intrus. À l'annonce, une famille décide ensemble. Devant un mort, certains restent figés, d'autres s'approchent ; certains viennent aider. Les deuils sont accordés à qui est mort.
+- **L'épidémie.** Quelques malades dès le matin ; le risque du robinet monte dans la journée ; les rayons se vident après l'alerte ; postes de tri, barrages et citernes abandonnés à l'entrée des villes ; ordre d'évacuer avant les bombes, et l'avion s'entend avant sa bombe ; la lumière vacille et l'eau crache avant la coupure. Le téléphone reçoit les alertes, perd le réseau, puis sa batterie.
+- **Le remède.** Ses éléments n'apparaissent qu'à l'annonce, rien ne peut plus les détruire.
+- **La forêt.** Le chevreuil sort à l'aube et au crépuscule, sent sous le vent (il vient de l'ouest), prend un homme immobile pour une souche ; blessé, il laisse des gouttes de sang. Le dépecer prend du temps. Une souche ne se débite qu'une fois ; mûres, noisettes et châtaignes ne reviennent pas ; les champignons sortent après la pluie. Un collet sur cinq prend, la pêche rend trois fois moins, une bûche dure une heure et demie. Après la pluie, le bois fume sans prendre. La rivière trempe. La lune a ses phases.
+- **Des jours après.** Un hélicoptère qui passe, un colis parachuté, une file de morts, une vague de froid, à intervalles. Verser le remède donne un épilogue qui raconte cette partie-là.
+
+Les valeurs sont réglées au jugé : voir « Ce qui n'a pas été vérifié ».
 
 ## Le personnage
 
@@ -113,7 +128,9 @@ Le jeu ne dit jamais quelle recette existe ni quel geste faire. Tout est faisabl
 | Touche | Effet |
 |---|---|
 | ZQSD / flèches | Marcher |
-| Maj | Courir (le souffle s'épuise) |
+| C | Prendre ou quitter le petit trot (on le tient plusieurs minutes) |
+| Maj | Courir (le souffle s'épuise : il s'entend, aucune barre ne le montre) |
+| Clic droit, V | Repousser à deux mains un mort trop près, ou se dégager quand il agrippe |
 | Espace | Sauter |
 | Ctrl | S'accroupir |
 | Clic gauche | Frapper (viser haut touche la tête ; un mort à terre se frappe en visant vers le bas) |
@@ -123,6 +140,7 @@ Le jeu ne dit jamais quelle recette existe ni quel geste faire. Tout est faisabl
 | F (suite) | Planche en main devant une porte fermée ou une fenêtre : la poser contre ; marteau en main : clouer ou arracher les clous (tenir) ; devant une table avec quelque chose en main : poser dessus |
 | F (portes, voitures) | Tourner le verrou ou la clé ; pied-de-biche en main, tenu : forcer. Devant une voiture : monter ; au volant : contact (tenu : insister) ; bidon en main, moteur coupé : faire le plein. E : descendre. Marche pour conduire, Espace pour freiner |
 | F (habitant) | Lui tendre ce qu'on tient ; les mains vides, lui faire signe de suivre, de garder la maison ou de rentrer |
+| E, F (autre joueur) | F : lui tendre ce qu'on tient. À terre : tenir E pour appuyer sur la plaie et le relever ; F pour le traîner, F encore pour le lâcher |
 | G, H | Pousser, tirer le meuble qu'on regarde (tenir la touche) |
 | R | Lancer ce qu'on tient (la main droite d'abord) ; arme à feu en main : recharger ou dégager l'arme enrayée |
 | Tab | Poches, sacs, établi, onglets Savoir et Santé (glisser d'une poche à l'autre ou un soin sur une partie du corps, R : pivoter, clic droit : actions, dont « Lire », « Boire une rasade », « Fumer ») |
@@ -219,6 +237,7 @@ Avec écran, en rendu logiciel : des images fixes de la maison, des rues des qua
 - **Du 17 décembre** : la fluidité réelle après optimisation (rien ne la mesure ici) ; l'ombre des lanternes qui s'efface au-delà de 35 à 45 m ; les petits objets qui ne sont plus dessinés de très loin ; les morts qui cognent une voiture, vus à l'écran ; la foule devant une porte, les corps au sol, le sac sur le dos et tout ce qui se voit de nuit n'ont pas été regardés pendant la revue des formes.
 - **Du 18 décembre** : aucune partie n'a encore été jouée avec les survivants : leur rythme (faim, sorties, confiance) est réglé au jugé. Les mains à la première personne en mouvement, la vue au volant en roulant, l'éclair de bouche sur une vraie carte graphique. Les corps tombés se chevauchent un peu ; un autre joueur ne met pas son arme en joue (l'éclair part de la hanche) ; un fusil ne tient pas posé sur une table (la règle ne tourne pas les objets).
 - **Du 22 décembre** : les habitants qui écoutent, fuient, se battent, vivent chez eux, et l'éclairage des pièces n'ont été vus que sur des images fixes. Série complète en quatre parts (178 668 vérifications unitaires, cinquante et une étapes) : un échec, dans « voiture » (un mort qui n'entend pas le moteur), qui n'est pas revenu en sept essais ; cause non trouvée. L'hôte dépense environ une milliseconde de plus par image avec toute la population. Six plafonniers éclairent autour de soi au lieu de trois : leur coût sur une vraie carte graphique n'est pas mesuré.
+- **Du 23 décembre** : tout ce qui vient de l'audit de réalisme n'a été essayé que par des scénarios sans fenêtre. À juger en jouant : l'allure de marche face aux morts, le dosage du froid et des rations, la prise et la poussée, le son du souffle (fabriqué, jamais écouté), l'allure d'un joueur à terre et qu'on traîne. Se relever à deux vrais joueurs n'a pas été essayé : le second était simulé chez l'hôte. Postes de secours et joueur à terre regardés sur cinq images fixes. Série complète en quatre parts (188 227 vérifications unitaires, cinquante-deux étapes) : trois étapes en échec (fenêtres, gens, quotidien), dues aux essais et non au jeu (clous tordus en trop, témoin qui vient aider au lieu de fuir, attente trop courte) ; essais corrigés et rejoués seuls sans échec, la série entière n'a pas été rejouée ensuite.
 - **Le lanceur de tests Windows** (`tests\lancer-tests.ps1`) a été réécrit sans pouvoir être lancé.
 
 ### Ajouts du 21 décembre : animations, sons, sensation, interface — rien n'a été vu ni entendu en mouvement
@@ -293,7 +312,7 @@ Test corrigé, 45 mondes sur 45.
 - Le corps d'un joueur qui ne se relève pas ne disparaît jamais. Le contenu d'un mort ordinaire fouillé disparaît quand il pourrit. Un avertissement « ObjectDB instances leaked at exit » apparaît parfois à la fermeture.
 - Les ruines sont des tas sommaires.
 - Les habitants n'ont pas de voix : ils disent une phrase quand on leur parle, et causent entre eux par gestes seulement.
-- On ne peut pas grimper, nager, ni conduire : tout le voyage se fait à pied.
+- On ne peut ni grimper ni nager. Un joueur mort attend devant un écran fixe qu'un autre survivant arrive ; il ne voit pas ses amis.
 - Chez les autres joueurs, le sac au dos paraît gros et raide, la boiterie et la fouille sont approximatives.
 - Les capacités des sacs et le seuil d'encombrement sont réglés au jugé.
 - Aucun livre n'éclaire la couture, le combat à l'objet lourd, la discrétion, l'endurance, la force ni la fouille. Seul et sans animal, l'abattement n'atteint jamais le seuil où le jeu en parle.

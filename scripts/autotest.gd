@@ -288,6 +288,8 @@ func _ready() -> void:
 			await _vues().vue_modeles_2()
 		"vue-voiture":
 			await _vues().vue_voiture()
+		"vue-secours":
+			await _vues().vue_secours()
 		"vue-lumieres":
 			await _vues().vue_lumieres()
 		"vue-nuit":
@@ -2814,6 +2816,7 @@ func _fenetres() -> void:
 	var pdata: Dictionary = server.players[Net.my_name]
 	server._give(pdata, "marteau", {}, 1)
 	server._give(pdata, "clous", {}, 1)
+	server._give(pdata, "clous", {}, 1)    # un débutant en tord : une seule boîte ne suffit pas toujours
 	# Une planche se porte à deux mains : marteau et clous en poche, on pose la batte.
 	server._send_status(1)
 	await _wait(0.3)
@@ -7925,7 +7928,8 @@ func _passant(nom: String, temp: String, ou: Vector3, hardi: bool, maison := -1)
 	for essai in 60:
 		a = Net.server.pop._new_actor("civil", ou)
 		a["temp"] = temp
-		if temp == "apeure" or Gens.dares(a) == hardi:
+		# Un apeuré qui aurait assez de cœur pour venir aider ne sert pas à montrer la fuite.
+		if (temp == "apeure" and not Gens.helps(a, true)) or (temp != "apeure" and Gens.dares(a) == hardi):
 			break
 		Net.server.pop.actors.erase(int(a["id"]))
 	a.merge({"nom": nom, "home": maison, "etat": "pause", "attente": 1.0e9, "mode": "idle", "conf": {}}, true)
@@ -8301,7 +8305,7 @@ func _quotidien() -> void:
 	_check("il part au travail (%s)" % Layout.building(lieu).get("kind", ""), employe["etat"] == "dehors" and int(employe.get("travaille", -1)) == lieu)
 	_tenir(int(employe["id"]), Layout.standing_spot(Layout.building(lieu), int(employe["id"])))
 	_goto(Layout.doorstep(Layout.building(lieu), 5.0) + Vector3(0, 0.2, 0))
-	await _wait(2.0)
+	await _jusqua(func() -> bool: return employe["etat"] == "travail" and employe.has("poste"), 8.0)
 	_check("il y reste, et s'y occupe (%s)" % employe["etat"], employe["etat"] == "travail" and employe.has("poste"))
 	server.time = 45.8 * Clock.HOUR
 	await _wait(1.2)

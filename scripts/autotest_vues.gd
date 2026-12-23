@@ -1038,3 +1038,42 @@ func _regarde_place(p: Dictionary, devant: bool) -> void:
 	test._goto(Vector3(de.x, 0.2, de.z))
 	moi.look_at(Vector3(cible.x, moi.global_position.y, cible.z))
 	moi._head.rotation.x = -0.35
+
+
+## Les postes des autorités à l'entrée d'une ville, puis un joueur à terre, un autre penché sur
+## lui, et le même qu'on traîne.
+func vue_secours() -> void:
+	if Net.server == null:
+		return
+	var server: Node = Net.server
+	await _wait(2.0)
+	_cacher_hud()
+	server.time = 34.0 * 3600.0
+	server.meteo = "couvert"
+	server._send_clock()
+	await _wait(1.0)
+	var vus := {}
+	for p: Dictionary in load("res://scripts/sim/autorites.gd").posts():
+		if vus.has(p["genre"]) or Net.options.has("gens"):
+			continue
+		vus[p["genre"]] = true
+		var c: Vector3 = p["pos"]
+		test._goto(c + Vector3(9.0, 0.2, 0.0))
+		await _wait(1.0)
+		await prise(c + Vector3(6.5, 2.4, 6.0 if c.z < 8.0 else -7.0), c + Vector3(0, 0.9, 0), 60.0, str(p["genre"]))
+	var ici := Vector3(0.0, 0.0, 0.0)
+	test._goto(ici + Vector3(0, 0.2, 9.0))
+	var a := _joueur(91, ici, 0.4, {}, "Ana")
+	_joueur(92, ici + Vector3(1.5, 0, 0.9), 1.0, {"fouille": 1}, "Luc")
+	_tenir_les_joueurs()
+	await _wait(1.5)
+	a.set_look({"terre": true})
+	var t := 0.0    # sans carte graphique, la chute prend bien plus longtemps à se jouer
+	while t < 40.0 and not a._model.mort:
+		await _wait(0.5)
+		t += 0.5
+	print("chute finie en %.1f s (%s)" % [t, a._model.mort])
+	await prise(ici + Vector3(3.2, 1.7, 3.0), ici + Vector3(0.4, 0.4, 0), 55.0, "terre")
+	_factices[0][1]["pos"] = ici + Vector3(-2.0, 0, 0.5)
+	await _wait(1.0)
+	await prise(ici + Vector3(3.2, 1.7, 3.0), ici + Vector3(-0.4, 0.4, 0), 55.0, "traine")

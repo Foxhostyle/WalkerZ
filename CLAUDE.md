@@ -26,13 +26,16 @@ Simulation d'épidémie de zombies en coopération (jusqu'à 6 joueurs), à la p
 | `scripts/reglages.gd`, `menu_pause.gd` | Réglages du joueur (souris, vue, volumes, écran, touches), propres à son PC ; menu d'Échap et sa page de réglages |
 | `scripts/world.gd` | Le monde : collisions, portes, chemins, objets posés, joueurs, personnages incarnés, habillage des villes |
 | `scripts/layout.gd` | Plan de la vallée (six lieux le long de la route), bâtiments, meubles, butin de départ |
-| `scripts/sim/clock.gd`, `timeline.gd` | Temps du jeu, lumière, température ; calendrier de l'épidémie et bulletins de radio |
+| `scripts/sim/clock.gd`, `timeline.gd` | Temps du jeu, lumière, température ; calendrier de l'épidémie, bulletins de radio, réseaux qui lâchent, événements tardifs, épilogue |
 | `scripts/sim/body.gd` | Le corps : faim, soif, fatigue, froid, sang, infection, mots d'état |
 | `scripts/sim/population.gd` | Habitants, malades, zombies et animaux en données ; seuls ceux proches d'un joueur ont un corps |
 | `scripts/sim/navgrid.gd` | Grille de chemins par lieu |
 | `scripts/sim/wounds.gd` | Blessures localisées et soins (règles pures, branchées dans `body.gd`) |
 | `scripts/sim/hygiene.gd` | Crasse et sang sur soi et sur le linge, se laver |
 | `scripts/sim/containers.gd` | Meubles qui contiennent le butin : grilles, répartition, fouille, froid |
+| `scripts/prises.gd`, `scripts/a_terre.gd`, `scripts/sim/secours.gd` | Côté hôte : mort qui agrippe et qu'on repousse ; joueur à terre, relevé, traîné, objet tendu ; règles pures du secours et de celui qui arrive après une mort |
+| `scripts/sim/autorites.gd`, `scripts/autorites_view.gd` | Barrages, postes de tri et citernes à l'entrée des villes (règles pures : places, butin, volumes) ; leur habillage |
+| `scripts/sim/temps.gd` | Enchaînement du temps qu'il fait, vent, lune, bois mouillé (règles pures) |
 | `scripts/sim/horde.gd`, `windows.gd` | Variétés de morts, coups, groupes et bruit ; fenêtres (places, états, passage) |
 | `scripts/sim/physique.gd`, `scripts/chute.gd` | Poids et poussée des meubles, porte calée, effort des morts, lancer (règles pures) ; chute articulée d'un corps (habillage) |
 | `scripts/sim/locks.gd`, `vehicles.gd`, `firearms.gd` | Serrures, clés et alarmes ; voitures (contact, essence, chocs) ; armes à feu (tir, précision, enrayement) |
@@ -70,7 +73,7 @@ Simulation d'épidémie de zombies en coopération (jusqu'à 6 joueurs), à la p
 
 Les options du jeu se passent après `--` (liste en tête de `scripts/main.gd`) ; celles de la vitrine sont en tête de `scripts/vitrine/vitrine.gd`.
 
-**Tests** (tests unitaires puis cinquante et une étapes de scénarios, sans fenêtre, cinquante minutes) :
+**Tests** (tests unitaires puis cinquante-deux étapes de scénarios, sans fenêtre, cinquante minutes) :
 
 - Windows : `powershell -ExecutionPolicy Bypass -File tests\lancer-tests.ps1`
 - Linux : `GODOT=/chemin/vers/godot tests/lancer-tests.sh` (ajouter `--tout` pour voir aussi les réussites)

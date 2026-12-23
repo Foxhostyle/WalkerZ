@@ -1,6 +1,17 @@
 # Audit de réalisme (décembre 2026)
 
-Six relecteurs simulés par l'IA, chacun avec un métier : concepteur de jeux, survie et médecine, forêt et faune, comportement humain, épidémie et gestion de crise, combat, armes et voitures. Ils ont lu le code ; **personne n'a joué**, et les valeurs « réelles » viennent de leurs connaissances, sans source vérifiée. Rien n'est corrigé à ce jour.
+Six relecteurs simulés par l'IA, chacun avec un métier : concepteur de jeux, survie et médecine, forêt et faune, comportement humain, épidémie et gestion de crise, combat, armes et voitures. Ils ont lu le code ; **personne n'a joué**, et les valeurs « réelles » viennent de leurs connaissances, sans source vérifiée. **Corrigé le 23 décembre 2026**, à la demande de l'utilisateur ; ce qui ne l'est qu'en partie est dit juste après. Les tableaux gardent les constats d'origine : ils décrivent le jeu d'avant.
+
+## État des corrections
+
+Les neuf sections ont été traitées, un envoi par section (voir l'historique). Reste en deçà de ce qui était proposé :
+
+- **Forêt** : le couvert des arbres ne cache pas encore un joueur aux bêtes (l'heure, le vent, l'allure et l'immobilité comptent). On débite toujours des souches, une seule fois chacune, pas des troncs couchés.
+- **Bombardement** : la maison de départ est visée comme les autres, ni plus ni moins.
+- **Enfants** : seulement évoqués, aucun n'est visible.
+- **Dosages** : tous réglés au jugé, aucun n'a été essayé en jouant.
+
+Choix faits à la place de l'utilisateur, sur ma recommandation, faciles à changer : marche à 2,1 m/s avec un trot (`player.gd`), état « à terre » et retour différé avec un autre personnage (`sim/secours.gd`), enfants évoqués seulement.
 
 - **✔** : comportement relu une seconde fois dans le code.
 - **○** : constat d'un seul relecteur, à relire avant de corriger.
@@ -119,7 +130,7 @@ Six relecteurs simulés par l'IA, chacun avec un métier : concepteur de jeux, s
 
 Le bruit comme règle commune ; le savoir qui vient des livres et des gestes ; la fouille matérielle ; le pansement qui se salit et la plaie qui se rouvre ; la morsure cachée puis avouée ; la confiance lue dans le ton ; les morts qui sont des gens d'ici ; le peuplement de la forêt et le corbeau sentinelle ; la visée qui se dégrade sous la panique.
 
-## Décisions à prendre par l'utilisateur
+## Décisions qui étaient à prendre (choix retenus en tête du document)
 
 1. **L'allure de marche** : la ralentir change toute la sensation du jeu et l'équilibre des poursuites.
 2. **La mort** : retour différé avec un autre personnage, et état « à terre » avant de mourir.
