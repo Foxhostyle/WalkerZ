@@ -62,6 +62,7 @@ Simulation d'épidémie de zombies en coopération (jusqu'à 6 joueurs), à la p
 | `scripts/autotest.gd` | Scénarios de test joués à la place du joueur |
 | `scripts/autotest_vues.gd`, `autotest_perf.gd` | Planches d'images (`--test=vue-objets`, `vue-equipements`, `vue-scenes`) ; mesures (`--test=perf`, lignes `PERF`) |
 | `docs/etude-design.md` | Direction du jeu, piliers, étapes à venir, décisions en attente |
+| `docs/audit-realisme.md` | Audit de réalisme par métier : constats classés, corrections proposées, décisions en attente |
 | `docs/simulation.md` | **Dernier état du jeu** : ce qui est simulé, touches, vérifié ou non, recettes |
 | `docs/jeu-habille.md` | État du décor et des personnages (avant la simulation) |
 
