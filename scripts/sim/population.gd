@@ -802,12 +802,14 @@ func _near_fast(kind: String, pos: Vector3, rayon: float) -> Dictionary:
 
 ## Un bruit attire les zombies sans corps (ceux qui en ont un l'entendent par eux-mêmes).
 ## Chacun a son oreille : certains l'entendent d'un peu plus loin, d'autres pas du tout.
-func hear(pos: Vector3, rayon: float) -> void:
+## "piece" : le bâtiment d'où il vient ; dehors on ne l'entend que jusqu'à "dehors" mètres.
+func hear(pos: Vector3, rayon: float, piece := {}, dehors := INF) -> void:
 	for a: Dictionary in of_kind("zombie"):
 		if a["mode"] in ["dead", "down"] or a["corps"]:
 			continue
 		var p: Vector3 = a["pos"]
-		if p.distance_to(pos) <= rayon * Horde.hearing_factor(a):
+		var d := p.distance_to(pos) / maxf(0.01, Horde.hearing_factor(a))
+		if d <= minf(rayon, dehors) or (d <= rayon and not piece.is_empty() and Layout.inside(piece, p)):
 			a["but"] = Vector3(pos.x, 0.0, pos.z)
 			a["mode"] = "chase"
 			a["appel"] = true

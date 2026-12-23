@@ -36,7 +36,8 @@ const RESERVOIR := 6.0         # unités : trois bidons
 const PAR_METRE := 1.0 / 800.0 # une unité fait huit cents mètres : la vallée en fait deux mille
 const RALENTI := 1.0 / (4.0 * 3600.0)   # … ou quatre heures de jeu au ralenti (par seconde de jeu)
 const BRUIT_RALENTI := 28.0    # un moteur qui tourne s'entend à cette distance
-const BRUIT_PAR_MS := 5.0      # … et de plus loin à mesure qu'il va vite (98 m à fond)
+const BRUIT_PAR_MS := 2.5      # … et de plus loin à mesure qu'il va vite (63 m à fond)
+const BATTERIE_HEURES := 2.0   # heures de jeu de route pour recharger une batterie à plat
 
 const DEMARREUR := 0.03        # ce qu'un coup de démarreur prend à la batterie
 const BATTERIE_MIN := 0.06     # en dessous, pas même un clic
@@ -49,18 +50,19 @@ const FILS_SECONDES := 3.0     # secondes (réelles) par essai
 const FILS_BRUIT := 3.0
 
 const CHOC_SEUIL := 2.5        # m/s : en dessous, un pare-chocs encaisse
-const CHOC_ETAT := 0.035       # mécanique perdue par m/s au-delà du seuil
+const CHOC_ETAT := 0.08        # mécanique perdue par m/s au-delà du seuil
 const CHOC_CORPS := 6.0        # m/s : au-delà, ceux qui sont à bord sont blessés
 const CHOC_BLESSURE := 5.0     # points de vie perdus par m/s au-delà
 const HEURT_SEUIL := 3.0       # m/s : en dessous, un mort arrête la voiture
 const HEURT_DEGATS := 13.0     # dégâts à un mort par m/s
-const HEURT_ETAT := 0.012      # mécanique perdue par mort heurté
-const HEURT_FREIN := 0.8       # part de la vitesse qui reste après en avoir heurté un
+const HEURT_ETAT := 0.03       # mécanique perdue par mort heurté
+const HEURT_FREIN := 0.92      # part de la vitesse qui reste après en avoir heurté un
 
 const ALARME_PART := 0.4       # part des voitures fermées à clé qui ont une alarme
 const ALARME_MINUTES := 20.0   # minutes de jeu avant qu'elle se taise
 const ALARME_BATTERIE := 0.2   # ce qu'elle prend à la batterie si on la laisse hurler jusqu'au bout
-const ALARME_BRUIT := 70.0
+const ALARME_BRUIT := 100.0
+const ANCIENNES := 0.3        # part des voitures d'avant l'antidémarrage : celles que les fils font partir
 
 const JAUGE := ["L'aiguille d'essence est au fond.", "L'aiguille d'essence est dans le rouge.", "Il reste un quart du réservoir.",
 	"Le réservoir est à moitié.", "Le réservoir est presque plein."]
@@ -75,7 +77,7 @@ static func initial(key: int, f: Dictionary, graine: int) -> Dictionary:
 		"pos": f["pos"], "yaw": float(f.get("yaw", 0.0)), "v": 0.0,
 		"etat": 0.0 if meca < PANNES else lerpf(0.55, 1.0, Locks.chance(key, graine, 107)),
 		"batterie": 0.0 if batterie < A_PLAT else lerpf(0.5, 1.0, Locks.chance(key, graine, 109)),
-		"marche": false, "fils": false, "occ": {},
+		"marche": false, "fils": false, "occ": {}, "ancienne": Locks.chance(key, graine, 139) < ANCIENNES,
 	}
 
 
@@ -169,6 +171,8 @@ static func ignite(car: Dictionary, essence: float, rng: RandomNumberGenerator) 
 ## Dénuder les fils sous le volant et chercher les bons : sans rien y connaître, on y passe
 ## la nuit. "niveau" : le savoir-faire « mécanique », de 0 à 1. Renvoie {ok, mot}.
 static func hotwire(car: Dictionary, niveau: float, rng: RandomNumberGenerator) -> Dictionary:
+	if not car.get("ancienne", true):
+		return {"ok": false, "mot": "Un voyant en forme de clé clignote : l'antidémarrage. Celle-ci ne partira jamais sans la sienne."}
 	if rng.randf() >= hotwire_chance(niveau):
 		return {"ok": false, "mot": ["Une étincelle, rien de plus.", "Ce ne sont pas les bons fils.", "Le tableau de bord clignote, puis plus rien."][rng.randi() % 3]}
 	car["fils"] = true
@@ -212,6 +216,7 @@ static func step(car: Dictionary, gaz: float, volant: float, frein: bool, dt: fl
 	car["yaw"] = wrapf(yaw, -PI, PI)
 	var conso := absf(v) * dt * PAR_METRE
 	if car.get("marche", false):
+		car["batterie"] = minf(1.0, float(car.get("batterie", 1.0)) + dt * temps / (BATTERIE_HEURES * 3600.0) * (1.0 if absf(v) > 2.0 else 0.3))
 		conso += RALENTI * dt * temps    # "temps" : secondes de jeu par seconde réelle
 	return {"pas": pas, "conso": conso}
 

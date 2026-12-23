@@ -84,7 +84,7 @@ static func snare_result(t0: float, t: float, tirage: float, couvert: bool) -> S
 
 # --- Le bois ---
 const COUPE_SECONDES := {"hache": 10.0, "scie": 16.0}   # secondes réelles pour débiter une souche
-const COUPE_BRUIT := {"hache": 24.0, "scie": 10.0}
+const COUPE_BRUIT := {"hache": 32.0, "scie": 10.0}
 const COUPE_BUCHES := 3            # bûches tirées d'une souche
 const COUPE_REPOS := 72.0 * HOUR   # une souche débitée ne redonne rien avant trois jours (bois tombé)
 const COUPE_PORTEE := 2.6

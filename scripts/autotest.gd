@@ -692,6 +692,21 @@ func _poursuite() -> void:
 	Net.server.set_door(Layout.PLAYER_HOME, false)
 	await _wait(0.3)
 	_check("porte fermee", Net.doors[Layout.PLAYER_HOME]["open"] == false)
+	# Les murs étouffent : à vingt mètres, il n'entend ce bruit que la porte ouverte.
+	var sourd: Dictionary = pop.spawn_zombie(_me().global_position * Vector3(1, 0, 1) + Vector3(0, 0, -20.0 * signf((home["c"] as Vector3).z)), 0.0)
+	sourd["ouie"] = 1.0
+	await _wait(0.8)
+	var n_sourd: Node = Net.world.actor_node(int(sourd["id"]))
+	n_sourd.set_physics_process(false)
+	n_sourd._alert = 0.0
+	Net.server.noise(_me().global_position, 30.0)
+	var etouffe: bool = n_sourd._alert < 0.5
+	Net.server.set_door(Layout.PLAYER_HOME, true)
+	Net.server.noise(_me().global_position, 30.0)
+	_check("les murs etouffent un bruit ; la porte ouverte le laisse sortir", etouffe and n_sourd._alert >= 1.0)
+	Net.server.set_door(Layout.PLAYER_HOME, false)
+	pop.actors.erase(int(sourd["id"]))
+	await _wait(0.3)
 	var z: Dictionary = pop.spawn_zombie(Layout.doorstep(home, 6.0), 0.0)
 	await _wait(1.0)
 	# Un bruit dans la maison : il vient, et trouve porte close.
@@ -6099,6 +6114,7 @@ func _voiture() -> void:
 	await _wait(0.5)
 	_check("chercher les fils apprend la mecanique", float(server._skills(pdata)["xp"]["mecanique"]) > avant_meca)
 	server._skills(pdata)["xp"]["mecanique"] = 100000.0
+	car["ancienne"] = true
 	var duree := await _contact(func() -> bool: return car["fils"], 45.0)
 	_check("les fils trouves (%.1f s)" % duree, car["fils"] and not car["marche"])
 	_events.clear()
@@ -6111,7 +6127,7 @@ func _voiture() -> void:
 	_check("l'ecran propose de couper le contact", _invite().contains("Couper le contact"))
 	# Rouler : l'hôte décide de la position.
 	var devant := Vehicles.forward(cap)
-	var temoin := _mort_simple(depart - devant * 45.0, 100.0)
+	var temoin := _mort_simple(depart - devant * 22.0, 100.0)
 	await _wait(0.8)
 	var n_temoin: Node = Net.world.actor_node(int(temoin["id"]))
 	if n_temoin != null:
@@ -6125,7 +6141,7 @@ func _voiture() -> void:
 	_check("son volume l'a suivie", corps_auto.position.distance_to(car["pos"]) < 0.3)
 	_check("le conducteur aussi", _me().global_position.distance_to(Vehicles.seat_pos(car, 0)) < 0.6 and (Net.states[moi]["pos"] as Vector3).distance_to(car["pos"]) < 2.5)
 	_check("l'essence baisse", server.car_fuel(key) < essence0)
-	_check("le moteur s'entend de loin : le mort, a soixante metres derriere, a entendu", n_temoin != null and n_temoin._alert >= 1.0)
+	_check("le moteur s'entend de loin : le mort, loin derriere, a entendu", n_temoin != null and n_temoin._alert >= 1.0)
 	_check("tant qu'elle roule, les chemins ne la comptent plus", grille != null and grille.is_free(depart))
 	# Le volant.
 	var cap0 := float(car["yaw"])

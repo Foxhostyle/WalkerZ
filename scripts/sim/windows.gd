@@ -136,7 +136,7 @@ const CLOUS_PAR_PLANCHE := 3   # ce qu'on enfonce pour faire tenir une planche
 const CLOU_REDRESSE := 0.5     # chance qu'un clou arraché serve encore
 const BRUIT_DECLOUE := 7.0     # chaque clou arraché grince : bien moins fort que le marteau
 const BRUIT_POSE := 2.0        # appuyer une planche contre le cadre
-const BRUIT_CLOU := 16.0       # chaque coup de marteau s'entend de la rue
+const BRUIT_CLOU := 26.0       # chaque coup de marteau s'entend de la rue
 const CLOU_DELAI := 0.9        # secondes entre deux coups de marteau (un coup, un clou)
 const CLOU_TORDU := 0.15       # chance qu'un clou se torde sous le marteau d'un débutant : il est perdu
 ## Ce qui arrache un clou, et les secondes que prend chacun avec cet outil.

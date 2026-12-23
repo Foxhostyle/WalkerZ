@@ -463,6 +463,8 @@ func _on_world_event(what: String, pos: Vector3, _data: Dictionary) -> void:
 			t.tween_property(flash, "light_energy", 0.0, 1.6)
 			t.tween_callback(flash.queue_free)
 			hud.shake(pos)
+		"avion":
+			sound("avion", pos, 14.0)
 		"tinte":
 			sound("tinte", pos, 4.0)
 		"vitre":
@@ -541,6 +543,11 @@ func _on_clock() -> void:
 		decor.set_power(Net.flags.get("courant", true))
 	var ici: Vector3 = Net.states[Net.my_id()]["pos"] if Net.states.has(Net.my_id()) else Vector3.INF
 	sound_loop("moteur", (float(Net.flags.get("generateur", 0.0)) > Net.time and _local_zone() == "station") or AutonomieView.motor_near(ici, Net.world_items) or _engine_near(ici), -6.0)
+	# Dehors : le vent, plus fort sous le mauvais temps ; la nuit, ses insectes.
+	var dedans := ici == Vector3.INF or not Layout.building_at(ici).is_empty()
+	var souffle: float = {"clair": -26.0, "couvert": -21.0, "pluie": -17.0, "brouillard": -30.0}.get(Net.meteo, -24.0)
+	sound_loop("vent", ici != Vector3.INF, souffle - (14.0 if dedans else 0.0))
+	sound_loop("nuit", Clock.is_night(Net.time) and Net.meteo != "pluie" and not dedans, -10.0)
 	_update_light()
 
 

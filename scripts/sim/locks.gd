@@ -36,13 +36,13 @@ const CLE_VOITURE_DEDANS := 0.25 # part des voitures restées ouvertes dont la c
 const FORCE_EFFORTS := 9       # efforts au pied-de-biche avant que la serrure d'une porte cède
 const BRUIT_FORCE := 12.0      # chaque effort s'entend à cette distance
 const COUP := 0.8              # part des dégâts d'une arme qu'encaisse une porte qu'on défonce
-const BRUIT_COUP := 16.0
+const BRUIT_COUP := 28.0
 const BRUIT_POIGNEE := 3.0     # secouer une porte fermée à clé
 
 const ALARME_GENRES := ["superette", "pharmacie", "quincaillerie", "garage", "magasin", "police"]
 const ALARME_PART := 0.6       # part de ces bâtiments qui ont une alarme
 const ALARME_MINUTES := 40.0   # minutes de jeu avant qu'elle se taise d'elle-même
-const ALARME_BRUIT := 90.0     # distance à laquelle elle s'entend
+const ALARME_BRUIT := 130.0    # distance à laquelle elle s'entend
 const ALARME_CADENCE := 1.5    # secondes (réelles) entre deux hurlements entendus par les morts
 
 

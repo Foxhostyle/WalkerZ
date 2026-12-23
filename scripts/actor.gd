@@ -247,7 +247,8 @@ func _perceive() -> void:
 		var ppos: Vector3 = state["pos"]
 		var to := _flat(ppos - global_position)
 		var dist := to.length()
-		var heard: bool = dist <= Net.server.move_noise(id) * ouie
+		var bruit: float = Net.server.move_noise(id) * ouie
+		var heard: bool = dist <= bruit * 0.5 or (dist <= bruit and Net.world.line_clear(oeil, ppos + EYE))    # un mur étouffe les pas
 		var seen := false
 		var portee := sight * (0.6 if state.get("crouch", false) else 1.0)
 		portee *= Forest.sight_factor(global_position, ppos, state.get("crouch", false))   # le sous-bois cache

@@ -7127,7 +7127,7 @@ func test_vehicles_drive() -> bool:
 	ok((car["pos"] as Vector3).z < -80.0 and absf((car["pos"] as Vector3).x) < 0.01, "elle a filé tout droit, vers l'avant")
 	near(bu, parcouru * Vehicles.PAR_METRE + Vehicles.RALENTI * 10.0 * 30.0, 0.0005, "l'essence baisse avec la distance, et un peu moteur tournant")
 	ok(Vehicles.RESERVOIR / Vehicles.PAR_METRE > 3000.0 and Vehicles.RESERVOIR / Vehicles.PAR_METRE < 12000.0, "un plein fait quelques allers-retours de la vallée, pas davantage")
-	ok(Vehicles.noise(car) > Vehicles.BRUIT_RALENTI and Vehicles.noise(car) > 80.0, "lancée, elle s'entend de très loin (%.0f m)" % Vehicles.noise(car))
+	ok(Vehicles.noise(car) > Vehicles.BRUIT_RALENTI and Vehicles.noise(car) > 55.0 and Vehicles.noise(car) < Vehicles.ALARME_BRUIT, "lancée, elle s'entend de très loin (%.0f m)" % Vehicles.noise(car))
 	# Frein, roue libre.
 	var avant := float(car["v"])
 	Vehicles.step(car, 0.0, 0.0, false, 0.5)
@@ -7138,8 +7138,19 @@ func test_vehicles_drive() -> bool:
 		Vehicles.step(car, 0.0, 0.0, true, 0.05)
 	ok(float(car["v"]) == 0.0, "elle s'arrête")
 	near(Vehicles.noise(car), Vehicles.BRUIT_RALENTI, 0.001, "au ralenti, elle s'entend encore")
+	car["batterie"] = 0.1
+	for i in 100:
+		Vehicles.step(car, 1.0, 0.0, false, 0.6)
+	ok(float(car["batterie"]) > 0.2, "la route recharge la batterie")
+	car["v"] = 0.0
 	car["marche"] = false
 	ok(Vehicles.noise(car) == 0.0, "moteur coupé, plus un bruit")
+	var recente := _auto()
+	recente["ancienne"] = false
+	var jamais := true
+	for i in 200:
+		jamais = jamais and not Vehicles.hotwire(recente, 1.0, _rng(i))["ok"]
+	ok(jamais, "l'antidémarrage : sans sa clé, les fils n'y font rien")
 	car["marche"] = true
 	# Le volant ne fait rien à l'arrêt ; en roulant, il tourne du bon côté.
 	var cap := float(car["yaw"])
@@ -7243,7 +7254,7 @@ func test_vehicles_crash() -> bool:
 	while car["marche"] and chocs < 10:
 		Vehicles.crash(car, Vehicles.V_MAX)
 		chocs += 1
-	ok(not car["marche"] and chocs <= 4 and float(car["etat"]) < Vehicles.PANNE, "deux ou trois chocs pareils, et le moteur ne tourne plus")
+	ok(not car["marche"] and chocs <= 2 and float(car["etat"]) < Vehicles.PANNE, "un choc pareil, deux au plus, et le moteur ne tourne plus")
 	ok(not Vehicles.ignite(car, 3.0, _rng(2))["ok"], "… et ne repartira pas")
 	# Renverser un mort : il faut de l'élan, et la voiture en garde la trace.
 	var lente := _auto()
@@ -7261,7 +7272,7 @@ func test_vehicles_crash() -> bool:
 		lancee["v"] = 12.0
 		Vehicles.run_over(lancee, 12.0)
 		n += 1
-	ok(n > 40 and n < 120, "on ne traverse pas une horde : le moteur lâche après %d corps" % n)
+	ok(n > 15 and n < 50, "on ne traverse pas une horde : le moteur lâche après %d corps" % n)
 	ok(Body.death_text("choc") != Body.death_text("") and Body.death_text("choc") != "", "mourir d'un choc a ses mots")
 	return true
 

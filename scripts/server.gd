@@ -42,7 +42,7 @@ const PICKUP_RANGE := 4.0
 const USE_RANGE := 2.6           # distance pour se servir d'un meuble (lit, évier) ou d'une porte
 const MAX_HP := 100
 const AUTOSAVE_SECONDS := 10.0
-const ATTACK_NOISE := 10.0       # distance à laquelle un coup s'entend
+const ATTACK_NOISE := 10.0       # distance à laquelle un coup de batte qui porte s'entend ; un coup dans le vide, 3 m
 const BODY_STEP := 60.0          # le corps avance par minutes de jeu
 const DOOR_HP := 180.0
 const CLIMB_SECONDS := 2.2       # le temps d'enjamber une fenêtre
@@ -2012,16 +2012,37 @@ func _siege(actor_id: int, building_id: int) -> void:
 func noise(pos: Vector3, rayon: float) -> void:
 	if meteo == "pluie":
 		rayon *= 0.7
+	# Entre quatre murs, un bruit reste en partie dedans : bien moins de monde l'entend dehors.
+	var piece := Layout.building_at(pos)
+	if not piece.is_empty() and not Layout.inside(piece, pos, -0.45):
+		piece = {}    # dans le mur même (une porte, une vitre) : on l'entend des deux côtés
+	var dehors := rayon if piece.is_empty() else rayon * _through_walls(piece)
 	if Net.world != null:
 		for z in Net.world.actor_nodes("zombie"):
-			z.hear(pos, rayon)
-	pop.hear(pos, rayon)
+			z.hear(pos, rayon if dehors == rayon or Layout.inside(piece, z.global_position) else dehors)
+	pop.hear(pos, rayon, piece, dehors)
 	if rayon >= 8.0:
 		for peer in Net.players:
 			var pdata := _data_of(peer)
 			if not pdata.is_empty() and pdata["dort"] and Net.states.has(peer) \
 					and (Net.states[peer]["pos"] as Vector3).distance_to(pos) < rayon * 1.5:
 				wake(peer, "Un bruit te réveille.")
+
+
+const MUR := 0.5              # part de la portée d'un bruit qui passe les murs d'un bâtiment fermé
+const MUR_OUVERT := 0.8       # … quand la porte ou une fenêtre est ouverte
+
+## Ce qui passe des murs de ce bâtiment vers le dehors.
+func _through_walls(b: Dictionary) -> float:
+	var id := int(b["id"])
+	if ruins.has(id):
+		return 1.0
+	if doors.has(id) and bool(doors[id]["open"]):
+		return MUR_OUVERT
+	for w: Dictionary in Windows.of_building(id):
+		if Windows.passable(Windows.state(windows, int(w["id"]))):
+			return MUR_OUVERT
+	return MUR
 
 
 ## Distance à laquelle on entend un joueur se déplacer, selon son allure et ses traits.
@@ -2107,7 +2128,7 @@ func attack(peer: int) -> void:
 	var yaw: float = state["yaw"]
 	var eye := feet + Vector3(0, 1.6, 0)
 	var forward := Vector3(-sin(yaw), 0, -cos(yaw))
-	noise(feet, ATTACK_NOISE * Traits.factor(pdata["profil"], "bruit"))
+	noise(feet, 3.0 * Traits.factor(pdata["profil"], "bruit"))
 	var touche := false
 	var a_portee := []
 	for zombie in Net.world.actor_nodes("zombie"):
@@ -2131,6 +2152,7 @@ func attack(peer: int) -> void:
 		zombie.hurt(float(t["part"]) * float(weapon["degats"]) * float(bras["coup"]) * Skills.factor(_skills(pdata), _weapon_skill(pdata), "coup") / Traits.factor(pdata["profil"], "combat"), feet, float(weapon["recul"]), peer, zone)
 		touche = true
 	if touche:
+		noise(feet, ATTACK_NOISE * clampf(float(weapon["degats"]) / 24.0, 0.4, 1.3) * Traits.factor(pdata["profil"], "bruit"))
 		Hygiene.stain(pdata["corps"], pdata["items"], Hygiene.SANG_COUP)    # à bout de bras, on en prend sur soi
 		_practice(peer, pdata, _weapon_skill(pdata), float(Skills.GAIN["coup"]))
 		_wear_weapon(peer, pdata)
@@ -2428,6 +2450,13 @@ func _loot_building(building_id: int) -> void:
 # --- Bombardement ---
 
 func _bombing(dt: float) -> void:
+	# On entend l'avion avant sa bombe : quelques secondes pour se mettre à l'abri.
+	for i in range(_bombes.size() - 1, -1, -1):
+		_bombes[i]["dans"] = float(_bombes[i]["dans"]) - dt / Clock.SCALE
+		if float(_bombes[i]["dans"]) <= 0.0:
+			var bombe: Dictionary = _bombes[i]
+			_bombes.remove_at(i)
+			strike(bombe["pos"], int(bombe["b"]))
 	_strike_dans -= dt
 	if _strike_dans > 0.0:
 		return
@@ -2436,14 +2465,23 @@ func _bombing(dt: float) -> void:
 	# Logements, commerces, école, mairie, entrepôts : tout y passe, sauf les bâtiments du remède.
 	var cibles := []
 	for b: Dictionary in Layout.buildings():
-		if not ruins.has(int(b["id"])) and int(b["id"]) != Layout.PLAYER_HOME and not Layout.BATIMENTS_CLES.has(b["kind"]):
+		if not ruins.has(int(b["id"])) and not Layout.BATIMENTS_CLES.has(b["kind"]):
 			cibles.append(b)
 	if not cibles.is_empty() and rng.randf() < 0.8:
 		var b: Dictionary = cibles[rng.randi() % cibles.size()]
-		strike(b["c"], int(b["id"]))
+		_plane(b["c"], int(b["id"]))
 	else:
 		var zone: Dictionary = Layout.ZONES[rng.randi() % Layout.ZONES.size()]
-		strike(Vector3(float(zone["cx"]) + rng.randf_range(-50.0, 50.0), 0.0, rng.randf_range(-5.0, 5.0)), -1)
+		_plane(Vector3(float(zone["cx"]) + rng.randf_range(-50.0, 50.0), 0.0, rng.randf_range(-5.0, 5.0)), -1)
+
+
+const AVION_AVANT := 5.0      # secondes entre le passage de l'avion et sa bombe
+var _bombes: Array = []       # celles qui tombent : {pos, b (bâtiment visé ou -1), dans (s)}
+
+func _plane(pos: Vector3, building_id: int) -> void:
+	_bombes.append({"pos": pos, "b": building_id, "dans": AVION_AVANT})
+	Net.broadcast_world_event("avion", pos + Vector3(0, 120, 0), {})
+	pop.scare(pos, 90.0)
 
 
 ## Une bombe tombe. Tout ce qui est dans le bâtiment visé y reste ; autour, le souffle blesse.

@@ -46,6 +46,14 @@ const QUIET := {
 	"pluie": 0.5, "vent": 0.5, "feu": 0.5, "moteur": 0.6, "nuit": 0.15,
 }
 
+## Jusqu'où (m) s'entendent les sons qui portent loin, et leur force : la distance où ils n'ont encore rien perdu.
+const PORTEES := {
+	"explosion": [2500.0, 90.0], "avion": [2500.0, 120.0], "sirene": [1500.0, 80.0], "tir": [700.0, 30.0], "alarme": [300.0, 18.0],
+	"vitre": [110.0, 7.0], "porte_casse": [130.0, 8.0], "cri": [160.0, 10.0], "craft_frappe": [90.0, 6.0], "demarreur": [90.0, 6.0],
+	"porte_cogne": [80.0, 6.0], "aboie": [140.0, 9.0], "chevreuil": [250.0, 14.0], "croasse": [150.0, 9.0],
+}
+const SON := 340.0           # vitesse du son (m/s) : un coup de feu lointain arrive après son éclair
+
 var _cache := {}
 var _pool_3d: Array[AudioStreamPlayer3D] = []
 var _pool_pas: Array[AudioStreamPlayer3D] = []
@@ -83,7 +91,8 @@ func _ready() -> void:
 
 
 ## Joue un son une fois. `pos` : un Vector3 pour le placer dans l'espace, sinon null.
-func play(sound: String, pos: Variant = null, volume_db := 0.0) -> void:
+func play(sound: String, pos: Variant = null, volume_db := 0.0, retarde := false) -> void:
+	var volume_db_recu := volume_db
 	var stream: AudioStream = _enregistre(sound)
 	if stream != null:
 		volume_db += linear_to_db(float(QUIET.get(sound, PEAK)) / PEAK) + float(NIVEAUX.get(sound, 0.0))
@@ -95,7 +104,18 @@ func play(sound: String, pos: Variant = null, volume_db := 0.0) -> void:
 	if pos is Vector3:
 		if _pool_3d.is_empty():
 			return
+		var portee: Array = PORTEES.get(sound, [70.0, 6.0])
+		var cam := get_viewport().get_camera_3d()
+		if cam != null:
+			var loin := cam.global_position.distance_to(pos)
+			if loin > float(portee[0]):
+				return    # trop loin : inutile de prendre un lecteur
+			if loin > 60.0 and not retarde:
+				get_tree().create_timer(loin / SON).timeout.connect(func() -> void: play(sound, pos, volume_db_recu, true))
+				return
 		var p3 := _pick_3d()
+		p3.max_distance = float(portee[0])
+		p3.unit_size = float(portee[1])
 		p3.stream = stream
 		p3.volume_db = volume_db
 		p3.pitch_scale = pitch

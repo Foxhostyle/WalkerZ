@@ -723,6 +723,21 @@ func throw_held() -> void:
 				return
 
 
+var _battement := 0.0
+
+## Le cœur s'entend quand le corps est à bout : peu de sang, la panique, le souffle perdu.
+func _heartbeat(delta: float) -> void:
+	_battement -= delta
+	if _battement > 0.0 or Net.world == null:
+		return
+	var corps: Dictionary = Net.status.get("corps", {})
+	var force := maxf(clampf((40.0 - float(Net.health)) / 40.0, 0.0, 1.0), clampf((float(corps.get("panique", 0.0)) - 45.0) / 55.0, 0.0, 1.0))
+	force = maxf(force, clampf((25.0 - stamina) / 25.0, 0.0, 0.8))
+	_battement = lerpf(1.0, 0.45, force)
+	if force > 0.05:
+		Net.world.sound("battement", null, lerpf(-22.0, -5.0, force))
+
+
 ## Repousser à deux mains ce qui est trop près. Cela coûte du souffle ; à bout, on n'a plus la force.
 func _try_shove() -> void:
 	if _dead or _asleep() or _ui_open() or not Net.seat_of(peer_id).is_empty():
@@ -853,6 +868,7 @@ func _physics_process(delta: float) -> void:
 				Net.world.sound(Net.world.step_sound(global_position), null, clampf(-12.0 + tombe * 1.5, -12.0, 0.0))
 		_sprint = sprinting
 
+	_heartbeat(delta)
 	var flat_speed := Vector2(velocity.x, velocity.z).length()
 	Net.send_state(global_position, rotation.y, _head.rotation.x, flat_speed, _crouch)
 	_vue_effets = effets
