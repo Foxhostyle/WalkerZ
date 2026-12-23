@@ -40,7 +40,9 @@ Simulation d'épidémie de zombies en coopération (jusqu'à 6 joueurs), à la p
 | `scripts/sim/survivors.gd`, `scripts/habitants.gd` | Survivants après la chute : réserves, sorties, foyers, tempérament, confiance, échanges (règles pures) ; leur vie chez l'hôte, étalée sur les images |
 | `scripts/sim/skills.gd`, `mood.gd` | Savoir-faire qui viennent en pratiquant, lecture des livres ; moral (panique, abattement, ennui) |
 | `scripts/sim/power.gd`, `garden.gd`, `provisions.gd`, `scripts/autonomie.gd`, `autonomie_view.gd` | Groupe électrogène par bâtiment, potager, pêche, collets, conserves, eau, bois ; leur état chez l'hôte et leur habillage |
-| `scripts/sim/lights.gd`, `scripts/eclairage.gd` | Lampadaires et fenêtres éclairées selon l'heure et le courant |
+| `scripts/sim/lights.gd`, `lampes.gd`, `scripts/interrupteurs.gd`, `eclairage.gd` | Lampadaires et lune ; pièces de chaque bâtiment, plafonniers, interrupteurs et qui allume quand (règles pures) ; interrupteurs levés, côté hôte ; tout ce qui s'en voit |
+| `scripts/sim/quotidien.gd` | La vie d'avant l'annonce : places où l'on se tient chez soi et au travail, lits, horaires, pas de chacun (règles pures, suivies par `population.gd`) |
+| `scripts/sim/gens.gd`, `scripts/rencontres.gd` | S'arrêter pour écouter, fuir ou se défendre, témoins, arme pointée, coup de feu, causeries (règles pures ; côté hôte) |
 | `scripts/towns.gd`, `decor_ville.gd` | Plan des quatre villes (rues, îlots, genres de bâtiments, mobilier de rue) ; leur habillage |
 | `scripts/sim/forest.gd`, `forest_view.gd` | Forêt, rivière, sentiers, cueillette (calcul pur, mêmes arbres chez tous) ; leur habillage |
 | `scripts/traits.gd` | Métiers, traits, défauts, animaux |
@@ -67,12 +69,12 @@ Simulation d'épidémie de zombies en coopération (jusqu'à 6 joueurs), à la p
 
 Les options du jeu se passent après `--` (liste en tête de `scripts/main.gd`) ; celles de la vitrine sont en tête de `scripts/vitrine/vitrine.gd`.
 
-**Tests** (tests unitaires puis quarante-huit étapes de scénarios, sans fenêtre, cinquante minutes) :
+**Tests** (tests unitaires puis cinquante et une étapes de scénarios, sans fenêtre, cinquante minutes) :
 
 - Windows : `powershell -ExecutionPolicy Bypass -File tests\lancer-tests.ps1`
 - Linux : `GODOT=/chemin/vers/godot tests/lancer-tests.sh` (ajouter `--tout` pour voir aussi les réussites)
 
-Les tests unitaires seuls (quelques secondes) : `godot --headless --path . --script res://tests/unit.gd`. Un scénario seul : `godot --headless --path . -- --host --new --save=user://t.sav --port=24990 --test=corps --sans-habitants` (les options de chaque scénario sont dans `tests/lancer-tests.sh`).
+Les tests unitaires seuls (quelques secondes) : `godot --headless --path . --script res://tests/unit.gd`. Pour aller plus vite, `-- --part=2/4` n'en joue qu'un quart (quatre à la fois). Un scénario seul : `godot --headless --path . -- --host --new --save=user://t.sav --port=24990 --test=corps --sans-habitants` (les options de chaque scénario sont dans `tests/lancer-tests.sh`).
 
 Le code de sortie est le nombre d'échecs. Les scénarios se jouent en temps réel (combat, poursuite) : sur la machine du cloud, une machine chargée peut en faire échouer un. Le 13 décembre 2026, trois séries complètes de suite sont passées sans échec ; les anciens scénarios, eux, échouaient une fois sur deux sans cause trouvée. Avant de conclure à une régression, relancer le scénario seul. Sans `--graine=N`, le monde est tiré de l'horloge : noter la graine d'un échec aide à le rejouer.
 

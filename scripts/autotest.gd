@@ -1070,6 +1070,12 @@ func _reseau() -> void:
 	Net.request("toggle_door", [Layout.PLAYER_HOME])
 	await _wait(0.6)
 	_check("porte actionnee a distance", Net.doors[Layout.PLAYER_HOME]["open"] != ouverte)
+	# La lumière de la pièce : reçue à l'arrivée, et l'interrupteur répond à un invité.
+	var piece := Layout.PLAYER_HOME * Lampes.PAR_BATIMENT
+	var levee: bool = Net.lampes.has(piece)
+	_check("les lumieres allumees sont recues (%d)" % Net.lampes.size(), Net.lampes.size() > 3)
+	Net.request("switch_lamp", [piece])
+	_check("un invite appuie sur l'interrupteur", await _jusqua(func() -> bool: return Net.lampes.has(piece) != levee, 3.0))
 	var evier := Vector3.ZERO
 	var lit := Vector3.ZERO
 	for f: Dictionary in Layout.furniture(home):
