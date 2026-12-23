@@ -24,7 +24,6 @@ var _prompt: Label
 var _players: Label
 var _feed: Label
 var _state: Label
-var _stamina: ColorRect
 var _flash: ColorRect
 var _vision: ColorRect
 var _tunnel: TextureRect         # la panique rétrécit la vue : les bords s'assombrissent
@@ -223,6 +222,15 @@ func show_target(target: Dictionary, asleep: bool) -> void:
 		"siege":
 			if Net.autos.has(target["key"]):
 				text = Vehicles.seat_prompt(Net.autos[target["key"]], int(target["siege"]))
+		"terre":
+			text = "On te traîne." if target.get("traine", false) else "À terre. Tu ne te relèveras pas seul."
+		"traine":
+			text = "[F] Lâcher"
+		"player":
+			if target.get("terre", false):
+				text = "[E] Appuyer sur la plaie, longtemps    [F] Le traîner"
+			elif not (Grid.held(Net.inventory, "main").is_empty() and Grid.held(Net.inventory, "main2").is_empty()):
+				text = "[F] Tendre"
 		"lamp":
 			text = "[E] Éteindre" if Net.lampes.has(int(target["id"])) else "[E] Allumer"
 		"window":
@@ -282,13 +290,6 @@ func coup_porte() -> void:
 	_viseur.coup_porte()
 
 
-## Le souffle ne se montre que lorsqu'il manque.
-func set_stamina(value: float, winded: bool) -> void:
-	_stamina.visible = value < 99.0
-	_stamina.size.x = 160.0 * clampf(value / 100.0, 0.0, 1.0)
-	_stamina.color = Color(0.8, 0.3, 0.2, 0.7) if winded else Color(0.85, 0.85, 0.8, 0.5)
-
-
 ## Une explosion : la vue tremble d'autant plus qu'elle est proche.
 func shake(pos: Vector3) -> void:
 	var me: Node = Net.world.player_node(Net.my_id()) if Net.world != null else null
@@ -297,9 +298,14 @@ func shake(pos: Vector3) -> void:
 		me.shake(clampf(1.5 - d / 60.0, 0.0, 1.5))
 
 
-func show_ending() -> void:
-	_ending.text = "Le remède coule dans le réseau.\nPlus personne ne se relèvera."
-	await get_tree().create_timer(20.0).timeout
+func show_ending(texte: String) -> void:
+	# Un paragraphe après l'autre.
+	var lu := ""
+	for ligne: String in texte.split("\n\n"):
+		lu += ("\n\n" if lu != "" else "") + ligne
+		_ending.text = lu
+		await get_tree().create_timer(4.0).timeout
+	await get_tree().create_timer(14.0).timeout
 	_ending.text = ""
 
 
@@ -317,7 +323,7 @@ func _outline(l: Label) -> void:
 	l.add_theme_constant_override("outline_size", 5)
 
 
-## En bas à gauche : les messages, puis l'état du corps en quelques mots, puis le souffle.
+## En bas à gauche : les messages, puis l'état du corps en quelques mots. (Le souffle s'entend.)
 func _build_state_column() -> void:
 	var column := VBoxContainer.new()
 	column.add_theme_constant_override("separation", 8)
@@ -328,12 +334,6 @@ func _build_state_column() -> void:
 	_outline(_state)
 	_state.modulate = Color(0.95, 0.9, 0.8)
 	column.add_child(_state)
-	var bar := Control.new()
-	bar.custom_minimum_size = Vector2(160, 4)
-	column.add_child(bar)
-	_stamina = ColorRect.new()
-	_stamina.size = Vector2(160, 4)
-	bar.add_child(_stamina)
 	add_child(column)
 	column.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
 	column.grow_vertical = Control.GROW_DIRECTION_BEGIN
@@ -397,7 +397,7 @@ func _build_death_screen() -> void:
 	_death_cause.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(_death_cause)
 	var sub := Label.new()
-	sub.text = "Ce que tu portais est resté là où tu es tombé.\nAppuie sur Entrée : un autre survivant arrive par la route."
+	sub.text = "Ce que tu portais est resté là où tu es tombé.\nQuelqu'un d'autre finira par arriver, à pied, par la route : Entrée."
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(sub)
 	_death.visible = false
@@ -416,7 +416,7 @@ func _refresh_players() -> void:
 	if Net.players.size() > 1:
 		for id in Net.players:
 			var info: Dictionary = Net.players[id]
-			lines.append("%s (mort)" % info["name"] if info["dead"] else str(info["name"]))
+			lines.append(str(info["name"]))    # ceux de la partie ; rien ne dit d'ici s'ils vivent encore
 	_players.text = "\n".join(lines)
 	var me: Dictionary = Net.players.get(Net.my_id(), {})
 	_death.visible = bool(me.get("dead", false))

@@ -216,6 +216,9 @@ Invoke-Solo 'lumieres' @('--sans-habitants', '--vie-normale=100000')
 "=== 51. La vie de tous les jours : s'occuper chez soi, dormir au lit, travailler, causer ==="
 Invoke-Solo 'quotidien' @('--sans-habitants', '--vie-normale=100000')
 
+"=== 52. Se secourir : a terre, releve, traine, tendre un objet, celui qui vient apres, le trot, les jours d'apres ==="
+Invoke-Solo 'secours' @('--sans-habitants')
+
 Remove-Item "$env:APPDATA\Godot\app_userdata\Walker Z\test*.sav" -ErrorAction SilentlyContinue
 "=== Total des echecs : $total ==="
 exit $total

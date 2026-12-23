@@ -112,3 +112,61 @@ static func bulletins_between(avant: float, apres: float, normal_hours: float) -
 		if quand > avant and quand <= apres:
 			out.append(b[1])
 	return out
+
+
+# --- Après ---
+
+## Ce qui arrive encore, des jours après, à heures dites : [heures après l'annonce, quoi].
+const APRES := [[74.0, "helico"], [88.0, "colis"], [104.0, "horde"], [122.0, "froid"], [150.0, "helico"], [152.0, "colis"]]
+const APRES_BOUCLE := [[176.0, 96.0, "horde"], [200.0, 120.0, "colis"], [230.0, 144.0, "froid"]]    # puis [première fois, tous les…, quoi]
+const FROID_HEURES := 40.0
+const FROID_DEGRES := 6.0
+
+## Ce qui arrive dans ]avant, apres].
+static func events_between(avant: float, apres: float, normal_hours: float) -> Array:
+	var annonce: float = times(normal_hours)["annonce"]
+	var a := (avant - annonce) / Clock.HOUR
+	var b := (apres - annonce) / Clock.HOUR
+	var out := []
+	for e: Array in APRES:
+		if float(e[0]) > a and float(e[0]) <= b:
+			out.append(e[1])
+	for e: Array in APRES_BOUCLE:
+		if b >= float(e[0]) and floorf((b - float(e[0])) / float(e[1])) > floorf((a - float(e[0])) / float(e[1])):
+			out.append(e[2])
+	return out
+
+
+## Degrés à retirer à l'air : une vague de froid descend sur la vallée.
+static func cold(t: float, normal_hours: float) -> float:
+	var h := (t - float(times(normal_hours)["annonce"])) / Clock.HOUR
+	var depuis := INF
+	for e: Array in APRES:
+		if e[1] == "froid" and h >= float(e[0]):
+			depuis = minf(depuis, h - float(e[0]))
+	for e: Array in APRES_BOUCLE:
+		if e[2] == "froid" and h >= float(e[0]):
+			depuis = minf(depuis, fposmod(h - float(e[0]), float(e[1])))
+	return FROID_DEGRES if depuis < FROID_HEURES else 0.0
+
+
+## La fin, en quelques phrases. "faits" : jours (depuis l'annonce), vivants (habitants), tombes
+## (joueurs morts en route), noms (ceux qui sont là).
+static func epilogue(faits: Dictionary) -> String:
+	var lignes := ["Le remède coule dans le réseau.\nPlus personne ne se relèvera."]
+	var jours := int(faits.get("jours", 0))
+	lignes.append("Cela aura pris moins de trois jours." if jours < 3 else ("Cela aura pris une semaine à peine." if jours <= 7 else ("Cela aura pris des semaines." if jours < 45 else "On avait cessé de compter les jours.")))
+	var vivants := int(faits.get("vivants", 0))
+	lignes.append("Il ne reste personne d'autre pour boire cette eau." if vivants == 0 else ("Derrière quelques volets, une poignée de gens ouvrira un robinet, sans oser y croire." if vivants < 12 else "Un à un, derrière les volets, les gens de la vallée rouvriront leurs robinets."))
+	var tombes := int(faits.get("tombes", 0))
+	if tombes == 1:
+		lignes.append("L'un des vôtres n'aura pas vu ce jour.")
+	elif tombes > 1:
+		lignes.append("Plusieurs des vôtres n'auront pas vu ce jour.")
+	var noms: Array = faits.get("noms", [])
+	if noms.size() == 1:
+		lignes.append("%s est là, au bord de la cuve, et il n'y a personne à qui le dire." % noms[0])
+	elif noms.size() > 1:
+		lignes.append("%s et %s sont là pour le raconter." % [", ".join(noms.slice(0, noms.size() - 1)), noms[-1]])
+	lignes.append("Les morts marchent encore dehors. Eux, il faudra les coucher un par un.")
+	return "\n\n".join(lignes)

@@ -222,6 +222,9 @@ seul lumieres --sans-habitants --vie-normale=100000
 echo "=== 51. La vie de tous les jours : s'occuper chez soi, dormir au lit, travailler, causer ==="
 seul quotidien --sans-habitants --vie-normale=100000
 
+echo "=== 52. Se secourir : à terre, relevé, traîné, tendre un objet, celui qui vient après, le trot, les jours d'après ==="
+seul secours --sans-habitants
+
 rm -f "${XDG_DATA_HOME:-$HOME/.local/share}/godot/app_userdata/Walker Z"/test*.sav
 rm -rf "$tmp"
 echo "=== Total des échecs : $total ==="

@@ -7602,6 +7602,8 @@ func test_etats_demandes() -> bool:
 		ok(NetScript.allowed(m, true, false, false) == (m in ["respawn", "close_store", "triche"]), "mort, « %s » : seulement revenir" % m)
 		ok(NetScript.allowed(m, true, true, true) == (m in ["respawn", "close_store", "triche"]), "mort passe avant tout le reste (« %s »)" % m)
 		ok(NetScript.allowed(m, false, true, false) == (m in ["sleep", "close_store", "triche"]), "endormi, « %s » : seulement se réveiller" % m)
+	for m: String in toutes:
+		ok(NetScript.allowed(m, false, false, false, true) == (m in ["close_store", "care", "uncare", "triche"]), "à terre, « %s » : seulement se bander" % m)
 	for m: String in ["pickup", "craft", "push_furniture", "open_store", "store_take", "toggle_door", "climb_window", "use_placed", "tap", "board", "throw_item", "car_enter"]:
 		ok(not NetScript.allowed(m, false, false, true), "assis dans une voiture, pas de « %s »" % m)
 	for m: String in ["car_leave", "car_ignite", "car_drive", "attack", "reload", "use_item", "move_item", "drop_item", "care", "sip", "read", "light", "talk"]:
@@ -8818,3 +8820,57 @@ func _boite(f: Object, batte: int) -> AABB:
 		if f._b[k * 4] != batte:
 			b = b.expand(f._v[k])
 	return b
+
+
+# --- À terre, qui vient après, et les jours d'après ---
+
+func test_secours() -> bool:
+	var Secours: GDScript = load("res://scripts/sim/secours.gd")
+	ok(Secours.can_wait("zombie") and Secours.can_wait("hemorragie") and not Secours.can_wait("infection") and not Secours.can_wait("bombe"), "on relève un blessé, pas un malade")
+	var terre := {"reste": Secours.TENIR, "presse": 0.0}
+	var t := 0.0
+	while Secours.step(terre, 0.5, false) == "" and t < 500.0:
+		t += 0.5
+	near(t, Secours.TENIR, 1.0, "seul à terre, on tient une minute et demie")
+	terre = {"reste": 5.0, "presse": 0.0}
+	t = 0.0
+	while Secours.step(terre, 0.5, true) == "" and t < 500.0:
+		t += 0.5
+	near(t, Secours.PRESSER, 1.0, "quelqu'un appuie : le temps s'arrête, puis on se relève")
+	var corps := Body.new_body()
+	corps["plaies"] = [{"part": "bras_g", "sang": 150.0, "jet": true}]
+	Secours.pressed(corps)
+	ok(float(corps["plaies"][0]["sang"]) <= 3.0 and float(corps["plaies"][0]["sang"]) > 0.0 and not corps["plaies"][0].has("jet"), "le sang ne jaillit plus, il coule encore")
+	var rng := _rng(3)
+	var metiers := {}
+	for i in 60:
+		var p: Dictionary = Secours.stranger(rng)
+		ok(p == Traits.sanitize(p) and Traits.points(p) >= 0 and p["animal"] == "aucun", "une fiche valable")
+		metiers[p["metier"]] = true
+	ok(metiers.size() >= 5, "jamais le même")
+	for x: float in [0.0, 500.0, -500.0, Layout.WORLD_X - 20.0, 20.0 - Layout.WORLD_X]:
+		var a: Vector3 = Secours.arrival(Vector3(x, 0, 0), [])
+		ok(absf(a.x) < Layout.WORLD_X - 10.0 and absf(a.x - x) > 150.0 and absf(a.x - x) < 320.0, "il arrive par la route, pas tout près (%.0f -> %.0f)" % [x, a.x])
+	var libre: Vector3 = Secours.arrival(Vector3.ZERO, [])
+	ok(Secours.arrival(Vector3.ZERO, [libre]).distance_to(libre) > 45.0, "pas au milieu des morts")
+	return true
+
+
+func test_timeline_after() -> bool:
+	var nh := 11.0
+	var annonce: float = Timeline.times(nh)["annonce"]
+	var vus := []
+	var t := annonce
+	while t < annonce + 600.0 * Clock.HOUR:
+		vus.append_array(Timeline.events_between(t, t + 1200.0, nh))
+		t += 1200.0
+	ok(vus.count("horde") >= 4 and vus.count("colis") >= 4 and vus.count("helico") == 2 and vus.count("froid") >= 3, "il se passe encore quelque chose, des semaines après (%s)" % [vus])
+	ok(Timeline.events_between(0.0, annonce + 62.0 * Clock.HOUR, nh).is_empty(), "… mais rien avant la fin des bulletins")
+	ok(Timeline.cold(annonce + 60.0 * Clock.HOUR, nh) == 0.0 and Timeline.cold(annonce + 130.0 * Clock.HOUR, nh) > 0.0 and Timeline.cold(annonce + 170.0 * Clock.HOUR, nh) == 0.0, "la vague de froid vient, et passe")
+	var fin := Timeline.epilogue({"jours": 5, "vivants": 3, "tombes": 1, "noms": ["Ana", "Luc", "Zoé"]})
+	ok(fin.contains("Ana, Luc et Zoé") and fin.contains("L'un des vôtres") and fin.contains("semaine"), "l'épilogue raconte cette partie-là")
+	var chiffre := RegEx.create_from_string("[0-9]")
+	for jours: int in [1, 5, 20, 90]:
+		for n: int in [0, 4, 40]:
+			ok(chiffre.search(Timeline.epilogue({"jours": jours, "vivants": n, "tombes": n, "noms": ["Ana"]})) == null, "sans un chiffre")
+	return true

@@ -14,7 +14,7 @@ const DEFAUTS := {
 ## Les actions dont on peut changer la touche, dans l'ordre où le menu les montre.
 const ACTIONS := {
 	"avancer": "Avancer", "reculer": "Reculer", "gauche": "Aller à gauche", "droite": "Aller à droite",
-	"courir": "Courir", "accroupi": "S'accroupir", "sauter": "Sauter", "interagir": "Agir",
+	"courir": "Courir", "trotter": "Marcher ou trotter", "accroupi": "S'accroupir", "sauter": "Sauter", "interagir": "Agir",
 	"interagir2": "Agir autrement", "inventaire": "Sac et établi", "echanger": "Changer de main",
 	"lancer": "Lancer", "pousser": "Pousser un meuble", "tirer": "Tirer un meuble",
 	"repousser": "Repousser",

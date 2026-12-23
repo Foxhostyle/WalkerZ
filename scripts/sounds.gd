@@ -33,7 +33,7 @@ const NAMES: Array[String] = [
 	"explosion", "avion", "sirene", "radio", "tinte",
 	"mange", "boit", "robinet", "ramasse", "tissu",
 	"craft_frotte", "craft_frappe", "craft_tourne", "craft_taille", "craft_ok",
-	"morsure", "battement", "page",
+	"morsure", "battement", "essouffle", "page",
 	"tir", "alarme", "clic", "demarreur",
 	"pluie", "vent", "feu", "moteur", "nuit",
 ]
@@ -42,7 +42,7 @@ const NAMES: Array[String] = [
 const QUIET := {
 	"pas": 0.5, "pas_route": 0.5, "pas_herbe": 0.4, "pas_feuilles": 0.45, "pas_eau": 0.5, "riviere": 0.4, "ramasse": 0.35, "tissu": 0.4, "page": 0.4,
 	"frappe_air": 0.5, "craft_frotte": 0.5, "craft_tourne": 0.5, "craft_taille": 0.5,
-	"craft_ok": 0.6, "couine_rat": 0.35, "envol": 0.5, "mange": 0.5, "boit": 0.5, "robinet": 0.5, "battement": 0.7, "clic": 0.4, "demarreur": 0.7,
+	"craft_ok": 0.6, "couine_rat": 0.35, "envol": 0.5, "mange": 0.5, "boit": 0.5, "robinet": 0.5, "battement": 0.7, "essouffle": 0.4, "clic": 0.4, "demarreur": 0.7,
 	"pluie": 0.5, "vent": 0.5, "feu": 0.5, "moteur": 0.6, "nuit": 0.15,
 }
 
@@ -969,6 +969,17 @@ func _build(sound: String) -> PackedFloat32Array:
 			_mix(b, _thump(0.12, 52.0, 36.0, 1.2), 0.6, 0.11)
 			_lowpass(b, 200.0)
 			_fade(b, 0.004, 0.03)
+			return b
+		"essouffle":
+			# Une inspiration courte et haute, une expiration plus longue et plus sourde.
+			var b := _silence(0.95)
+			var dedans := _noise(0.34, 900.0, 3200.0)
+			_bump(dedans, 1.3)
+			var dehors := _noise(0.5, 350.0, 1700.0)
+			_bump(dehors, 1.1)
+			_mix(b, dedans, 0.55)
+			_mix(b, dehors, 1.0, 0.42)
+			_fade(b, 0.01, 0.05)
 			return b
 		"page":
 			var b := _noise(0.3, 1500.0, 6000.0)

@@ -16,6 +16,8 @@ const Recipes := preload("res://scripts/recipes.gd")
 const Forest := preload("res://scripts/sim/forest.gd")
 const Faune := preload("res://scripts/sim/faune.gd")
 const Windows := preload("res://scripts/sim/windows.gd")
+const ATerre := preload("res://scripts/a_terre.gd")
+const Secours := preload("res://scripts/sim/secours.gd")
 const Temps := preload("res://scripts/sim/temps.gd")
 const Autorites := preload("res://scripts/sim/autorites.gd")
 const Gens := preload("res://scripts/sim/gens.gd")
@@ -66,6 +68,7 @@ var rencontres := Rencontres.new(self)   # parler, frapper, menacer : ce que fon
 var interrupteurs := Interrupteurs.new(self)   # la lumière des pièces : qui l'allume (scripts/interrupteurs.gd)
 var autonomie := Autonomie.new(self)   # courant par bâtiment, potager, pêche, collets… (scripts/autonomie.gd)
 var voitures := Voitures.new(self)
+var a_terre := ATerre.new(self)      # tomber sans mourir, être relevé, traîné (scripts/a_terre.gd)
 var prises := Prises.new(self)      # les morts qui agrippent, et ceux qu'on repousse (scripts/prises.gd)
 var manutention := Manutention.new(self)
 var essais := Essais.new(self)
@@ -105,6 +108,9 @@ func _process(delta: float) -> void:
 	for texte: String in Timeline.bulletins_between(avant, time, normal_hours):
 		_bulletin(texte)
 	_networks(avant)
+	if phase in ["survie", "remede"]:
+		for quoi: String in Timeline.events_between(avant, time, normal_hours):
+			_late_event(quoi)
 	if phase != "remede":
 		var p := Timeline.phase_at(time, normal_hours)
 		if p != phase:
@@ -158,6 +164,7 @@ func _process(delta: float) -> void:
 	_drain_events()
 	_search_stores(delta)
 	prises.tick(delta)
+	a_terre.tick(delta)
 	_load_rounds()
 	autonomie.tick(delta)
 	_sirens(delta)
@@ -370,6 +377,7 @@ func player_left(peer: int) -> void:
 		pdata["pos"] = _standing_pos(peer)    # avant de le retirer de son siège : il reviendra à côté de sa portière
 	voitures._unseat(peer)
 	prises.forget(peer)
+	a_terre.forget(peer)
 	_garnit.erase(peer)
 	save()
 
@@ -524,6 +532,43 @@ func _enter_phase(p: String) -> void:
 			Net.notify_all("Le silence retombe. Quelque part, un robinet goutte encore, puis plus rien.")
 	_send_clock()
 	save()
+
+
+## Des jours après, la vallée n'est pas tout à fait oubliée (Timeline.APRES).
+func _late_event(quoi: String) -> void:
+	# Près d'un joueur, au hasard : c'est là que cela compte.
+	var ici := Vector3.ZERO
+	var la := []
+	for peer: int in Net.players:
+		if Net.states.has(peer) and not _alive(peer).is_empty():
+			la.append(Net.states[peer]["pos"])
+	if not la.is_empty():
+		ici = la[rng.randi() % la.size()]
+	var cote := 1.0 if rng.randf() < 0.5 else -1.0
+	match quoi:
+		"helico":
+			# Il remonte la vallée sans se poser. Tout ce qui marche lève la tête et le suit.
+			Net.broadcast_world_event("avion", Vector3(ici.x, 90.0, 0.0), {})
+			_tell_near(Vector3(ici.x, 0.0, 0.0), 500.0, "Un hélicoptère remonte la route, très bas. Il ne s'arrête pas.")
+			noise(Vector3(ici.x + cote * 60.0, 0.0, 0.0), 220.0)
+		"colis":
+			var x := clampf(ici.x + cote * rng.randf_range(90.0, 220.0), 40.0 - Layout.WORLD_X, Layout.WORLD_X - 40.0)
+			var pose := Vector3(x, 0.05, 3.5 * cote)
+			for type: String in ["conserve", "conserve", "eau", "eau", "bandage", "antibiotiques", "piles", "couverture"]:
+				if Items.TYPES.has(type):
+					_add_world_item(next_id, type, pose + Vector3(rng.randf_range(-1.4, 1.4), 0.0, rng.randf_range(-1.0, 1.0)), Items.new_state(type, time))
+					next_id += 1
+			noise(pose, 60.0)
+			_tell_near(pose, 420.0, "Un parachute descend sans bruit, %s, près de la route." % ("vers l'est" if x > ici.x else "vers l'ouest"))
+		"horde":
+			# Ils viennent d'ailleurs, à la file, et traversent.
+			var x := clampf(ici.x + cote * 260.0, 20.0 - Layout.WORLD_X, Layout.WORLD_X - 20.0)
+			for i in 14:
+				var z := pop.spawn_stranger(Vector3(x + cote * float(i) * 1.6, 0.0, rng.randf_range(-2.5, 2.5)), rng.randf_range(24.0, 90.0) * Clock.HOUR)
+				z["but"] = Vector3(ici.x + rng.randf_range(-15.0, 15.0), 0.0, rng.randf_range(-4.0, 4.0))
+			_tell_near(Vector3(x, 0.0, 0.0), 400.0, "Au loin sur la route, un râle, puis dix.")
+		"froid":
+			_tell_near(ici, 1.0e9, "L'air pique. L'hiver est descendu d'un coup.")
 
 
 func _tap_risk() -> float:
@@ -735,6 +780,8 @@ func weapon_of(pdata: Dictionary) -> String:
 func look_of(peer: int, pdata: Dictionary) -> Dictionary:
 	var vu := Grid.appearance(pdata["items"], light_on(peer))
 	vu["boite"] = snappedf(float(Wounds.apply({}, pdata["corps"]).get("boite", 0.0)), 0.25) if float(pdata["hp"]) > 0.0 else 0.0
+	if pdata.has("terre"):
+		vu["terre"] = true
 	vu["fouille"] = int(_sessions[peer]["key"]) if _sessions.has(peer) else -1
 	if voitures._seats.has(peer):
 		vu["voiture"] = int(voitures._seats[peer])    # assis dans cette voiture
@@ -781,7 +828,7 @@ func refuses(peer: int, methode: String) -> bool:
 	var pdata := _data_of(peer)
 	if pdata.is_empty():
 		return false    # inconnu : chaque fonction le refuse déjà d'elle-même
-	var non := not Net.allowed(methode, float(pdata["hp"]) <= 0.0, bool(pdata.get("dort", false)), voitures._seats.has(peer))
+	var non := not Net.allowed(methode, float(pdata["hp"]) <= 0.0, bool(pdata.get("dort", false)), voitures._seats.has(peer), pdata.has("terre"))
 	if non and methode == "craft":
 		Net.send_craft(peer, false, "")    # son établi attend une réponse avant d'accepter un autre geste
 	return non
@@ -867,6 +914,10 @@ func _send_status(peer: int) -> void:
 	# Ce qu'on porte pèse sur les jambes et sur le souffle.
 	Body.apply_burden(effets, Body.burden(Grid.felt_weight(pdata["items"]), pdata["profil"], float(effets.get("portage", 1.0)) * Skills.factor(_skills(pdata), "force", "portage")))
 	effets["sac"] = Grid.has_backpack(pdata["items"])
+	if a_terre.drags(peer) != 0:
+		effets["vitesse"] = float(effets.get("vitesse", 1.0)) * Secours.TRAINE_ALLURE
+		effets["course"] = 0.0
+		effets["traine"] = a_terre.drags(peer)
 	if prises.held(peer):
 		effets["vitesse"] = float(effets.get("vitesse", 1.0)) * Horde.PRISE_ALLURE
 		effets["course"] = 0.0
@@ -878,6 +929,7 @@ func _send_status(peer: int) -> void:
 		"precis": _precise(pdata), "isolation": _insulation(pdata),
 		"proches": _patients_near(peer),
 		"savoir": _skills(pdata), "lit": str(pdata.get("lit", "")),
+		"terre": pdata.has("terre"), "traine_par": a_terre.dragged_by(peer),
 		"triche": pdata.get("triche", {}) if bool(flags.get("triche", false)) else {},
 	})
 
@@ -928,6 +980,8 @@ func _update_bodies(dt: float) -> void:
 		_mind(peer, pdata, dt)
 		if pdata["dort"] and float(pdata["corps"]["fatigue"]) <= 0.5 and not Body.unwell(pdata["corps"], float(pdata["hp"])):
 			wake(peer, "Tu te réveilles, reposé.")
+		if float(pdata["hp"]) <= 0.0 and pdata.has("terre"):
+			pdata["hp"] = 1.0    # à terre, c'est le temps qui lui reste qui compte (a_terre.gd)
 		if float(pdata["hp"]) <= 0.0:
 			_kill(peer, pdata)
 
@@ -988,7 +1042,7 @@ func _body_context(peer: int, pdata: Dictionary) -> Dictionary:
 	var speed: float = Net.states[peer]["speed"] if Net.states.has(peer) else 0.0
 	var b := Layout.building_at(pos)
 	var dedans := not b.is_empty() and not ruins.has(int(b.get("id", -1)))
-	var air := Clock.air_temperature(time, meteo)
+	var air := Clock.air_temperature(time, meteo) - Timeline.cold(time, normal_hours)
 	if dedans:
 		air = autonomie.indoor_air(int(b["id"]), air)   # courant, poêle qui brûle, ou rien
 	else:
@@ -2406,6 +2460,11 @@ func _kill(peer: int, pdata: Dictionary) -> void:
 		pdata["corps"]["cause"] = ""
 		_changed(peer, pdata)
 		return
+	if a_terre.falls(peer, pdata):
+		return    # il est tombé, mais quelqu'un peut encore venir
+	pdata.erase("terre")
+	a_terre.forget(peer)
+	pdata["attente"] = Secours.RETOUR if a_terre.someone_up(peer) else 0.0
 	pdata["hp"] = 0.0
 	pdata["dort"] = false
 	close_store(peer)
@@ -2433,22 +2492,64 @@ func _kill(peer: int, pdata: Dictionary) -> void:
 	Net.send_death(peer, Body.death_text(cause))
 	_witnesses(ou, "mort_joueur", peer)
 	_changed(peer, pdata)
-	Net.notify_all("%s est mort." % nom)
+	_tell_near(ou, 60.0, "%s est mort." % nom, peer)    # les autres ne le sauront qu'en le trouvant
+	flags["tombes"] = int(flags.get("tombes", 0)) + 1
 	save()
 
 
-## Après la mort, on revient en nouveau survivant : au bout de la rue, les mains vides.
+## Dit quelque chose à ceux qui sont assez près pour le voir ou l'entendre.
+func _tell_near(pos: Vector3, rayon: float, texte: String, sauf := 0) -> void:
+	for peer: int in Net.players:
+		if peer != sauf and Net.states.has(peer) and (Net.states[peer]["pos"] as Vector3).distance_to(pos) <= rayon:
+			Net.notify(peer, texte)
+
+
+func relever(peer: int, cible: int) -> void:
+	a_terre.press(peer, cible)
+
+
+func trainer(peer: int, cible: int) -> void:
+	a_terre.drag(peer, cible)
+
+
+func tendre(peer: int, cible: int) -> void:
+	a_terre.give(peer, cible)
+
+
+## Après la mort, on revient en quelqu'un d'autre : à pied, par la route, les mains vides. Tant que
+## d'autres tiennent encore, il faut le temps que ce quelqu'un arrive.
 func respawn(peer: int) -> void:
 	var pdata := _data_of(peer)
 	if pdata.is_empty() or float(pdata["hp"]) > 0.0:
 		return
+	if float(pdata.get("attente", 0.0)) > 0.0 and a_terre.someone_up(peer):
+		Net.notify(peer, "La route est vide. Personne n'arrive encore.")
+		return
+	pdata.erase("attente")
+	pdata.erase("terre")
 	pdata["hp"] = float(MAX_HP)
 	pdata["corps"] = Body.new_body()
+	pdata["profil"] = Secours.stranger(rng)
+	pdata["argent"] = 0
 	pdata["savoir"] = Skills.new_skills(pdata["profil"])   # un autre survivant : il n'a pas appris ce que savait le premier
 	pdata.erase("lit")
 	pdata["vies"] = int(pdata["vies"]) + 1
 	_changed(peer, pdata)
-	Net.send_respawn(peer, Layout.newcomer_spawn(int(pdata["vies"]) + peer))
+	# Il débouche sur la route à quelques minutes de ceux qui restent (ou de là où il est tombé).
+	var centre: Vector3 = Net.states[peer]["pos"] if Net.states.has(peer) else Vector3.ZERO
+	for autre: int in Net.players:
+		if autre != peer and Net.states.has(autre) and not _alive(autre).is_empty():
+			centre = Net.states[autre]["pos"]
+			break
+	var genants := []
+	for id: int in pop.actors:
+		if pop.actors[id]["kind"] == "zombie" and pop.actors[id]["mode"] != "dead":
+			genants.append(pop.actors[id]["pos"])
+	for cle: int in Net.autos:
+		if Vehicles.covers(Net.autos[cle], Secours.arrival(centre, []), 1.5):
+			centre.x += 12.0
+	Net.send_respawn(peer, Secours.arrival(centre, genants))
+	Net.notify(peer, "%s. Tu arrives par la route, à pied." % Traits.METIERS[pdata["profil"]["metier"]]["nom"])
 
 
 func zombie_killed(_by_peer: int) -> void:
@@ -3107,7 +3208,7 @@ func use_furniture(peer: int, type: String) -> void:
 			_consume(inv, bidon)
 			flags["generateur"] = maxf(time, float(flags.get("generateur", 0.0))) + 4.0 * Clock.HOUR
 			noise(pos, 40.0)
-			Net.notify_all("Un moteur démarre à la station des eaux.")
+			_tell_near(pos, 120.0, "Un moteur démarre à la station des eaux.")
 			_send_clock()
 			_changed(peer, pdata)
 		"cuve":
@@ -3127,8 +3228,17 @@ func _win() -> void:
 	phase = "remede"
 	flags["eau"] = true
 	pop._phase = "remede"
-	Net.notify_all("Le remède part dans le réseau. Plus personne ne se relèvera. Il reste à tenir, et à reconstruire.")
-	Net.broadcast_world_event("fin", Vector3.ZERO, {})
+	var noms := []
+	for autre: int in Net.players:
+		if not _alive(autre).is_empty():
+			noms.append(Net.players[autre]["name"])
+	var vivants := 0
+	for id: int in pop.actors:
+		if pop.actors[id]["kind"] == "civil" and pop.actors[id]["mode"] != "dead":
+			vivants += 1
+	Net.broadcast_world_event("fin", Vector3.ZERO, {"texte": Timeline.epilogue({
+		"jours": int((time - float(Timeline.times(normal_hours)["annonce"])) / Clock.DAY),
+		"vivants": vivants, "tombes": int(flags.get("tombes", 0)), "noms": noms})})
 	_send_clock()
 	save()
 

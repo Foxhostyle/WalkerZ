@@ -17,7 +17,8 @@ const Locks := preload("res://scripts/sim/locks.gd")
 const Vehicles := preload("res://scripts/sim/vehicles.gd")
 const Firearms := preload("res://scripts/sim/firearms.gd")
 
-const WALK_SPEED := 3.5
+const WALK_SPEED := 2.1
+const TROT_SPEED := 3.6      # le petit trot : une touche le prend et le quitte ; on le tient longtemps
 const SPRINT_SPEED := 6.0
 const CROUCH_SPEED := 1.6
 const JUMP_SPEED := 4.5
@@ -26,6 +27,7 @@ const REACH := 3.0
 const EYE_HEIGHT := 1.6
 const CROUCH_EYE := 1.0
 const STAMINA_DRAIN := 11.0   # souffle perdu par seconde de course (sur 100)
+const STAMINA_TROT := 0.6
 const STAMINA_GAIN := 7.0
 const HIT_DELAY := 0.15  # temps entre le début du geste et l'impact
 const BAT_REST := Vector3(-60, 0, 8)     # batte tenue au repos (degrés)
@@ -64,6 +66,7 @@ var _weapon := "?"  # valeur impossible : force le premier affichage
 var _dead := false
 var _chute: Node3D        # la chute du corps d'un autre joueur qui vient de mourir
 var _crouch := false
+var _trot := false
 var _winded := false          # à bout de souffle : il faut récupérer avant de recourir
 var _next_attack := 0.0
 var _swing: Tween
@@ -87,6 +90,11 @@ var _balance := 0.0            # de 0 (immobile) à 1 et plus (course) : ampleur
 var _atterri := 0.0            # la vue s'enfonce en retombant
 var _recul := Vector3.ZERO     # à-coup de la vue (tangage, lacet) quand on frappe ou qu'on touche
 var _coup_a := -10.0           # instant du dernier coup donné
+const COUCHE_AUTRE := 128      # les autres joueurs, pour le regard seulement
+var _shape_autre: CollisionShape3D
+var _gisant := false           # un autre joueur est à terre
+var _gisant_ou := Vector3.ZERO
+var _gisant_cap := 0.0
 const MASQUE_COLLISION := 1 | 8 | 32 | 64    # 64 : ce que l'armée a posé (autorites_view.gd)
 var _gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity")
 
@@ -132,8 +140,8 @@ func _ready() -> void:
 		Net.climbed.connect(_on_climbed)
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	else:
-		# Les marionnettes ne bloquent ni les joueurs ni le regard.
-		collision_layer = 0
+		# Les marionnettes ne bloquent ni les joueurs ni les coups.
+		collision_layer = COUCHE_AUTRE    # le regard les trouve (leur tendre un objet, les relever), rien d'autre
 		collision_mask = 0
 		set_physics_process(false)
 		_model = Personnage.new()
@@ -149,6 +157,8 @@ func _ready() -> void:
 		_label.position.y = 2.1
 		_label.font_size = 48
 		_label.pixel_size = 0.004
+		_label.visibility_range_end = 9.0    # un nom ne se lit pas sur une silhouette, au loin
+		_shape_autre = col
 		add_child(_label)
 	set_weapon("")
 
@@ -445,6 +455,7 @@ func set_look(vu: Dictionary) -> void:
 	if is_local or _model == null or vu == _look:
 		return
 	_look = vu.duplicate()
+	_set_down(bool(vu.get("terre", false)))
 	var main: String = vu.get("main", "")
 	# La batte du personnage est sculptée avec lui ; tout le reste est un objet du jeu qu'on accroche.
 	_model.batte_visible = main in ["batte", "batte_cloutee"]
@@ -555,16 +566,18 @@ func set_dead(dead: bool) -> void:
 	else:
 		if dead:
 			# Il tombe pour de bon, à la renverse (scripts/chute.gd) ; sinon, d'un bloc.
-			_chute = Chute.demarrer(_model, Net.world, global_position, global_transform.basis.z, 12.0, "torse")
-			if _chute == null:
+			_chute = null if _gisant else Chute.demarrer(_model, Net.world, global_position, global_transform.basis.z, 12.0, "torse")
+			if _chute == null and not _gisant:
 				_model.direction_coup = Vector3.ZERO
 				_model.jouer("chute")
 		else:
 			if _chute != null and is_instance_valid(_chute):
 				_chute.arreter()
 			_chute = null
+			_gisant = false
 			_model.relever(global_position, rotation.y)
 		_label.visible = not dead
+		collision_layer = 0 if dead else COUCHE_AUTRE
 
 
 ## Un geste vu de l'extérieur : ramasser, boire, ouvrir, lancer, tirer, recharger.
@@ -659,16 +672,45 @@ func apply_state(state: Dictionary, delta: float) -> void:
 		_model.volant = Hands.volant_de(auto)
 		_model.batte_visible = false
 		_model.suivre(global_position - auto.global_transform.basis.z * 0.5, auto.rotation.y)
+	elif _gisant:
+		# On le traîne : le corps couché suit.
+		_model.trainer(Transform3D(Basis(Vector3.UP, rotation.y), global_position) * Transform3D(Basis(Vector3.UP, _gisant_cap), _gisant_ou).affine_inverse())
 	else:
 		_model.suivre(global_position, rotation.y)
+	collision_layer = 0 if _dead or auto != null else COUCHE_AUTRE
 	if _model.pas_faits != _pas_entendus:
 		_pas_entendus = _model.pas_faits
-		if not _dead and auto == null:
+		if not _dead and auto == null and not _gisant:
 			Net.world.footstep(global_position, -20.0 if bool(state.get("crouch", false)) else (-5.0 if float(state.get("speed", 0.0)) > 4.5 else -10.0))
 	var pitch: float = state["pitch"]
 	var devant := -global_transform.basis.z
 	_model.regarder(global_position + Vector3(0, EYE_HEIGHT, 0) + (devant * cos(pitch) + Vector3.UP * sin(pitch)) * 6.0)
 	_carry()
+
+
+## À terre : on ne peut plus rien, que regarder et attendre.
+func _down() -> bool:
+	return bool(Net.status.get("terre", false))
+
+
+## Un autre joueur s'effondre, ou se relève.
+func _set_down(bas: bool) -> void:
+	if bas == _gisant:
+		return
+	_gisant = bas
+	if _shape_autre != null:
+		_shape_autre.rotation.x = PI / 2.0 if bas else 0.0
+		_shape_autre.position.y = 0.35 if bas else 0.9
+	if _dead:
+		return
+	if bas:
+		_gisant_ou = global_position
+		_gisant_cap = rotation.y
+		_model.direction_coup = Vector3.ZERO
+		_model.jouer("chute")
+	else:
+		_model.relever(global_position, rotation.y)
+		_model.jouer("leve")
 
 
 func _asleep() -> bool:
@@ -725,8 +767,21 @@ func throw_held() -> void:
 
 var _battement := 0.0
 
+var _souffle := 0.0
+
+## Le souffle ne se lit nulle part : on s'entend haleter, de plus en plus court.
+func _haleter(delta: float) -> void:
+	_souffle -= delta
+	if _souffle > 0.0 or _dead or Net.world == null or stamina > 72.0:
+		return
+	var manque := clampf((72.0 - stamina) / 72.0, 0.0, 1.0)
+	_souffle = lerpf(2.2, 0.98, manque)
+	Net.world.sound("essouffle", null, lerpf(-24.0, -7.0, manque))
+
+
 ## Le cœur s'entend quand le corps est à bout : peu de sang, la panique, le souffle perdu.
 func _heartbeat(delta: float) -> void:
+	_haleter(delta)
 	_battement -= delta
 	if _battement > 0.0 or Net.world == null:
 		return
@@ -740,7 +795,7 @@ func _heartbeat(delta: float) -> void:
 
 ## Repousser à deux mains ce qui est trop près. Cela coûte du souffle ; à bout, on n'a plus la force.
 func _try_shove() -> void:
-	if _dead or _asleep() or _ui_open() or not Net.seat_of(peer_id).is_empty():
+	if _dead or _asleep() or _down() or _ui_open() or not Net.seat_of(peer_id).is_empty():
 		return
 	var now := Time.get_ticks_msec() / 1000.0
 	if now < _next_attack or stamina < 6.0:
@@ -771,7 +826,7 @@ func _shove_gesture() -> void:
 
 
 func _try_attack() -> void:
-	if _dead or _asleep():
+	if _dead or _asleep() or _down():
 		return
 	var now := Time.get_ticks_msec() / 1000.0
 	if now < _next_attack:
@@ -811,7 +866,7 @@ func _physics_process(delta: float) -> void:
 	_seat_key = -1
 	var effets: Dictionary = Net.status.get("effets", {})
 	var tape: bool = Reglages.menu_ouvert or (hud != null and hud.console_open())    # le menu, ou la console du mode test
-	var libre: bool = not _dead and not _asleep() and not tape
+	var libre: bool = not _dead and not _asleep() and not _down() and not tape
 	var vol := not _dead and not _asleep() and _cheat("vol")
 	if vol != _vol:
 		_vol = vol
@@ -824,6 +879,7 @@ func _physics_process(delta: float) -> void:
 		var dir := Vector3.ZERO
 		var speed := WALK_SPEED
 		var sprinting := false
+		var trotte := false
 		if libre:
 			if is_on_floor() and Input.is_action_just_pressed("sauter") and stamina > 8.0:
 				# Chargé, on saute moins haut et ça coûte plus de souffle.
@@ -839,13 +895,33 @@ func _physics_process(delta: float) -> void:
 				# Une jambe blessée ne court plus qu'à moitié, ou plus du tout.
 				speed = lerpf(WALK_SPEED, SPRINT_SPEED, float(effets.get("course", 1.0)))
 				sprinting = true
+			elif _trot and not _winded and dir != Vector3.ZERO and float(effets.get("course", 1.0)) > 0.05:
+				speed = lerpf(WALK_SPEED, TROT_SPEED, float(effets.get("course", 1.0)))
+				trotte = true
+			if Input.is_action_just_pressed("trotter"):
+				_trot = not _trot
+		elif _down() and int(Net.status.get("traine_par", 0)) != 0:
+			# On le tire sous les bras : il suit celui qui le tient, à un pas derrière.
+			_crouch = false
+			var tireur: Dictionary = Net.states.get(int(Net.status["traine_par"]), {})
+			if not tireur.is_empty():
+				var ecart: Vector3 = (tireur["pos"] as Vector3) - global_position
+				ecart.y = 0.0
+				if ecart.length() > 1.0:
+					dir = ecart.normalized()
+					speed = minf(4.0, (ecart.length() - 1.0) * 5.0)
 		else:
 			_crouch = false
-		speed *= float(effets.get("vitesse", 1.0)) * Forest.wade(global_position)   # dans la rivière, on patauge
+		if not _down():
+			speed *= float(effets.get("vitesse", 1.0)) * Forest.wade(global_position)   # dans la rivière, on patauge
 		# Le souffle : courir l'épuise, d'autant plus vite que le corps va mal.
 		var endurance := maxf(0.2, float(effets.get("endurance", 1.0)))
 		if sprinting:
 			stamina = maxf(0.0, stamina - STAMINA_DRAIN / endurance * delta)
+			if stamina <= 0.0:
+				_winded = true
+		elif trotte:
+			stamina = maxf(0.0, stamina - STAMINA_TROT / endurance * delta)
 			if stamina <= 0.0:
 				_winded = true
 		else:
@@ -878,8 +954,11 @@ func _physics_process(delta: float) -> void:
 	if libre and not _ui_open():
 		target = _looked()
 	if hud != null:
+		if _down() and not _dead:
+			target = {"kind": "terre", "traine": int(Net.status.get("traine_par", 0)) != 0}
+		elif int(effets.get("traine", 0)) != 0:
+			target = {"kind": "traine"}
 		hud.show_target(target, _asleep())
-		hud.set_stamina(stamina, _winded)
 	if _asleep():
 		if Input.is_action_just_pressed("interagir"):
 			Net.request("sleep", [false])
@@ -904,6 +983,10 @@ func _physics_process(delta: float) -> void:
 		_lever_work(int(target.get("cle", -1)))
 	elif libre and not _ui_open() and _ouvrage <= 0.0 and _ouvrage_geste == "forcer_porte" and target.get("kind", "") == "door":
 		_lock_work(int(target["id"]), true)
+	# Appuyer sur la plaie de quelqu'un, tant qu'on tient la touche.
+	if libre and target.get("kind", "") == "player" and target.get("terre", false) and _ouvrage <= 0.0 and Input.is_action_pressed("interagir"):
+		_ouvrage = 0.3
+		Net.request("relever", [int(target["id"])])
 	# Pousser ou tirer le meuble qu'on regarde, tant qu'on tient la touche : l'hôte le déplace.
 	_push -= delta
 	if libre and not _ui_open() and _push <= 0.0 and target.get("kind", "") == "furniture" and int(target.get("meuble", -1)) >= 0 \
@@ -991,6 +1074,9 @@ func _view(delta: float, effets: Dictionary, flat_speed: float) -> void:
 	var hauteur := CROUCH_EYE if _crouch else EYE_HEIGHT
 	if _asleep():
 		hauteur = 0.6
+	if _down():
+		hauteur = 0.32
+	_head.rotation.z = lerpf(_head.rotation.z, 0.55 if _down() else 0.0, minf(1.0, 6.0 * delta))
 	_oeil = lerpf(_oeil, hauteur, minf(1.0, 10.0 * delta))
 	_head.position.y = _oeil
 	var tremble := float(effets.get("tremble", 0.0)) * 0.006 + _shake * 0.05
@@ -1000,8 +1086,8 @@ func _view(delta: float, effets: Dictionary, flat_speed: float) -> void:
 	_camera.h_offset = randf_range(-1.0, 1.0) * tremble
 	_camera.v_offset = randf_range(-1.0, 1.0) * tremble
 	# Le pas : la vue descend quand le pied se pose et va d'un côté puis de l'autre.
-	_pas_long = 2.2 if flat_speed > 4.5 else 1.5
-	_balance = lerpf(_balance, clampf(flat_speed / WALK_SPEED, 0.0, 1.7) if is_on_floor() else 0.0, minf(1.0, 8.0 * delta))
+	_pas_long = 2.2 if flat_speed > 4.5 else (1.6 if flat_speed > 2.6 else 1.25)
+	_balance = lerpf(_balance, clampf(flat_speed / TROT_SPEED, 0.0, 1.7) if is_on_floor() else 0.0, minf(1.0, 8.0 * delta))
 	var phase := (float(_pas_n) + clampf(_stride / _pas_long, 0.0, 1.0)) * PI
 	if Reglages.lire("balancement"):
 		_camera.v_offset += (0.5 - absf(cos(phase))) * 0.026 * _balance
@@ -1077,7 +1163,7 @@ func _climbing(delta: float) -> void:
 func _looked() -> Dictionary:
 	var from := _camera.global_position
 	var to := from - _camera.global_transform.basis.z * REACH
-	var query := PhysicsRayQueryParameters3D.create(from, to, 1 | 2 | 8 | 16)
+	var query := PhysicsRayQueryParameters3D.create(from, to, 1 | 2 | 8 | 16 | COUCHE_AUTRE)
 	query.exclude = [get_rid()]
 	var hit := get_world_3d().direct_space_state.intersect_ray(query)
 	if hit.is_empty():
@@ -1097,6 +1183,9 @@ func _looked() -> Dictionary:
 		vise["cle"] = int(collider.get_meta("store")) if collider.has_meta("store") else Layout.store_key(int(vise["building"]), int(vise["meuble"]))
 		vise["point"] = hit["position"]    # l'endroit du meuble qu'on regarde : là qu'on pose ce qu'on tient
 		return vise
+	if collider.get("peer_id") != null:
+		var autre := int(collider.get("peer_id"))
+		return {"kind": "player", "id": autre, "terre": bool((Net.players.get(autre, {}).get("vu", {}) as Dictionary).get("terre", false))}
 	if collider.get("actor_id") != null:
 		return {"kind": "actor", "id": int(collider.get("actor_id"))}
 	var bouton := Lampes.switch_at(hit["position"])    # une plaque au mur, sans corps à elle
@@ -1189,7 +1278,6 @@ func _seated(delta: float, siege: Dictionary) -> void:
 	var libre := not _asleep() and not _ui_open()
 	if hud != null:
 		hud.show_target({"kind": "siege", "key": key, "siege": int(siege["siege"])} if libre else {}, _asleep())
-		hud.set_stamina(stamina, _winded)
 	_ouvrage -= delta
 	_seat_send -= delta
 	if _asleep() and Input.is_action_just_pressed("interagir"):
@@ -1227,6 +1315,12 @@ func _inside_window(id: int) -> bool:
 ## E : l'action évidente. F : l'autre (remplir une bouteille, dire à son animal de rester).
 func _interact(target: Dictionary, second: bool) -> void:
 	match target["kind"]:
+		"traine":
+			if second:
+				Net.request("trainer", [int((Net.status.get("effets", {}) as Dictionary).get("traine", 0))])
+		"player":
+			if second:
+				Net.request("trainer" if target.get("terre", false) else "tendre", [target["id"]])
 		"item":
 			var id: int = target["id"]
 			if not Net.world_items.has(id):

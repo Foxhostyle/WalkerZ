@@ -79,7 +79,7 @@ func _install(type: String, sol: Vector3, etat: Dictionary) -> void:
 
 ## Fait passer "dt" secondes de jeu sur ce qui est installé.
 func step(dt: float) -> void:
-	var temp := Clock.air_temperature(srv.time, srv.meteo)
+	var temp: float = Clock.air_temperature(srv.time, srv.meteo) - srv.Timeline.cold(srv.time, srv.normal_hours)
 	for id in srv.items.keys():
 		var def: Dictionary = srv.items[id]
 		var etat: Dictionary = def["etat"]

@@ -266,6 +266,8 @@ func _ready() -> void:
 			await _quotidien()
 		"gens":
 			await _gens()
+		"secours":
+			await _secours()
 		"confort":
 			await _confort()
 		"vue-chute":
@@ -1272,7 +1274,7 @@ func _blessures() -> void:
 	# La marche et la course d'un corps sain, pour comparer plus tard.
 	var marche := await _walk(1.5)
 	var course := await _walk(1.5, true)
-	_check("sain : on marche (%.1f m) et on court (%.1f m)" % [marche, course], marche > 3.5 and course > marche * 1.4)
+	_check("sain : on marche (%.1f m) et on court (%.1f m)" % [marche, course], marche > 2.4 and course > marche * 1.8)
 	_attaques = 0
 	Net.request_attack()
 	await _wait(0.56)
@@ -8337,3 +8339,119 @@ func _quotidien() -> void:
 
 func _plat_ecart(p: Vector3, q: Vector3) -> float:
 	return Vector2(p.x - q.x, p.z - q.z).length()
+
+
+# --- À terre : tomber, être relevé, traîné ; tendre un objet ; celui qui vient après ---
+
+func _secours() -> void:
+	if not _host_only():
+		return
+	var srv: Node = Net.server
+	var moi := Net.my_id()
+	var mes: Dictionary = srv.players[Net.my_name]
+	_goto(Vector3(0, 0.2, 0))
+	var ami := 77
+	Net.players[ami] = {"name": "Ami", "weapon": "", "dead": false, "vu": {}}
+	var lui: Dictionary = srv.player_data("Ami")
+	Net.states[ami] = {"pos": Vector3(0, 0.0, -1.6), "yaw": 0.0, "pitch": 0.0, "speed": 0.0, "crouch": false}
+	Net.broadcast_players()
+	await _wait(0.6)
+	var me := _me()
+	me.rotation.y = 0.0
+	me._head.rotation.x = -0.1
+	await _wait(0.3)
+	_check("on vise un autre joueur", me._looked().get("kind", "") == "player" and int(me._looked().get("id", 0)) == ami)
+
+	# Tendre ce qu'on tient.
+	for it: Dictionary in Net.inventory.duplicate():
+		if it["slot"] in ["main", "main2"]:
+			Net.request_drop(int(it["uid"]))
+	_donner("batte")
+	await _wait(0.4)
+	Net.request("tendre", [ami])
+	await _wait(0.3)
+	_check("la batte change de mains", _item("batte").is_empty() and (lui["items"] as Array).any(func(i: Dictionary) -> bool: return i["type"] == "batte"))
+
+	# Il tombe : il n'est pas mort. On le traîne, puis on appuie, et il se relève.
+	srv.damage_player(ami, 500.0, "coups")
+	await _wait(0.6)
+	_check("il s'effondre sans mourir", lui.has("terre") and float(lui["hp"]) > 0.0 and not Net.players[ami]["dead"] and _noticed("s'effondre"))
+	_check("a terre, il ne peut plus rien demander d'autre", srv.refuses(ami, "attack") and not srv.refuses(ami, "care"))
+	_check("on le voit a terre", me.get_parent()._players[ami]._gisant)
+	me._head.rotation.x = -0.75
+	await _wait(0.3)
+	_check("couche, on le vise encore", me._looked().get("terre", false))
+	Net.request("trainer", [ami])
+	await _wait(0.3)
+	_check("empoigne : on avance bien plus lentement", srv.a_terre.dragged_by(ami) == moi and float(Net.status["effets"]["vitesse"]) < 0.5)
+	Net.request("trainer", [ami])
+	await _wait(0.3)
+	_check("lache", srv.a_terre.dragged_by(ami) == 0)
+	Net.request("trainer", [ami])
+	_goto(Vector3(8, 0.2, 0))
+	await _wait(0.5)
+	_check("trop loin, la prise lache", srv.a_terre.dragged_by(ami) == 0)
+	_goto(Vector3(0, 0.2, 0))
+	me.rotation.y = 0.0
+	await _wait(0.4)
+	Input.action_press("interagir")
+	var debout := await _jusqua(func() -> bool: return not lui.has("terre"), 14.0)
+	Input.action_release("interagir")
+	_check("en appuyant longtemps, on le releve", debout and float(lui["hp"]) > 5.0 and float(lui["hp"]) < 40.0)
+	await _wait(0.5)
+	_check("il se releve sous nos yeux", not me.get_parent()._players[ami]._gisant)
+
+	# A notre tour : on tombe, on est traine, et on s'acharne sur nous.
+	Net.states[ami]["pos"] = Vector3(0, 0.0, -1.6)
+	srv.damage_player(moi, 500.0, "coups")
+	await _wait(0.8)
+	_check("a terre, la vue est au sol, on n'est pas mort", me._down() and Net.health > 0 and me._head.position.y < 0.6 and not Net.players[moi]["dead"])
+	srv.trainer(ami, moi)
+	Net.states[ami]["pos"] = Vector3(0, 0.0, -3.0)
+	await _wait(1.2)
+	_check("traine, on suit (%.1f m)" % me.global_position.distance_to(Net.states[ami]["pos"]), me.global_position.distance_to(Net.states[ami]["pos"]) < 1.8)
+	for i in 6:
+		srv.damage_player(moi, 50.0, "coups")
+	await _wait(0.6)
+	_check("acheve", Net.players[moi]["dead"])
+	var avant: Dictionary = mes["profil"]
+	Net.request_respawn()
+	await _wait(0.5)
+	_check("tant que l'autre tient, il faut attendre", Net.players[moi]["dead"] and _noticed("La route est vide"))
+	mes["attente"] = 0.0
+	Net.request_respawn()
+	await _wait(0.8)
+	var ecart := absf(me.global_position.x - (Net.states[ami]["pos"] as Vector3).x)
+	_check("un autre arrive par la route, a pied (%.0f m)" % ecart, not Net.players[moi]["dead"] and ecart > 150.0 and ecart < 330.0 and Net.inventory.is_empty())
+	_check("ce n'est plus le meme homme", mes["profil"] != avant)
+
+	# L'autre meurt seul au loin : on n'en sait rien.
+	_notices.clear()
+	lui["corps"]["cause"] = "bombe"
+	srv.damage_player(ami, 500.0, "bombe")
+	await _wait(0.4)
+	_check("sa mort, au loin, ne s'annonce pas", Net.players[ami]["dead"] and not _noticed("est mort"))
+
+	# Le trot.
+	Net.players.erase(ami)
+	Net.states.erase(ami)
+	Net.broadcast_players()
+	var pas := await _walk(1.5)
+	me._trot = true
+	var trot := await _walk(1.5)
+	me._trot = false
+	_check("le trot entre la marche et la course (%.1f, %.1f m)" % [pas, trot], trot > pas * 1.4 and trot < pas * 2.2)
+
+	# Des jours après : un colis, une horde, le froid.
+	srv.phase = "survie"
+	var objets: int = srv.items.size()
+	srv._late_event("colis")
+	_check("un colis tombe", srv.items.size() >= objets + 6 and _noticed("parachute"))
+	var morts: int = srv.pop.actors.size()
+	srv._late_event("horde")
+	_check("une file de morts arrive", srv.pop.actors.size() >= morts + 14)
+	srv._late_event("helico")
+	srv._late_event("froid")
+	srv._win()
+	await _wait(1.0)
+	_check("la fin se raconte", (Net.world.hud._ending.text as String).contains("remède"))

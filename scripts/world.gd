@@ -536,7 +536,7 @@ func _on_world_event(what: String, pos: Vector3, _data: Dictionary) -> void:
 			if _data.get("casse", false):
 				_shards(pos, Vector3.UP * 1.5, 8)
 		"fin":
-			hud.show_ending()
+			hud.show_ending(str(_data.get("texte", "")))
 
 
 const GOUTTES := 160
