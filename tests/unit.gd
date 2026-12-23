@@ -48,7 +48,7 @@ func _initialize() -> void:
 		"test_clock", "test_timeline", "test_traits",
 		"test_body_needs", "test_body_cold", "test_body_infection", "test_body_words",
 		"test_wounds_kinds", "test_wounds_healing", "test_wounds_dressing", "test_wounds_infection", "test_wounds_bite",
-		"test_wounds_fracture", "test_wounds_clothes", "test_wounds_effects", "test_wounds_care", "test_wounds_words",
+		"test_wounds_fracture", "test_wounds_artery", "test_body_poisons", "test_wounds_clothes", "test_wounds_effects", "test_wounds_care", "test_wounds_words",
 		"test_gestes", "test_items", "test_grid_pockets", "test_grid_bags", "test_grid_weight", "test_grid_migration", "test_recipes_data", "test_recipes_find", "test_recipes_books",
 		"test_layout_buildings", "test_layout_zones", "test_layout_doors_furniture", "test_layout_spawns", "test_layout_loot", "test_layout_towns",
 		"test_containers_grids", "test_containers_loot", "test_containers_search", "test_containers_cold",
@@ -208,7 +208,7 @@ func test_body_needs() -> bool:
 	Body.drink(body, 40.0, "sure", 0.0, {}, _rng())
 	Body.eat(body, 35.0, 0.0, false, {}, _rng())
 	near(body["soif"], 60.0, 0.01, "boire")
-	near(body["faim"], 55.0, 0.01, "manger")
+	near(body["faim"], 20.0 + 35.0 * Body.RATION, 0.01, "manger")
 	var malades := 0
 	for graine in 200:
 		var b := Body.new_body()
@@ -259,7 +259,11 @@ func test_body_cold() -> bool:
 	_live(trempe, 100.0, 3.0, {"air": 8.0, "isolation": 8.0, "pluie": true, "rng": _rng(), "profile": {}})
 	ok(float(trempe["mouille"]) > 0.9 and float(trempe["temp"]) < 36.3, "sous la pluie, trempé et refroidi")
 	_live(trempe, 100.0, 1.0, {"air": 8.0, "isolation": 8.0, "abri": true, "feu": true, "rng": _rng(), "profile": {}})
-	ok(float(trempe["mouille"]) < 0.01 and float(trempe["temp"]) > 36.5, "près d'un feu, on sèche et on se réchauffe")
+	ok(float(trempe["mouille"]) < 0.01 and float(trempe["temp"]) > 36.3, "près d'un feu, on sèche et on se réchauffe")
+	# Nu à zéro degré, on n'y reste pas : l'hypothermie tue, même sans gel.
+	var zero := Body.new_body()
+	var rz := _live(zero, 100.0, 24.0, {"air": 0.0, "rng": _rng(), "profile": {}})
+	ok(float(rz["hp"]) <= 0.0 and zero["cause"] == "froid", "une nuit et un jour nu à 0 °C : mort (%.1f)" % float(zero["temp"]))
 	# Le grand froid finit par tuer.
 	var gel := Body.new_body()
 	var r := _live(gel, 100.0, 30.0, {"air": -12.0, "rng": _rng(), "profile": {}})
@@ -795,6 +799,7 @@ func test_recipes_books() -> bool:
 		"soupe": ["conserves", ["deux parts de légumes émincés", "casserole d'eau pleine", "feu", "tournant", "trois bols"]],
 		"ragout": ["conserves", ["viande crue en plus", "quatre parts"]],
 		"bocal_legumes": ["conserves", ["bocal vide", "deux parts", "casserole d'eau", "stériliser", "tournant"]],
+		"bocal_sale": ["conserves", ["poignée de gros sel", "tasse", "frotte"]],
 		"saler_viande": ["conserves", ["gros sel", "frotte", "va-et-vient", "dix jours"]],
 		"secher_viande": ["conserves", ["près du feu", "frotte", "vingt jours"]],
 		"cuire_poisson": ["conserves", ["le poisson se grille", "tournant"]],
@@ -2674,7 +2679,7 @@ func test_forest_gather() -> bool:
 	ok(int(par_type["baton"]) > int(par_type["baies"]), "le bois mort est ce qu'on trouve le plus")
 	# Ce que sont ces objets.
 	ok(Items.TYPES["cepe"]["nom"] != Items.TYPES["amanite"]["nom"] and Items.TYPES["cepe"]["couleur"] != Items.TYPES["amanite"]["couleur"], "les deux champignons se distinguent par le nom et la couleur")
-	ok(not Items.TYPES["cepe"]["mange"].has("toxique") and float(Items.TYPES["amanite"]["mange"]["toxique"]) >= 12.0, "l'un est bon, l'autre rend malade longtemps")
+	ok(not Items.TYPES["cepe"]["mange"].has("toxique") and Items.TYPES["amanite"]["mange"]["lent"] == "amanite", "l'un est bon, l'autre est l'amanite")
 	ok(not str(Items.TYPES["amanite"]["nom"]).to_lower().contains("toxi") and not str(Items.TYPES["amanite"]["nom"]).to_lower().contains("poison"), "son nom ne le dit pas : c'est le livre qui le dit")
 	var livre: String = (Recipes.LIVRES["foret"]["texte"] as String).to_lower()
 	for mot: String in ["pied ventru", "collerette", "mûres", "noisettes", "châtaignes", "plantain", "bouillir", "bâtons", "fougères"]:
@@ -3239,6 +3244,7 @@ func test_wounds_healing() -> bool:
 	near(float(w["sang"]), Wounds.SUINTE * (1.0 - 6.0 / Wounds.FERME_HEURES), 0.001, "sous le pansement, la plaie profonde suinte encore, de moins en moins")
 	ok(not Wounds.treat(pansee, "jambe_g", Wounds.care_of("fil"))["ok"], "on ne recoud pas à travers un pansement")
 	ok(Wounds.undress(pansee, "jambe_g")["ok"], "on l'ôte")
+	w["sale"] = 0.1    # nette : rien ne reste enfermé dessous
 	ok(Wounds.treat(pansee, "jambe_g", Wounds.care_of("fil"), {"rng": _rng()})["ok"] and w["recousu"] and float(w["sang"]) == 0.0, "recousue : elle ne saigne plus")
 	ok(not Wounds.is_deep(w) and not Wounds.treat(pansee, "jambe_g", Wounds.care_of("fil"))["ok"], "on ne recoud pas deux fois")
 	# Recousue, elle guérit en quatre jours ; sinon, il en faut dix.
@@ -3384,7 +3390,7 @@ func test_wounds_infection() -> bool:
 		if not d["plaies"].is_empty():
 			egratignures += 1
 	ok(sans > 120 and sans < 185, "morsure jamais nettoyée : infectée une fois sur deux (%d/300)" % sans)
-	ok(eau > 55 and eau < 115 and eau < sans, "rincée à l'eau propre : moins souvent (%d/300)" % eau)
+	ok(eau > 25 and eau < 90 and eau < sans, "rincée à l'eau propre : moins souvent (%d/300)" % eau)
 	ok(avec < 20, "désinfectée, pansée, pansement changé chaque jour : presque jamais (%d/300)" % avec)
 	ok(crade > 50 and crade > avec * 3, "désinfectée puis pansée avec des bandes sales : le soin est gâché (%d/300)" % crade)
 	ok(egratignures < 30, "une égratignure s'infecte rarement (%d/300)" % egratignures)
@@ -3531,8 +3537,75 @@ func test_wounds_bite() -> bool:
 	return true
 
 
+func test_wounds_artery() -> bool:
+	# Une artère : sans rien faire, on meurt en moins d'une heure de jeu. Bander et rebander l'arrête.
+	var rng := _rng(3)
+	var body := Body.new_body()
+	var w: Dictionary = Wounds.add(body, "jambe_g", "morsure", 0.8)
+	ok(not Wounds.artery(Wounds.add(Body.new_body(), "main_g", "morsure", 0.8), 1.0, rng), "pas à la main")
+	ok(Wounds.artery(w, 1.0, rng) and Wounds.words(w).contains("jaillit"), "le sang jaillit")
+	ok(Body.bleeding(body) * 1.0 > Body.MAX_HP, "une heure suffit à en mourir")
+	ok(Wounds.best_part(body, Wounds.care_of("bandage")) == "jambe_g", "c'est là qu'il faut bander")
+	var fois := 0
+	while w.get("jet", false) and fois < 9:
+		Wounds.treat(body, "jambe_g", Wounds.care_of("bandage"))
+		fois += 1
+	ok(fois in [2, 3, 4] and Wounds.bleeding(body) < 10.0, "deux à quatre bandages serrés l'un sur l'autre (%d)" % fois)
+	# Le garrot : net, mais pas pour longtemps.
+	var b2 := Body.new_body()
+	var w2: Dictionary = Wounds.add(b2, "bras_d", "laceration", 0.8)
+	ok(not Wounds.options(b2, "bras_d")["garrot"], "pas de garrot pour une plaie ordinaire")
+	Wounds.artery(w2, 1.0, rng)
+	ok(Wounds.treat(b2, "bras_d", Wounds.care_of("corde"))["ok"] and Wounds.bleeding(b2) == 0.0, "la corde serrée arrête tout")
+	var garde := b2.duplicate(true)
+	Wounds.untie(garde, "bras_d")
+	ok(Wounds.bleeding(garde) > 100.0, "desserrée sans panser, ça repart")
+	Wounds.treat(b2, "bras_d", Wounds.care_of("bandage"))
+	ok(not w2.get("jet", false) and Wounds.untie(b2, "bras_d")["rend"] == ["corde"] and Wounds.bleeding(b2) < 10.0, "pansée sous le garrot, on peut desserrer et reprendre sa corde")
+	var b3 := Body.new_body()
+	var w3: Dictionary = Wounds.add(b3, "bras_d", "laceration", 0.8)
+	Wounds.artery(w3, 1.0, rng)
+	Wounds.treat(b3, "bras_d", Wounds.care_of("corde"))
+	var dit := false
+	for i in 200:
+		dit = dit or (Wounds.update(b3, 60.0, {"rng": rng})["events"] as Array).has("garrot_long:bras_d")
+	ok(dit and float(w3["inf"]) >= 0.0, "oublié trois heures, le membre s'abîme")
+	return true
+
+
+func test_body_poisons() -> bool:
+	# L'amanite : rien, puis un jour à vomir, puis mieux, puis le foie.
+	var morts := 0
+	var n := 60
+	for g in n:
+		var rng := _rng(g)
+		var b := Body.new_body()
+		var hp := 100.0
+		Body.slow_poison(b, "amanite", rng)
+		var phases := []
+		for h in 130:
+			b["faim"] = 90.0
+			b["soif"] = 90.0
+			b["fatigue"] = 0.0
+			hp = Body.update(b, hp, 3600.0, {"air": 20.0, "isolation": 5.0, "rng": rng, "profile": {}})["hp"]
+			var p := Body.poison_phase(b)
+			if phases.is_empty() or phases[-1] != p:
+				phases.append(p)
+			if g == 0 and h == 6:
+				ok(float(b["intox"]) == 0.0 and not "\n".join(Body.describe(b, hp, true)).contains("ventre"), "six heures après, rien ne se voit")
+			if hp <= 0.0:
+				break
+		if hp <= 0.0:
+			morts += 1
+			ok(b["cause"] == "poison" and Body.death_text("poison") != Body.death_text(""), "la mort a ses mots")
+		if g == 0:
+			ok(phases.slice(0, 4) == ["", "mal", "repit", "fin"], "quatre temps : %s" % str(phases))
+	ok(morts > n / 2 and morts < n, "on en meurt le plus souvent (%d sur %d)" % [morts, n])
+	return true
+
+
 func test_wounds_fracture() -> bool:
-	# Sans attelle : un mois. Avec : dix jours.
+	# Avec une attelle : dix jours avant de remarcher, six semaines pour guérir. Sans : bien plus.
 	var sans := Body.new_body()
 	var a: Dictionary = Wounds.add(sans, "jambe_g", "fracture", 0.7)
 	var avec := Body.new_body()
@@ -3550,13 +3623,12 @@ func test_wounds_fracture() -> bool:
 	ok(float(Wounds.handicap(avec)["jambes"]) < gene_nue * 0.7 and float(Wounds.handicap(avec)["jambes"]) > 0.3, "et on boite moins, sans marcher normalement")
 	_heal(sans, 240.0)
 	_heal(avec, 239.0)
-	ok(avec["plaies"].size() == 1 and float(a["soin"]) < 0.4, "au bout de dix jours : presque remise avec l'attelle, loin du compte sans")
-	_heal(avec, 2.0)
-	ok(avec["plaies"].is_empty(), "dix jours avec l'attelle : guérie")
-	_heal(sans, 430.0)
-	ok(sans["plaies"].size() == 1, "sans attelle, pas encore guérie après vingt-huit jours")
-	_heal(sans, 20.0)
-	ok(sans["plaies"].is_empty(), "il faut un mois")
+	ok(avec["plaies"].size() == 1 and float(Wounds.handicap(avec)["jambes"]) < 0.3 and float(Wounds.handicap(avec)["jambes"]) > 0.1, "au bout de dix jours avec l'attelle : on remarche en boitant (%.2f)" % float(Wounds.handicap(avec)["jambes"]))
+	ok(float(Wounds.handicap(sans)["jambes"]) > 0.55, "sans attelle, on n'y pose toujours pas le pied (%.2f)" % float(Wounds.handicap(sans)["jambes"]))
+	_heal(avec, 763.0)
+	ok(avec["plaies"].is_empty(), "six semaines avec l'attelle : guérie")
+	_heal(sans, 480.0)
+	ok(sans["plaies"].size() == 1, "sans attelle, un mois n'y suffit pas")
 	# Le handicap est long : au bout de trois jours, on boite toujours beaucoup.
 	var trois := Body.new_body()
 	Wounds.add(trois, "jambe_g", "fracture", 0.7)
@@ -3742,7 +3814,7 @@ func test_wounds_care() -> bool:
 	ok(Wounds.care_of("eau", {"eau": "sure"})["produit"] == "eau" and Wounds.care_of("eau", {"eau": "riviere"})["produit"] == "eau_douteuse" and Wounds.care_of("casserole_eau", {"eau": "sure"})["action"] == "nettoyer", "l'eau rince, propre ou non")
 	ok(Wounds.care_of("fil")["action"] == "recoudre" and Wounds.care_of("attelle")["action"] == "attelle" and Wounds.care_of("antibiotiques")["quoi"] == "antibio", "fil, attelle, antibiotiques")
 	ok(Wounds.care_of("soda").is_empty() and Wounds.care_of("batte").is_empty() and Wounds.care_of("thermometre").is_empty() and Wounds.care_of("inconnu").is_empty(), "le reste ne soigne rien")
-	# Nettoyer : l'eau propre fait la moitié du travail, le désinfectant presque tout, l'eau sale presque rien.
+	# Nettoyer : l'eau propre emporte les trois quarts, le désinfectant presque tout, l'eau sale presque rien.
 	var restes := {}
 	for produit: Array in [["eau", {"eau": "sure"}], ["eau", {"eau": "riviere"}], ["desinfectant", {}]]:
 		var body := Body.new_body()
@@ -3750,7 +3822,7 @@ func test_wounds_care() -> bool:
 		var soin: Dictionary = Wounds.care_of(produit[0], produit[1])
 		ok(Wounds.treat(body, "torse", soin)["ok"], "nettoyer avec : %s" % soin["produit"])
 		restes[soin["produit"]] = float(w["sale"])
-	ok(restes["desinfectant"] < 0.1 and restes["eau"] < 0.45 and restes["eau"] > 0.3 and restes["eau_douteuse"] > 0.6, "désinfectant, eau propre, eau douteuse : du plus au moins net")
+	ok(restes["desinfectant"] < 0.1 and restes["eau"] < 0.25 and restes["eau"] > restes["desinfectant"] and restes["eau_douteuse"] > 0.6, "désinfectant, eau propre, eau douteuse : du plus au moins net")
 	ok(not Wounds.treat(Body.new_body(), "torse", Wounds.care_of("desinfectant"))["ok"], "rien à nettoyer sur une peau saine")
 	var bleu := Body.new_body()
 	Wounds.add(bleu, "torse", "contusion", 0.5)
@@ -3882,9 +3954,9 @@ func test_wounds_words() -> bool:
 	var os: String = (Recipes.LIVRES["os"]["texte"] as String).to_lower()
 	for mot: String in ["nettoyer", "eau propre", "désinfectant", "alcool", "plantain", "pansement sale", "dans l'heure", "antibiotiques", "fil et aiguille", "suppure", "fièvre"]:
 		ok(secours.contains(mot), "le livre de secours parle de « %s »" % mot)
-	for mot: String in ["attelle", "dix jours", "un mois", "côte", "cheville", "trois jours", "brûlure", "éclat de verre", "antidouleurs", "sommeil", "soigner un autre", "boite"]:
+	for mot: String in ["attelle", "dix jours", "six semaines", "un mois", "côte", "cheville", "trois jours", "brûlure", "éclat de verre", "antidouleurs", "sommeil", "soigner un autre", "boite"]:
 		ok(os.contains(mot), "le livre des os parle de « %s »" % mot)
-	near(float(Wounds.GENRES["fracture"]["heures"]), 240.0, 0.01, "dix jours avec une attelle")
+	near(float(Wounds.GENRES["fracture"]["heures"]), 1000.0, 0.01, "six semaines avec une attelle")
 	near(float(Wounds.GENRES["entorse"]["heures"]), 72.0, 0.01, "trois jours pour une cheville")
 	near(float(Wounds.PANS_HEURES["bandage"]), 24.0, 0.01, "un pansement tient une journée")
 	near(Wounds.ANTIBIO_HEURES, 24.0, 0.01, "les antibiotiques : un jour")
@@ -4909,8 +4981,8 @@ func test_mood_effects() -> bool:
 	a["faim"] = 20.0
 	Body.eat(gai, 30.0, 0.0, false, {}, _rng())
 	Body.eat(a, 30.0, 0.0, false, {}, _rng())
-	near(float(gai["faim"]), 50.0, 0.001, "le même repas cale un homme en forme…")
-	near(float(a["faim"]), 20.0 + 30.0 * 0.65, 0.001, "… et moins un homme abattu")
+	near(float(gai["faim"]), 20.0 + 30.0 * Body.RATION, 0.001, "le même repas cale un homme en forme…")
+	near(float(a["faim"]), 20.0 + 30.0 * Body.RATION * 0.65, 0.001, "… et moins un homme abattu")
 	gai["fatigue"] = 80.0
 	a["fatigue"] = 80.0
 	var ctx := {"dort": true, "lit": true, "air": 19.0, "abri": true}
@@ -5099,16 +5171,16 @@ func test_power_gas() -> bool:
 			vie["perte"] = float(vie["perte"]) + float(r["perte"])
 	respire.call(1.0, false)
 	ok(not corps.has("gaz") and events.is_empty() and Power.gas_word(corps) == "", "au grand air : rien")
-	respire.call(0.45, true)
-	ok(events.is_empty(), "vingt-sept minutes enfermé avec le groupe : rien encore")
-	respire.call(0.1, true)
-	ok(events == ["gaz_tete"] and Power.gas_word(corps) != "", "à la demi-heure : mal à la tête")
-	respire.call(0.6, true)
-	ok(events == ["gaz_tete", "gaz_vertige"], "au bout d'une heure et quart : la tête tourne")
-	respire.call(0.65, true)
-	ok(events == ["gaz_tete", "gaz_vertige", "gaz_nausee"] and float(vie["perte"]) == 0.0, "avant deux heures : la nausée, mais on tient encore debout")
-	respire.call(0.75, true)
-	ok(float(vie["perte"]) > 0.0 and float(corps["gaz"]) == Power.GAZ_MORTEL, "à deux heures et demie, la dose est mortelle")
+	respire.call(0.09, true)
+	ok(events.is_empty(), "cinq minutes enfermé avec le groupe : rien encore")
+	respire.call(0.04, true)
+	ok(events == ["gaz_tete"] and Power.gas_word(corps) != "", "à six ou sept minutes : mal à la tête")
+	respire.call(0.13, true)
+	ok(events == ["gaz_tete", "gaz_vertige"], "au bout d'un quart d'heure : la tête tourne")
+	respire.call(0.14, true)
+	ok(events == ["gaz_tete", "gaz_vertige", "gaz_nausee"] and float(vie["perte"]) == 0.0, "à vingt et quelques minutes : la nausée, mais on tient encore debout")
+	respire.call(0.15, true)
+	ok(float(vie["perte"]) > 0.0 and float(corps["gaz"]) == Power.GAZ_MORTEL, "à la demi-heure, la dose est mortelle")
 	var avant := float(vie["perte"])
 	respire.call(1.0, true)
 	near(float(vie["perte"]) - avant, Power.GAZ_PV_PAR_HEURE, 0.5, "… et la vie s'en va en un peu plus d'une heure")
@@ -5408,7 +5480,7 @@ func test_provisions_keeping() -> bool:
 func test_provisions_water_wood() -> bool:
 	ok(Provisions.water_risk("riviere") > Provisions.water_risk("filtree") and Provisions.water_risk("filtree") > Provisions.water_risk("puits"), "rivière, filtrée, puits : de moins en moins risquée")
 	ok(Provisions.water_risk("puits") > Provisions.water_risk("pluie") and Provisions.water_risk("sure") == 0.0, "la pluie encore moins, l'eau bouillie plus du tout")
-	ok(Provisions.water_risk("riviere") >= 2.9 * Provisions.water_risk("filtree"), "filtrer divise le risque par trois")
+	ok(Provisions.water_risk("riviere") < 1.6 * Provisions.water_risk("filtree"), "filtrer n'ôte qu'une petite part du risque")
 	ok(Recipes.find(["bouteille", "tissu", "charbon"], "tourner", Items) == "filtre", "le filtre : bouteille, tissu, charbon")
 	ok(Recipes.find(["casserole_eau", "filtre"], "tourner", Items) == "filtrer" and Recipes.find(["casserole_eau"], "tourner", Items) == "bouillir", "filtrer, puis bouillir")
 	ok(int(Items.TYPES["filtre"]["q"]) == Provisions.FILTRE_USAGES and Items.TYPES["filtre"]["vide"] == "bouteille", "un filtre sert six fois")

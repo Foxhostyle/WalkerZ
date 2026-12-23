@@ -194,7 +194,7 @@ static func cooker_refusal(genre: String) -> String:
 
 # --- L'eau ---
 const POMPE_RISQUE := 0.08         # l'eau d'un puits rend rarement malade
-const FILTRE_RISQUE := 0.1         # l'eau de rivière filtrée, encore un peu
+const FILTRE_RISQUE := 0.22        # l'eau de rivière filtrée, encore un peu
 const FILTRE_USAGES := 6
 const TOILETTE_GORGEES := 2        # ce qu'une toilette demande d'eau, faute de rivière ou de pompe
 const PROPRE_HEURES := 48.0        # on reste propre deux jours

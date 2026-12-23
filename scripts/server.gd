@@ -1131,6 +1131,10 @@ func use_item(peer: int, uid: int) -> void:
 		var evs: Array = Body.eat(body, float(m["faim"]), float(m["eau"]), avarie, profil, rng)
 		if m.has("toxique"):
 			evs = Body.poison(body, float(m["toxique"]))
+		if m.has("lent"):
+			Body.slow_poison(body, m["lent"], rng)    # rien au goût, rien dans l'heure
+		if etat.get("mauvais", false):
+			Body.slow_poison(body, "botulisme", rng)
 		if evs.has("intox"):
 			Net.notify(peer, "Ça avait un goût bizarre.")
 		_meal(peer, pdata, type, etat)
@@ -2626,6 +2630,8 @@ func craft(peer: int, uids: Array, geste: String) -> void:
 		var etat := Items.new_state(type, time)
 		if type in ["riz_cuit", "viande_cuite", "soupe", "ragout"]:
 			etat["q"] = int(round(Items.quantity(type, etat) * Traits.factor(pdata["profil"], "cuisine") * Skills.factor(_skills(pdata), "cuisine", "cuisine")))
+		if rid == "bocal_legumes" and rng.randf() < 0.2:
+			etat["mauvais"] = true    # l'eau qui bout ne tue pas tout : rien ne le dira
 		if etat.has("usure"):
 			# Une arme faite main tient plus ou moins bien selon l'adresse de celui qui l'a faite.
 			etat["qualite"] = clampf(1.0 + Traits.bonus(pdata["profil"], "qualite") + Skills.quality_bonus(_skills(pdata), Skills.recipe_skill(rid, r)) + rng.randf_range(-0.1, 0.1), 0.5, 1.5)
@@ -3620,6 +3626,8 @@ func uncare(peer: int, quoi: String, part: String, cible: int) -> void:
 			r = Wounds.undress(patient["corps"], part)
 		"eclat":
 			r = Wounds.extract(patient["corps"], part)
+		"garrot":
+			r = Wounds.untie(patient["corps"], part)
 		"attelle":
 			r = Wounds.unsplint(patient["corps"], part)
 		_:
@@ -3647,6 +3655,8 @@ func _wound_event(peer: int, ev: String) -> void:
 			Net.notify(peer, "%s : c'est guéri." % nom)
 		"pansement_sale":
 			Net.notify(peer, "%s : le pansement est sale." % nom)
+		"garrot_long":
+			Net.notify(peer, "%s : tu ne la sens plus. Le garrot serre depuis trop longtemps." % nom)
 		"plaie_rouverte":
 			Net.notify(peer, "%s : la plaie s'est rouverte." % nom)
 	_send_status(peer)
@@ -4030,7 +4040,8 @@ func _shoot(peer: int, pdata: Dictionary, tenue: Dictionary) -> void:
 		if id < 0:
 			var victime := _alive(-id - 1)
 			if not victime.is_empty():
-				Wounds.add(victime["corps"], {"tete": "tete", "jambes": "jambe_d"}.get(hit["zone"], "torse"), "laceration", clampf(degats / 60.0, 0.2, 1.0), victime["profil"])
+				var trou := Wounds.add(victime["corps"], {"tete": "tete", "jambes": "jambe_d"}.get(hit["zone"], "torse"), "laceration", clampf(degats / 60.0, 0.2, 1.0), victime["profil"])
+				Wounds.artery(trou, 0.25, rng)
 				Net.notify(-id - 1, "Une balle te traverse.")
 				damage_player(-id - 1, degats * (1.6 if hit["zone"] == "tete" else 0.7), "balle")
 		elif pop.actors.has(id) and pop.actors[id]["kind"] == "zombie":

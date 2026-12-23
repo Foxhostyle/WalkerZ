@@ -26,7 +26,9 @@ const REPART := 0.5               # un groupe qui a calé de chaud ne repart qu'
 
 # Les gaz : la dose respirée va de 0 à 1. Dans le bâtiment où tourne un groupe, elle monte ;
 # au grand air, elle retombe.
-const GAZ_PAR_HEURE := 0.4        # deux heures et demie enfermé avec lui : on n'en sort pas
+const GAZ_PAR_HEURE := 2.0        # une demi-heure enfermé avec lui : on n'en sort pas
+const FUMEE_PAR_HEURE := 0.6      # un feu à même le sol, porte et fenêtres closes
+const VENTILE := 0.2              # ce qui reste des gaz, une porte ou une fenêtre ouverte
 const AIR_PAR_HEURE := 0.25       # il faut quatre heures dehors pour tout évacuer
 const GAZ_TETE := 0.2
 const GAZ_VERTIGE := 0.45
@@ -190,12 +192,12 @@ static func has_power(reseau: bool, building_id: int, alimentes: Array, en_ruine
 
 ## Fait respirer "dt" secondes de jeu. "expose" : on est dans le bâtiment où tourne un groupe.
 ## La dose est gardée dans body["gaz"]. Renvoie {perte (points de vie), events}.
-static func gas(body: Dictionary, dt: float, expose: bool) -> Dictionary:
+static func gas(body: Dictionary, dt: float, expose: bool, rythme := GAZ_PAR_HEURE) -> Dictionary:
 	var avant := float(body.get("gaz", 0.0))
 	var heures := dt / 3600.0
 	var apres := avant
 	if expose:
-		apres = minf(GAZ_MORTEL, avant + heures * GAZ_PAR_HEURE)
+		apres = minf(GAZ_MORTEL, avant + heures * rythme)
 	else:
 		apres = maxf(0.0, avant - heures * AIR_PAR_HEURE)
 	if apres > 0.0:

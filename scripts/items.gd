@@ -48,7 +48,7 @@ const TYPES := {
 	"cepe": {"nom": "Champignon à pied ventru", "court": "Champ. v.", "couleur": Color(0.42, 0.26, 0.13), "foret": true,
 		"taille": Vector3(0.14, 0.14, 0.14), "cases": Vector2i(1, 1), "mange": {"faim": 9.0, "eau": 2.0}, "frais": 60.0},
 	"amanite": {"nom": "Champignon à collerette", "court": "Champ. c.", "couleur": Color(0.62, 0.66, 0.42), "foret": true,
-		"taille": Vector3(0.14, 0.15, 0.14), "cases": Vector2i(1, 1), "mange": {"faim": 6.0, "eau": 2.0, "toxique": 20.0}, "frais": 60.0},
+		"taille": Vector3(0.14, 0.15, 0.14), "cases": Vector2i(1, 1), "mange": {"faim": 6.0, "eau": 2.0, "lent": "amanite"}, "frais": 60.0},
 	"noisettes": {"nom": "Noisettes", "court": "Noisettes", "couleur": Color(0.55, 0.36, 0.18), "foret": true,
 		"taille": Vector3(0.13, 0.04, 0.13), "cases": Vector2i(1, 1), "mange": {"faim": 8.0, "eau": -1.0}, "q": 3, "vide": ""},
 	"chataignes": {"nom": "Châtaignes", "court": "Châtaig.", "couleur": Color(0.33, 0.17, 0.08), "foret": true,

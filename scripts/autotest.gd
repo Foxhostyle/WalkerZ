@@ -1808,7 +1808,11 @@ func _foret() -> void:
 		_check("son nom ne previent pas", not str(Items.TYPES["amanite"]["nom"]).to_lower().contains("tox"))
 		Net.request_use(int(_item("amanite")["uid"]))
 		await _wait(0.3)
-		_check("mange : le ventre se tord pour des heures (%.0f h)" % (float(corps["intox"]) / 3600.0), float(corps["intox"]) > 10.0 * 3600.0)
+		_check("mange : rien ne previent", float(corps["intox"]) == 0.0 and corps.has("lent") and not "\n".join(Body.describe(corps, 100.0, false)).contains("ventre"))
+		corps["lent"]["t"] = float(corps["lent"]["debut"]) + 1.0
+		corps["intox"] = 0.0
+		await _wait(2.5)
+		_check("une demi-journee plus tard, on vomit", float(corps["intox"]) > 0.0)
 		_check("le corps le dit en mots", "\n".join(Body.describe(corps, 100.0, false)).contains("ventre"))
 		_check("on s'essouffle plus vite", float(Body.effects(corps, 100.0, {})["endurance"]) < 1.0)
 
@@ -3547,7 +3551,7 @@ func _autonomie() -> void:
 	Net.request_use(int(soupe["uid"]))
 	await _wait(0.3)
 	_check("un bol de soupe chaude remonte le moral", _noticed("Un repas chaud"))
-	_check("un bol nourrit et desaltere mieux que les legumes crus (%.0f, %.0f)" % [float(corps["faim"]), float(corps["soif"])], float(corps["faim"]) >= 38.0 and float(corps["soif"]) >= 52.0 and bols >= 2 and int(_item("soupe")["etat"]["q"]) == bols - 1)
+	_check("un bol nourrit et desaltere mieux que les legumes crus (%.0f, %.0f)" % [float(corps["faim"]), float(corps["soif"])], float(corps["faim"]) >= 30.0 and float(corps["soif"]) >= 52.0 and bols >= 2 and int(_item("soupe")["etat"]["q"]) == bols - 1)
 	# On finit la casserole, part après part : à la dernière, elle est vide et ressert.
 	for n in bols - 1:
 		corps["faim"] = 20.0

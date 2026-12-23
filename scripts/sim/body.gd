@@ -26,6 +26,9 @@ const Hygiene := preload("res://scripts/sim/hygiene.gd")
 
 const HOUR := 3600.0
 const MAX_HP := 100.0
+const RATION := 0.55               # ce que cale vraiment un repas : les portions sont maigres, le corps en veut deux ou trois par jour
+const FROID := 0.1                 # degrés que le corps perd par degré qui manque à l'air qu'on ressent…
+const FROID_FORT := 0.0125         # … et par degré au carré : un peu de froid se compense, un grand froid non
 const THIRST_PER_HOUR := 3.3       # à vide en 30 h
 const HUNGER_PER_HOUR := 1.7       # à vide en 2 jours et demi
 const FATIGUE_PER_HOUR := 5.0      # épuisé après 20 h debout
@@ -125,7 +128,8 @@ static func update(body: Dictionary, hp: float, dt: float, ctx: Dictionary) -> D
 	var ressenti := felt_temperature(body, ctx)
 	var cible := 37.0
 	if ressenti < COMFORT:
-		cible -= (COMFORT - ressenti) * 0.14
+		var manque := COMFORT - ressenti
+		cible -= manque * FROID + manque * manque * FROID_FORT
 	if stade >= 1:
 		cible += 1.9 if stade == 1 else 2.6
 	elif plaies["fievre"]:
@@ -176,13 +180,14 @@ static func update(body: Dictionary, hp: float, dt: float, ctx: Dictionary) -> D
 	if float(body["soif"]) <= 0.0:
 		pertes["soif"] = 4.0
 	if float(body["faim"]) <= 0.0:
-		pertes["faim"] = 1.2
+		pertes["faim"] = 0.6    # le ventre vide, on tient encore une semaine
 	if float(body["temp"]) < 32.0:
 		pertes["froid"] = 20.0
 	elif float(body["temp"]) < 34.0:
 		pertes["froid"] = 5.0
 	if stade >= 2:
 		pertes["infection"] = 3.0
+	pertes["poison"] = _slow_poison(body, dt, rng, events)
 	var perte := 0.0
 	var cause: String = body["cause"]
 	var pire := 0.0
@@ -271,6 +276,7 @@ static func zombie_hit(body: Dictionary, hp: float, damage: float, profile: Dict
 		genre = "morsure"
 		var w := Wounds.add(body, part, genre, rng.randf_range(0.4, 0.9), profile)
 		body["expo"].append({"reste": EXPOSURE_WINDOW, "chance": BITE_CHANCE, "plaie": int(w["id"])})
+		Wounds.artery(w, 0.15 if part == "cou" else 0.04, rng)
 	elif griffe and not pare:
 		genre = "griffure"
 		var w := Wounds.add(body, part, genre, rng.randf_range(0.3, 0.7), profile)
@@ -351,7 +357,7 @@ static func drink(body: Dictionary, amount: float, source: String, risque: float
 static func eat(body: Dictionary, amount: float, water: float, avarie: bool, profile: Dictionary, rng: RandomNumberGenerator) -> Array:
 	var events: Array = []
 	# Abattu, on n'a plus d'appétit : le même repas cale moins.
-	body["faim"] = minf(100.0, float(body["faim"]) + amount * Traits.factor(profile, "cuisine") * Mood.appetite(body))
+	body["faim"] = minf(100.0, float(body["faim"]) + amount * RATION * Traits.factor(profile, "cuisine") * Mood.appetite(body))
 	body["soif"] = clampf(float(body["soif"]) + water, 0.0, 100.0)
 	if avarie and rng.randf() < 0.7 * Traits.factor(profile, "intox"):
 		body["intox"] = maxf(float(body["intox"]), 12.0 * HOUR)
@@ -363,6 +369,58 @@ static func eat(body: Dictionary, amount: float, water: float, avarie: bool, pro
 static func poison(body: Dictionary, heures: float) -> Array:
 	body["intox"] = maxf(float(body["intox"]), heures * HOUR)
 	return ["intox"]
+
+
+## Les poisons qui ne préviennent pas. Avalés, rien ne se passe pendant des heures ; quand le mal
+## se montre, il est trop tard pour vomir. "quoi" : "amanite" ou "botulisme".
+##   amanite   : dix heures sans rien, un jour à vomir, un jour où l'on se croit guéri, puis le foie
+##   botulisme : un jour sans rien, puis la vue se trouble et les forces s'en vont
+const LENTS := {
+	"amanite": {"debut": [8.0, 14.0], "mal": 24.0, "repit": 24.0, "fin": 60.0, "tue": 0.7},
+	"botulisme": {"debut": [18.0, 36.0], "mal": 0.0, "repit": 0.0, "fin": 72.0, "tue": 0.45},
+}
+
+static func slow_poison(body: Dictionary, quoi: String, rng: RandomNumberGenerator) -> void:
+	if body.has("lent"):
+		return
+	var p: Dictionary = LENTS[quoi]
+	body["lent"] = {"quoi": quoi, "t": 0.0, "debut": rng.randf_range(float(p["debut"][0]), float(p["debut"][1])), "tue": rng.randf() < float(p["tue"])}
+
+
+## Où en est ce poison : "" (rien ne se voit), "mal" (on vomit), "repit", "fin".
+static func poison_phase(body: Dictionary) -> String:
+	if not body.has("lent"):
+		return ""
+	var l: Dictionary = body["lent"]
+	var p: Dictionary = LENTS[l["quoi"]]
+	var h := float(l["t"]) - float(l["debut"])
+	if h < 0.0:
+		return ""
+	if h < float(p["mal"]):
+		return "mal"
+	return "repit" if h < float(p["mal"]) + float(p["repit"]) else "fin"
+
+
+## Le fait avancer ; renvoie la vie qu'il prend (points par heure).
+static func _slow_poison(body: Dictionary, dt: float, rng: RandomNumberGenerator, events: Array) -> float:
+	if not body.has("lent"):
+		return 0.0
+	var l: Dictionary = body["lent"]
+	var p: Dictionary = LENTS[l["quoi"]]
+	var avant := poison_phase(body)
+	l["t"] = float(l["t"]) + dt / HOUR
+	var ici := poison_phase(body)
+	if ici == "mal":
+		if avant != "mal":
+			events.append("intox")
+		body["intox"] = maxf(float(body["intox"]), 2.0 * dt)
+		return 0.8
+	if ici != "fin":
+		return 0.0
+	if float(l["t"]) - float(l["debut"]) > float(p["mal"]) + float(p["repit"]) + float(p["fin"]):
+		body.erase("lent")    # le corps a tenu
+		return 0.0
+	return 160.0 / float(p["fin"]) if l["tue"] else 60.0 / float(p["fin"])
 
 
 # --- Ce que le joueur en perçoit ---
@@ -411,6 +469,11 @@ static func effects(body: Dictionary, hp: float, profile: Dictionary) -> Diction
 			flou = maxf(flou, 0.6)
 	if float(body["intox"]) > 0.0:
 		endurance *= 0.6
+	if poison_phase(body) == "fin":
+		vitesse *= 0.75
+		endurance *= 0.4
+		if body["lent"]["quoi"] == "botulisme":
+			flou = maxf(flou, 0.6)
 	if hp < 30.0:
 		vitesse *= 0.85
 		flou = maxf(flou, 0.3)
@@ -471,7 +534,9 @@ static func describe(body: Dictionary, hp: float, precis: bool, profile: Diction
 	elif hp < 85.0:
 		out.append("Tu as mal.")
 	var sang := bleeding(body)
-	if sang > 6.0:
+	if sang > 25.0:
+		out.append("Ton sang jaillit. Il faut appuyer, serrer, tout de suite.")
+	elif sang > 6.0:
 		out.append("Tu saignes beaucoup.")
 	elif sang > 0.0:
 		out.append("Tu saignes.")
@@ -511,6 +576,8 @@ static func describe(body: Dictionary, hp: float, precis: bool, profile: Diction
 		out.append("Tes vêtements sont humides.")
 	if float(body["intox"]) > 0.0:
 		out.append("Ton ventre se tord.")
+	if poison_phase(body) == "fin":
+		out.append("Ta peau et le blanc de tes yeux ont jauni." if body["lent"]["quoi"] == "amanite" else "Tu vois double. Ta langue est lourde, tes bras ne répondent plus.")
 	if float(body["rhume"]) > 0.0:
 		out.append("Tu as pris froid : ta gorge gratte.")
 	if (body["expo"] as Array).any(func(e: Dictionary) -> bool: return e.get("genre", "") != "griffure"):
@@ -538,6 +605,8 @@ static func death_text(cause: String) -> String:
 			return "Le froid t'a emporté."
 		"hemorragie":
 			return "Tu t'es vidé de ton sang."
+		"poison":
+			return "Ce que tu avais mangé t'a tué, des jours après."
 		"infection":
 			return "La maladie t'a emporté."
 		"septicemie":

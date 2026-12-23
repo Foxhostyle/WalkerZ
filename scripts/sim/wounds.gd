@@ -64,7 +64,7 @@ const GENRES := {
 	"brulure": {"nom": "brûlure", "sang": 0.0, "caillot": 1.0, "douleur": 0.5, "sale": 0.4, "heures": 120.0, "ouverte": true, "gene": 0.4},
 	"contusion": {"nom": "bleu", "sang": 0.0, "caillot": 1.0, "douleur": 0.2, "sale": 0.0, "heures": 36.0, "ouverte": false, "gene": 0.25},
 	"entorse": {"nom": "entorse", "sang": 0.0, "caillot": 1.0, "douleur": 0.45, "sale": 0.0, "heures": 72.0, "ouverte": false, "gene": 0.7},
-	"fracture": {"nom": "os cassé", "sang": 0.0, "caillot": 1.0, "douleur": 0.8, "sale": 0.0, "heures": 240.0, "ouverte": false, "gene": 1.0},
+	"fracture": {"nom": "os cassé", "sang": 0.0, "caillot": 1.0, "douleur": 0.8, "sale": 0.0, "heures": 1000.0, "ouverte": false, "gene": 1.0},
 	# Ce que laisse une plaie profonde refermée sans points : le membre reste faible des jours.
 	"cicatrice": {"nom": "cicatrice qui tire", "sang": 0.0, "caillot": 1.0, "douleur": 0.12, "sale": 0.0, "heures": 192.0, "ouverte": false, "gene": 0.35},
 }
@@ -83,10 +83,27 @@ const AUTRE := 1.25               # soigner quelqu'un d'autre : on y voit, on a 
 const SEUL_BRAS := 0.8            # se soigner soi-même un bras ou une main : d'une seule main
 const ANTIDOULEUR_HEURES := 6.0
 const DISINFECT_FACTOR := 0.25    # une morsure désinfectée à temps : quatre fois moins de risque
-const NETTOIE := {"desinfectant": 0.1, "eau": 0.5, "eau_douteuse": 0.85}   # ce qu'il reste de saleté
+const NETTOIE := {"desinfectant": 0.1, "eau": 0.25, "eau_douteuse": 0.85}   # ce qu'il reste de saleté
+
+
+# Une artère ouverte : quelques minutes pour l'arrêter.
+const JET := 150.0                # points de vie par heure : à peine plus d'une minute réelle
+const JET_PRESSE := 0.35          # ce qu'il en reste après chaque bandage serré par-dessus
+const JET_FINI := 8.0             # en dessous, ce n'est plus qu'une plaie qui saigne
+const GARROT_HEURES := 3.0        # au-delà, le membre serré s'abîme
+const TARD := 12.0 * HOUR         # une plaie plus vieille que cela ne se recoud pas sans risque
 
 
 # --- Se blesser ---
+
+## Cette blessure a-t-elle ouvert une artère ? Rare ; seulement là où il en passe de grosses.
+static func artery(w: Dictionary, chance: float, rng: RandomNumberGenerator) -> bool:
+	if rng == null or not w["part"] in ["cou", "bras_g", "bras_d", "jambe_g", "jambe_d"] or w.get("jet", false) or rng.randf() >= chance:
+		return false
+	w["jet"] = true
+	w["sang"] = JET
+	return true
+
 
 ## Tire une partie du corps au hasard, là où un mort attrape le plus souvent.
 static func random_part(rng: RandomNumberGenerator) -> String:
@@ -177,6 +194,7 @@ static func blast(body: Dictionary, force: float, profile: Dictionary, rng: Rand
 			out.append(add(body, part, "fracture", rng.randf_range(0.5, 0.9), profile))
 		elif tire < 0.5:
 			out.append(add(body, part, "laceration", rng.randf_range(0.3, 0.5 + 0.5 * force), profile))
+			artery(out[-1], 0.15 * force, rng)
 		elif tire < 0.65:
 			out.append(add(body, part, "brulure", rng.randf_range(0.2, 0.4 + 0.5 * force), profile))
 		else:
@@ -206,7 +224,8 @@ static func is_deep(w: Dictionary) -> bool:
 static func bleeding(body: Dictionary) -> float:
 	var total := 0.0
 	for w: Dictionary in body.get("plaies", []):
-		total += float(w["sang"])
+		if not w.has("garrot"):
+			total += float(w["sang"])
 	return total
 
 
@@ -237,7 +256,15 @@ static func update(body: Dictionary, dt: float, ctx: Dictionary) -> Dictionary:
 
 		# Le sang : il s'arrête seul si la plaie est petite, sous un pansement sinon.
 		var s := float(w["sang"])
-		if s > 0.0:
+		if w.has("garrot"):
+			# Le garrot arrête tout, le mal comme le bien : trop longtemps serré, le membre meurt.
+			var tenu := float(w["garrot"])
+			w["garrot"] = tenu + dt
+			if tenu < GARROT_HEURES * HOUR and tenu + dt >= GARROT_HEURES * HOUR:
+				events.append("garrot_long:" + str(w["part"]))
+				w["grav"] = 1.0
+				w["inf"] = maxf(float(w["inf"]), 25.0)
+		elif s > 0.0:
 			sang += s
 			var plancher := SUINTE * (1.0 - float(w.get("ferme", 0.0))) if (is_deep(w) and w["genre"] != "coupure") else 0.0
 			if w["pans"] != "":
@@ -370,6 +397,16 @@ static func dirt(w: Dictionary) -> float:
 	return s * 0.4
 
 
+## Desserre un garrot (on récupère la corde). Sous un pansement qui a pris, ça ne coule plus guère.
+static func untie(body: Dictionary, part: String) -> Dictionary:
+	var fait := false
+	for w: Dictionary in on(body, part):
+		if w.has("garrot"):
+			w.erase("garrot")
+			fait = true
+	return {"ok": fait, "msg": "Le garrot est desserré." if fait else "Il n'y a pas de garrot là.", "rend": ["corde"] if fait else []}
+
+
 ## Vrai si une plaie infectée donne de la fièvre.
 static func fever(body: Dictionary) -> bool:
 	for w: Dictionary in body.get("plaies", []):
@@ -383,7 +420,10 @@ static func fever(body: Dictionary) -> bool:
 ## Douleur d'une blessure, de 0 à 1.
 static func _pain_of(w: Dictionary) -> float:
 	var g: Dictionary = GENRES[w["genre"]]
-	var p := float(g["douleur"]) * (0.4 + 0.6 * float(w["grav"])) * (1.0 - 0.85 * float(w["soin"]))
+	var remis := float(w["soin"])
+	if w["genre"] == "fracture":
+		remis = 1.0 - pow(1.0 - remis, 3.0)    # le plus dur passe en dix jours, l'os met six semaines
+	var p := float(g["douleur"]) * (0.4 + 0.6 * float(w["grav"])) * (1.0 - 0.85 * remis)
 	if w["attelle"]:
 		p *= 0.6
 	elif w["pans"] != "" and float(w["pans_sale"]) < 1.0:
@@ -409,7 +449,7 @@ static func pain(body: Dictionary) -> float:
 ## Ce que la blessure enlève à son membre, de 0 à 1.
 static func _impact(w: Dictionary) -> float:
 	var g: Dictionary = GENRES[w["genre"]]
-	var x := float(g["gene"]) * (0.4 + 0.6 * float(w["grav"])) * pow(maxf(0.0, 1.0 - float(w["soin"])), 0.8)
+	var x := float(g["gene"]) * (0.4 + 0.6 * float(w["grav"])) * pow(maxf(0.0, 1.0 - float(w["soin"])), 3.0 if w["genre"] == "fracture" else 0.8)
 	if w["genre"] == "fracture" and w["attelle"]:
 		x *= 0.6
 	elif w["genre"] == "entorse" and (w["attelle"] or w["pans"] != ""):
@@ -533,6 +573,8 @@ static func care_of(type: String, etat: Dictionary = {}) -> Dictionary:
 			return {"action": "avaler", "quoi": "antidouleur"}
 		"antibio":
 			return {"action": "avaler", "quoi": "antibio"}
+	if type == "corde":
+		return {"action": "garrot"}
 	if info.has("boit") and type in ["eau", "casserole_eau"]:
 		return {"action": "nettoyer", "produit": "eau" if etat.get("eau", "sure") == "sure" else "eau_douteuse"}
 	return {}
@@ -542,9 +584,13 @@ static func care_of(type: String, etat: Dictionary = {}) -> Dictionary:
 ## {nettoyer, panser, changer, recoudre, attelle, retirer_pansement, retirer_eclat, retirer_attelle}.
 static func options(body: Dictionary, part: String) -> Dictionary:
 	var o := {"nettoyer": false, "panser": false, "changer": false, "recoudre": false, "attelle": false,
-		"retirer_pansement": false, "retirer_eclat": false, "retirer_attelle": false}
+		"retirer_pansement": false, "retirer_eclat": false, "retirer_attelle": false, "garrot": false, "retirer_garrot": false}
 	for w: Dictionary in on(body, part):
 		var nu: bool = w["pans"] == ""
+		if w.has("garrot"):
+			o["retirer_garrot"] = true
+		elif w.get("jet", false) and part != "cou":
+			o["garrot"] = true
 		if w["pans"] != "":
 			o["retirer_pansement"] = true
 			o["changer"] = true
@@ -589,6 +635,8 @@ static func best_part(body: Dictionary, soin: Dictionary) -> String:
 						s = maxf(s, 1.0 + float(w["sang"]) + float(w["grav"]))
 					elif o["panser"] and w["pans"] == "" and w["genre"] == "entorse" and not w["attelle"]:
 						s = maxf(s, 0.3 + 0.5 * float(w["grav"]))     # une cheville à bander : ça presse moins
+					elif o["changer"] and w.get("jet", false):
+						s = maxf(s, 1.0 + float(w["sang"]))
 					elif o["changer"] and float(w["pans_sale"]) >= 0.5:
 						s = maxf(s, 0.5 + float(w["pans_sale"]) * 0.4)
 				"nettoyer":
@@ -597,6 +645,9 @@ static func best_part(body: Dictionary, soin: Dictionary) -> String:
 				"recoudre":
 					if o["recoudre"] and is_deep(w) and w["pans"] == "" and not w["eclat"]:
 						s = maxf(s, 1.0 + float(w["grav"]))
+				"garrot":
+					if o["garrot"]:
+						s = maxf(s, 5.0)
 				"attelle":
 					if o["attelle"] and not w["attelle"]:
 						s = maxf(s, (2.0 if w["genre"] == "fracture" else 1.0) + float(w["grav"]))
@@ -648,6 +699,7 @@ static func treat(body: Dictionary, part: String, soin: Dictionary, opts: Dictio
 			if o["changer"]:
 				rend = undress(body, part)["rend"]
 			var fait := false
+			var traverse := false
 			for w: Dictionary in la:
 				if not is_open(w) and w["genre"] != "entorse":
 					continue
@@ -658,11 +710,22 @@ static func treat(body: Dictionary, part: String, soin: Dictionary, opts: Dictio
 				w["pans"] = soin.get("pans", "bandage")
 				w["pans_sale"] = 1.0 if soin.get("sale", false) else 0.0
 				w["pans_tenue"] = main
-				w["sang"] = maxf(0.0, float(w["sang"]) - float(soin.get("force", 6.0)) * main)
+				if w.get("jet", false):
+					# Une artère : on appuie, on serre, et l'on recommence par-dessus.
+					w["sang"] = float(w["sang"]) * (0.04 if w.has("garrot") else clampf(JET_PRESSE / main, 0.15, 0.7))
+					w["pans_sale"] = 0.8
+					if float(w["sang"]) < JET_FINI:
+						w.erase("jet")
+					else:
+						traverse = true
+				else:
+					w["sang"] = maxf(0.0, float(w["sang"]) - float(soin.get("force", 6.0)) * main)
 				fait = true
 			if not fait:
 				var eclat := la.any(func(x: Dictionary) -> bool: return x["eclat"])
 				return {"ok": false, "msg": "Il y a un éclat de verre dedans : il faut l'ôter d'abord." if eclat else "Ça saigne trop pour des feuilles.", "rend": rend}
+			if traverse:
+				return {"ok": true, "msg": "Le sang traverse déjà. Il faut en remettre, et serrer plus fort.", "rend": rend}
 			if soin.get("sale", false):
 				return {"ok": true, "msg": "C'est pansé, mais ces bandes sont sales.", "rend": rend}
 			return {"ok": true, "msg": "Le pansement est changé." if not rend.is_empty() else "C'est pansé.", "rend": rend}
@@ -698,14 +761,29 @@ static func treat(body: Dictionary, part: String, soin: Dictionary, opts: Dictio
 				if o["retirer_pansement"]:
 					return {"ok": false, "msg": "Il faut d'abord retirer le pansement.", "rend": []}
 				return {"ok": false, "msg": "Rien à recoudre là.", "rend": []}
+			var enferme := false
 			for w: Dictionary in la:
 				if is_deep(w) and w["pans"] == "" and not w["eclat"]:
+					# Vieille d'une demi-journée ou souillée, une plaie refermée garde la saleté dedans.
+					if rng != null and float(w["inf"]) < 0.0 and (float(w["age"]) > TARD or float(w["sale"]) >= 0.3) and rng.randf() < 0.5:
+						w["inf"] = 1.0
+						enferme = true
 					w["recousu"] = true
+					w.erase("jet")
 					w["sang"] = 0.0
 					# Sans le coup de main, l'aiguille fait entrer autant de saleté qu'elle en ferme.
 					if rng != null and rng.randf() < 0.35 / main:
 						w["sale"] = minf(1.0, float(w["sale"]) + 0.25)
+			if enferme:
+				return {"ok": true, "msg": "La plaie est refermée, mais elle n'était pas nette : elle bat, dessous.", "rend": []}
 			return {"ok": true, "msg": "Point après point, la plaie est refermée. Ça fait mal, ça tient.", "rend": []}
+		"garrot":
+			if not o["garrot"]:
+				return {"ok": false, "msg": "Un garrot n'arrangerait rien là.", "rend": []}
+			for w: Dictionary in la:
+				if w.get("jet", false):
+					w["garrot"] = 0.0
+			return {"ok": true, "msg": "Tu serres jusqu'à ce que le sang s'arrête. Ça ne peut pas rester longtemps.", "rend": []}
 		"attelle":
 			if not o["attelle"]:
 				return {"ok": false, "msg": "Une attelle ne servirait à rien là.", "rend": []}
@@ -812,7 +890,11 @@ static func _name_of(w: Dictionary) -> String:
 static func words(w: Dictionary, precis := false) -> String:
 	var mots: Array[String] = [_name_of(w)]
 	var sang := float(w["sang"])
-	if w["pans"] == "":
+	if w.has("garrot"):
+		mots.append("un garrot serre le membre" if float(w["garrot"]) < GARROT_HEURES * HOUR else "le garrot serre depuis trop longtemps, le membre est froid")
+	elif w.get("jet", false):
+		mots.append("le sang jaillit par saccades")
+	elif w["pans"] == "":
 		if sang > 3.0:
 			mots.append("saigne beaucoup")
 		elif sang > 0.0:

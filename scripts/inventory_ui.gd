@@ -1841,13 +1841,17 @@ func _sante_menu(pos: Vector2) -> bool:
 				verbe = "Recoudre" if o["recoudre"] else ""
 			"attelle":
 				verbe = "Poser l'attelle" if o["attelle"] else ""
+			"garrot":
+				verbe = "Serrer un garrot" if o["garrot"] else ""
 		if verbe == "":
 			continue
 		vus[it["type"]] = true
 		var avec := str(Items.TYPES[it["type"]]["court"]).to_lower()
-		_menu.append({"label": verbe if action in ["recoudre", "attelle"] else "%s : %s" % [verbe, avec], "action": "soin|care|%d|%s" % [int(it["uid"]), part]})
+		_menu.append({"label": verbe if action in ["recoudre", "attelle", "garrot"] else "%s : %s" % [verbe, avec], "action": "soin|care|%d|%s" % [int(it["uid"]), part]})
 	if o["retirer_pansement"]:
 		_menu.append({"label": "Retirer le pansement", "action": "soin|uncare|pansement|" + part})
+	if o["retirer_garrot"]:
+		_menu.append({"label": "Desserrer le garrot", "action": "soin|uncare|garrot|" + part})
 	if o["retirer_eclat"]:
 		_menu.append({"label": "Ôter l'éclat de verre", "action": "soin|uncare|eclat|" + part})
 	if o["retirer_attelle"]:

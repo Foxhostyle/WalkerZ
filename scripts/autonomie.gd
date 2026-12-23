@@ -231,25 +231,39 @@ func _indoors(pos: Vector3) -> bool:
 	return not b.is_empty() and not srv.ruins.has(int(b["id"]))
 
 
-## Vrai si un groupe tourne dans le bâtiment où se trouve ce point.
+## Vrai si l'air de cet endroit empoisonne : un groupe y tourne, ou un feu y brûle à même le sol.
 func gassed(pos: Vector3) -> bool:
+	return fumes(pos) > 0.0
+
+
+## La dose qu'on y respire par heure (Power.gas), 0 au grand air. Une porte ouverte, une vitre
+## cassée, et presque tout s'en va ; un poêle, lui, a sa cheminée.
+func fumes(pos: Vector3) -> float:
 	var b := Layout.building_at(pos)
 	if b.is_empty() or srv.ruins.has(int(b["id"])):
-		return false
+		return 0.0
+	var dose := 0.0
 	for id in srv.items:
 		var def: Dictionary = srv.items[id]
 		if def["type"] == "groupe" and def["etat"].get("marche", false) and Layout.inside(b, def["pos"]):
-			return true
-	return false
+			dose = maxf(dose, Power.GAZ_PAR_HEURE)
+		elif def["type"] == "feu" and Layout.inside(b, def["pos"]):
+			dose = maxf(dose, Power.FUMEE_PAR_HEURE)
+	if dose > 0.0 and srv._through_walls(b) > srv.MUR:
+		dose *= Power.VENTILE
+	return dose
 
 
 ## Ce que le joueur respire pendant "dt" secondes de jeu. Qui dort ne sent rien venir.
 func breathe(peer: int, pdata: Dictionary, dt: float) -> void:
 	var corps: Dictionary = pdata["corps"]
-	var expose: bool = Net.states.has(peer) and gassed(Net.states[peer]["pos"])
+	var dose: float = fumes(Net.states[peer]["pos"]) if Net.states.has(peer) else 0.0
+	var expose := dose > 0.0
+	if expose and not corps.has("gaz") and dose < Power.GAZ_PAR_HEURE * 0.9 and not pdata.get("dort", false):
+		Net.notify(peer, "La fumée pique les yeux.")
 	if not expose and not corps.has("gaz"):
 		return
-	var r := Power.gas(corps, dt, expose)
+	var r := Power.gas(corps, dt, expose, dose)
 	pdata["hp"] = float(pdata["hp"]) - float(r["perte"])
 	if not pdata.get("dort", false):
 		for ev: String in r["events"]:
