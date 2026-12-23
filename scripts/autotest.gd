@@ -781,6 +781,7 @@ func _epidemie() -> void:
 		await _wait(0.5)
 		t += 0.5
 	_check("le bombardement commence (%s)" % Clock.text(Net.time), Net.phase == "bombardement")
+	_check("l'armee et les secours ont laisse leurs postes", Net.flags.get("autorites", false) and Net.world._autorites != null and Net.world._autorites.get_child_count() >= 7)
 	var restants: int = pop.alive_count("civil")
 	_check("la population a fondu (%d -> %d)" % [civils, restants], restants < civils)
 	_check("des gens ont fui", _actor_events.any(func(e: Array) -> bool: return e[1] == "parti"))

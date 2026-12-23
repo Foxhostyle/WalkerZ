@@ -189,7 +189,16 @@ func _etaler(voiles: MultiMeshInstance3D, vues: Array) -> void:
 		voiles.multimesh.set_instance_transform(i, Transform3D(base, Vector3(p.x, float(w["y0"]) + float(w["h"]) / 2.0, p.z) - n * 0.03))
 
 
+var _vacille := 0.0    # avant la coupure, la lumière saute
+
 func _process(delta: float) -> void:
+	if Net.flags.get("vacille", false):
+		_vacille -= delta
+		if _vacille <= 0.0:
+			visible = not visible or randf() < 0.4
+			_vacille = randf_range(0.04, 0.16) if not visible else randf_range(0.1, 3.5)
+	elif not visible:
+		visible = true
 	_quand -= delta
 	if _quand > 0.0:
 		return

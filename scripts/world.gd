@@ -10,6 +10,7 @@ const Hud := preload("res://scripts/hud.gd")
 const Items := preload("res://scripts/items.gd")
 const Layout := preload("res://scripts/layout.gd")
 const Decor := preload("res://scripts/decor.gd")
+const AutoritesView := preload("res://scripts/autorites_view.gd")
 const DecorVille := preload("res://scripts/decor_ville.gd")
 const Towns := preload("res://scripts/towns.gd")
 const NavGrid := preload("res://scripts/sim/navgrid.gd")
@@ -541,6 +542,9 @@ func _on_clock() -> void:
 		_rain.emitting = Net.meteo == "pluie"
 	if decor != null:
 		decor.set_power(Net.flags.get("courant", true))
+	if Net.flags.get("autorites", false) and _autorites == null:
+		_autorites = AutoritesView.new()
+		add_child(_autorites)
 	var ici: Vector3 = Net.states[Net.my_id()]["pos"] if Net.states.has(Net.my_id()) else Vector3.INF
 	sound_loop("moteur", (float(Net.flags.get("generateur", 0.0)) > Net.time and _local_zone() == "station") or AutonomieView.motor_near(ici, Net.world_items) or _engine_near(ici), -6.0)
 	# Dehors : le vent, plus fort sous le mauvais temps ; la nuit, ses insectes.
@@ -1253,6 +1257,7 @@ func _flat_mat(color: Color, emission: float) -> StandardMaterial3D:
 
 # --- Meubles qu'on pousse ---
 
+var _autorites: Node3D    # les postes de l'armée et des secours, une fois posés
 var _ville: RefCounted    # pour dessiner un meuble de ville à part (scripts/decor_ville.gd)
 
 ## Le dessin d'un meuble qui se pousse, accroché à son volume : le même que s'il était fixe.

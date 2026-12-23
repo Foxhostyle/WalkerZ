@@ -10,6 +10,7 @@ extends Control
 ##            cadre du dessous. Le jeu ne dit pas quoi poser ni quel geste faire : les livres, si.
 ## L'affichage ne décide de rien : il envoie des demandes, et montre l'inventaire tel que l'hôte le renvoie.
 
+const Timeline := preload("res://scripts/sim/timeline.gd")
 const Items := preload("res://scripts/items.gd")
 const Interface := preload("res://scripts/interface.gd")
 const Grid := preload("res://scripts/grid.gd")
@@ -336,6 +337,8 @@ func press_right(pos: Vector2) -> void:
 			_menu.append({"label": "Boire", "action": "use"})
 		if info.has("soin") or type == "remede":
 			_menu.append({"label": "Utiliser", "action": "use"})
+		if type == "telephone":
+			_menu.append({"label": "Regarder", "action": "use"})
 		if info.has("livre"):
 			_menu.append({"label": "Lire", "action": "read"})
 		if Provisions.USAGES.has(type):
@@ -1091,7 +1094,7 @@ func _state_lines() -> Array:
 ## L'heure telle qu'on peut la connaître : précise avec une montre ou un téléphone, sinon à vue de nez.
 static func time_text() -> String:
 	for it: Dictionary in Net.inventory:
-		if it["type"] in ["montre", "telephone"]:
+		if it["type"] == "montre" or (it["type"] == "telephone" and not Timeline.phone_dead(it["etat"], Net.time)):
 			return Clock.text(Net.time)
 	var h := Clock.hour(Net.time)
 	var moment := "La nuit"

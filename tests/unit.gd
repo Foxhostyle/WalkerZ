@@ -169,6 +169,29 @@ func test_timeline() -> bool:
 	ok(tous.size() == Timeline.BULLETINS.size(), "tous les bulletins finissent par tomber")
 	ok(Timeline.bulletins_between(k["annonce"] - 1.0, k["annonce"], n).size() == 1, "un seul bulletin à l'instant de l'annonce")
 	ok(Timeline.bulletins_between(k["annonce"], k["annonce"], n).is_empty(), "aucun bulletin rejoué")
+	# L'ordre de partir vient des heures avant les bombes.
+	var evacuer := INF
+	for b: Array in Timeline.BULLETINS:
+		if str(b[1]).contains("évacuation"):
+			evacuer = minf(evacuer, float(b[0]))
+	ok(evacuer <= Timeline.PANIC_HOURS - 5.0, "on évacue avant de bombarder")
+	# L'eau : de plus en plus risquée au fil de la journée, sans marche d'escalier.
+	var a: float = k["annonce"]
+	near(Timeline.tap_risk(Clock.START, n), 0.04, 0.001, "le matin, presque rien")
+	near(Timeline.tap_risk(a + 20.0 * Clock.HOUR, n), 0.2, 0.001, "le lendemain, une gorgée sur cinq")
+	ok(absf(Timeline.tap_risk(a + 1.0, n) - Timeline.tap_risk(a - 1.0, n)) < 0.001 and Timeline.tap_risk(a, n, "remede") == 0.0, "pas de saut à l'annonce ; plus rien après le remède")
+	ok(Timeline.rushes_between(a, a + 6.0 * Clock.HOUR, n) == Timeline.RUEE.size() and Timeline.rushes_between(0.0, a, n) == 0, "la ruée vient après l'annonce")
+	var bombes: float = k["bombardement"]
+	ok(Timeline.grid_state(bombes, n) == "" and Timeline.grid_state(bombes + 0.6 * Clock.HOUR, n) == "vacille" and Timeline.grid_state(bombes + 1.2 * Clock.HOUR, n) == "coupe", "la lumière vacille, puis s'éteint")
+	ok(not Timeline.phone_dead({}, Clock.START + 20.0 * Clock.HOUR) and Timeline.phone_dead({}, Clock.START + 40.0 * Clock.HOUR) and not Timeline.phone_dead({"charge_t": Clock.START + 30.0 * Clock.HOUR}, Clock.START + 40.0 * Clock.HOUR), "un téléphone tient un jour et quelques heures")
+	# Les postes de l'armée et des secours : à leur place, sans rien traverser.
+	var Autorites: GDScript = load("res://scripts/sim/autorites.gd")
+	var genres := {}
+	for p: Dictionary in Autorites.posts():
+		genres[p["genre"]] = int(genres.get(p["genre"], 0)) + 1
+		ok(Layout.building_at(p["pos"]).is_empty() and absf((p["pos"] as Vector3).z) > 5.0, "poste %s dehors, hors de la chaussée" % p["genre"])
+		ok(not Autorites.loot(p).is_empty(), "ils ont laissé quelque chose")
+	ok(genres.get("barrage", 0) == 4 and genres.get("tri", 0) == 1 and genres.get("eau", 0) == 2, "quatre barrages, une tente de tri, deux points d'eau (%s)" % genres)
 	return true
 
 
@@ -1762,9 +1785,10 @@ func test_population_epidemic() -> bool:
 			contamines.append(int(a["id"]))
 	var ctx := {"players": []}
 
-	# Le matin : rien ne se voit. La vie ordinaire.
+	# Le matin : la vie ordinaire. Quelques-uns sont déjà fiévreux.
 	var matin := _run_pop(pop, Clock.START, Clock.START + 2.9 * Clock.HOUR, 15.0, ctx)
-	ok(_count_events(matin, "malade") == 0 and _count_events(matin, "meurt") == 0, "avant 10 h, personne n'est encore malade")
+	var tot := _count_events(matin, "malade")
+	ok(tot > 0 and tot < contamines.size() / 2 and _count_events(matin, "meurt") == 0, "avant 10 h, quelques malades (%d sur %d), aucun mort" % [tot, contamines.size()])
 	ok(pop.of_kind("zombie").is_empty() and pop.actors.size() == depart, "ni zombie, ni départ")
 	var dehors := 0
 	for a: Dictionary in pop.of_kind("civil"):
@@ -1775,12 +1799,12 @@ func test_population_epidemic() -> bool:
 	# La journée : les contaminés tombent malades un à un, toussent, rentrent chez eux.
 	var jour := _run_pop(pop, Clock.START + 2.9 * Clock.HOUR, annonce - 60.0, 30.0, ctx)
 	var tombes := {}
-	for e: Dictionary in jour:
+	for e: Dictionary in matin + jour:
 		if e["type"] == "malade" or e["type"] == "meurt":
 			tombes[int(e["id"])] = true
 	for id: int in contamines:
 		ok(tombes.has(id), "le contaminé %d est tombé malade dans la journée (ou s'est fait tuer avant)" % id)
-	ok(_count_events(jour, "malade") >= contamines.size() - 3, "presque tous sont passés par la fièvre (%d sur %d)" % [_count_events(jour, "malade"), contamines.size()])
+	ok(tot + _count_events(jour, "malade") >= contamines.size() - 3, "presque tous sont passés par la fièvre (%d sur %d)" % [tot + _count_events(jour, "malade"), contamines.size()])
 	ok(_count_events(jour, "toux") > contamines.size(), "les malades toussent")
 	ok(_count_events(jour, "evacue") == 0, "personne ne fuit avant l'annonce")
 	var avant := pop.of_kind("zombie").size()

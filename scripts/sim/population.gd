@@ -127,7 +127,7 @@ func populate(graine_partie: int, annonce: float) -> void:
 			if a["sante"] != "sain":
 				continue
 			a["sante"] = "incube"
-			a["inf"] = maxf(600.0, annonce - Clock.START - rng.randf_range(2.0, 8.0) * Clock.HOUR)
+			a["inf"] = maxf(600.0, annonce - Clock.START - rng.randf_range(2.0, 10.6) * Clock.HOUR)
 			a["mort_dans"] = rng.randf_range(1.5, 7.0) * Clock.HOUR
 
 

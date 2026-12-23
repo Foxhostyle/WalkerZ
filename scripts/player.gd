@@ -87,7 +87,7 @@ var _balance := 0.0            # de 0 (immobile) à 1 et plus (course) : ampleur
 var _atterri := 0.0            # la vue s'enfonce en retombant
 var _recul := Vector3.ZERO     # à-coup de la vue (tangage, lacet) quand on frappe ou qu'on touche
 var _coup_a := -10.0           # instant du dernier coup donné
-const MASQUE_COLLISION := 1 | 8 | 32
+const MASQUE_COLLISION := 1 | 8 | 32 | 64    # 64 : ce que l'armée a posé (autorites_view.gd)
 var _gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity")
 
 

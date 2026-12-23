@@ -16,6 +16,7 @@ const Recipes := preload("res://scripts/recipes.gd")
 const Forest := preload("res://scripts/sim/forest.gd")
 const Faune := preload("res://scripts/sim/faune.gd")
 const Windows := preload("res://scripts/sim/windows.gd")
+const Autorites := preload("res://scripts/sim/autorites.gd")
 const Gens := preload("res://scripts/sim/gens.gd")
 const Horde := preload("res://scripts/sim/horde.gd")
 const Containers := preload("res://scripts/sim/containers.gd")
@@ -48,7 +49,6 @@ const BODY_STEP := 60.0          # le corps avance par minutes de jeu
 const DOOR_HP := 180.0
 const CLIMB_SECONDS := 2.2       # le temps d'enjamber une fenêtre
 const SIEGE_DAMAGE := 18.0       # ce qu'un mort sans corps enfonce à chacun de ses assauts
-const TAP_RISK := {"normal": 0.04, "annonce": 0.2, "bombardement": 0.2, "survie": 0.2, "remede": 0.0}
 const METEOS := ["clair", "couvert", "couvert", "pluie", "brouillard"]
 
 var save_file := "user://monde.sav"
@@ -103,6 +103,7 @@ func _process(delta: float) -> void:
 
 	for texte: String in Timeline.bulletins_between(avant, time, normal_hours):
 		_bulletin(texte)
+	_networks(avant)
 	if phase != "remede":
 		var p := Timeline.phase_at(time, normal_hours)
 		if p != phase:
@@ -508,18 +509,99 @@ func _enter_phase(p: String) -> void:
 		"survie":
 			flags["eau"] = false
 			flags["courant"] = false
-			Net.notify_all("Le silence retombe. Plus d'eau au robinet, plus de courant.")
+			flags.erase("vacille")
+			flags.erase("crache")
+			Net.notify_all("Le silence retombe. Quelque part, un robinet goutte encore, puis plus rien.")
 	_send_clock()
 	save()
 
 
+func _tap_risk() -> float:
+	return Timeline.tap_risk(time, normal_hours, phase)
+
+
+## Ce qui lâche peu à peu : les rayons, l'aide, la lumière, l'eau.
+func _networks(avant: float) -> void:
+	for i in Timeline.rushes_between(avant, time, normal_hours):
+		_rush()
+	if phase in ["annonce", "bombardement"] and not flags.get("autorites", false) \
+			and time > float(Timeline.times(normal_hours)["annonce"]) + Autorites.DELAI * Clock.HOUR:
+		flags["autorites"] = true
+		for p: Dictionary in Autorites.posts():
+			for l: Array in Autorites.loot(p):
+				_add_world_item(next_id, l[0], l[1])
+				next_id += 1
+		_send_clock()
+	if phase == "bombardement" and flags["courant"]:
+		var etat := Timeline.grid_state(time, normal_hours)
+		if etat == "vacille" and not flags.get("vacille", false):
+			flags["vacille"] = true
+			_send_clock()
+		elif etat == "coupe":
+			flags["courant"] = false
+			flags.erase("vacille")
+			flags["crache"] = true
+			for peer in Net.players:
+				if Net.states.has(peer) and not Layout.building_at(Net.states[peer]["pos"]).is_empty():
+					Net.notify(peer, "Tout s'éteint d'un coup.")
+			_send_clock()
+
+
+const RUEE_VISE := ["eau", "soda", "conserve", "pain", "barre", "piles", "lampe", "allumettes", "briquet", "bandage", "bandes",
+	"desinfectant", "antidouleur", "antibiotiques", "alcool", "riz"]
+
+## La foule passe dans les commerces : le plus utile part d'abord. Pas sous les yeux d'un joueur.
+func _rush() -> void:
+	for b: Dictionary in Layout.buildings():
+		var bid := int(b["id"])
+		if not Layout.is_shop(b) or ruins.has(bid):
+			continue
+		var vu := false
+		for peer in Net.states:
+			vu = vu or ((Net.states[peer]["pos"] as Vector3).distance_to(b["c"]) < 22.0)
+		if vu:
+			continue
+		for id: int in items.keys():
+			if Layout.inside(b, items[id]["pos"]) and not Layout.REMEDE.has(items[id]["type"]) and rng.randf() < (0.45 if RUEE_VISE.has(items[id]["type"]) else 0.12):
+				items.erase(id)
+				Net.broadcast_item_removed(id)
+		for key: int in _store_keys(bid):
+			var reste: Array = (stores[key] as Array).filter(func(e: Dictionary) -> bool:
+				return Layout.REMEDE.has(e["type"]) or e["type"] == "cle" or rng.randf() >= (0.45 if RUEE_VISE.has(e["type"]) else 0.12))
+			if reste.size() != (stores[key] as Array).size():
+				stores[key] = reste
+				_store_changed(key)
+
+
+## Regarder son téléphone. Dans un bâtiment qui a du courant, on le branche en même temps.
+func _phone(peer: int, pdata: Dictionary, it: Dictionary) -> void:
+	var b := Layout.building_at(Net.states[peer]["pos"]) if Net.states.has(peer) else {}
+	if not b.is_empty() and _powered(int(b["id"])):
+		it["etat"]["charge_t"] = time
+	elif Timeline.phone_dead(it["etat"], time):
+		Net.notify(peer, "L'écran reste noir. Plus de batterie.")
+		return
+	var textes := Timeline.phone_text(time, normal_hours)
+	Net.notify(peer, textes[rng.randi() % textes.size()])
+	_changed(peer, pdata)
+
+
+func _has_phone(peer: int) -> bool:
+	for it: Dictionary in _data_of(peer).get("items", []):
+		if it["type"] == "telephone" and not Timeline.phone_dead(it["etat"], time):
+			return true
+	return false
+
+
 ## Un bulletin de radio : on l'entend chez soi tant qu'il y a du courant, ou avec une radio à piles.
-## L'alerte, elle, passe par les sirènes : tout le monde l'entend.
+## L'alerte, elle, passe aussi par les sirènes : tout le monde les entend, mais il faut un
+## téléphone ou une radio pour savoir ce qu'elles veulent dire.
 func _bulletin(texte: String) -> void:
 	var alerte := texte.begins_with("ALERTE")
 	for peer in Net.players:
 		if alerte or _hears_radio(peer):
-			Net.send_radio(peer, texte, alerte)
+			var su := not alerte or _hears_radio(peer) or _has_phone(peer)
+			Net.send_radio(peer, texte if su else "Les sirènes hurlent, toutes ensemble. Personne ne vient dire pourquoi.", alerte)
 		if alerte:
 			wake(peer, "Une sirène te tire du sommeil.")
 
@@ -1121,6 +1203,9 @@ func use_item(peer: int, uid: int) -> void:
 	if autonomie.use(peer, pdata, it):   # canne, collet, hache contre une souche, tuyau, savon…
 		return
 	var type: String = it["type"]
+	if type == "telephone":
+		_phone(peer, pdata, it)
+		return
 	var info: Dictionary = Items.TYPES[type]
 	var etat: Dictionary = it["etat"]
 	var body: Dictionary = pdata["corps"]
@@ -1143,9 +1228,9 @@ func use_item(peer: int, uid: int) -> void:
 	elif info.has("boit"):
 		Net.broadcast_player_event(peer, "boit")
 		var source: String = etat.get("eau", "sure")
-		var evs: Array = Body.drink(body, float(info["boit"]), source, float(TAP_RISK[phase]), profil, rng)
+		var evs: Array = Body.drink(body, float(info["boit"]), source, _tap_risk(), profil, rng)
 		if etat.get("robinet", false) and source != "robinet":
-			Body.drink(body, 0.0, "robinet", float(TAP_RISK[phase]), profil, rng)    # un mélange : le robinet y est encore
+			Body.drink(body, 0.0, "robinet", _tap_risk(), profil, rng)    # un mélange : le robinet y est encore
 		if evs.has("intox"):
 			Net.notify(peer, "Cette eau avait un goût de vase.")
 		_consume(inv, it)
@@ -1359,8 +1444,14 @@ func tap(peer: int, uid: int) -> void:
 		Net.notify(peer, "Le robinet tousse et ne donne plus rien.")
 		return
 	noise(Net.states[peer]["pos"], 3.0)
+	if flags.get("crache", false):
+		# Plus de pompe : ce qui restait dans les tuyaux, brun et par saccades.
+		if rng.randf() < 0.5:
+			Net.notify(peer, "Le robinet crache de l'air, puis un filet brun.")
+			return
+		Net.notify(peer, "Ça coule brun, par saccades.")
 	if uid < 0:
-		Body.drink(pdata["corps"], 30.0, "robinet", float(TAP_RISK[phase]), pdata["profil"], rng)
+		Body.drink(pdata["corps"], 30.0, "robinet", _tap_risk(), pdata["profil"], rng)
 		_changed(peer, pdata)
 		return
 	var it := _find(pdata["items"], uid)
