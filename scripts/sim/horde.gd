@@ -103,7 +103,46 @@ static func crawls(a: Dictionary) -> bool:
 	return a.get("genre", "") == "rampant"
 
 
+# --- Le corps à corps ---
+
+const PRISE := 0.34            # part de ses assauts où il agrippe au lieu de frapper
+const PRISE_MORSURE := 1.5     # secondes tenu avant la morsure : le temps de le repousser
+const PRISE_LACHE := 2.1       # au-delà de cette distance, la prise est rompue
+const PRISE_DEGATS := 14.0
+const PRISE_ALLURE := 0.3      # ce qui reste d'allure à celui qu'on tient
+const MORD_AU_VOL := 0.1       # part de ses coups qui mordent sans prise : rare, il faut tenir pour mordre
+const POUSSE_PORTEE := 1.6
+const POUSSE_DELAI := 0.9
+const POUSSE_CHUTE := 0.25     # chance qu'un mort repoussé tombe
+const POUSSE_RECUL := 4.6      # élan donné (m/s) : un bon mètre de gagné
+
+
+## Vrai si cet assaut est une prise. Un mort qui rampe n'agrippe pas : il griffe et mord les jambes.
+static func grabs(a: Dictionary, rng: RandomNumberGenerator) -> bool:
+	return not crawls(a) and rng.randf() < PRISE
+
+
+## Chance de se défaire d'une prise d'une poussée, seul, tenu par "combien" morts.
+static func break_free(combien: int, force := 1.0) -> float:
+	return clampf((0.8 if combien <= 1 else 0.25) * force, 0.05, 0.95)
+
+
 # --- Les coups ---
+
+const BALAYAGE := 0.4          # ce que vaut le coup d'une arme longue et lourde sur un second mort
+
+## Ce qu'un coup atteint, parmi ce qui est à portée : [{i, part}]. Le premier (le mieux en face,
+## puis le plus proche) prend tout ; une arme qui balaie en touche un second, bien moins fort.
+## "a_portee" : [{i, dist, angle}] (angle : écart au regard, en radians, positif).
+static func struck(a_portee: Array, balaie: bool) -> Array:
+	var tri := a_portee.duplicate()
+	tri.sort_custom(func(x: Dictionary, y: Dictionary) -> bool:
+		return float(x["dist"]) + 1.5 * float(x["angle"]) < float(y["dist"]) + 1.5 * float(y["angle"]))
+	var out := []
+	for k in mini(tri.size(), 2 if balaie else 1):
+		out.append({"i": tri[k]["i"], "part": 1.0 if k == 0 else BALAYAGE})
+	return out
+
 
 ## Où porte un coup, d'après la hauteur visée sur le mort et l'écart de côté (m) :
 ## "tete", "torse", "jambes", "sol" (un mort à terre, frappé de haut en bas) ou "rate".
@@ -161,7 +200,7 @@ static func hit(a: Dictionary, zone: String, degats: float, rng: RandomNumberGen
 ## Ce que vaut le coup d'un mort contre une porte ou une fenêtre quand d'autres poussent avec
 ## lui : un groupe enfonce bien plus vite qu'un seul.
 static func door_damage(base: float, pressing: int) -> float:
-	return base * (1.0 + 0.35 * float(clampi(pressing, 1, 6) - 1))
+	return base * (1.0 + 0.15 * float(clampi(pressing, 1, 6) - 1))
 
 
 # --- La grille : qui est près de qui ---

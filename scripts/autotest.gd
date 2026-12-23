@@ -526,6 +526,35 @@ func _combat() -> void:
 	_check("annonce de sa mort", _actor_events.has([int(z["id"]), "meurt"]))
 	var sur_soi: Dictionary = Net.server.players[Net.my_name]["corps"]
 	_check("on ne sort pas propre d'un combat a la batte (du sang sur soi)", float(sur_soi.get("souille", 0.0)) >= Hygiene.SANG_TUE)
+	# --- Agrippé : tenu, on n'avance plus guère ; sans rien faire, il mord ; repoussé, il lâche ---
+	var srv: Node = Net.server
+	_goto(Vector3(0, 0.2, 20))
+	var a: Dictionary = pop.spawn_zombie(Vector3(1.0, 0, 20), 80.0 * Clock.HOUR)
+	await _wait(0.6)
+	var corps: Dictionary = srv.players[Net.my_name]["corps"]
+	srv.players[Net.my_name]["hp"] = 100.0
+	_check("il agrippe", srv.prises.grab(1, int(a["id"])))
+	await _wait(0.3)
+	_check("tenu, on n'avance presque plus", srv.prises.held(1) and float(Net.status.get("effets", {}).get("vitesse", 1.0)) < 0.5)
+	var plaies := (corps.get("plaies", []) as Array).size()
+	await _wait(1.8)
+	_check("personne ne le repousse : il mord", (corps.get("plaies", []) as Array).size() > plaies or float(srv.players[Net.my_name]["hp"]) < 100.0)
+	srv.prises.grab(1, int(a["id"]))
+	var lache := false
+	for essai in 10:
+		_aim((a["pos"] as Vector3) + Vector3(0, 1.2, 0))
+		await get_tree().physics_frame
+		Net.request("shove")
+		await _wait(0.2)
+		if not srv.prises.held(1):
+			lache = true
+			break
+		await _wait(0.8)
+	_check("repousse, il lache prise", lache)
+	await _wait(0.6)
+	var recul := Vector2(a["pos"].x - _me().global_position.x, a["pos"].z - _me().global_position.z).length()
+	_check("... et il recule ou tombe (%.1f m, %s)" % [recul, a["mode"]], recul > 1.3 or a["mode"] == "down")
+	pop.hurt_zombie(int(a["id"]), 100000.0)
 
 
 func _mort() -> void:
@@ -668,12 +697,12 @@ func _poursuite() -> void:
 	# Un bruit dans la maison : il vient, et trouve porte close.
 	Net.server.noise(_me().global_position, 30.0)
 	var t := 0.0
-	while float(Net.doors[Layout.PLAYER_HOME]["hp"]) >= 60.0 and t < 25.0:
+	while float(Net.doors[Layout.PLAYER_HOME]["hp"]) >= 160.0 and t < 25.0:
 		await _wait(0.2)
 		t += 0.2
 		if int(t * 5.0) % 10 == 0:
 			Net.server.noise(_me().global_position, 30.0)
-	_check("il cogne contre la porte (%.0f s)" % t, float(Net.doors[Layout.PLAYER_HOME]["hp"]) < 60.0)
+	_check("il cogne contre la porte (%.0f s)" % t, float(Net.doors[Layout.PLAYER_HOME]["hp"]) < 160.0)
 	while float(Net.doors[Layout.PLAYER_HOME]["hp"]) > 0.0 and t < 60.0:
 		await _wait(0.2)
 		t += 0.2
@@ -1490,7 +1519,7 @@ func _blessures() -> void:
 	srv.save()
 	var relu: Dictionary = str_to_var(FileAccess.get_file_as_string(srv.save_file))
 	var plaies_relues: Array = relu["players"][Net.my_name]["corps"]["plaies"]
-	_check("la sauvegarde garde les blessures (%d)" % plaies_relues.size(), plaies_relues.size() == (corps["plaies"] as Array).size() and plaies_relues.any(func(w: Dictionary) -> bool: return w["genre"] == "fracture" and w["attelle"] == true))
+	_check("la sauvegarde garde les blessures (%d)" % plaies_relues.size(), plaies_relues.size() == (corps.get("plaies", []) as Array).size() and plaies_relues.any(func(w: Dictionary) -> bool: return w["genre"] == "fracture" and w["attelle"] == true))
 
 
 ## À deux, côté hôte : mordu au bras gauche, il attend qu'un autre joueur vienne le soigner.
@@ -6590,16 +6619,30 @@ func _armes() -> void:
 	_events.clear()
 	await _tirer()
 	_check("a vide : un clic, pas de coup", _events.has("clic") and not _events.has("tir"))
+	var assomme := _mort_simple(_me().global_position + Vector3(1.2, 0.0, 0.0), 100.0)
+	await _wait(0.6)
+	Net.world.actor_node(int(assomme["id"])).set_physics_process(false)
+	await _aim((assomme["pos"] as Vector3) + Vector3(0, 1.2, 0))
+	Net.request_attack()
+	await _wait(0.4)
+	_check("vide, elle sert de massue", float(assomme["hp"]) < 100.0 and not _events.has("tir"))
+	Net.world.actor_node(int(assomme["id"])).hurt(9999.0, ici, 0.0, moi, "tete")
 	# Recharger : le geste qui lance sert ici à recharger.
 	_notices.clear()
 	_me().throw_held()
 	await _wait(0.3)
 	_check("on ne jette pas son arme : on la recharge", _slot("pistolet") == "main" and _noticed("recharges"))
-	_check("le chargeur est plein, la boite entamee", int(_arme_tenue()["etat"]["charge"]) == 8 and Items.quantity("balles", _item("balles")["etat"]) == 4)
+	_check("les balles se glissent une a une", int(_arme_tenue()["etat"]["charge"]) in [1, 2])
 	_events.clear()
 	Net.request_attack()
 	await _wait(0.4)
-	_check("pendant qu'on recharge, on ne tire pas", not _events.has("tir") and int(_arme_tenue()["etat"]["charge"]) == 8)
+	_check("pendant qu'on recharge, on ne tire pas", not _events.has("tir"))
+	var garni := int(_arme_tenue()["etat"]["charge"])
+	await _wait(2.5)
+	_check("presser la detente a interrompu le geste", int(_arme_tenue()["etat"]["charge"]) == garni)
+	_me().throw_held()
+	await _jusqua(func() -> bool: return int(_arme_tenue()["etat"]["charge"]) == 8, 14.0)
+	_check("le chargeur est plein, la boite entamee", int(_arme_tenue()["etat"]["charge"]) == 8 and Items.quantity("balles", _item("balles")["etat"]) == 4)
 	await _wait(2.0)
 	await _tirer_net()
 	_check("apres, si", _events.has("tir") and int(_arme_tenue()["etat"]["charge"]) == 7)
@@ -6686,7 +6729,7 @@ func _armes() -> void:
 	await _tirer(1.0)
 	_check("deux coups, pas trois", int(_arme_tenue()["etat"]["charge"]) == 0 and _events.has("clic") and not _events.has("tir"))
 	_me().throw_held()
-	await _wait(0.4)
+	await _jusqua(func() -> bool: return int(_arme_tenue()["etat"]["charge"]) == 2, 8.0)
 	_check("deux cartouches glissees dans le fusil", int(_arme_tenue()["etat"]["charge"]) == 2 and Items.quantity("cartouches", _item("cartouches")["etat"]) == int(Items.TYPES["cartouches"]["q"]) - 2)
 	_check("les balles du pistolet ne vont pas dans le fusil", Items.quantity("balles", _item("balles")["etat"]) == 3)
 	server.save()

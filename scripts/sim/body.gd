@@ -256,9 +256,9 @@ static func turns(body: Dictionary, profile: Dictionary, rng: RandomNumberGenera
 ## dite). "protege" : ce que les vêtements arrêtent à cet endroit, de 0 à 1 (Wounds.cover).
 ## Renvoie {hp, mordu, part, genre, pare}. Une morsure peut s'infecter, une griffure rarement ;
 ## ce que le vêtement arrête ne laisse qu'un bleu.
-static func zombie_hit(body: Dictionary, hp: float, damage: float, profile: Dictionary, rng: RandomNumberGenerator, part := "", protege := 0.0) -> Dictionary:
+static func zombie_hit(body: Dictionary, hp: float, damage: float, profile: Dictionary, rng: RandomNumberGenerator, part := "", protege := 0.0, mord := 0.35) -> Dictionary:
 	body["cause"] = "zombie"
-	var mordu := rng.randf() < 0.35
+	var mordu := rng.randf() < mord
 	var griffe := not mordu and rng.randf() < 0.4
 	if part == "" or not Wounds.PARTIES.has(part):
 		part = Wounds.random_part(rng)

@@ -203,7 +203,7 @@ func send_state(pos: Vector3, yaw: float, pitch: float, speed: float, crouch := 
 const REQUESTS := ["pickup", "move_item", "use_item", "drop_item", "attack", "respawn", "sleep", "tap",
 	"toggle_door", "switch_lamp", "craft", "use_placed", "use_furniture", "talk", "offer", "pet_stay", "light", "care", "uncare", "toggle_window", "climb_window",
 	"open_store", "close_store", "store_take", "store_put", "store_move", "read", "sip", "swap_hands", "unboard", "board", "nail", "put_on",
-	"push_furniture", "throw_item", "force_car", "wash",
+	"push_furniture", "throw_item", "force_car", "wash", "shove",
 	"lock_door", "force_door", "car_enter", "car_leave", "car_ignite", "car_drive", "car_refuel", "reload", "triche"]
 
 ## Rang d'un joueur parmi ceux qui sont là (0 pour le premier) : sert à ne pas faire
@@ -221,7 +221,7 @@ const SI_MORT := ["respawn", "close_store", "triche"]
 const SI_DORT := ["sleep", "close_store", "triche"]
 const PAS_ASSIS := ["pickup", "craft", "use_placed", "use_furniture", "tap", "wash", "toggle_door", "switch_lamp", "toggle_window",
 	"climb_window", "open_store", "store_take", "store_put", "store_move", "board", "nail", "unboard", "put_on",
-	"push_furniture", "throw_item", "force_car", "lock_door", "force_door", "car_enter", "car_refuel", "offer"]
+	"push_furniture", "throw_item", "force_car", "lock_door", "force_door", "car_enter", "car_refuel", "offer", "shove"]
 
 ## Vrai si cette demande a un sens dans cet état. L'hôte le vérifie avant toute demande, la
 ## sienne comprise : chaque fonction de server.gd n'a pas à y repenser.

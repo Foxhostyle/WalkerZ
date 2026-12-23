@@ -30,6 +30,8 @@ const VITE := 0.4              # part du temps de rechargement que gagne la plei
 const LOIN := 0.5              # part des dégâts qui reste en bout de portée
 const CORPS_RAYON := 0.3       # demi-largeur d'un corps debout
 const CORPS_HAUT := 1.85
+const TETE_RAYON := 0.13       # demi-largeur d'une tête : à côté, la balle passe
+const TETE_BAS := 1.5
 const A_TERRE_RAYON := 0.55
 const A_TERRE_HAUT := 0.45
 const GAIN_TIR := 0.3          # pratique que rapporte un coup tiré
@@ -91,7 +93,8 @@ static func pull(etat: Dictionary, s: Dictionary, rng: RandomNumberGenerator, ni
 ## Recharger, ou dégager l'arme si elle est enrayée (la munition coincée est perdue).
 ## "munitions" : ce qu'on a sur soi du bon calibre. Renvoie {pris (munitions consommées),
 ## secondes (temps pendant lequel l'arme ne tire pas), mot}.
-static func refill(etat: Dictionary, s: Dictionary, munitions: int, niveau := 0.0) -> Dictionary:
+static func refill(etat: Dictionary, s: Dictionary, munitions: int, niveau := 0.0, au_plus := 99) -> Dictionary:
+	etat.erase("clic")
 	var allure := 1.0 - VITE * clampf(niveau, 0.0, 1.0)
 	if etat.get("enraye", false):
 		etat.erase("enraye")
@@ -102,7 +105,7 @@ static func refill(etat: Dictionary, s: Dictionary, munitions: int, niveau := 0.
 		return {"pris": 0, "secondes": 0.0, "mot": "Elle est chargée."}
 	if munitions <= 0:
 		return {"pris": 0, "secondes": 0.0, "mot": "Tu n'as plus de munitions pour elle."}
-	var pris := mini(manque, munitions)
+	var pris := mini(mini(manque, munitions), au_plus)
 	etat["charge"] = int(etat.get("charge", 0)) + pris
 	var secondes := float(s["recharge"]) * (float(pris) if s.get("par_coup", false) else 1.0) * allure
 	return {"pris": pris, "secondes": secondes, "mot": "Tu recharges."}
@@ -137,22 +140,32 @@ static func trace(origine: Vector3, dir: Vector3, cibles: Array, portee: float) 
 		var haut: float = c.get("haut", A_TERRE_HAUT if couche else CORPS_HAUT)
 		var vers := Vector2(p.x - origine.x, p.z - origine.z)
 		var t := 0.0
+		var lateral := 0.0
 		if horizontal > 0.001:
 			# Le point de la trajectoire le plus proche de l'axe du corps, vu de dessus.
 			var le_long := vers.dot(plat) / horizontal
 			if le_long <= 0.0 or absf(vers.cross(plat)) / horizontal > rayon:
 				continue
 			t = le_long / horizontal
+			lateral = absf(vers.cross(plat)) / horizontal
 		elif vers.length() > rayon:
 			continue
 		var point := origine + dir * t
 		if t > portee or point.y < p.y or point.y > p.y + haut:
 			continue
+		var homme := not couche and not c.has("haut")    # une bête a ses propres mesures
+		if homme and point.y - p.y >= TETE_BAS and lateral > TETE_RAYON:
+			continue    # à hauteur de tête, mais à côté
 		if best.is_empty() or t < float(best["dist"]):
 			var h := point.y - p.y
-			var zone := "sol" if couche else ("tete" if h >= Horde.HEAD_LOW else ("jambes" if h < Horde.LEGS_HIGH else "torse"))
+			var zone := "sol" if couche else ("tete" if h >= (TETE_BAS if homme else Horde.HEAD_LOW) else ("jambes" if h < Horde.LEGS_HIGH else "torse"))
 			best = {"id": c["id"], "dist": t, "zone": zone, "point": point}
 	return best
+
+
+## Vrai si ce projectile, reçu dans la tête, tue net.
+static func kills(s: Dictionary, zone: String, rng: RandomNumberGenerator) -> bool:
+	return zone == "tete" and rng.randf() < float(s.get("tete", 0.0))
 
 
 ## Les dégâts d'un projectile à cette distance : ils faiblissent jusqu'au bout de la portée.

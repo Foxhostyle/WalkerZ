@@ -4037,7 +4037,16 @@ func test_horde_coups() -> bool:
 
 	# Un groupe contre une porte.
 	near(Horde.door_damage(10.0, 1), 10.0, 0.001, "seul : son coup")
-	near(Horde.door_damage(10.0, 3), 17.0, 0.001, "à trois : bien plus")
+	near(Horde.door_damage(10.0, 3), 13.0, 0.001, "à trois : plus")
+	# Un coup, un mort : le mieux en face d'abord ; une arme longue et lourde en effleure un second.
+	var la := [{"i": 0, "dist": 1.6, "angle": 0.5}, {"i": 1, "dist": 1.5, "angle": 0.05}, {"i": 2, "dist": 1.9, "angle": 0.4}]
+	var un_seul := Horde.struck(la, false)
+	ok(un_seul.size() == 1 and int(un_seul[0]["i"]) == 1 and float(un_seul[0]["part"]) == 1.0, "un coup de couteau touche un seul mort, celui d'en face")
+	var deux_morts := Horde.struck(la, true)
+	ok(deux_morts.size() == 2 and int(deux_morts[0]["i"]) == 1 and float(deux_morts[1]["part"]) < 0.5, "une batte en effleure un second, pas trois")
+	ok(Horde.struck([], true).is_empty(), "personne devant : rien")
+	ok(Horde.break_free(1) > 0.7 and Horde.break_free(2) < 0.35, "tenu par un mort on se défait ; par deux, rarement")
+	ok(not Horde.grabs({"genre": "rampant"}, _rng(1)), "un mort qui rampe n'agrippe pas")
 	ok(Horde.door_damage(10.0, 6) > Horde.door_damage(10.0, 3) and Horde.door_damage(10.0, 40) == Horde.door_damage(10.0, 6), "au-delà de six, il n'y a plus de place contre la porte")
 	return true
 

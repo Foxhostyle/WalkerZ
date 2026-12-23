@@ -302,6 +302,10 @@ func _on_player_event(peer: int, what: String) -> void:
 			if peer != Net.my_id():
 				p.play_geste("lance")
 			sound("frappe_air", p.global_position)
+		"pousse":
+			if peer != Net.my_id():
+				p.play_geste("pousse")
+				sound("frappe_air", p.global_position + Vector3(0, 1.2, 0), -6.0)
 		"ramasse", "boit", "mange", "recharge", "agit", "tire":
 			# Le joueur local fait déjà ces gestes avec ses propres mains.
 			if peer != Net.my_id():

@@ -35,7 +35,7 @@ const CLE_VOITURE_DEDANS := 0.25 # part des voitures restées ouvertes dont la c
 
 const FORCE_EFFORTS := 9       # efforts au pied-de-biche avant que la serrure d'une porte cède
 const BRUIT_FORCE := 12.0      # chaque effort s'entend à cette distance
-const COUP := 0.4              # part des dégâts d'une arme qu'encaisse une porte qu'on défonce
+const COUP := 0.8              # part des dégâts d'une arme qu'encaisse une porte qu'on défonce
 const BRUIT_COUP := 16.0
 const BRUIT_POIGNEE := 3.0     # secouer une porte fermée à clé
 

@@ -36,7 +36,8 @@ const ATTACK_REACH := 2.0     # distance à laquelle le coup touche encore
 const ATTACK_WINDUP := 0.45   # temps d'armement : c'est le moment de reculer
 const ATTACK_COOLDOWN := 1.1
 const ATTACK_DAMAGE := 20.0
-const DOOR_DAMAGE := 12.0
+const DOOR_DAMAGE := 6.0       # contre une porte de bois, des mains nues
+const GLASS_DAMAGE := 12.0     # contre une vitre
 const EYE := Vector3(0, 1.5, 0)
 const CHEST := Vector3(0, 1.2, 0)
 
@@ -190,6 +191,15 @@ func _zombie(delta: float) -> Vector3:
 		if _stagger <= 0.0:
 			mode = "chase"
 		return m
+	if Net.server.prises.holds(actor_id):
+		# Il tient quelqu'un : il pèse de tout son corps, et cherche où mordre.
+		mode = "attack"
+		_cooldown = ATTACK_COOLDOWN
+		if _target_alive():
+			var a_lui := _flat(_target_pos() - global_position)
+			_face(a_lui, delta)
+			return a_lui.normalized() * 1.2 if a_lui.length() > 0.9 else Vector3.ZERO
+		return Vector3.ZERO
 	if _windup > 0.0:
 		# Il arme son coup, immobile.
 		_windup -= delta
@@ -438,7 +448,7 @@ func _bash_window(id: int, delta: float) -> Vector3:
 		_bash = 1.3
 		mode = "attack"
 		Net.broadcast_actor_event(actor_id, "attaque")
-		if Net.server.bash_window(id, Horde.door_damage(DOOR_DAMAGE, _pressing())):
+		if Net.server.bash_window(id, Horde.door_damage(GLASS_DAMAGE, _pressing())):
 			_window = -1
 			_path_goal = Vector3.INF
 	return Vector3.ZERO
@@ -530,7 +540,9 @@ func _strike() -> void:
 		return
 	var tpos := _target_pos()
 	if _reach(tpos, ATTACK_REACH):
-		Net.server.zombie_hits(_target, ATTACK_DAMAGE * (0.6 if Horde.crawls(_data) else 1.0), "", global_position)
+		if _target > 0 and Horde.grabs(_data, Net.server.rng) and Net.server.prises.grab(_target, actor_id):
+			return
+		Net.server.zombie_hits(_target, ATTACK_DAMAGE * (0.6 if Horde.crawls(_data) else 1.0), "", global_position, 0.35 if Horde.crawls(_data) else Horde.MORD_AU_VOL)
 
 
 ## Il reçoit un coup (appelé par l'hôte). "zone" : là où le coup porte (sim/horde.gd).
@@ -565,6 +577,20 @@ func hurt(damage: float, from: Vector3, stagger: float, by_peer: int, zone := "t
 		_windup = 0.0
 		mode = "stagger"
 		_knock = _flat(global_position - from).normalized() * 2.0
+
+
+## On le repousse à deux mains : il recule d'un bon pas, ou tombe à la renverse.
+func pushed(de: Vector3, tombe: bool) -> void:
+	_windup = 0.0
+	if tombe:
+		Net.broadcast_world_event("coup", global_position, {"a": actor_id, "de": de, "f": 12.0, "z": "torse"})
+		Net.server.pop.knock_down(actor_id, Net.server.rng.randf_range(2.0, 3.5))
+		_stagger = 0.0
+		mode = "down"
+		return
+	_stagger = 0.75
+	mode = "stagger"
+	_knock = _flat(global_position - de).normalized() * Horde.POUSSE_RECUL
 
 
 ## Vrai s'il est à terre : sonné, ou rampant. Un coup ne l'atteint que porté vers le bas.

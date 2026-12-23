@@ -16,7 +16,7 @@ var grid := AStarGrid2D.new()
 ## détour est vraiment long (une trentaine de mètres pour une porte neuve, plus si elle est clouée).
 const DOOR_COST := 60.0        # poids des cases d'une porte fermée et intacte
 const PLANK_COST := 20.0       # … en plus, par planche clouée
-const DOOR_HP := 60.0          # solidité d'une porte neuve (voir server.gd)
+const DOOR_HP := 180.0         # solidité d'une porte neuve (voir server.gd)
 
 var _windows: Dictionary = {}   # id de fenêtre -> cases du mur qu'elle traverse
 var _open: Dictionary = {}      # id -> vrai : brisée ou ouverte, sans planche

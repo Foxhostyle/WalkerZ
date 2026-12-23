@@ -1493,6 +1493,9 @@ func _action_clip(nom: String) -> Dictionary:
 			suite = [["Interact", 1.3]]
 		"boit":
 			suite = [["Consume", 1.0]]
+		"pousse":
+			suite = [["Punch_Cross", 1.3]]
+			impact_t = 0.2
 		"lance":
 			suite = [["OverhandThrow", 1.1]]
 			impact_t = 0.35

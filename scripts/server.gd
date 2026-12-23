@@ -22,6 +22,7 @@ const Autonomie := preload("res://scripts/autonomie.gd")
 const Habitants := preload("res://scripts/habitants.gd")
 const Lampes := preload("res://scripts/sim/lampes.gd")
 const Rencontres := preload("res://scripts/rencontres.gd")
+const Prises := preload("res://scripts/prises.gd")
 const Interrupteurs := preload("res://scripts/interrupteurs.gd")
 const Skills := preload("res://scripts/sim/skills.gd")
 const Mood := preload("res://scripts/sim/mood.gd")
@@ -43,7 +44,7 @@ const MAX_HP := 100
 const AUTOSAVE_SECONDS := 10.0
 const ATTACK_NOISE := 10.0       # distance à laquelle un coup s'entend
 const BODY_STEP := 60.0          # le corps avance par minutes de jeu
-const DOOR_HP := 60.0
+const DOOR_HP := 180.0
 const CLIMB_SECONDS := 2.2       # le temps d'enjamber une fenêtre
 const SIEGE_DAMAGE := 18.0       # ce qu'un mort sans corps enfonce à chacun de ses assauts
 const TAP_RISK := {"normal": 0.04, "annonce": 0.2, "bombardement": 0.2, "survie": 0.2, "remede": 0.0}
@@ -64,6 +65,7 @@ var rencontres := Rencontres.new(self)   # parler, frapper, menacer : ce que fon
 var interrupteurs := Interrupteurs.new(self)   # la lumière des pièces : qui l'allume (scripts/interrupteurs.gd)
 var autonomie := Autonomie.new(self)   # courant par bâtiment, potager, pêche, collets… (scripts/autonomie.gd)
 var voitures := Voitures.new(self)
+var prises := Prises.new(self)      # les morts qui agrippent, et ceux qu'on repousse (scripts/prises.gd)
 var manutention := Manutention.new(self)
 var essais := Essais.new(self)
 var doors: Dictionary = {}     # id de porte -> {open, hp, planches} (+ posees, clous, arrache : barricade en cours, sim/windows.gd)
@@ -145,6 +147,8 @@ func _process(delta: float) -> void:
 		_forget_corpses()
 	_drain_events()
 	_search_stores(delta)
+	prises.tick(delta)
+	_load_rounds()
 	autonomie.tick(delta)
 	_sirens(delta)
 	voitures._drive(delta)
@@ -262,6 +266,9 @@ func load_world() -> bool:
 	windows = data.get("fenetres", {})
 	meubles = data.get("meubles", {})    # absent des sauvegardes d'avant les meubles qu'on pousse : tout est à sa place
 	ruins = data["ruins"]
+	if not data.has("a_venir"):
+		for id in doors:    # une partie d'avant les portes solides
+			doors[id]["hp"] = float(doors[id]["hp"]) * DOOR_HP / 60.0
 	time = data["time"]
 	phase = data["phase"]
 	normal_hours = data["normal_hours"]
@@ -350,6 +357,8 @@ func player_left(peer: int) -> void:
 	if Net.states.has(peer) and float(pdata["hp"]) > 0.0:
 		pdata["pos"] = _standing_pos(peer)    # avant de le retirer de son siège : il reviendra à côté de sa portière
 	voitures._unseat(peer)
+	prises.forget(peer)
+	_garnit.erase(peer)
 	save()
 
 
@@ -765,6 +774,10 @@ func _send_status(peer: int) -> void:
 	# Ce qu'on porte pèse sur les jambes et sur le souffle.
 	Body.apply_burden(effets, Body.burden(Grid.felt_weight(pdata["items"]), pdata["profil"], float(effets.get("portage", 1.0)) * Skills.factor(_skills(pdata), "force", "portage")))
 	effets["sac"] = Grid.has_backpack(pdata["items"])
+	if prises.held(peer):
+		effets["vitesse"] = float(effets.get("vitesse", 1.0)) * Horde.PRISE_ALLURE
+		effets["course"] = 0.0
+		effets["tenu"] = true
 	Net.send_status(peer, pdata["items"], {
 		"hp": int(ceil(float(pdata["hp"]))), "corps": pdata["corps"], "argent": int(pdata["argent"]),
 		"profil": pdata["profil"], "dort": pdata["dort"], "vies": int(pdata["vies"]),
@@ -1508,7 +1521,7 @@ func bash_door(door_id: int, damage: float) -> bool:
 	if cale > 0.0:
 		damage *= Physique.door_hold(cale)
 	if int(d["planches"]) > 0:
-		if rng.randf() < damage / 60.0:
+		if rng.randf() < damage / 120.0:
 			Windows.knock_plank(d)
 		Net.broadcast_door(door_id, d)
 		return false
@@ -1912,7 +1925,7 @@ func bash_window(window_id: int, damage: float) -> bool:
 	s = _window_state(window_id)
 	noise(w["pos"], 14.0)
 	if int(s["planches"]) > 0:
-		if rng.randf() < damage / 60.0:
+		if rng.randf() < damage / 200.0:    # des planches clouées : il faut du temps, ou du monde
 			Windows.knock_plank(s)
 		_window_changed(window_id)
 		return false
@@ -2055,13 +2068,19 @@ func _line_clear(a: Vector3, b: Vector3) -> bool:
 
 # --- Combat ---
 
+## Repousser à deux mains (scripts/prises.gd).
+func shove(peer: int) -> void:
+	prises.shove(peer)
+
+
 func attack(peer: int) -> void:
 	var pdata := _alive(peer)
 	if pdata.is_empty() or not Net.states.has(peer) or Net.world == null or pdata["dort"]:
 		return
 	# On frappe avec l'arme qu'on tient, main droite d'abord ; les mains chargées, on ne frappe pas.
 	var tenue := Grid.striking(pdata["items"])
-	if not tenue.is_empty() and Firearms.is_gun(tenue["type"]):
+	# Vide ou enrayée, et on le sait déjà : elle sert de massue.
+	if not tenue.is_empty() and Firearms.is_gun(tenue["type"]) and not (tenue["etat"] as Dictionary).get("clic", false):
 		_shoot(peer, pdata, tenue)
 		return
 	if voitures._seats.has(peer):
@@ -2090,6 +2109,7 @@ func attack(peer: int) -> void:
 	var forward := Vector3(-sin(yaw), 0, -cos(yaw))
 	noise(feet, ATTACK_NOISE * Traits.factor(pdata["profil"], "bruit"))
 	var touche := false
+	var a_portee := []
 	for zombie in Net.world.actor_nodes("zombie"):
 		if zombie.is_dead():
 			continue
@@ -2103,7 +2123,12 @@ func attack(peer: int) -> void:
 		var zone := Horde.hit_zone(hauteur, forward.x * vers.z - forward.z * vers.x, zombie.is_lying())
 		if zone == "rate":
 			continue
-		zombie.hurt(float(weapon["degats"]) * float(bras["coup"]) * Skills.factor(_skills(pdata), _weapon_skill(pdata), "coup") / Traits.factor(pdata["profil"], "combat"), feet, float(weapon["recul"]), peer, zone)
+		a_portee.append({"i": [zombie, zone], "dist": vers.length(), "angle": absf(forward.signed_angle_to(vers, Vector3.UP)) if vers.length() > 0.3 else 0.0})
+	# Un coup touche un mort, pas tous ceux qui sont là ; une arme longue et lourde en effleure un autre.
+	for t: Dictionary in Horde.struck(a_portee, bool(weapon.get("balaie", false))):
+		var zombie: Node = t["i"][0]
+		var zone: String = t["i"][1]
+		zombie.hurt(float(t["part"]) * float(weapon["degats"]) * float(bras["coup"]) * Skills.factor(_skills(pdata), _weapon_skill(pdata), "coup") / Traits.factor(pdata["profil"], "combat"), feet, float(weapon["recul"]), peer, zone)
 		touche = true
 	if touche:
 		Hygiene.stain(pdata["corps"], pdata["items"], Hygiene.SANG_COUP)    # à bout de bras, on en prend sur soi
@@ -2170,15 +2195,15 @@ func _in_reach(feet: Vector3, forward: Vector3, eye: Vector3, target: Vector3, p
 	var dist := to.length()
 	if dist > portee:
 		return false
-	if dist > 0.3 and forward.dot(to / dist) < 0.5:
-		return false
+	if dist > 0.3 and forward.dot(to / dist) < (0.5 if dist < 1.0 else 0.8):
+		return false    # tout contre soi, le bras passe large ; plus loin, il faut être en face
 	return Net.world.line_clear(eye, target + Vector3(0, 1.2, 0), true)   # une vitre entière arrête le coup
 
 
 ## Un zombie touche une cible : un joueur (identifiant positif) ou un habitant (négatif).
 ## "part" : la partie du corps visée (voir Wounds.PARTIES) ; au hasard si elle n'est pas dite.
 ## "de" : d'où vient le coup, pour que le joueur le sente venir de là (Vector3.INF : on ne sait pas).
-func zombie_hits(target: int, damage: float, part := "", de := Vector3.INF) -> void:
+func zombie_hits(target: int, damage: float, part := "", de := Vector3.INF, mord := 0.35) -> void:
 	if target < 0:
 		pop.hurt_civil(-target - 1, damage)
 		return
@@ -2206,7 +2231,7 @@ func zombie_hits(target: int, damage: float, part := "", de := Vector3.INF) -> v
 		part = Wounds.random_part(rng)
 	# Les vêtements qui couvrent l'endroit arrêtent une partie des dents et des griffes, et s'abîment.
 	var couvert: Dictionary = Wounds.cover(pdata["items"], part)
-	var r: Dictionary = Body.zombie_hit(pdata["corps"], float(pdata["hp"]), damage, pdata["profil"], rng, part, float(couvert["protege"]))
+	var r: Dictionary = Body.zombie_hit(pdata["corps"], float(pdata["hp"]), damage, pdata["profil"], rng, part, float(couvert["protege"]), mord)
 	pdata["hp"] = r["hp"]
 	if pdata["dort"]:
 		pdata["dort"] = false
@@ -3910,6 +3935,7 @@ var _recharges: Dictionary = {}   # id réseau -> heure (ms) jusqu'à laquelle s
 ## main tremble avec la panique, la fatigue, la douleur, la course. Et tout le monde l'entend.
 func _shoot(peer: int, pdata: Dictionary, tenue: Dictionary) -> void:
 	var s: Dictionary = Firearms.spec(tenue["type"])
+	_garnit.erase(peer)    # presser la détente interrompt le chargement
 	var now := Time.get_ticks_msec()
 	if now < int(_recharges.get(peer, 0)) or now / 1000.0 - float(_last_attack.get(peer, -10.0)) < float(s["delai"]) * 0.85:
 		return
@@ -3920,10 +3946,13 @@ func _shoot(peer: int, pdata: Dictionary, tenue: Dictionary) -> void:
 	var etait_enraye: bool = tenue["etat"].get("enraye", false)
 	match Firearms.pull(tenue["etat"], s, rng, niveau):
 		"vide":
+			tenue["etat"]["clic"] = true
+			_changed(peer, pdata)
 			noise(feet, Firearms.BRUIT_CLIC)
 			Net.broadcast_world_event("clic", feet + Vector3(0, 1.4, 0), {})
 			return
 		"enraye":
+			tenue["etat"]["clic"] = etait_enraye
 			noise(feet, Firearms.BRUIT_CLIC)
 			Net.broadcast_world_event("clic", feet + Vector3(0, 1.4, 0), {})
 			if not etait_enraye:
@@ -3968,8 +3997,8 @@ func _shoot(peer: int, pdata: Dictionary, tenue: Dictionary) -> void:
 				damage_player(-id - 1, degats * (1.6 if hit["zone"] == "tete" else 0.7), "balle")
 		elif pop.actors.has(id) and pop.actors[id]["kind"] == "zombie":
 			var node: Node = Net.world.actor_node(id)
-			if node != null:
-				node.hurt(degats, feet, 0.25, peer, hit["zone"])
+			if node != null and not node.is_dead():
+				node.hurt(1000.0 if Firearms.kills(s, hit["zone"], rng) else degats, feet, 0.25, peer, hit["zone"])
 				touche = true
 		elif pop.actors.has(id) and Faune.is_wild(pop.actors[id]["kind"]):
 			_hurt_wild(id, degats * (2.0 if hit["zone"] == "tete" else 1.0), feet)
@@ -3989,6 +4018,21 @@ func _shoot(peer: int, pdata: Dictionary, tenue: Dictionary) -> void:
 
 ## Recharger l'arme qu'on tient, ou la dégager si elle est enrayée. Pendant ce temps, elle ne
 ## tire pas. Les munitions viennent de ce qu'on a sur soi.
+## Une munition après l'autre : tant qu'on ne fait rien d'autre de son arme, on continue.
+var _garnit: Dictionary = {}      # id réseau -> numéro de l'arme qu'il garnit
+
+func _load_rounds() -> void:
+	for peer: int in _garnit.keys():
+		if Time.get_ticks_msec() < int(_recharges.get(peer, 0)):
+			continue
+		var pdata := _alive(peer)
+		var tenue: Dictionary = {} if pdata.is_empty() else Grid.striking(pdata["items"])
+		var uid := int(_garnit[peer])
+		_garnit.erase(peer)
+		if not tenue.is_empty() and int(tenue["uid"]) == uid:
+			reload(peer)
+
+
 func reload(peer: int) -> void:
 	var pdata := _alive(peer)
 	if pdata.is_empty() or pdata["dort"]:
@@ -4007,7 +4051,9 @@ func reload(peer: int) -> void:
 		if it["type"] == s["munition"]:
 			boites.append(it)
 			total += Items.quantity(it["type"], it["etat"])
-	var r: Dictionary = Firearms.refill(tenue["etat"], s, total, Skills.level(_skills(pdata), "tir"))
+	var r: Dictionary = Firearms.refill(tenue["etat"], s, total, Skills.level(_skills(pdata), "tir"), 1 if s.get("par_coup", false) else 99)
+	if int(r["pris"]) > 0 and int(tenue["etat"]["charge"]) < int(s["chargeur"]) and total > int(r["pris"]):
+		_garnit[peer] = int(tenue["uid"])
 	var reste := int(r["pris"])
 	for it: Dictionary in boites:
 		if reste <= 0:
@@ -4018,7 +4064,8 @@ func reload(peer: int) -> void:
 		it["etat"]["q"] = q - pris
 		if q - pris <= 0:
 			inv.erase(it)
-	Net.notify(peer, r["mot"])
+	if int(r["pris"]) == 0 or int(tenue["etat"]["charge"]) == 1 or not _garnit.has(peer):
+		Net.notify(peer, r["mot"])
 	if float(r["secondes"]) > 0.0:
 		_recharges[peer] = now + int(float(r["secondes"]) * 1000.0)
 		Net.broadcast_player_event(peer, "recharge")

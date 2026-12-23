@@ -4,6 +4,7 @@ extends CharacterBody3D
 
 const Items := preload("res://scripts/items.gd")
 const Reglages := preload("res://scripts/reglages.gd")
+const Horde := preload("res://scripts/sim/horde.gd")
 const Chute := preload("res://scripts/chute.gd")
 const Traits := preload("res://scripts/traits.gd")
 const Layout := preload("res://scripts/layout.gd")
@@ -569,7 +570,7 @@ func set_dead(dead: bool) -> void:
 ## Un geste vu de l'extérieur : ramasser, boire, ouvrir, lancer, tirer, recharger.
 func play_geste(nom: String) -> void:
 	if not is_local and not _dead:
-		if nom in ["lance", "tire"] and not _model.clips_actifs():
+		if nom in ["lance", "tire", "pousse"] and not _model.clips_actifs():
 			nom = "frappe"    # sans les clips, seul ce geste-là est dessiné
 		_model.jouer(nom)
 
@@ -690,6 +691,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			_try_attack()
 		else:
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT and captured:
+		_try_shove()
+	elif event.is_action_pressed("repousser"):
+		_try_shove()
 	elif event.is_action_pressed("echanger") and not _dead and not _asleep():
 		Net.request("swap_hands")
 	elif _dead and event is InputEventKey and event.pressed and not event.echo \
@@ -718,6 +723,38 @@ func throw_held() -> void:
 				return
 
 
+## Repousser à deux mains ce qui est trop près. Cela coûte du souffle ; à bout, on n'a plus la force.
+func _try_shove() -> void:
+	if _dead or _asleep() or _ui_open() or not Net.seat_of(peer_id).is_empty():
+		return
+	var now := Time.get_ticks_msec() / 1000.0
+	if now < _next_attack or stamina < 6.0:
+		return
+	_next_attack = now + Horde.POUSSE_DELAI
+	stamina = maxf(0.0, stamina - 12.0)
+	if stamina <= 0.0:
+		_winded = true
+	_shove_gesture()
+	Net.request("shove")
+
+
+## Les deux mains partent ensemble droit devant.
+func _shove_gesture() -> void:
+	if _swing != null:
+		_swing.kill()
+		for k in 2:
+			(_hand if k == 0 else _hand2).position = _rests[k][0]
+			(_hand if k == 0 else _hand2).rotation_degrees = _rests[k][1]
+	_swing = create_tween()
+	_swing.set_parallel(true)
+	for k in 2:
+		var holder: Node3D = _hand if k == 0 else _hand2
+		var rest: Vector3 = _rests[k][0]
+		_swing.tween_property(holder, "position", rest + Vector3(0, 0.1, -0.34), 0.1).set_trans(Tween.TRANS_QUART).set_ease(Tween.EASE_OUT)
+		_swing.tween_property(holder, "position", rest, 0.3).set_delay(0.2).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	_recul += Vector3(-0.015, 0.0, 0.0)
+
+
 func _try_attack() -> void:
 	if _dead or _asleep():
 		return
@@ -730,7 +767,7 @@ func _try_attack() -> void:
 	# Un bras blessé arme lentement (l'hôte applique la même règle).
 	var lent := float((Net.status.get("effets", {}) as Dictionary).get("coup_lent", 1.0))
 	_next_attack = now + float(weapon["delai"]) * (1.6 if _winded else 1.0) * lent
-	if Firearms.is_gun(_weapon):
+	if Firearms.is_gun(_weapon) and not (Grid.striking(Net.inventory).get("etat", {}) as Dictionary).get("clic", false):
 		# Presser la détente n'essouffle pas : l'hôte dit si le coup part.
 		Net.request_attack()
 		return

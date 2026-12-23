@@ -17,9 +17,10 @@ const ACTIONS := {
 	"courir": "Courir", "accroupi": "S'accroupir", "sauter": "Sauter", "interagir": "Agir",
 	"interagir2": "Agir autrement", "inventaire": "Sac et établi", "echanger": "Changer de main",
 	"lancer": "Lancer", "pousser": "Pousser un meuble", "tirer": "Tirer un meuble",
+	"repousser": "Repousser",
 }
 ## Dans les invites du jeu, « [E] » et « [F] » désignent ces deux actions.
-const INVITES := {"E": "interagir", "F": "interagir2", "G": "pousser", "H": "tirer", "R": "lancer", "X": "echanger"}
+const INVITES := {"E": "interagir", "F": "interagir2", "G": "pousser", "H": "tirer", "R": "lancer", "V": "repousser", "X": "echanger"}
 
 static var valeurs: Dictionary = DEFAUTS.duplicate()
 static var touches: Dictionary = {}       # action -> touche physique choisie ; absente : celle d'origine

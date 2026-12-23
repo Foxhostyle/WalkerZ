@@ -830,6 +830,13 @@ func hurt_zombie(id: int, damage: float) -> bool:
 	return true
 
 
+## Un mort renversé reste à terre ce temps-là (secondes).
+func knock_down(id: int, secondes: float) -> void:
+	if actors.has(id) and actors[id]["mode"] != "dead":
+		actors[id]["terre"] = maxf(float(actors[id].get("terre", 0.0)), secondes)
+		actors[id]["mode"] = "down"
+
+
 ## Un zombie reçoit un coup porté à un endroit précis ("tete", "torse", "jambes", "sol").
 ## Renvoie ce que Horde.hit en dit : {degats, mort, tombe, rampant}.
 func hit_zombie(id: int, zone: String, damage: float) -> Dictionary:
